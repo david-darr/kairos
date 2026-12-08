@@ -109,7 +109,9 @@ def _job(project, aspect, job_id, times=None, frame_times=(), frames=None, workp
 
 
 def cast_problems(project):
-    """Check that shared-library pins are approved. Project designs render directly."""
+    """Check that shared-library pins are approved and not retired. Project designs render directly (a retired flat
+    person's design is drawn as its role figure; character_notes says so). A library flat person (retired 2026-12-08) is
+    refused with how to convert it."""
     from core import character_store
     out = []
     for entry in project.get("cast", []):
@@ -118,10 +120,13 @@ def cast_problems(project):
         try:
             meta = character_store.get(entry["character"])
             status = character_store.version_of(meta, entry["version"])["status"]
+            retired = character_store.is_retired(character_store.spec(entry["character"], entry["version"]))
         except LookupError as error:
             out.append(str(error).strip("'"))
             continue
-        if status != "approved":
+        if retired:
+            out.append(character_store.RETIRED_MESSAGE.format(name=meta["name"]))
+        elif status != "approved":
             out.append(f"{meta['name']} version {entry['version']} is {status.replace('_', ' ')}; a video may only use an approved "
                        "version. Approve its sheet in Studio > Content > Characters, or cast an approved version.")
     return out
@@ -175,7 +180,11 @@ def character_notes(project, layouts, frames, times):
             measured += 1
             notes += character_checks.frame_notes(frame, boxes, cast)
     for key, entry in cast.items():
-        if not entry["approved"]:
+        if entry.get("retired") and entry.get("project_local"):
+            notes.append(f"{entry['name']} was designed as a flat person; flat people are retired, so it is drawn as its role figure.")
+        elif entry.get("retired"):
+            notes.append(character_store.RETIRED_MESSAGE.format(name=entry["name"]))
+        elif not entry["approved"]:
             notes.append(f"{entry['name']} version {entry['version']} is not approved yet; this preview cannot be rendered.")
     return list(dict.fromkeys(notes))
 

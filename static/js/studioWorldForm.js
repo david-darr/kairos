@@ -1,5 +1,5 @@
-// The 2.5D World pack's world beat in the inspector: the set, time of day, variation, faces and background life; flat
-// characters on screen (across and depth, size, facing, expression, action, who speaks, a walk on a word); props; the
+// The 2.5D World pack's world beat in the inspector: the set, time of day, variation, faces and background life; role
+// figures (and 2D characters) on screen (across and depth, size, facing, expression, action, who speaks, a walk on a word); props; the
 // camera path (keys on the line's words: shot, move, whom it frames, side, travel or cut); and the word-timed actions
 // with their sound effects. It replaces editing the world as raw JSON and writes exactly what core/video_world.py
 // validate_world checks, so field errors land on the field. Fields the form does not show are left as they are.
@@ -20,8 +20,9 @@ export function worldForm({ beat, path, cast, names, forms = {}, helpers }) {
   const put = (mutate, group) => change(p => { const b = p.beats.find(x => x.id === beat.id); b.world ||= structuredClone(NEW_WORLD); mutate(b.world); }, group);
   const range = (...args) => rangeField(field, ...args);
   const nameOf = id => names[id] || `Character ${String(id).slice(0, 6)}`;
-  // Flat people and 2D characters play world beats (3D, blocky and classic block characters do not).
-  const flatIds = (cast || []).map(c => c.character).filter(id => (forms[id] || '2d') === '2d');
+  // Role figures and 2D characters play world beats (3D, blocky and classic block characters do not; a retired flat person
+  // is drawn as its role figure, so it arrives here as one).
+  const flatIds = (cast || []).map(c => c.character).filter(id => ['2d', 'role'].includes(forms[id] || '2d'));
   const remove = (label, action) => el('button', { type: 'button', class: 'btn quiet', text: 'Remove', 'aria-label': label, onclick: () => { put(action); redraw(); } });
   const check = (aria, text, on, write) => {
     const input = el('input', { type: 'checkbox', checked: !!on, 'aria-label': aria });
@@ -101,7 +102,7 @@ export function worldForm({ beat, path, cast, names, forms = {}, helpers }) {
     castBox.append(row);
   });
   const addable = flatIds.filter(id => !members.some(m => m.character === id));
-  if (!flatIds.length) castBox.append(el('p', { class: 'meta', text: 'This video has no flat character in its cast yet. Add one (a flat person or a 2D character) in Project > Cast first.' }));
+  if (!flatIds.length) castBox.append(el('p', { class: 'meta', text: 'This video has no role figure in its cast yet. Add one (a role figure or a 2D character) in Project > Cast first.' }));
   castBox.append(el('button', { type: 'button', class: 'btn', text: 'Add a character', disabled: !addable.length || members.length >= M.WORLD_MAX_CAST, onclick: () => {
     put(w => { w.cast ||= []; const k = w.cast.length; w.cast.push({ character: addable[0], x: [0, -.5, .5, -.8, .8, .25][k % 6], y: k % 2 ? .45 : .25, facing: 'camera', expression: 'neutral', action: 'idle', speaking: false }); }); redraw();
   } }), errorSlot(where + '.cast'));

@@ -4,19 +4,19 @@
 //
 // The look: 3D sets from primitives with toon shading (a stepped light ramp) and a dark outline on every object (an
 // inverted hull pushed out in screen space, so lines keep their weight), one soft sun shadow, and the people as flat
-// drawings (rig.js, flatpeople.js) on upright cards that turn to the camera. The cards are unlit, so a white face is
-// pure white in any light, at dusk and at night too.
+// drawings (rig.js, rolefigures.js role figures) on upright cards that turn to the camera. The cards are unlit, so a white
+// face is pure white in any light, at dusk and at night too; a role figure's ink line is drawn each frame at the sets' own
+// weight for its size and distance on screen (world.js inkWidth), so figures and sets share one line.
 //
 // Ordinary machines: createWorldRenderer() checks for WebGL2 and falls back to a plain 2D painter (PlainWorld) without
 // it; with it, calibrate() times a test frame and picks a quality tier (world.js TIERS). Blender is not used by this pack.
 import * as THREE from 'three';
 import { fovs, project } from './stage.js';
 import { drawCharacter } from './rig.js';
-import { INK, TIERS, tierFor, primAt, particlesAt, birdsAt } from './world.js';
+import { INK, OUTLINE_PX, TIERS, tierFor, primAt, particlesAt, birdsAt, inkWidth } from './world.js';
 
 const zup = v => new THREE.Vector3(v[0], v[2], -v[1]);   // a world point in three's Y-up space
 const FEET = .03, FIGURE = .72, CARD = .8;               // the figure on its card: feet line, height share, width to height
-const OUTLINE_PX = 3.4;                                  // the world's line weight at 1080 wide
 
 function shapes() {
   const flat = g => { const n = g.toNonIndexed(); n.computeVertexNormals(); g.dispose(); return n; };
@@ -213,7 +213,7 @@ export class WorldRenderer {
       const card = this._card(a.key), { canvas, g } = card;
       used.add(card);
       g.clearRect(0, 0, canvas.width, canvas.height);
-      drawCharacter(g, spec, canvas.width / 2, canvas.height * (1 - FEET), canvas.height * FIGURE, a.state);
+      drawCharacter(g, inked(spec, a, this.w), canvas.width / 2, canvas.height * (1 - FEET), canvas.height * FIGURE, a.state);
       card.texture.needsUpdate = true;
       const tall = a.height / FIGURE, dx = pose.camera.pos[0] - a.x, dy = pose.camera.pos[1] - a.y;
       // The card turns to the camera about its feet, and leans back toward a camera high above it.
@@ -285,6 +285,11 @@ export class WorldRenderer {
   }
 }
 Object.assign(WorldRenderer, { m: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), v: new THREE.Vector3(), s: new THREE.Vector3() });
+
+// A role figure with its line at the sets' weight for where it stands in this frame (other forms keep their own).
+function inked(spec, actor, w) {
+  return spec.form === 'role' && actor.box ? { ...spec, outline: inkWidth(actor.box.height, actor.box.depth, w) } : spec;
+}
 
 // The plain fallback for a machine without WebGL2: the same world painted flat in 2D. Each primitive is the outline of
 // its true shape (a box's corners, a cylinder's or cone's rims, a ball's surface) clipped at the lens, so ground that
@@ -358,7 +363,7 @@ export class PlainWorld {
     items.sort((a, b) => b.depth - a.depth);
     g.lineJoin = 'round';
     for (const item of [...floor, ...items]) {
-      if (item.actor) { const b = item.actor.box; drawCharacter(g, item.spec, b.x + b.w / 2, b.y + b.h, b.h, item.actor.state); continue; }
+      if (item.actor) { const b = item.actor.box; drawCharacter(g, inked(item.spec, item.actor, w), b.x + b.w / 2, b.y + b.h, b.h, item.actor.state); continue; }
       g.beginPath(); item.hull.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
       g.fillStyle = item.p.color; g.fill();
       if (item.p.outline) { g.strokeStyle = INK; g.lineWidth = Math.max(1.5, w / 1080 * 3 * Math.min(1.3, 11 / Math.max(.5, item.depth))); g.stroke(); }

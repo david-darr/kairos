@@ -136,7 +136,7 @@ ELECTRON_SUITES = {
     "chat-typing-latency-checks": ["static/js/views/chat.js", "static/js/composerKeyboard.js", "static/js/sessionChat.js",
                                    "static/js/chatStream.js", "scripts/chat-typing-latency-checks.cjs"],
     "context-menu-checks": ["electron/contextMenu.js", "scripts/context-menu-checks.cjs"],
-    "flat-people-checks": ["static/motion/*", "core/character_checks.py", "scripts/flat-people-checks.cjs"],
+    "role-figures-checks": ["static/motion/*", "core/character_checks.py", "core/character_store.py", "scripts/role-figures-checks.cjs"],
     "electron-main-checks": ["electron/main.js", "electron/backend-wait.js", "electron/preload.js", "electron/instance.js", "electron/launch-flags.js",
                              "scripts/electron-main-checks.cjs"],
     "side-browser-native-checks": ["electron/browser.js", "electron/browser-*.js", "electron/preload.js", "static/js/browserPane.js",

@@ -301,6 +301,7 @@ class WordCaptionFieldTests(unittest.TestCase):
 
     def test_engine_reads_the_same_words(self):
         layout = (ROOT / "static/motion/layout.js").read_text(encoding="utf-8")
+        # Punch joined both lists with the 2.5D World pack (world.js punchAt); the test still named three.
         self.assertIn("export const CAPTION_STYLES = ['line', 'highlight', 'box', 'punch'];", layout)
         self.assertEqual(video_store.CAPTION_STYLES, ("line", "highlight", "box", "punch"))
 

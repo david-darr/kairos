@@ -1,4 +1,5 @@
-// Flat people (static/motion/flatpeople.js, character form `flat`): the drawing is deterministic (the same spec and state
+// Flat people (static/motion/flatpeople.js, character form `flat`, retired from every video on 2026-12-08: the engine
+// draws any flat spec as its role figure, scripts/test_role_figures.cjs; the module stays for old data): the drawing is deterministic (the same spec and state
 // give the same drawing calls, so the same pixels), it covers every view, expression, mouth shape, action and outfit
 // style, it uses no gradient, rig.js dispatches to it, and a scene lays a flat character out like any other.
 // No canvas needed: a recording context logs every call and property set.

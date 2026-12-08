@@ -39,13 +39,21 @@ PROPORTIONS = {"head": (.30, .55), "body_width": (.35, .80), "limb_length": (.18
 OUTLINE = (4, 14)          # outline weight in thousandths of the character's height
 STATES = ("draft", "awaiting_approval", "approved", "rejected")
 SPEC_FIELDS = {"name", "family", "proportions", "palette", "outline", "accessory", "parts", "views", "expressions", "mouths", "form",
-               "outfit", "colour", "voice", "kind", "build", "shape"}
+               "outfit", "colour", "voice", "kind", "build", "shape", "role"}
 # A character is drawn flat by the 2D rig (Pack A), built in 3D by static/motion/stage.js (Pack B), or built from boxes by
 # static/motion/voxel.js (Pack C, `voxel`, the pastel look) or static/motion/classic.js (Pack C classic, `block`: the
 # classic box proportions, per-face pixel textures drawn in code from its `outfit`). The form is part of the spec, so each
 # form is its own approved sheet: approving the flat Pip does not approve a 3D or a blocky Pip. A spec without `form` is
 # 2D (every spec before Pack B).
-FORMS = ("2d", "3d", "voxel", "block", "flat")
+# Role figures (`role`, David 2026-12-08; static/motion/rolefigures.js) replace flat people: the 2.5D explainer genre's
+# people, a big round white head with a bold ink outline and a simple face, a short costume body that says the role, thin
+# stick limbs and a prop in the hand. Flat people (`flat`) are retired the same day: no video ever uses them. Their data is
+# kept, so old versions still read, but no new flat character or version is made, nothing offers them for a video, a
+# video that casts one is refused (or, for a video's own design, drawn as its role figure), and role_from_flat converts one.
+FORMS = ("2d", "3d", "voxel", "block", "flat", "role")
+RETIRED_FORMS = ("flat",)
+RETIRED_MESSAGE = ("{name} is a flat person. Flat people are retired (2026-12-08) and no video uses them. Convert {name} to a "
+                   "role figure in Studio > Content > Characters (one click), approve its sheet, and cast that version.")
 # Pack C classic (David, 2026-11-10): a block character's outfit, drawn as pixel textures on every box face
 # (static/motion/blocks.js): skin, hair and its style, shirt and its front detail, pants, shoes and eye colour. Its palette
 # is derived from the outfit (body = shirt, body_shade = detail, head = skin, limb = pants, eye = eyes, outline = hair,
@@ -97,6 +105,87 @@ FLAT_PROPORTIONS = {
               "round": {"head": .36, "body_width": .56, "limb_length": .27, "limb_width": .04, "eye_size": .031}},
 }
 FLAT_OUTLINE = (0, 14)
+
+# Role figures (form role): a role from ROLE_PRESETS (costume, headwear, hair, facial hair, glasses, default prop, build and
+# colours), with any field of its outfit changed. Mirrored in static/motion/rolefigures.js ROLES (scripts/test_role_figures.cjs
+# checks they match). The palette and proportions are derived from the outfit, the build and the role. Our own designs.
+ROLE_COSTUMES = ("shirt", "royal", "armour", "gown", "lab_coat", "vest", "overalls", "tunic", "chef", "uniform", "trench", "suit",
+                 "cardigan", "tee", "robe", "sailor", "tool_belt", "jersey", "smock", "robot")
+ROLE_HEADWEAR = ("none", "crown", "laurel", "helmet", "hard_hat", "straw_hat", "chef_hat", "pilot_cap", "brim_hat", "cap", "beret",
+                 "sailor_cap", "mortarboard", "hood", "headband", "head_mirror", "soft_cap")
+ROLE_HAIR = ("short", "tuft", "side", "curly", "long", "bun", "ponytail", "none")
+ROLE_FACIAL_HAIR = ("none", "moustache", "beard", "goatee", "long_beard")
+ROLE_GLASSES = ("none", "round", "square")
+ROLE_PROPS = ("none", "magnifier", "briefcase", "flask", "clipboard", "phone", "scroll", "sword", "spear", "lantern", "cup", "wrench",
+              "book", "coin_bag", "hammer", "paintbrush", "pitchfork", "ladle", "ball", "staff", "telescope", "pointer", "trophy")
+ROLE_COLOURS = ("skin", "hair", "top", "detail", "pants", "shoes", "eyes", "hat")
+ROLE_STYLES = {"costume": ROLE_COSTUMES, "headwear": ROLE_HEADWEAR, "hair_style": ROLE_HAIR, "facial_hair": ROLE_FACIAL_HAIR,
+               "glasses": ROLE_GLASSES, "prop": ROLE_PROPS}
+_ROLE_BASE = {"skin": "#ffffff", "hair": "#3a2a22", "top": "#4f9fd8", "detail": "#f4f1e6", "pants": "#34406b", "shoes": "#3b3a46",
+              "eyes": "#1f1a24", "hat": "#3b3a46"}
+
+
+def _role(costume, headwear, hair_style, facial_hair, glasses, prop, colours, build="average"):
+    return {"costume": costume, "headwear": headwear, "hair_style": hair_style, "facial_hair": facial_hair, "glasses": glasses,
+            "prop": prop, "build": build, "colours": {**_ROLE_BASE, **colours}}
+
+
+ROLE_PRESETS = {
+    "citizen": _role("shirt", "none", "short", "none", "none", "none", {}),
+    "ruler": _role("royal", "crown", "short", "beard", "none", "scroll", {"hair": "#6b3f22", "top": "#7a3fb0", "detail": "#f2b233", "pants": "#4a2a6e", "shoes": "#3b2a1e", "hat": "#f2b233"}, "round"),
+    "guard": _role("armour", "helmet", "short", "moustache", "none", "spear", {"hair": "#2a1b16", "top": "#a9b4c2", "detail": "#c8493f", "pants": "#5b4636", "shoes": "#3b2a1e", "hat": "#a9b4c2"}, "broad"),
+    "scholar": _role("gown", "mortarboard", "side", "none", "round", "book", {"hair": "#8c8c94", "top": "#2f3a57", "detail": "#f4f1e6", "pants": "#3d3d45", "shoes": "#2a2833", "hat": "#23283a"}),
+    "scientist": _role("lab_coat", "none", "tuft", "none", "square", "flask", {"hair": "#c9a04e", "top": "#f4f6f8", "detail": "#7fc4e8", "pants": "#3c4a6b", "shoes": "#2a2833"}, "slim"),
+    "worker": _role("vest", "hard_hat", "short", "none", "none", "wrench", {"hair": "#2a1b16", "top": "#d4e83a", "detail": "#3f6fb0", "pants": "#34406b", "shoes": "#5b4636", "hat": "#f4f6f8"}),
+    "farmer": _role("overalls", "straw_hat", "short", "none", "none", "pitchfork", {"hair": "#a44a2a", "top": "#3f6fb0", "detail": "#e2574c", "pants": "#3f6fb0", "shoes": "#6b4a2e", "hat": "#e6c46a"}),
+    "merchant": _role("tunic", "soft_cap", "short", "moustache", "none", "coin_bag", {"hair": "#2a1b16", "top": "#2f8f83", "detail": "#f2b233", "pants": "#7a5236", "shoes": "#4a3322", "hat": "#c8493f"}, "round"),
+    "doctor": _role("lab_coat", "head_mirror", "short", "none", "none", "clipboard", {"hair": "#1d1d24", "top": "#f4f6f8", "detail": "#4fb3bf", "pants": "#4fb3bf", "shoes": "#2a2833"}),
+    "chef": _role("chef", "chef_hat", "short", "moustache", "none", "ladle", {"hair": "#2a1b16", "top": "#f4f6f8", "detail": "#e2574c", "pants": "#3d3d45", "shoes": "#2a2833", "hat": "#f4f6f8"}, "round"),
+    "pilot": _role("uniform", "pilot_cap", "short", "none", "none", "cup", {"hair": "#6b3f22", "top": "#23345c", "detail": "#f2b233", "pants": "#23345c", "shoes": "#1d1d24", "hat": "#23345c"}),
+    "detective": _role("trench", "brim_hat", "short", "none", "none", "magnifier", {"hair": "#3a2a22", "top": "#c9a777", "detail": "#8d6a55", "pants": "#5b4636", "shoes": "#3b2a1e", "hat": "#6b5646"}),
+    "office": _role("suit", "none", "short", "none", "none", "briefcase", {"hair": "#2a1b16", "top": "#3c4a6b", "detail": "#e2574c", "pants": "#3c4a6b", "shoes": "#1d1d24"}, "slim"),
+    "teacher": _role("cardigan", "none", "bun", "none", "round", "pointer", {"hair": "#8d5a3b", "top": "#d9588e", "detail": "#f4f1e6", "pants": "#3d3d45", "shoes": "#5b4636"}),
+    "child": _role("tee", "cap", "tuft", "none", "none", "ball", {"hair": "#6b3f22", "top": "#f2b233", "detail": "#e2574c", "pants": "#3f8fd6", "shoes": "#e2574c", "hat": "#3f8fd6"}),
+    "elder": _role("robe", "laurel", "side", "long_beard", "none", "staff", {"hair": "#d9d6de", "top": "#f1ead8", "detail": "#3f8fd6", "pants": "#c9bfa5", "shoes": "#8d6a55", "hat": "#5fa757"}, "slim"),
+    "sailor": _role("sailor", "sailor_cap", "short", "beard", "none", "telescope", {"hair": "#2a1b16", "top": "#f4f6f8", "detail": "#23345c", "pants": "#23345c", "shoes": "#1d1d24", "hat": "#f4f6f8"}),
+    "monk": _role("robe", "hood", "none", "none", "none", "lantern", {"hair": "#3a2a22", "top": "#b8743c", "detail": "#6b4a2e", "pants": "#9a5f30", "shoes": "#6b4a2e", "hat": "#a3652f"}),
+    "builder": _role("tool_belt", "hard_hat", "short", "beard", "none", "hammer", {"hair": "#a44a2a", "top": "#c8493f", "detail": "#8d6a55", "pants": "#34406b", "shoes": "#6b4a2e", "hat": "#f2b233"}, "broad"),
+    "athlete": _role("jersey", "headband", "short", "none", "none", "trophy", {"hair": "#1d1d24", "top": "#4bae7c", "detail": "#f4f6f8", "pants": "#2f3a57", "shoes": "#f4f6f8", "hat": "#e2574c"}, "slim"),
+    "artist": _role("smock", "beret", "short", "moustache", "none", "paintbrush", {"hair": "#2a1b16", "top": "#8fb8d8", "detail": "#f4f1e6", "pants": "#3d3d45", "shoes": "#5b4636", "hat": "#c8493f"}),
+    "robot": _role("robot", "none", "none", "none", "none", "phone", {"skin": "#e9edf2", "hair": "#7ff0d2", "top": "#e9edf2", "detail": "#7fc4e8", "pants": "#5d6b80", "shoes": "#f2a03d", "eyes": "#1f2a3d", "hat": "#5d6b80"}),
+}
+ROLES = tuple(ROLE_PRESETS)
+ROLE_BUILDS = FLAT_BUILDS
+ROLE_OUTLINE = (0, 24)
+ROLE_PROPORTION_RANGES = {"head": (.3, .55), "body_width": (.2, .6), "limb_length": (.18, .4), "limb_width": (.015, .06), "eye_size": (.02, .06)}
+INK = "#17141c"
+
+
+def role_proportions(build: str = "average", role: str = "citizen") -> dict:
+    """A role figure's proportions as shares of its height, as rolefigures.js roleProportions."""
+    width = {"slim": .29, "average": .34, "broad": .4, "round": .44}.get(build, .34)
+    if role == "child":
+        return {"head": .46, "body_width": round(width * .9, 4), "limb_length": .25, "limb_width": .026, "eye_size": .038}
+    if role == "robot":
+        return {"head": .38, "body_width": width, "limb_length": .28, "limb_width": .026, "eye_size": .036}
+    return {"head": .4, "body_width": width, "limb_length": .29, "limb_width": .025, "eye_size": .034}
+
+
+def role_palette(o: dict) -> dict:
+    """A role figure's palette from its outfit, as rolefigures.js rolePalette."""
+    return {"body": o["top"], "body_shade": o["detail"], "head": o["skin"], "limb": o["pants"], "eye": o["eyes"], "mouth": MOUTH_COLOUR,
+            "outline": INK, "accent": o["shoes"], "cheek": _mix_half_up(o["skin"], "#e8505b", .3)}
+
+
+def _mix_half_up(a: str, b: str, k: float) -> str:
+    """mix() rounding halves up, as JavaScript's Math.round in rolefigures.js mix() (Python's round() goes to even)."""
+    return "#" + "".join(f"{min(255, int(int(a[i:i + 2], 16) * (1 - k) + int(b[i:i + 2], 16) * k + .5)):02x}" for i in (1, 3, 5))
+
+
+def role_outfit(role: str) -> dict:
+    """A role's own outfit: its colours and its costume, headwear, hair, facial hair, glasses and prop."""
+    preset = ROLE_PRESETS[role]
+    return {**preset["colours"], **{key: preset[key] for key in ROLE_STYLES}}
 # A character's own voice (any form; the Story Short gives each speaker one): a Kokoro voice id, a speed for Kokoro and a
 # pitch shift in semitones (a rate change, then the tempo back, so the speed holds; core/video_narration.py).
 VOICE_SPEED, VOICE_PITCH = (.8, 1.35), (-4.0, 6.0)
@@ -166,14 +255,20 @@ def validate(spec: dict) -> dict:
     form = s.pop("form", "2d")
     if form not in FORMS:
         _error("form", "choose 2d (the geometric mascots), 3d (the glossy 3D studio), voxel (the pastel blocky world), block (the classic "
-                       "block world) or flat (flat-vector people and robots).")
-    if form in ("3d", "voxel", "block", "flat"):
+                       "block world) or role (role figures: people and robots by role, ink outlined).")
+    if form in ("3d", "voxel", "block", "flat", "role"):
         s["form"] = form
-    for key in ("kind", "build", "shape"):
+    for key in ("kind", "shape"):
         if key in s and form != "flat":
-            _error(key, "only a flat character (form flat) has a kind, a build and a shape.")
+            _error(key, "only a flat character (form flat, retired) has a kind and a shape.")
+    if "build" in s and form not in ("flat", "role"):
+        _error("build", "only a role figure (form role) has a build.")
+    if "role" in s and form != "role":
+        _error("role", "only a role figure (form role) has a role.")
     if form == "flat":
         _flat(s)
+    elif form == "role":
+        _role_figure(s)
     elif form == "block":
         s["outfit"] = _outfit(s.get("outfit"))
         o = s["outfit"]
@@ -186,8 +281,8 @@ def validate(spec: dict) -> dict:
     else:
         for key in ("outfit", "colour"):
             if key in s:
-                _error(key, "only a block character (form block, Pack C classic) has a speaker colour, and only a block or flat "
-                            "character (form flat) has an outfit.")
+                _error(key, "only a block character (form block, Pack C classic) has a speaker colour, and only a block or role "
+                            "character (form role) has an outfit.")
     if "voice" in s:
         s["voice"] = _voice(s["voice"])
     if s["accessory"] not in ACCESSORIES:
@@ -195,7 +290,7 @@ def validate(spec: dict) -> dict:
     props = s.get("proportions")
     if not isinstance(props, dict) or set(props) != set(PROPORTIONS):
         _error("proportions", "give " + ", ".join(PROPORTIONS) + ".")
-    for key, (low, high) in (FLAT_PROPORTION_RANGES if form == "flat" else PROPORTIONS).items():
+    for key, (low, high) in (FLAT_PROPORTION_RANGES if form == "flat" else ROLE_PROPORTION_RANGES if form == "role" else PROPORTIONS).items():
         _number(props[key], f"proportions.{key}", low, high)
     palette = s.get("palette")
     if not isinstance(palette, dict) or set(palette) != set(PALETTE_KEYS):
@@ -205,9 +300,13 @@ def validate(spec: dict) -> dict:
         if not isinstance(value, str) or not HEX.fullmatch(value):
             _error(f"palette.{key}", "a colour like #f4a259.")
         palette[key] = value
-    if len(set(palette.values())) < 6:
+    if len(set(palette.values())) < 6 and form != "role":
         _error("palette", "use at least 6 different colours so the parts read apart.")
-    if form == "flat":
+    if form == "role":
+        _number(s.get("outline"), "outline", *ROLE_OUTLINE)
+        if 0 < s["outline"] < OUTLINE[0]:
+            _error("outline", f"a role figure has no outline (0) or one of {OUTLINE[0]} to {ROLE_OUTLINE[1]} thousandths of its height.")
+    elif form == "flat":
         _number(s.get("outline"), "outline", *FLAT_OUTLINE)
         if 0 < s["outline"] < OUTLINE[0]:
             _error("outline", f"a flat character has no outline (0) or one of {OUTLINE[0]} to {OUTLINE[1]} thousandths of its height.")
@@ -272,6 +371,82 @@ def _flat(s: dict) -> None:
     else:
         s["palette"] = {"body": o["top"], "body_shade": o["detail"], "head": o["skin"], "limb": o["pants"], "eye": o["eyes"],
                         "mouth": MOUTH_COLOUR, "outline": o["hair"], "accent": o["shoes"], "cheek": mix(o["skin"], "#e8505b", .35)}
+
+
+def _role_figure(s: dict) -> None:
+    """A role figure's role, build, outfit (any field left out is the role's own), derived proportions and palette (in place)."""
+    s.setdefault("role", "citizen")
+    if s["role"] not in ROLE_PRESETS:
+        _error("role", "choose " + ", ".join(ROLES) + ".")
+    s.setdefault("build", ROLE_PRESETS[s["role"]]["build"])
+    s.setdefault("outline", 12)
+    if s["build"] not in ROLE_BUILDS:
+        _error("build", "choose " + ", ".join(ROLE_BUILDS) + ".")
+    if s.get("accessory", "none") != "none":
+        _error("accessory", "a role figure's look is its outfit; keep accessory none.")
+    if "colour" in s:
+        _error("colour", "only a block character has a speaker colour.")
+    value = s.get("outfit", {})
+    fields = ", ".join(ROLE_COLOURS + tuple(ROLE_STYLES))
+    if not isinstance(value, dict):
+        _error("outfit", f"give any of a role figure's {fields}.")
+    for key in value.keys() - set(ROLE_COLOURS) - set(ROLE_STYLES):
+        _error(f"outfit.{key}", f"unknown role figure outfit field; use {fields}.")
+    own, o = role_outfit(s["role"]), {}
+    for key in ROLE_COLOURS:
+        colour = value.get(key, own[key])
+        if not isinstance(colour, str) or not HEX.fullmatch(colour.lower()):
+            _error(f"outfit.{key}", "a colour like #5e2b8c.")
+        o[key] = colour.lower()
+    for key, choices in ROLE_STYLES.items():
+        o[key] = value.get(key, own[key])
+        if o[key] not in choices:
+            _error(f"outfit.{key}", "choose " + ", ".join(choices) + ".")
+    s["outfit"] = o
+    s["proportions"] = role_proportions(s["build"], s["role"])
+    s["palette"] = role_palette(o)
+
+
+# A retired flat person as a role figure (as static/motion/rolefigures.js roleFromFlat): its colours, hair and build carried
+# over, a person as a citizen in the costume nearest its top, a robot as a robot.
+FLAT_HAIR_TO_ROLE = {"short": "short", "messy": "tuft", "curly": "curly", "long": "long", "bun": "bun", "buzz": "short", "bald": "none",
+                     "afro": "curly", "ponytail": "ponytail", "spiky": "tuft", "bob": "long"}
+FLAT_TOP_TO_COSTUME = {"jacket": "suit", "sweater": "cardigan", "tee": "tee", "hoodie": "shirt"}
+
+
+def role_from_flat(spec: dict) -> dict:
+    """The role figure spec of a flat person (validated)."""
+    o, robot = spec.get("outfit") or {}, spec.get("kind") == "robot"
+    name = "robot" if robot else "citizen"
+    own = ROLE_PRESETS[name]["colours"]
+    if robot:
+        outfit = {**own, "skin": o.get("shell"), "top": o.get("shell"), "detail": o.get("glow"), "pants": o.get("joints"),
+                  "shoes": o.get("feet"), "eyes": o.get("screen"), "hair": o.get("glow"), "hat": o.get("joints"),
+                  "costume": "robot", "headwear": "none", "hair_style": "none", "facial_hair": "none", "glasses": "none", "prop": "none"}
+    else:
+        outfit = {**own, "skin": o.get("skin"), "hair": o.get("hair"), "top": o.get("top"), "detail": o.get("detail"), "pants": o.get("pants"),
+                  "shoes": o.get("shoes"), "eyes": own["eyes"], "hat": o.get("hair"), "costume": FLAT_TOP_TO_COSTUME.get(o.get("top_style"), "shirt"),
+                  "headwear": "none", "hair_style": FLAT_HAIR_TO_ROLE.get(o.get("hair_style"), "short"), "facial_hair": "none",
+                  "glasses": "none", "prop": "none"}
+    for key in ROLE_COLOURS:
+        if not isinstance(outfit[key], str) or not HEX.fullmatch(outfit[key]):
+            outfit[key] = own[key]
+    build = spec.get("build") if spec.get("build") in ROLE_BUILDS else "average"
+    out = {"name": spec["name"], "family": spec.get("family", "round"), "form": "role", "role": name, "build": build, "accessory": "none",
+           "outline": max(10, spec.get("outline") or 0), "outfit": outfit, "proportions": role_proportions(build, name),
+           "palette": role_palette(outfit)}
+    if spec.get("voice"):
+        out["voice"] = spec["voice"]
+    return validate(out)
+
+
+def drawable(spec: dict) -> dict:
+    """The spec a video draws: a retired flat person becomes its role figure; every other form is itself."""
+    return role_from_flat(spec) if form_of(spec) in RETIRED_FORMS else spec
+
+
+def is_retired(spec: dict) -> bool:
+    return form_of(spec) in RETIRED_FORMS
 
 
 def shape_defaults(kind: str) -> dict:
@@ -431,13 +606,48 @@ def starter_flat(family: str, **changes) -> dict:
     return merged(base, changes)
 
 
+# Role figures' own cast (2026-12-08): two original people and a robot, our own designs. Mara a farmer (round), Theo a
+# merchant (triangle), Rivet a robot (square); a new role figure starts from its family's design and may take any role.
+# Palette and proportions are derived when validated.
+_ROLE_BASE_SPEC = {"accessory": "none", "form": "role", "palette": STARTERS["round"]["palette"], "proportions": STARTERS["round"]["proportions"]}
+STARTERS_ROLE = {
+    "round": {**_ROLE_BASE_SPEC, "name": "Mara", "family": "round", "role": "farmer", "build": "average", "outline": 12,
+              "outfit": {**role_outfit("farmer"), "hair": "#2a1b16", "hair_style": "curly"}},
+    "triangle": {**_ROLE_BASE_SPEC, "name": "Theo", "family": "triangle", "role": "merchant", "build": "average", "outline": 12,
+                 "outfit": {**role_outfit("merchant"), "hair": "#6b3f22"}},
+    "square": {**_ROLE_BASE_SPEC, "name": "Rivet", "family": "square", "role": "robot", "build": "average", "outline": 12,
+               "outfit": role_outfit("robot")},
+}
+
+
+def starter_role(family: str, **changes) -> dict:
+    """A role figure from a family's starting design; a different `role` starts from that role's own outfit."""
+    if family not in STARTERS_ROLE:
+        _error("family", "choose " + ", ".join(FAMILIES) + ".")
+    base = copy.deepcopy(STARTERS_ROLE[family])
+    role = changes.get("role")
+    if isinstance(role, str) and role != base["role"] and role in ROLE_PRESETS:
+        base.update(role=role, build=ROLE_PRESETS[role]["build"], outfit=role_outfit(role))
+    return merged(base, changes)
+
+
 def starter_for(form: str, family: str, **changes) -> dict:
-    """Kairos's starting design of a family in a form (2d, 3d, voxel, block or flat)."""
-    return {"3d": starter_3d, "voxel": starter_voxel, "block": starter_block, "flat": starter_flat}.get(form, starter)(family, **changes)
+    """Kairos's starting design of a family in a form (2d, 3d, voxel, block or role). Flat people are retired: no new one is
+    started (a request for one gets the role figure instead)."""
+    return {"3d": starter_3d, "voxel": starter_voxel, "block": starter_block, "role": starter_role, "flat": _flat_as_role}.get(form, starter)(family, **changes)
+
+
+def _flat_as_role(family: str, **changes) -> dict:
+    """A request for a flat person: the family's role figure, or, when the changes are a flat person's (an outfit with a
+    top style, a robot's shell...), that flat person made as its role figure."""
+    try:
+        return starter_role(family, **changes)
+    except ValueError:
+        return role_from_flat(starter_flat(family, **changes))
 
 
 def form_of(spec: dict) -> str:
-    return spec.get("form") if spec.get("form") in ("3d", "voxel", "block", "flat") else "2d"
+    return spec.get("form") if spec.get("form") in ("3d", "voxel", "block", "flat", "role") else "2d"
 
 
 def merged(base: dict, changes: dict) -> dict:
@@ -445,6 +655,9 @@ def merged(base: dict, changes: dict) -> dict:
     if not isinstance(changes, dict):
         _error("changes", "give an object.")
     out = copy.deepcopy(base)
+    if out.get("form") == "role" and changes.get("role") in ROLE_PRESETS and changes["role"] != out.get("role"):
+        # A new role starts from that role's own outfit and build; the changes' own outfit fields still apply over it.
+        out.update(outfit=role_outfit(changes["role"]), build=ROLE_PRESETS[changes["role"]]["build"])
     for key, value in changes.items():
         if key in ("proportions", "palette", "outfit", "voice", "shape") and isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = {**out[key], **value}
@@ -525,6 +738,8 @@ def create(data: dict, by: str = "", note: str = "") -> dict:
 
 def _create(data: dict, by: str, note: str) -> dict:
     data = validate(data)
+    if is_retired(data):
+        _error("form", "flat people are retired (2026-12-08); make a role figure (form role) instead.")
     names = {m["name"].lower() for m in list_all()}
     if data["name"].lower() in names:
         _error("name", f"this account already has a character named {data['name']}; make a new version of it instead.")
@@ -546,12 +761,28 @@ def new_version(character_id, changes: dict, by: str = "", note: str = "") -> di
         if isinstance(changes, dict) and "name" not in changes and meta["name"] != spec(character_id, latest(meta)["version"])["name"]:
             changes = {**changes, "name": meta["name"]}     # renamed on a restore from the trash (core/content_trash.py)
         data = merged(spec(character_id, latest(meta)["version"]), changes)
+        if is_retired(data):
+            _error("form", f"{meta['name']} is a flat person, and flat people are retired (2026-12-08). Convert it to a role figure "
+                           "first (to_role), then change that.")
         if data["name"].lower() != meta["name"].lower() and any(
                 m["name"].lower() == data["name"].lower() for m in list_all() if m["id"] != character_id):
             _error("name", f"this account already has a character named {data['name']}.")
         if data == spec(character_id, latest(meta)["version"]):
             _error("changes", "nothing changed; a new version needs a change.")
         return _write_version(_folder(character_id), meta, data, by, note)
+
+
+def to_role(character_id, by: str = "", note: str = "") -> dict:
+    """Convert a retired flat person to a role figure: a new version (a draft, whose sheet the person approves) made from
+    the latest version's colours, hair, build and voice. The flat versions stay as they were."""
+    from core import content_lock
+    with content_lock.held(), _lock("character:" + character_id):
+        meta = get(character_id)
+        current = spec(character_id, latest(meta)["version"])
+        if not is_retired(current):
+            raise ApprovalError(f"{meta['name']} is already a {form_of(current)} character; only a flat person is converted.")
+        data = role_from_flat({**current, "name": meta["name"]})
+        return _write_version(_folder(character_id), meta, data, by, note or "Converted from a flat person to a role figure.")
 
 
 def sheet_path(character_id, version) -> Path:
@@ -619,16 +850,18 @@ def cast_spec(entry):
 
 
 def resolve(cast) -> dict:
-    """Resolve the rigs and render eligibility for a project's cast."""
+    """Resolve the rigs and render eligibility for a project's cast. A retired flat person is never drawn as one: its spec
+    here is its role figure (drawable), and a library pin of one is not renderable (`retired`; video_render refuses it)."""
     out = {}
     for entry in cast or []:
         if "design" in entry:
             data = cast_spec(entry)
             out[entry["character"]] = {"version": entry["version"], "name": data["name"], "approved": True, "project_local": True,
-                                       "metrics": None, "spec": data}
+                                       "metrics": None, "spec": drawable(data), "retired": is_retired(data)}
             continue
         meta = get(entry["character"])
         v = version_of(meta, entry["version"])
-        out[entry["character"]] = {"version": entry["version"], "name": meta["name"], "approved": v["status"] == "approved",
-                                   "metrics": v.get("metrics"), "spec": cast_spec(entry)}
+        data = cast_spec(entry)
+        out[entry["character"]] = {"version": entry["version"], "name": meta["name"], "approved": v["status"] == "approved" and not is_retired(data),
+                                   "metrics": None if is_retired(data) else v.get("metrics"), "spec": drawable(data), "retired": is_retired(data)}
     return out

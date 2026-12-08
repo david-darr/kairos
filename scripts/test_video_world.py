@@ -23,7 +23,7 @@ def world(**changes):
 
 
 def project(beats, **changes):
-    cast = [{"character": cid, "version": 1, "design": character_store.starter_flat(fam)}
+    cast = [{"character": cid, "version": 1, "design": character_store.starter_role(fam)}
             for cid, fam in ((A, "round"), (B, "triangle"), (C, "square"))]
     cast.append({"character": D, "version": 1, "design": character_store.starter_3d("round")})
     return {"id": "0123456789ab", "title": "World", "look": "sport", "bpm": 120, "fps": 30, "aspects": ["9:16"], "cast": cast,
@@ -79,8 +79,8 @@ class Validation(unittest.TestCase):
         self.bad(project([beat(cast=[{"character": A, "move": {"y": .5}}])]), "beats[0].world.cast[0].move", "walks to")
         self.bad(project([beat(extras=9)]), "beats[0].world.extras", "0 to 8")
 
-    def test_world_beats_cast_flat_characters_only_and_render_with_three_js(self):
-        self.bad(project([beat(cast=[{"character": D}])]), "beats[0].world.cast[0].character", "flat characters")
+    def test_world_beats_cast_drawn_characters_only_and_render_with_three_js(self):
+        self.bad(project([beat(cast=[{"character": D}])]), "beats[0].world.cast[0].character", "role figure")
         self.bad(project([beat(cast=[{"character": "e00000000005"}])]), "beats[0].world.cast[0].character", "cast with its version")
         self.bad(project([beat()], renderer="blender"), "renderer", "three.js only")
         self.bad(project([{"id": "t", "kind": "title", "bars": 1, "text": "Hi", "world": world()}]), "beats[0].world", "only a world beat")
@@ -189,8 +189,8 @@ class RuleCheck(unittest.TestCase):
 
 
 class UserPacks(unittest.TestCase):
-    """User-made style packs on the 2.5D World base: three.js only, its own sets, shots, moves and times as the rules, flat
-    people as the cast, punch captions, and a vertical sample that keeps to the pack's rules."""
+    """User-made style packs on the 2.5D World base: three.js only, its own sets, shots, moves and times as the rules, role
+    figures as the cast, punch captions, and a vertical sample that keeps to the pack's rules."""
 
     def test_the_world_base_takes_its_own_rules_on_three_js_only(self):
         from core import style_pack_store
@@ -204,26 +204,31 @@ class UserPacks(unittest.TestCase):
             style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d", "scenes": {"settings": ["meadow"]}})
         with self.assertRaises(ValueError):
             style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d", "scenes": {"cameras": ["still"]}})
-        self.assertEqual(style_pack_store.cast_form(spec), "flat")
+        self.assertEqual(style_pack_store.cast_form(spec), "role")
         self.assertEqual(style_pack_store.video_defaults(spec)["narration"]["caption_style"], "punch")
         self.assertEqual(style_packs.SPEED_KEYS[("world-25d", "threejs")], "threejs-world")
 
-    def test_a_world_pack_casts_flat_people_only(self):
+    def test_a_world_pack_casts_role_figures_only(self):
         from core import style_pack_store
         glossy = character_store.create(character_store.starter_3d("round", name="Glossy W"), by="test")["id"]
-        flat = character_store.create(character_store.starter_flat("round", name="Flat W"), by="test")["id"]
+        role = character_store.create(character_store.starter_role("round", name="Role W"), by="test")["id"]
+        flat = legacy_flat("Flat W")
         spec = style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d",
-                                          "characters": [{"character": glossy, "version": 1}, {"character": flat, "version": 1}]})
+                                          "characters": [{"character": glossy, "version": 1}, {"character": role, "version": 1},
+                                                         {"character": flat, "version": 1}]})
         problems = style_pack_store.check_characters(spec)
-        self.assertEqual(len(problems), 1)
+        self.assertEqual(len(problems), 2, problems)
         self.assertIn("2.5D world", problems[0])
+        self.assertIn("role figure", problems[0])
+        self.assertIn("Flat W is a flat person", problems[1])
+        self.assertIn("retired", problems[1])
 
     def test_the_starter_and_its_sample_keep_the_rules(self):
         from core import style_pack_sample, style_pack_store
         spec = style_pack_store.validate(copy.deepcopy(style_pack_store.STARTER_WORLD))
         self.assertEqual((spec["renderer"], spec["base"]), ("threejs", "world-25d"))
         self.assertNotIn("\u2014", json_text(style_pack_store.STARTER_WORLD))
-        ids = [character_store.create(character_store.starter_flat(f, name=f"World {f}"), by="test")["id"] for f in ("round", "triangle", "square")]
+        ids = [character_store.create(character_store.starter_role(f, name=f"World {f}"), by="test")["id"] for f in ("round", "triangle", "square")]
         data = {**spec, "characters": [{"character": c, "version": 1} for c in ids]}
         beats = style_pack_sample.beats(data)
         self.assertEqual({b["kind"] for b in beats}, {"world"})
@@ -247,6 +252,15 @@ class UserPacks(unittest.TestCase):
         moved["beats"][0]["world"]["camera"][0]["move"] = "orbit"
         notes = style_pack_store.rule_notes(moved, narrow)
         self.assertTrue(any("office" in n for n in notes) and any("orbit camera" in n for n in notes), notes)
+
+
+def legacy_flat(name, family="round"):
+    """A flat person saved before flat people were retired (create refuses a new one): its version file written as it was."""
+    import json
+    meta = character_store.create(character_store.starter_role(family, name=name), by="test")
+    data = character_store.validate(character_store.starter_flat(family, name=name))
+    (character_store._folder(meta["id"]) / "v1.json").write_text(json.dumps(data), encoding="utf-8")
+    return meta["id"]
 
 
 def json_text(value):

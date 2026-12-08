@@ -15,11 +15,16 @@ export function drawSheet(g, data) {
   const { spec, layout, version, status } = data, L = layout;
   g.fillStyle = L.background; g.fillRect(0, 0, L.w, L.h);
   label(g, spec.name, 60, 84, 64, LABEL, 'left', 700);
-  const flat = spec.form === 'flat', o = spec.outfit || {};
-  // A flat character (flatpeople.js) is described by its kind, outfit and build; its palette swatches are its outfit colours.
-  const about = !flat ? `Family: ${spec.family}. Accessory: ${spec.accessory}.`
-    : spec.kind === 'robot' ? `Flat robot, ${spec.build} build.`
-    : `Flat person, ${spec.build} build: ${o.hair_style === 'bald' ? 'bald' : `${o.hair_style} hair`}, ${o.top_style}, ${o.shoe_style}.`;
+  const role = spec.form === 'role', flat = spec.form === 'flat' || role, o = spec.outfit || {};
+  const words = v => String(v).replaceAll('_', ' ');
+  // A flat character (flatpeople.js, retired) or a role figure (rolefigures.js) is described by its outfit and build; its
+  // palette swatches are its outfit colours.
+  const about = role ? `Role figure: ${words(spec.role)}, ${spec.build} build; ${words(o.costume)}, ${o.headwear === 'none' ? 'no headwear' : words(o.headwear)}, `
+      + `${o.hair_style === 'none' ? 'no hair' : `${words(o.hair_style)} hair`}${o.facial_hair === 'none' ? '' : `, ${words(o.facial_hair)}`}${o.glasses === 'none' ? '' : `, ${o.glasses} glasses`}, `
+      + `${o.prop === 'none' ? 'no prop' : `holds a ${words(o.prop)}`}.`
+    : !flat ? `Family: ${spec.family}. Accessory: ${spec.accessory}.`
+    : spec.kind === 'robot' ? `Flat robot, ${spec.build} build (retired form).`
+    : `Flat person, ${spec.build} build (retired form): ${o.hair_style === 'bald' ? 'bald' : `${o.hair_style} hair`}, ${o.top_style}, ${o.shoe_style}.`;
   const line = spec.outline ? `Outline ${spec.outline}/1000 of height.` : 'No outline.';
   // A flat character's shape (Reference Video Styles unit 3) gets its own line under the header, only when it has one.
   const shape = flat && spec.shape && Object.keys(spec.shape).length

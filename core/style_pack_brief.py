@@ -14,9 +14,10 @@ reference as closely as the kits draw). Either way nothing of the reference's ow
 cast name that uses a name from the reference (its speech, its file name, or on-screen text the model read, `seen_text`)
 is refused, and those names are taken out of the director brief.
 
-Flat people (2026-11-14): a brief that wants people or robots in a flat-vector look gets a flat cast. The model may return
-`cast`, up to three flat character designs (kind person or robot, build, outfit colours and styles); make_cast() makes them
-as draft characters (core/character_store.py, form flat) and puts them in the pack, and "no outlines" is look.outline 0.
+Role figures (2026-12-08, replacing flat people, which no video uses any more): a brief that wants people or robots gets a
+role-figure cast. The model may return `cast`, up to three designs (a role, build, and any outfit colours and styles changed
+from that role's own); make_cast() makes them as draft characters (core/character_store.py, form role) and puts them in the
+pack, and "no outlines" is look.outline 0. An old flat-people design (kind person or robot) is made as its role figure.
 
 Honest limits (unit 5): the model also returns `cannot_match`, what the brief asks for that no kit can draw, and limits()
 adds what a fixed list of phrases catches (photo-real people, AI-generated images, furnished interiors...). The list goes
@@ -46,14 +47,16 @@ SYSTEM = (
     "energetic, calm, warm, dark, playful or cinematic; volume 0 to 1}, voice {voice: a Kokoro voice id such as af_heart, am_michael, "
     "bf_emma or bm_george}. "
     "Characters on flat-2d come from two kits. The geometric mascots: round, square and triangle bodies with dot eyes and an "
-    "outline of 4 to 14. Flat people: flat-vector people and robots in solid fills with one flat shade, no gradient and no "
-    "outline. When the brief wants people, humans, robots or a flat vector look, use flat people: give cast, up to 3 designs, "
-    "each {name (our own, 1 to 40 letters), family (round, square or triangle: only a slot, each once), kind: person or robot, "
-    "build: slim, average, broad or round, outfit: for a person {skin, hair, hair_style: short, messy, curly, long, bun, buzz "
-    "or bald (also afro, ponytail, spiky, bob), top, top_style: hoodie, tee, jacket or sweater, detail (hood lining, collar or "
-    "inner shirt), pants, shoes, shoe_style: sneakers or boots, eyes}, for a robot {shell, belly (front plate), screen (the visor), "
-    "glow (eyes and mouth on the visor), joints, feet}, colours as #rrggbb, and optionally shape (optional, to follow a reference closely): a person {head_shape pill|round|oval|square, head_size 0.8-1.4, eye_style dot|oval|none, nose_style dot|line|round|none, mouth_style curve|wide|small, top_cut regular|boxy|fitted, bottom_style pants|shorts|skirt, limb_thickness 0.6-1.6, hand_style mitten|round}, a robot {head_shape box|round|dome, head_size, eye_style pill|dot|bar|none, mouth_style glow|grille|none, antenna ball|none|twin, body_shape rounded|box|barrel, limb_thickness, hand_style mitten|claw|round}}. When the brief says no outlines, set look.outline to 0 (only with a flat "
-    "people cast). Design the cast from what the brief describes, in our own design; never describe or copy another "
+    "outline of 4 to 14. Role figures: people and robots by role, a big round white head with a simple face and a bold ink "
+    "outline, a short costume body that says the role, thin limbs and a prop in the hand. When the brief wants people, "
+    "humans or robots, use role figures: give cast, up to 3 designs, each {name (our own, 1 to 40 letters), family (round, "
+    "square or triangle: only a slot, each once), role: one of " + ", ".join(character_store.ROLES) + "; build: slim, average, "
+    "broad or round (default the role's own); outfit (optional, any field changed from the role's own): colours skin, hair, "
+    "top, detail, pants, shoes, eyes, hat as #rrggbb, and costume (" + ", ".join(character_store.ROLE_COSTUMES) + "), "
+    "headwear (" + ", ".join(character_store.ROLE_HEADWEAR) + "), hair_style (" + ", ".join(character_store.ROLE_HAIR) + "), "
+    "facial_hair (" + ", ".join(character_store.ROLE_FACIAL_HAIR) + "), glasses (" + ", ".join(character_store.ROLE_GLASSES) + "), "
+    "prop (" + ", ".join(character_store.ROLE_PROPS) + ")}. When the brief says no outlines, set look.outline to 0 (only with "
+    "a role-figure cast). Design the cast from what the brief describes, in our own design; never describe or copy another "
     "channel's or game's characters, mascots, logos, artwork or scenes. "
     "Also give cannot_match: a list of short plain sentences naming each thing the brief asks for that these kits cannot draw "
     "(for example photo-real people, AI-generated images or backgrounds, furnished interiors such as a sofa, lamps and framed "
@@ -96,21 +99,27 @@ def limits(brief: str, reported=None) -> list[str]:
 
 
 def cast_designs(designs) -> list[dict]:
-    """Checked flat character specs from a model's cast designs (a ValueError names the design and field to fix)."""
+    """Checked role figure specs from a model's cast designs (a ValueError names the design and field to fix). An old
+    flat-people design (kind person or robot, or form flat) is checked as one and made as its role figure."""
     if designs is None:
         return []
     if not isinstance(designs, list) or len(designs) > MAX_CAST:
-        raise ValueError(f"cast: give at most {MAX_CAST} flat character designs.")
+        raise ValueError(f"cast: give at most {MAX_CAST} character designs.")
     out, families = [], set()
     for i, design in enumerate(designs):
         if not isinstance(design, dict):
             raise ValueError(f"cast[{i}]: give a design object.")
-        base = {k: v for k, v in character_store.STARTERS_FLAT["square" if design.get("kind") == "robot" else "round"].items()
-                if k != "outfit"}
+        flat = design.get("form") == "flat" or "kind" in design
+        if flat:
+            base = dict(character_store.STARTERS_FLAT["square" if design.get("kind") == "robot" else "round"])
+        else:
+            base = {k: v for k, v in character_store.STARTERS_ROLE["round"].items() if k not in ("outfit", "build", "role")}
         # A design without a family takes the first free slot.
         base["family"] = next((f for f in character_store.FAMILIES if f not in families), base["family"])
         try:
-            spec = character_store.validate({**base, **{k: v for k, v in design.items() if k != "form"}, "form": "flat"})
+            spec = character_store.validate({**base, **{k: v for k, v in design.items() if k != "form"}, "form": "flat" if flat else "role"})
+            if flat:
+                spec = character_store.role_from_flat(spec)
         except ValueError as error:
             raise ValueError(f"cast[{i}].{error}") from None
         if spec["family"] in families:
@@ -121,12 +130,18 @@ def cast_designs(designs) -> list[dict]:
 
 
 def make_cast(data: dict, designs: list[dict], by: str = "") -> dict:
-    """A pack with its flat cast made as draft characters in this account (an identical existing version is reused)."""
+    """A pack with its role-figure cast made as draft characters in this account (an identical existing version is reused);
+    in a pack with no outlines (look.outline 0) the figures have none either."""
     if not designs:
         return data
-    cast = [style_pack_store._character_for(spec, by) for spec in designs]
+    cast = [style_pack_store._character_for(_lined(spec, data), by) for spec in designs]
     families = list(dict.fromkeys(data["look"]["families"] + [spec["family"] for spec in designs]))
     return style_pack_store.validate({**data, "characters": cast, "look": {**data["look"], "families": families}})
+
+
+def _lined(spec: dict, data: dict) -> dict:
+    """A cast design with no outline when its pack has none."""
+    return {**spec, "outline": 0} if spec.get("form") == "role" and data["look"].get("outline") == 0 else spec
 
 
 def from_fields(brief: str, fields: dict) -> dict:
@@ -189,7 +204,7 @@ async def ask_model(brief: str, endpoint_id=None) -> str:
 
 
 async def draft_full(brief: str, endpoint_id=None, ask=None) -> dict:
-    """{pack, cast, cannot_match} from a written brief, through a model: the pack data, the flat cast designs (checked
+    """{pack, cast, cannot_match} from a written brief, through a model: the pack data, the role-figure cast designs (checked
     specs, not yet made) and what the brief asks for that no kit can draw. `ask` replaces the model call in tests."""
     if not isinstance(brief, str) or not brief.strip():
         raise ValueError("brief: write the brief first.")
@@ -275,7 +290,7 @@ def check_final(names, data, characters=True) -> None:
 def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=None, duplicate_of=None, note: str = "",
             by: str = "", reference=None, match: str = "inspired", seen_text=None, exact_requested: bool = False) -> tuple[dict, list[str]]:
     """A draft pack from a chat: new from a brief (the model turned it into `fields`), a duplicate of a pack with changes,
-    or a new version of one. `designs` is an optional flat cast (made as draft characters, replacing the cast) and
+    or a new version of one. `designs` is an optional role-figure cast (made as draft characters, replacing the cast) and
     `reported` the model's own cannot_match list. `reference` is a reference report id (core/style_reference.py) whose
     measurements go under the fields, with `match` inspired or exact (the caller checks the person asked for exact).
     Returns (the pack's meta, what no kit can draw). Never approves."""
@@ -314,7 +329,9 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
             return changes
         families = list(dict.fromkeys(list((changes.get("look") or {}).get("families") or current["look"]["families"])
                                       + [spec["family"] for spec in cast]))
-        return {**changes, "characters": _made(cast, by), "look": {**(changes.get("look") or {}), "families": families}}
+        look = {**current["look"], **(changes.get("look") or {})}
+        return {**changes, "characters": _made([_lined(spec, {"look": look}) for spec in cast], by),
+                "look": {**(changes.get("look") or {}), "families": families}}
 
     if pack_id:
         meta = style_pack_store.get(pack_id)
@@ -342,7 +359,7 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
         if cast:
             fields.setdefault("base", "flat-2d")
         if record:
-            # A reference's look is drawn in scenes with flat people and no outlines, unless the model says otherwise.
+            # A reference's look is drawn in scenes with role figures and no outlines, unless the model says otherwise.
             fields.setdefault("base", "flat-2d")
             if fields["base"] == "flat-2d":
                 fields["look"] = {"outline": 0, **(fields.get("look") or {})}
@@ -368,15 +385,18 @@ def limits_text(found: list[str]) -> str:
             "(do not approximate silently):\n- " + "\n- ".join(found))
 
 
-# The propose tools' extra arguments (JSON schema): the flat cast and the model's own list of what it cannot match.
+# The propose tools' extra arguments (JSON schema): the role-figure cast and the model's own list of what it cannot match.
 CAST_SCHEMA = {
     "type": "array", "maxItems": MAX_CAST,
-    "description": "Flat people (base flat-2d): up to 3 original designs made as draft characters for the pack's cast. Each {name, "
-                   "family (round, square or triangle: a slot, each once), kind person|robot, build slim|average|broad|round, outfit: "
-                   "person {skin, hair, hair_style short|messy|curly|long|bun|buzz|bald, top, top_style hoodie|tee|jacket|sweater, "
-                   "detail, pants, shoes, shoe_style sneakers|boots, eyes} (hair_style also afro|ponytail|spiky|bob); robot {shell, belly, screen, "
-                   "glow, joints, feet}; hex colours; optional shape (optional, to follow a reference closely): a person {head_shape pill|round|oval|square, head_size 0.8-1.4, eye_style dot|oval|none, nose_style dot|line|round|none, mouth_style curve|wide|small, top_cut regular|boxy|fitted, bottom_style pants|shorts|skirt, limb_thickness 0.6-1.6, hand_style mitten|round}, a robot {head_shape box|round|dome, head_size, eye_style pill|dot|bar|none, mouth_style glow|grille|none, antenna ball|none|twin, body_shape rounded|box|barrel, limb_thickness, hand_style mitten|claw|round}}. Use with look.outline 0 for no outlines. Design from the "
-                   "person's references in our own design (or, when they asked to match a reference exactly, as close to it as the kit draws).",
+    "description": "Role figures (base flat-2d or world-25d): up to 3 original designs made as draft characters for the pack's "
+                   "cast. Each {name, family (round, square or triangle: a slot, each once), role (" + ", ".join(character_store.ROLES)
+                   + "), build slim|average|broad|round (default the role's own), outfit (optional, any field changed from the "
+                   "role's own): colours skin, hair, top, detail, pants, shoes, eyes, hat as hex; costume " + "|".join(character_store.ROLE_COSTUMES)
+                   + "; headwear " + "|".join(character_store.ROLE_HEADWEAR) + "; hair_style " + "|".join(character_store.ROLE_HAIR)
+                   + "; facial_hair " + "|".join(character_store.ROLE_FACIAL_HAIR) + "; glasses " + "|".join(character_store.ROLE_GLASSES)
+                   + "; prop " + "|".join(character_store.ROLE_PROPS) + "}. Use with look.outline 0 for no outlines. Design from "
+                   "the person's references in our own design (or, when they asked to match a reference exactly, as close to it "
+                   "as the kit draws).",
     "items": {"type": "object"}}
 LIMITS_SCHEMA = {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 200},
                  "description": "Plain sentences naming what the brief or the references ask for that the kits cannot draw "

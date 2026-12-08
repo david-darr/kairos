@@ -35,12 +35,23 @@ const path = require('node:path');
   assert.notEqual(W.worldModel(C, characters).key, m.key);
   assert.ok(m.prims.some(p => p.outline) && m.prims.some(p => p.anim), 'outlined primitives and animated ones');
 
-  // Ink look: thick dark outline, pure white face that takes no shade (a robot keeps its screen).
+  // Ink look (2026-12-08): every person is a role figure with a dark ink outline and a pure white face (a robot keeps its
+  // own face plate). These specs are retired flat people, so they are drawn as their role figures, never flat.
   const ink = W.inkSpec(characters.a00000000001.spec, 'white');
-  assert.equal(ink.outfit.skin, '#ffffff'); assert.equal(ink.palette.head, '#ffffff'); assert.equal(ink.pure, '#ffffff'); assert.equal(ink.palette.outline, W.INK);
-  assert.ok(ink.outline >= 14); assert.equal(characters.a00000000001.spec.outfit.skin, '#c98a62', 'the spec itself is unchanged');
-  assert.equal(W.inkSpec(characters.c00000000003.spec, 'white').palette.head, '#1f2a3d');
+  assert.equal(ink.form, 'role'); assert.equal(ink.outfit.skin, '#ffffff'); assert.equal(ink.palette.head, '#ffffff'); assert.equal(ink.palette.outline, W.INK);
+  assert.ok(ink.outline >= 10); assert.equal(characters.a00000000001.spec.outfit.skin, '#c98a62', 'the spec itself is unchanged');
+  const robot = W.inkSpec(characters.c00000000003.spec, 'white');
+  assert.equal(robot.role, 'robot'); assert.notEqual(robot.outfit.skin, '#ffffff', 'a robot keeps its face plate');
   assert.equal(W.inkSpec(characters.a00000000001.spec, 'own').outfit.skin, '#c98a62');
+  const role = W.inkSpec({ form: 'role', role: 'farmer', outfit: { skin: '#c98a62', prop: 'pitchfork' }, palette: { head: '#c98a62' } }, 'white');
+  assert.equal(role.outfit.skin, '#ffffff'); assert.equal(role.outfit.prop, 'pitchfork');
+  // The figures' line is the sets' weight on screen: in output pixels it matches the hull's width at that depth.
+  for (const [px, depth] of [[300, 6], [900, 3], [120, 25]]) {
+    const pxLine = W.inkWidth(px, depth, 1080) * px / 1000, hull = W.OUTLINE_PX * Math.min(1.35, Math.max(.4, 11 / depth));
+    assert.ok(Math.abs(pxLine - hull) < .01 || W.inkWidth(px, depth, 1080) === 2.5 || W.inkWidth(px, depth, 1080) === 40, `line at ${px} px, ${depth} m`);
+  }
+  // Passers-by are role figures too.
+  for (let s = 0; s < 12; s++) assert.equal(W.extraSpec(s).form, 'role');
 
   // Word times: before alignment the line shares its speech by letters after the .25 s lead (core/video_world.word_times).
   const words = say.split(' '), speech = 4 - .25 - .45, letters = words.reduce((n, w) => n + w.length + 1, 0);

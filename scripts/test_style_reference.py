@@ -448,13 +448,12 @@ class Isolation(Accounts):
 
 
 class Proposing(Accounts):
-    CAST = [{"name": "Nell", "kind": "person", "build": "slim",
-             "outfit": {"skin": "#f2cfb1", "hair": "#2b1d16", "hair_style": "bob", "top": "#ef8a3c", "top_style": "tee", "detail": "#ffffff",
-                        "pants": "#34406b", "shoes": "#4a9fd8", "eyes": "#1d1d1d"},
-             "shape": {"head_shape": "round", "head_size": 1.2, "eye_style": "oval", "nose_style": "none", "bottom_style": "skirt"}},
-            {"name": "Cog", "kind": "robot", "outfit": {"shell": "#e9edf2", "belly": "#7fc4e8", "screen": "#1f2a3d", "glow": "#7ff0d2",
-                                                       "joints": "#5d6b80", "feet": "#f2a03d"},
-             "shape": {"head_shape": "dome", "eye_style": "bar", "mouth_style": "grille", "antenna": "twin", "hand_style": "claw"}}]
+    # Role figures (2026-12-08): a cast read from a reference is designed as role figures (flat people are retired).
+    CAST = [{"name": "Nell", "role": "teacher", "build": "slim",
+             "outfit": {"hair": "#2b1d16", "hair_style": "long", "top": "#ef8a3c", "costume": "tee", "pants": "#34406b", "shoes": "#4a9fd8",
+                        "glasses": "none", "prop": "book"}},
+            {"name": "Cog", "role": "robot", "outfit": {"top": "#e9edf2", "detail": "#7fc4e8", "eyes": "#1f2a3d", "hair": "#7ff0d2",
+                                                       "pants": "#5d6b80", "shoes": "#f2a03d"}}]
 
     def test_marks_are_never_trimmed_and_a_full_list_is_refused(self):
         # Sixth review (2026-11-14): seen_marks was cut to 200, so a later mark was protected once and then lost.
@@ -483,9 +482,9 @@ class Proposing(Accounts):
         self.assertNotIn("cloud is made", spec["director_brief"].lower(), "no transcript in the pack")
         self.assertEqual((spec["base"], spec["look"]["outline"]), ("flat-2d", 0))
         self.assertIsInstance(spec["look"]["palette"], dict, "the reference's palette")
-        shapes = [cs.spec(e["character"], e["version"]).get("shape") for e in spec["characters"]]
-        self.assertEqual(shapes[0]["bottom_style"], "skirt")
-        self.assertEqual(shapes[1]["antenna"], "twin")
+        made = [cs.spec(e["character"], e["version"]) for e in spec["characters"]]
+        self.assertEqual([(s["form"], s["role"]) for s in made], [("role", "teacher"), ("role", "robot")])
+        self.assertEqual((made[0]["outfit"]["costume"], made[0]["outfit"]["prop"], made[0]["outfit"]["hair_style"]), ("tee", "book", "long"))
         # The model's own fields win over the measured ones.
         out = self.call("style_propose", {"brief": "Again, warmer.", "reference": ref, "name": "Cloud facts warm",
                                           "look": {"palette": "paper"}, "pacing": {"words_per_second": 2}})
@@ -536,7 +535,7 @@ class Proposing(Accounts):
         self.assertIn("[a name from the reference]", spec["director_brief"])
         # Second review (2026-11-14): the pack is checked as it will be saved. An existing character given in characters,
         # and a pack update that leaves out the name, cannot keep a name from the reference.
-        zorblat = cs.create(cs.starter_flat("round", name="Zorblat"))
+        zorblat = cs.create(cs.starter_role("round", name="Zorblat"))
         out = self.call("style_propose", {"brief": "Like this.", "reference": ref, "name": "Our clouds again",
                                           "characters": [{"character": zorblat["id"], "version": 1}], "base": "flat-2d"})
         self.assertTrue(out.startswith("Not run: names: the style's a character's name carries zorblat"), out)
@@ -652,7 +651,7 @@ class ExactChoice(Accounts):
         cast = store.spec(meta["id"], 2)["characters"]
         specs = [cs.spec(e["character"], e["version"]) for e in cast]
         self.assertEqual(sorted(x["name"] for x in specs), ["Cog", "Nell"])
-        self.assertEqual(next(x for x in specs if x["name"] == "Nell")["shape"]["bottom_style"], "skirt")
+        self.assertEqual(next(x for x in specs if x["name"] == "Nell")["outfit"]["costume"], "tee")
         self.assertEqual(self.choose(client, meta["id"], "exact", nonce="x" * 32).status_code, 409, "a choice is made once")
         self.assertIn("matched as closely as the kits draw", store.spec(meta["id"], 2)["director_brief"])
 
@@ -828,7 +827,7 @@ class Pacing(unittest.TestCase):
     """The sample follows its pack's pacing: shot lengths cut the script, words a second set the narrator's speed."""
     @classmethod
     def setUpClass(cls):
-        cls.cast = [{"character": cs.create(cs.starter_flat(f, name=f"Pace {f}"))["id"], "version": 1} for f in ("round", "square")]
+        cls.cast = [{"character": cs.create(cs.starter_role(f, name=f"Pace {f}"))["id"], "version": 1} for f in ("round", "square")]
 
     def pack(self, **changes):
         return store.validate({**store.STARTER, "characters": self.cast, **changes})
@@ -944,20 +943,21 @@ class Shapes(unittest.TestCase):
 
 
 class StudioShapes(Accounts):
-    def test_studio_changes_a_flat_characters_shape(self):
+    def test_studio_no_longer_makes_flat_people_or_their_shapes(self):
+        # Flat people are retired (2026-12-08): asking Studio for one makes a role figure, which has no flat shape.
         from fastapi.testclient import TestClient
         client = TestClient(kairos.app)
         self.assertEqual(client.post("/api/auth/login", json={"username": "david", "password": "first-password-1"}).status_code, 200)
         r = client.post("/api/characters", json={"form": "flat", "family": "round", "name": "Shape Mara"})
         self.assertEqual(r.status_code, 200, r.text)
         cid = r.json()["id"]
-        r = client.post(f"/api/characters/{cid}/versions", json={"changes": {"shape": {"head_shape": "round", "head_size": 1.2},
-                                                                              "outfit": {"hair_style": "afro"}}, "note": "rounder"})
-        self.assertEqual(r.status_code, 200, r.text)
-        spec = client.get(f"/api/characters/{cid}").json()["spec"]
-        self.assertEqual((spec["shape"], spec["outfit"]["hair_style"]), ({"head_shape": "round", "head_size": 1.2}, "afro"))
-        r = client.post(f"/api/characters/{cid}/versions", json={"changes": {"shape": {"eye_style": "star"}}})
+        self.assertEqual(r.json()["form"], "role")
+        r = client.post(f"/api/characters/{cid}/versions", json={"changes": {"shape": {"head_shape": "round", "head_size": 1.2}}, "note": "rounder"})
         self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn("retired", r.text)
+        r = client.post(f"/api/characters/{cid}/versions", json={"changes": {"outfit": {"hair_style": "long"}}, "note": "long hair"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(client.get(f"/api/characters/{cid}").json()["spec"]["outfit"]["hair_style"], "long")
 
 
 if __name__ == "__main__":

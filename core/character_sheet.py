@@ -106,6 +106,9 @@ async def submit(character_id, version, png: bytes | None = None) -> dict:
     v = character_store.version_of(meta, version)
     if v["status"] == "approved":
         raise character_store.ApprovalError(f"Version {version} of {meta['name']} is already approved.")
+    if character_store.is_retired(character_store.spec(character_id, version)):
+        # A flat person's sheet is never sent: no video may use one (retired 2026-12-08). Convert it first.
+        raise character_store.ApprovalError(character_store.RETIRED_MESSAGE.format(name=meta["name"]))
     png = png if png is not None else await render(character_id, version)
     spec = character_store.spec(character_id, version)
     if character_store.form_of(spec) in ("3d", "voxel", "block"):

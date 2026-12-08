@@ -1,10 +1,11 @@
 """The 2.5D World pack's acceptance sample (video-render-smoke --world): an original 9:16 narrated short told by four of
-Kairos's own flat characters in three code-built sets (countryside, market, street), with the camera always moving, word
+Kairos's own role figures in three code-built sets (countryside, market, street), with the camera always moving, word
 timed actions and sound effects, and punch captions.
 
 The story is a simplified, general history of trade (people bartered surplus goods, markets grew where routes met, coins
-made trade easier); it makes no specific dated claim. Characters: three of Kairos's flat starters (Mara, Theo, Rivet) and
-one more original flat person made here (Odo). No channel's characters, no look-alikes.
+made trade easier); it makes no specific dated claim. Characters: Kairos's three role-figure starters (Mara the farmer,
+Theo the merchant, Rivet the robot) and one more original role figure made here (Odo, a builder). Flat people are retired
+(2026-12-08) and never appear. No channel's characters, no look-alikes.
 """
 from core import character_store
 
@@ -12,12 +13,11 @@ TITLE = "How a crossroads became a town"
 
 
 def characters():
-    """The four flat specs, in cast order: 0 Mara, 1 Theo, 2 Rivet (a robot trader), 3 Odo."""
-    odo = character_store.starter_flat("round", name="Odo", build="broad",
-                                       outfit={"skin": "#8d5a3b", "hair": "#1d1d24", "hair_style": "buzz", "top": "#8d6bd1",
-                                               "top_style": "sweater", "detail": "#f4f1e6", "pants": "#3d3d45", "shoes": "#e2574c",
-                                               "shoe_style": "boots", "eyes": "#1d1310"})
-    return [character_store.starter_flat("round"), character_store.starter_flat("triangle"), character_store.starter_flat("square"), odo]
+    """The four role figure specs, in cast order: 0 Mara (a farmer), 1 Theo (a merchant), 2 Rivet (a robot trader), 3 Odo
+    (a builder)."""
+    odo = character_store.starter_role("round", name="Odo", role="builder",
+                                       outfit={"hair": "#1d1d24", "top": "#8d6bd1", "pants": "#3d3d45", "shoes": "#e2574c"})
+    return [character_store.starter_role("round"), character_store.starter_role("triangle"), character_store.starter_role("square"), odo]
 
 
 def _act(word, on=None, action=None, expression=None, sfx=None, seconds=None):
