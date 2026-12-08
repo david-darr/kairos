@@ -23,6 +23,8 @@ alignment says so. The line starts STORY_LEAD into its shot and the gap after it
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 import wave
 from pathlib import Path
@@ -40,6 +42,24 @@ CLIP = 32700            # a PCM16 sample at or above this is counted as clipped
 
 class NarrationUnavailable(RuntimeError):
     """Message is meant for the person or the model as-is."""
+
+
+# Studio's preview sound (core/video_shots.py, S7) plays before every line is spoken: inside skipping_missing(), track()
+# leaves a line that is not spoken yet silent instead of refusing. Renders never use it: they narrate first.
+_SKIP_MISSING = contextvars.ContextVar("skip_missing_lines", default=False)
+
+
+@contextlib.contextmanager
+def skipping_missing():
+    token = _SKIP_MISSING.set(True)
+    try:
+        yield
+    finally:
+        _SKIP_MISSING.reset(token)
+
+
+def skipping() -> bool:
+    return _SKIP_MISSING.get()
 
 
 def _folder(video_id) -> Path:
@@ -278,10 +298,10 @@ def track(project, rate=OUT_RATE):
     report = {"lines": 0, "clipped_samples": 0, "peak": 0.}
     start = 0.
     gone = missing(project)
-    if gone:
+    if gone and not skipping():
         raise NarrationUnavailable("These beats' lines are not narrated yet: " + ", ".join(gone) + ". Run video_narrate.")
     for b in project["beats"]:
-        if "say" in b:
+        if "say" in b and b["id"] not in gone:
             raw = read_clip(project["id"], b["spoken"]["key"])
             report["lines"] += 1
             report["clipped_samples"] += int(np.count_nonzero(np.abs(raw.astype(np.int32)) >= CLIP))

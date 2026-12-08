@@ -569,6 +569,8 @@ def video_resources(video_id, user):
             # Each finished file's delivery report (core/video_delivery.py): what was checked, what failed, its sheets and stills.
             "delivery": {p.name: report for p in files
                          for report in [video_delivery.public(video_delivery.load(p), video_id)] if report},
+            # Whether Content may post each finished MP4 (video_delivery.publish_block): None when it may, else why not.
+            "publish": {p.name: video_delivery.publish_block(p) for p in files if p.suffix == ".mp4"},
             "jobs": [{k: v for k, v in job.items() if k != "path"} for job in video_render.jobs_for(video_id)],
             # A long video (Video Styles unit 4): its stored renders (Resume after a restart), parts on disk, plan approval.
             **_long_video(video_id)}

@@ -385,3 +385,86 @@
   padding: 0 !important; min-height: 22px !important; }
 .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .ste-comment-go { background-color: transparent !important; color: var(--accent) !important; border: 0 !important; }
 .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell select.ste-add-track { width: auto !important; max-width: 160px; flex: 0 0 auto; }
+
+/* The shot list (S7): Preview and Shot list share the centre pane and its transport. One card per shot: its thumbnail,
+   timing, camera and hand-off, its own short video, and its buttons. tabs/studio/view.js and static/js/studioShotList.js. */
+.ste-centre > .ste-tabs { padding-top: 2px; }
+.ste-preview-panel.ste-tabpanel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.ste-preview-panel.ste-tabpanel[hidden] { display: none; }
+.ste-shots.ste-tabpanel { padding: 8px 10px 12px; background: var(--surface-2); }
+.ste-shots-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 0 8px; }
+.ste-shots-head p { margin: 0; }
+.ste-shots-route { flex: 1 1 100%; overflow-wrap: anywhere; }
+.ste-shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; align-items: start; }
+.ste-shot { display: flex; flex-direction: column; background: var(--bg-panel-solid); border: 1px solid var(--ste-line); border-radius: 8px; overflow: hidden; min-width: 0; }
+.ste-shot:focus-within { border-color: var(--border-strong); }
+.ste-shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ste-shot.playing .ste-shot-pick { outline: 2px solid var(--accent); outline-offset: -2px; }
+.studio-view .ste-shell .ste-shot-pick { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: var(--surface-2); cursor: pointer; min-height: 0; }
+.ste-shot-thumb { display: flex; align-items: center; justify-content: center; width: 100%; max-height: 180px; overflow: hidden; background: var(--surface-2); }
+.ste-shot-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ste-shot-thumb .meta { padding: 6px; text-align: center; }
+.ste-shot-thumb[data-thumb=failed] .meta { color: var(--warn); }
+.ste-shot-n { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 1px 6px; border-radius: 4px; font: 600 11px/1.4 var(--font-mono);
+  background: rgba(var(--wash-rgb), .85); color: var(--text); text-align: center; }
+.ste-shot.selected .ste-shot-n, .ste-shot.playing .ste-shot-n { background: var(--accent); color: var(--bg-panel-solid); }
+.ste-shot-body { padding: 6px 8px 4px; display: grid; gap: 4px; min-width: 0; }
+.ste-shot-head { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ste-shot-title { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ste-shot-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; margin: 0; font-size: 11.5px; }
+.ste-shot-facts dt { color: var(--text-faint); }
+.ste-shot-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.ste-shot-video { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; padding-top: 4px; border-top: 1px solid var(--ste-line); }
+.ste-shot-video > .meta, .ste-shot-video > .studio-error { flex: 1 1 100%; margin: 0; }
+.ste-shot-video[data-segment=stale] > .meta { color: var(--warn); }
+.ste-shot-video[data-segment=current] > .meta { color: var(--success); }
+.ste-shot-video progress { flex: 1 1 100%; height: 6px; accent-color: var(--accent); }
+.ste-shot-player { width: 100%; border-radius: 4px; background: var(--surface-2); }
+.ste-shell .ste-shot-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
+
+/* The workprint or master switch, and the route the chosen one takes. */
+.ste-mode { display: flex; border: 1px solid var(--ste-line); border-radius: 8px; padding: 2px; gap: 2px; margin: 6px 0 2px; }
+.ste-mode label { position: relative; flex: 1 1 0; display: grid; gap: 0; align-content: center; min-height: 28px; padding: 3px 10px; border-radius: 6px; cursor: pointer; color: var(--text-dim); min-width: 0; }
+.ste-mode-name { font-size: 12px; font-weight: 600; }
+.ste-mode label small { font-size: 10.5px; color: var(--text-faint); }
+.ste-mode input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.ste-mode label:hover { background: var(--ste-wash); }
+.ste-mode label:has(input:checked) { background: var(--accent-dim); color: var(--accent); }
+.ste-mode label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ste-route { margin: 2px 0 6px; font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+
+/* Sound in the preview. */
+.ste-sound-note { font-size: 11px; color: var(--text-faint); }
+.ste-sound-note:empty { display: none; }
+
+/* The delivery report: problems, notes and passes; the contact sheets and the joins. */
+.ste-delivery h5 { margin: 10px 0 4px; font-size: 12px; }
+.ste-delivery h6 { margin: 12px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim); }
+.ste-delivery [data-check-group=problems] h5 { color: var(--danger); }
+.ste-delivery [data-check-group=notes] h5 { color: var(--warn); }
+.ste-delivery-pick { display: grid; gap: 3px; margin: 0 0 8px; }
+.studio-publish { display: grid; gap: 2px; margin: 6px 0; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--ste-line); font-size: 12px; background: var(--ste-wash); }
+.studio-publish[data-publish=ok] { border-color: var(--success); color: var(--success); }
+.studio-publish[data-publish=blocked] { border-color: var(--danger); color: var(--danger); }
+.studio-publish[data-publish=unchecked], .studio-publish[data-publish=draft] { border-color: var(--warn); color: var(--text); }
+.studio-sheet { margin: 6px 0; }
+.studio-sheet img { display: block; width: 100%; border-radius: 4px; border: 1px solid var(--ste-line); background: var(--surface-2); }
+.studio-sheet figcaption { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
+.studio-joins { display: grid; gap: 8px; margin: 6px 0; }
+.studio-join { margin: 0; }
+.studio-join-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.studio-join-pair img { display: block; width: 100%; border-radius: 3px; background: var(--surface-2); }
+.studio-join figcaption { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+
+@media (max-width: 760px) {
+  .ste-shots.ste-tabpanel { padding: 8px; }
+  .ste-shot-grid { grid-template-columns: minmax(0, 1fr); }
+  .ste-shot { display: grid; grid-template-columns: minmax(110px, 38%) minmax(0, 1fr); align-items: start; }
+  .studio-view .ste-shell .ste-shot-pick { align-self: start; }
+  .ste-shot-thumb { max-height: none; }
+  .ste-shot-actions .btn, .studio-view .ste-shell .ste-shot-actions .btn { min-height: 44px; flex: 1 1 auto; }
+  .ste-shot-video .btn { min-height: 44px; }
+  .ste-shot-player { grid-column: 1 / -1; }
+  .ste-mode label { min-height: 44px; }
+}
+.kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .ste-shot-pick { border-radius: 0 !important; background-color: var(--surface-2) !important; padding: 0 !important; min-height: 0 !important; box-shadow: none !important; border: 0 !important; display: block; }

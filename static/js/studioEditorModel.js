@@ -225,6 +225,7 @@ export const SHORTCUTS = [
   ['\\', 'Fit the whole video in the timeline'],
   ['N', 'Snapping on or off'],
   ['G', 'Safe area guides on or off'],
+  ['V', 'Preview or shot list'],
   ['?', 'Show these shortcuts'],
 ];
 export function keyAction(e) {
@@ -267,6 +268,7 @@ export function keyAction(e) {
     case '\\': return 'zoom-fit';
     case 'n': return 'snap';
     case 'g': return 'guides';
+    case 'v': return 'shot-list';
     case '?': return 'shortcuts';
     default: return null;
   }
