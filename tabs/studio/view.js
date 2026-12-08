@@ -35,7 +35,7 @@ async function castSpecs(p) {
 }
 const CAMERAS = ['still', 'push', 'pull', 'pan', 'shake'];
 const TRANSITIONS = ['cut', 'whip', 'zoom', 'flip', 'dither', 'mosaic', 'wipe'];
-const MOODS = ['energetic', 'calm', 'warm', 'dark', 'playful'];
+const MOODS = ['energetic', 'calm', 'warm', 'dark', 'playful', 'cinematic'];
 const PALETTES = ['dawn', 'mint', 'dusk', 'night', 'paper'];
 const clone = value => structuredClone(value);
 // A narrated beat lasts as long as its spoken line (the server measures it into `seconds`); others last their bars.
@@ -1240,7 +1240,8 @@ async function editor(host, id, looks, back, parentDisposed) {
         if (v === 'scene') b.scene ||= structuredClone(NEW_SCENE); else delete b.scene;
         if (v === 'stage') b.stage ||= structuredClone(NEW_STAGE); else delete b.stage;
         if (v === 'voxel') b.voxel ||= structuredClone(NEW_VOXEL); else delete b.voxel;
-        if (v === 'story') b.story ||= structuredClone(NEW_STORY); else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
+        // A story beat's sounds live in story.sfx, so it cannot keep a sound design (core/video_sound.py).
+        if (v === 'story') { b.story ||= structuredClone(NEW_STORY); delete b.sound; } else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
       }); drawInspector(); drawProject();
     }), path + '.kind'),
     textField('Text', 'text', 140, true), only(textField('Supporting text', 'sub', 100), !['big-number', 'list'].includes(kind)),

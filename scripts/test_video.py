@@ -269,7 +269,7 @@ class AudioTests(unittest.TestCase):
             rendered.append(samples.tobytes())
             self.assertTrue(np.isfinite(samples).all())
             self.assertGreater(np.max(np.abs(samples)), .1)
-        self.assertEqual(len(set(rendered)), 5)
+        self.assertEqual(len(set(rendered)), len(video_store.MOODS))
         self.assertEqual(np.max(np.abs(video_audio.synthesize(project(music={"mood": "calm", "volume": 0})))), 0)
 
     def test_non_cut_transition_adds_one_shot(self):

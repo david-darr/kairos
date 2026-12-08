@@ -43,7 +43,7 @@ SYSTEM = (
     "arrow, question, coin, clock, rocket, tree, house, magnifier, atom; cameras: any of still, push, pull, pan, shake; "
     "transitions: any of cut, whip, zoom, flip, dither, mosaic, wipe}, pacing {words_per_second 1.5 to 4, shot_seconds "
     "[shortest, longest] 1 to 30, hook_seconds 1 to 15}, captions {on: true or false, case: sentence or upper}, music {mood: "
-    "energetic, calm, warm, dark or playful; volume 0 to 1}, voice {voice: a Kokoro voice id such as af_heart, am_michael, "
+    "energetic, calm, warm, dark, playful or cinematic; volume 0 to 1}, voice {voice: a Kokoro voice id such as af_heart, am_michael, "
     "bf_emma or bm_george}. "
     "Characters on flat-2d come from two kits. The geometric mascots: round, square and triangle bodies with dot eyes and an "
     "outline of 4 to 14. Flat people: flat-vector people and robots in solid fills with one flat shade, no gradient and no "

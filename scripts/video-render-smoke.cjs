@@ -4,6 +4,8 @@
 // cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
 // they reach the encoded video and the soundtrack.
+// --sound renders the cloud sample with the cinematic score, ambience beds and sounds on the cuts (core/video_sound.py) and
+// checks the sound report and the loudness; with --keep it also keeps the soundtrack WAV.
 // --long-form renders a 3 to 5 minute chaptered video in the starter pack, stops it in its second chapter and resumes it (up to an hour).
 // Electron runs only the app's render worker (electron/designRender.js); scripts/video_render_smoke.py serves the
 // player and renders with core/video_render.render on a free loopback port, with temporary data. Without --models a
@@ -64,7 +66,7 @@ app.whenReady().then(async () => {
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
-  for (const name of ['--motion', '--fps60', '--exports']) if (args.includes(name)) py.push(name);
+  for (const name of ['--motion', '--fps60', '--exports', '--sound']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
@@ -86,6 +88,12 @@ app.whenReady().then(async () => {
   console.log(JSON.stringify(summary, null, 2));
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
+  if (args.includes('--sound')) {
+    const sound = job.narration.sound || {}, loud = job.loudness || {};
+    if (!sound.score || !(sound.ambience || []).length || !(sound.transitions || []).length) return finish(1, 'The render did not use the sound design: ' + JSON.stringify(sound));
+    if (!(Math.abs(loud.input_i + 16) < 1 && loud.input_tp <= -1)) return finish(1, 'Loudness off target: ' + JSON.stringify(loud));
+    return finish(0, `Sound designed to picture: ${sound.ambience.join(', ')} beds, ${sound.transitions.length} sounds on the cuts, ${loud.input_i} LUFS, ${loud.input_tp} dBTP.`);
+  }
   const match = result.sheet_match || {};
   if (args.includes('--crayon')) {
     if (!match.frames_with_illustrations || !result.project.cast.every(entry => entry.design)) {

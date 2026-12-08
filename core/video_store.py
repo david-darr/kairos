@@ -37,7 +37,7 @@ ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
 KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story")
 CAMERAS = ("still", "push", "pull", "pan", "shake")
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")   # cinematic: the score in core/video_sound.py
 ASSET = re.compile(r"assets/[a-f0-9]{64}\.(?:png|jpg|gif|webp)")
 FIELDS = {"id", "title", "look", "bpm", "fps", "aspects", "beats", "music", "narration", "cast", "palette", "style_pack", "chapters",
           "renderer", "tracks", "style_preset"}
@@ -139,7 +139,7 @@ def validate(project: dict) -> dict:
         _error("beats", f"give 1 to {most} beats.")
     ids = set()
     allowed = {"id", "kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment",
-               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold"}
+               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "sound"}
     for i, b in enumerate(beats):
         path = f"beats[{i}]"
         if not isinstance(b, dict):
@@ -197,6 +197,8 @@ def validate(project: dict) -> dict:
             _voxel(b.get("voxel"), path + ".voxel")
         elif "voxel" in b:
             _error(path + ".voxel", "only a voxel beat (Pack C, blocky world) has a voxel; set kind to voxel or remove it.")
+        if "sound" in b:
+            _sound(b, path + ".sound")
         if b["kind"] == "story":
             _story_beat(b, path)
         else:
@@ -254,6 +256,45 @@ def validate(project: dict) -> dict:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music.get("volume"), "music.volume", 0, 1)
     return p
+
+
+def _sound(b, path):
+    """A beat's sound design (core/video_sound.py), all optional: the ambience bed under the shot and its level, hits at
+    times in the shot, whether the score builds to this shot's start (mark), and the sound of the cut to the next shot
+    when it should differ from the picture's transition. A beat without `sound` is untouched."""
+    from core import video_sound
+    v = b["sound"]
+    if b.get("kind") == "story":
+        _error(path, "a story beat's sounds go in story.sfx; remove sound.")
+    if not isinstance(v, dict):
+        _error(path, "give ambience, level, events, mark or transition.")
+    for key in sorted(v.keys() - {"ambience", "level", "events", "mark", "transition"}):
+        _error(f"{path}.{key}", "unknown sound field; use ambience, level, events, mark or transition.")
+    v.setdefault("ambience", "none")
+    if v["ambience"] not in video_sound.AMBIENCES:
+        _error(path + ".ambience", "choose " + ", ".join(video_sound.AMBIENCES) + ".")
+    v.setdefault("level", .5)
+    _number(v["level"], path + ".level", 0, 1)
+    events = v.setdefault("events", [])
+    if not isinstance(events, list) or len(events) > video_sound.MAX_EVENTS:
+        _error(path + ".events", f"give at most {video_sound.MAX_EVENTS} events, each {{t, kind, level}}.")
+    for j, e in enumerate(events):
+        where = f"{path}.events[{j}]"
+        if not isinstance(e, dict) or e.keys() - {"t", "kind", "level"}:
+            _error(where, "give {t, kind, level}: the seconds into the shot the sound hits, what it is, and how loud (0 to 1).")
+        if e.get("kind") not in video_sound.EVENT_KINDS:
+            _error(where + ".kind", "choose " + ", ".join(video_sound.EVENT_KINDS) + ".")
+        e.setdefault("t", 0)
+        _number(e["t"], where + ".t", 0, 120)
+        e.setdefault("level", .7)
+        _number(e["level"], where + ".level", 0, 1)
+    if "mark" in v:
+        if not isinstance(v["mark"], bool):
+            _error(path + ".mark", "use true or false.")
+        if not v["mark"]:
+            v.pop("mark")
+    if "transition" in v and v["transition"] not in video_sound.TRANSITION_SOUNDS:
+        _error(path + ".transition", "choose " + ", ".join(video_sound.TRANSITION_SOUNDS) + ".")
 
 
 def _scene(value, path):

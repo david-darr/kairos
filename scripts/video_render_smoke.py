@@ -49,6 +49,9 @@ turns, an arrow that blinks), a video clip from a file "uploaded" through the st
 standing in for the person's own file) and word captions (the box style; word times aligned from the narration with
 whisper.cpp) on the video. --fps60 renders at 60 frames a second. --exports then makes the WebM, MOV and GIF from the
 MP4 (and a ProRes MOV, measured only), keeping the WebM and GIF with --keep.
+
+Sound designed to picture (Studio Film and Video Upgrade, S4): --sound renders the cloud sample (--sample) with the
+cinematic score, ambience beds, sounds on the cuts and a fade to black, and --keep also keeps its soundtrack WAV.
 """
 import argparse
 import asyncio
@@ -160,6 +163,23 @@ PACK_A = {
 # (science.nasa.gov/moon/tides/: a bulge on the near and the far side, most shores two high and two low tides a day), lunar
 # laser ranging (en.wikipedia.org/wiki/Lunar_Laser_Ranging_experiments: Apollo retroreflectors still in use, 3.8 cm a year).
 # Light there and back: 2 x 384,400 km / 299,792 km/s = 2.56 s, worked from the NASA distance.
+# Sound designed to picture (core/video_sound.py): --sound renders the cloud sample with the cinematic score, an ambience
+# bed on every shot that crossfades across the cuts, a hit inside one shot, the score's build marked on the rain shot and
+# a sub hit as the last shot fades to black.
+SOUND_BEDS = {"hook": {"ambience": "wind", "level": .5}, "weight": {"ambience": "wind", "level": .7},
+              "question": {"ambience": "room", "level": .4}, "droplet": {"ambience": "water", "level": .5},
+              "reasons": {"ambience": "wind", "level": .6, "transition": "dissolve"},
+              "rain": {"ambience": "rain", "level": .7, "mark": True, "events": [{"t": .4, "kind": "shimmer", "level": .5}]},
+              "end": {"ambience": "river", "level": .5, "transition": "fade"}}
+
+
+def add_sound(beats, options):
+    options["music"] = {"mood": "cinematic", "volume": .7}
+    for beat in beats:
+        if beat["id"] in SOUND_BEDS:
+            beat["sound"] = json.loads(json.dumps(SOUND_BEDS[beat["id"]]))
+
+
 def _scene(setting, shot, cast, props=(), camera="still", transition="cut"):
     return {"camera": camera, "transition": transition,
             "scene": {"setting": setting, "shot": shot, "cast": [dict(c) for c in cast], "props": [dict(p) for p in props]}}
@@ -475,7 +495,7 @@ async def main(args):
             await asyncio.sleep(.1)
         else:
             raise RuntimeError("Electron's render worker did not connect.")
-        spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
+        spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample or args.sound else SMOKE
         pack3d = args.pack_b or args.pack_c or args.story
         reference_pack = await reference_setup(result) if args.reference else None
         if reference_pack:
@@ -533,6 +553,8 @@ async def main(args):
         options = {k: v for k, v in spec.items() if k not in ("title", "characters", "beats")}
         if cast:
             options["cast"] = [{"character": c, "version": 1} for c in cast]
+        if args.sound:
+            add_sound(beats, options)
         project = None if args.style_pack or args.long_form or pack3d else video_store.create(spec["title"], owner="smoke", beats=beats, **options)
         if args.tracks:
             project = await add_tracks(project)
@@ -672,6 +694,8 @@ async def main(args):
             slug = spec["aspects"][0].replace(":", "-")
             stem = args.name or "narrated-sample"
             shutil.copy2(job["path"], keep / f"{stem}.mp4")
+            if args.sound:
+                shutil.copy2(folder / "soundtrack.wav", keep / f"{stem}.wav")
             if args.exports:
                 for fmt in ("webm", "gif"):
                     shutil.copy2(Path(job["path"]).with_suffix("." + fmt), keep / f"{stem}.{fmt}")
@@ -798,6 +822,7 @@ if __name__ == "__main__":
     parser.add_argument("--motion", action="store_true")
     parser.add_argument("--fps60", action="store_true")
     parser.add_argument("--exports", action="store_true")
+    parser.add_argument("--sound", action="store_true")
     parser.add_argument("--reference", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")
     parsed = parser.parse_args()
