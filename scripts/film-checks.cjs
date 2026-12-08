@@ -24,16 +24,31 @@ const made = spawnSync(python, ['-B', '-X', 'utf8', '-c', 'import json; from cor
   { cwd: root, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
 if (made.status !== 0) { console.error(made.stderr); process.exit(1); }
 const project = flag('--project') ? JSON.parse(fs.readFileSync(flag('--project'), 'utf8')) : JSON.parse(made.stdout);
+// The rain clouds with no rain in front (so only the clouds count): the camera held still, and the camera on a path.
+// They must move either way: a held camera still sees the clouds drift and billow, a moving one sees them come closer.
+const cloudsOnly = path => {
+  const copy = JSON.parse(JSON.stringify(project)), rain = copy.beats.find(b => b.id === 'rain').shot;
+  rain.atmosphere = { ...rain.atmosphere, rain: 0 };
+  if (path) rain.camera = path;
+  return copy;
+};
+// Measured 2026-12-08 (low tier): before the fix a held camera changed 1.39 and the sample's own path 3.80 (the frozen
+// look); after it 8.31 and 8.97, and a 1.9 km push 12.70. A shot that moves well changes 14 (river) to 38 (peaks).
+const CLOUDS_HELD_MIN = 5, CLOUDS_PATH_MIN = 5, CLOUDS_PUSH_MORE = 2;
+const heldKey = { pos: [0, 240, 0], look: [260, 700, -3000], lens: 30, fstop: 4, ease: 'linear' };
+const variants = { film: project, 'clouds-held': cloudsOnly([{ ...heldKey, at: 0 }, { ...heldKey, at: 1, pos: [0.01, 240, 0] }]), 'clouds-path': cloudsOnly(null),
+  'clouds-push': cloudsOnly([{ ...heldKey, at: 0, pos: [0, 240, 1200], lens: 24 }, { ...heldKey, at: 1, pos: [0, 240, -700], lens: 33 }]) };
 const tokens = { '--ds-bg': '#0d0f12', '--ds-surface': '#171a1f', '--ds-text': '#ffffff', '--ds-text-dim': '#b4bdc8', '--ds-accent': '#9ad0ff', '--ds-accent-2': '#ff8a5c',
   '--ds-on-accent': '#0d0f12', '--ds-font-display': 'Arial, sans-serif', '--ds-font-sans': 'Arial, sans-serif', '--ds-radius-m': '8px', '--ds-display-weight': '600' };
 const template = fs.readFileSync(path.join(root, 'static/motion/player.html'), 'utf8');
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html' };
 function serve(req, res) {
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname === '/api/videos/film/player') {
+  const which = /^\/api\/videos\/([\w-]+)\/player$/.exec(url.pathname)?.[1];
+  if (variants[which]) {
     res.setHeader('Content-Type', 'text/html');
     res.end(template.replace('<!--KD-TOKENS-->', `<style>:root{${Object.entries(tokens).map(([k, v]) => `${k}:${v}`).join(';')}}</style>`)
-      .replace('<!--KD-PROJECT-->', `<script type="application/json" id="kd-project">${JSON.stringify(project)}</script>`)); return;
+      .replace('<!--KD-PROJECT-->', `<script type="application/json" id="kd-project">${JSON.stringify(variants[which])}</script>`)); return;
   }
   // The engine and the vendored three.js, as the app serves them.
   if (/^\/static\/(motion|vendor\/three)\/[\w./-]+\.js$/.test(url.pathname) && !url.pathname.includes('..')) {
@@ -62,8 +77,8 @@ app.whenReady().then(async () => {
   const messages = [];
   win.webContents.on('console-message', (event, level, message) => { const text = event.message ?? message; messages.push(text); if (/error|warn|THREE/i.test(text)) console.log('player console:', text); });
   const js = code => win.webContents.executeJavaScript(code, true);
-  const load = async tier => {
-    await win.loadURL(`${base}/api/videos/film/player?aspect=${encodeURIComponent(project.aspects[0])}${tier ? '&tier=' + tier : ''}`);
+  const load = async (tier, which = 'film') => {
+    await win.loadURL(`${base}/api/videos/${which}/player?aspect=${encodeURIComponent(project.aspects[0])}${tier ? '&tier=' + tier : ''}`);
     for (let i = 0; i < 200 && !await js('!!window.kdReady'); i++) await pause(50);
     await js('Promise.race([window.kdReady, new Promise((_, reject) => setTimeout(() => reject(Error("kdReady timeout")), 60000))]).then(() => true)');
     return { info: await js('window.kdInfo'), film: await js('window.kdFilmInfo()') };
@@ -136,6 +151,25 @@ app.whenReady().then(async () => {
   const lowMs = {};
   for (const b of info.beats) lowMs[b.id] = await js(`window.kdFilmMeasure(${JSON.stringify(b.id)}, 1, 3)`);
   assert.equal((await js('window.kdStageInfo()')).lost, 0, 'the WebGL context was lost');
+
+  // The rain clouds move (2026-12-08: a look-and-fix pass found them frozen). Mean change of the sky and clouds (the
+  // top 60% of the frame, every 7th pixel, 0 to 255) between 9.0 s and 11.0 s of the rain shot, with no rain drawn.
+  const skyChange = `async (a, b) => {
+    const c = document.getElementById('kd-canvas'), grab = async t => { await window.kdDrawFrame(t); return c.getContext('2d').getImageData(0, 0, c.width, Math.round(c.height * .6)).data.slice(); };
+    const x = await grab(a), y = await grab(b); let sum = 0, n = 0;
+    for (let i = 0; i < x.length; i += 4 * 7) { sum += Math.abs(x[i] + x[i + 1] + x[i + 2] - y[i] - y[i + 1] - y[i + 2]) / 3; n++; }
+    return sum / n; }`;
+  const cloudMotion = {};
+  for (const which of ['clouds-held', 'clouds-path', 'clouds-push']) {
+    await load('low', which);
+    cloudMotion[which] = Math.round(await js(`(${skyChange})(9, 11)`) * 100) / 100;
+  }
+  await load('low');
+  for (const [id, a, b] of [['peaks', 5, 7], ['galaxy', 13.5, 15.5], ['river', 25.4, 27.4]]) cloudMotion[id] = Math.round(await js(`(${skyChange})(${a}, ${b})`) * 100) / 100;
+  console.log('rain clouds, mean sky change 9 s to 11 s:', JSON.stringify(cloudMotion));
+  assert.ok(cloudMotion['clouds-held'] > CLOUDS_HELD_MIN, `the rain clouds barely move with the camera held (${cloudMotion['clouds-held']})`);
+  assert.ok(cloudMotion['clouds-path'] > CLOUDS_PATH_MIN, `the rain clouds barely change along the camera path (${cloudMotion['clouds-path']})`);
+  assert.ok(cloudMotion['clouds-push'] > cloudMotion['clouds-held'] + CLOUDS_PUSH_MORE, `the camera path does not move the rain clouds (${JSON.stringify(cloudMotion)})`);
 
   // The plain fallback (no depth of field, no volumetrics): still a picture for every shot, still deterministic.
   const plain = await load('plain');

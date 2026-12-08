@@ -565,13 +565,17 @@ function cloudWorld(shot, light, quality, ctxOf) {
     fragmentShader: `${NOISE}
       uniform mat4 uInv; uniform vec3 uCam, uSun, uSunColor, uTop, uHor; uniform float uTime, uSeed, uCover, uAmb; varying vec2 vUv;
       const float Y0 = 900., Y1 = 7000.;
+      // The clouds stand 5 km and more from the lens, so they move at a time-lapse pace to read on screen: the cells
+      // drift on the wind at WIND metres a second and billow at EVOLVE times the pace of the noise they are made of.
+      // (At 6 m/s and the noise's own pace they moved under a pixel a second, and a held camera saw a still picture.)
+      const float WIND = 300., EVOLVE = 8.;
       // Where cloud stands, from above: irregular cells (warped noise, so no grid shows) with open sky between, and how
       // tall each one has grown. Cells stand clear of the camera's path, so the lens looks across open air at them.
       vec2 cell(vec2 xz) {
         vec2 q = xz * .00031 + vec2(uSeed * 1.37, uSeed * .71);
         q += (vec2(fbm2(q * .7 + 3.1), fbm2(q * .7 + 8.7)) - .5) * 1.3;
         float c = smoothstep(.46, .8, fbm2(q));
-        c *= smoothstep(5500., 9000., length(xz - vec2(150., -900.)));
+        c *= smoothstep(5500., 9000., length(xz - vec2(uTime * WIND, 0.) - vec2(150., -900.)));   // the clear air stays put; the wind moves the cells
         float tall = mix(.25, 1., smoothstep(.3, .7, fbm2(q * .45 + 5.3)));
         return vec2(c, tall);
       }
@@ -581,24 +585,24 @@ function cloudWorld(shot, light, quality, ctxOf) {
         if (y < 0. || y > Y1 - Y0) return 0.;
         // The cell is looked up at a place pushed about by a 3D noise, so its sides bulge and lean with height instead of
         // rising as straight walls.
-        vec3 w = p * .00055 + vec3(uSeed, 0., uTime * .004);
-        vec2 cv = cell(p.xz + vec2(uTime * 6., 0.) + (vec2(vnoise(w), vnoise(w + 11.3)) - .5) * 1700.);
+        vec3 w = p * .00055 + vec3(uSeed, 0., uTime * EVOLVE * .004);
+        vec2 cv = cell(p.xz + vec2(uTime * WIND, 0.) + (vec2(vnoise(w), vnoise(w + 11.3)) - .5) * 1700.);
         if (cv.x < .01) return 0.;
         // A flat base; the tower narrows toward a rounded top whose height follows how strong the cell is.
         float top = max((Y1 - Y0) * cv.y * (.3 + .7 * cv.x), 1600.);
         float v = y / max(top, 1.);
         if (v > 1.) return 0.;
-        float under = fine ? vnoise(p * .0034 + vec3(uSeed, 0., uTime * .02)) : .5;
+        float under = fine ? vnoise(p * .0034 + vec3(uSeed, 0., uTime * EVOLVE * .02)) : .5;
         float prof = smoothstep(0., 90., y - 50. * under) * (1. - smoothstep(.45, 1., v));
         float shape = cv.x * prof;
-        vec3 q = p * .00075 + vec3(uSeed * 3.71, -uTime * .006, uTime * .01);
+        vec3 q = p * .00075 + vec3(uSeed * 3.71, -uTime * EVOLVE * .006, uTime * EVOLVE * .01);
         float base = fine ? fbm5(q) : fbm3(q);
         // Remap: the cell's shape sets how much of the noise survives, so the outline stays sharp instead of thinning.
         float d = (base - (1. - shape)) / max(shape, .05);
         if (d <= 0.) return 0.;
         if (fine) {
           // Billows: a finer noise eats the edges into rounded heads, more at the tops than in the dense core.
-          float det = fbm3(p * .0042 + vec3(0., uTime * .03, uSeed)) * .72 + vnoise(p * .019 + vec3(uSeed, uTime * .05, 0.)) * .28;
+          float det = fbm3(p * .0042 + vec3(0., uTime * EVOLVE * .03, uSeed)) * .72 + vnoise(p * .019 + vec3(uSeed, uTime * EVOLVE * .05, 0.)) * .28;
           float e = det * mix(.2, .4, v);
           d = (d - e) / (1. - e);
           if (d <= 0.) return 0.;
@@ -614,9 +618,9 @@ function cloudWorld(shot, light, quality, ctxOf) {
       // Rain hanging under the wettest cells: slanted, streaked curtains that fade toward the ground.
       float shaft(vec3 p) {
         vec2 o = p.xz + vec2(.22, .08) * (Y0 - p.y);
-        float c = smoothstep(.35, .85, cover(o + vec2(uTime * 6., 0.)));
+        float c = smoothstep(.35, .85, cover(o + vec2(uTime * WIND, 0.)));
         if (c <= 0.) return 0.;
-        float streak = fbm2(vec2(o.x * .004 + o.y * .002, p.y * .00025 - uTime * .02));
+        float streak = fbm2(vec2(o.x * .004 + o.y * .002, p.y * .00025 - uTime * EVOLVE * .02));
         return c * smoothstep(.3, .75, streak) * smoothstep(0., Y0 * .9, p.y + 250.);
       }
       void main() {
@@ -675,7 +679,7 @@ function cloudWorld(shot, light, quality, ctxOf) {
               // The sky lights the tops; the bases see only the dark ground under them.
               vec3 amb = mix(uHor * .045 + vec3(.002), uTop * .3 + uHor * .2, smoothstep(0., .7, hgt)) * uAmb * mix(1., .5, d);
               // Close up, the surface is lumpy: small heads catch more light than the folds between them.
-              float lump = vnoise(p * .011 + vec3(uSeed, uTime * .04, 0.)) * .6 + vnoise(p * .037) * .4;
+              float lump = vnoise(p * .011 + vec3(uSeed, uTime * EVOLVE * .04, 0.)) * .6 + vnoise(p * .037) * .4;
               vec3 lit = (uSunColor * beer * mix(.2, 1., powder) * phase * .55 + amb) * mix(.62, 1.3, lump);
               lit = mix(lit, haze, 1. - exp(-t * .000022));
               float a = 1. - exp(-d * dt * .032);
@@ -688,7 +692,7 @@ function cloudWorld(shot, light, quality, ctxOf) {
         }
         #else
         // The plain tier: a layered cloud deck without the march.
-        float deck = fbm3(vec3(rd.xz / max(abs(rd.y), .08) * .55, uTime * .01 + uSeed));
+        float deck = fbm3(vec3(rd.xz / max(abs(rd.y), .08) * .55, uTime * EVOLVE * .01 + uSeed));
         float a = smoothstep(.36, .7, deck) * smoothstep(-.02, .2, rd.y);
         col = mix(uHor * .3, uSunColor * .3 + uTop * .7, smoothstep(.4, .9, deck)) * a; trans = 1. - a;
         #endif
