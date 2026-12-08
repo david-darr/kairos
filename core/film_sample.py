@@ -31,8 +31,8 @@ def beats(wordmark: str = WORDMARK) -> list[dict]:
             "atmosphere": {"mist": .4, "fog": .25, "snow": .55}, "into_next": "dissolve", "into_seconds": 1.0}},
         {"id": "rain", "kind": "shot", "shot": {
             "seconds": 4, "environment": "clouds", "seed": 5,
-            "camera": [{"at": 0, "pos": [0, 1480, 0], "look": [260, 1650, -3000], "lens": 30, "fstop": 4},
-                       {"at": 1, "pos": [50, 1505, -190], "look": [300, 1690, -3000], "lens": 33, "fstop": 4}],
+            "camera": [{"at": 0, "pos": [0, 240, 0], "look": [260, 700, -3000], "lens": 30, "fstop": 4},
+                       {"at": 1, "pos": [50, 260, -190], "look": [300, 735, -3000], "lens": 33, "fstop": 4}],
             "atmosphere": {"rain": .9, "fog": .2}, "grade": {"exposure": .4}, "into_next": "particles", "into_seconds": 1.2}},
         {"id": "galaxy", "kind": "shot", "shot": {
             "seconds": 5, "environment": "galaxy", "seed": 7,
@@ -41,8 +41,8 @@ def beats(wordmark: str = WORDMARK) -> list[dict]:
             "into_next": "match", "into_seconds": .8}},
         {"id": "eye", "kind": "shot", "shot": {
             "seconds": 4, "environment": "eye", "seed": 2, "tint": "#2f6fb5",
-            "camera": [{"at": 0, "pos": [.007, .003, .150], "look": [0, 0, .0105], "lens": 100, "fstop": 16},
-                       {"at": 1, "pos": [.002, .001, .080], "look": [0, 0, .0105], "lens": 100, "fstop": 16}],
+            "camera": [{"at": 0, "pos": [.006, .003, .105], "look": [0, 0, .0105], "lens": 100, "fstop": 8},
+                       {"at": 1, "pos": [.002, .001, .062], "look": [0, 0, .0105], "lens": 100, "fstop": 8}],
             "into_next": "zoomblur", "into_seconds": .7}},
         {"id": "ruler", "kind": "shot", "shot": {
             "seconds": 4, "environment": "galaxy", "seed": 21, "tint": "#8a3df0",

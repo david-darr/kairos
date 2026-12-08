@@ -23,10 +23,10 @@ import { TIERS, DEFAULTS, cameraAt, fovOf, pathAt, SENSOR } from './film.js';
 import { buildWorld, NOISE } from './filmworlds.js';
 
 export const QUALITY = {
-  plain: { ss: 1, dof: 0, fog: 0, bloom: false, cloud: 0, cloudScale: .5, particles: .25, stars: .25, terrain: 256, shadow: 0, cell: 16 },
-  low: { ss: 1, dof: 22, fog: 8, bloom: true, cloud: 26, cloudScale: .5, particles: .4, stars: .4, terrain: 320, shadow: 7, cell: 14 },
-  standard: { ss: 1.5, dof: 44, fog: 14, bloom: true, cloud: 44, cloudScale: .75, particles: .7, stars: .7, terrain: 512, shadow: 11, cell: 11 },
-  high: { ss: 2, dof: 72, fog: 20, bloom: true, cloud: 64, cloudScale: 1, particles: 1, stars: 1, terrain: 640, shadow: 15, cell: 10 },
+  plain: { ss: 1, march: 56, dof: 0, fog: 0, bloom: false, cloud: 0, cloudScale: .5, particles: .25, stars: .25, terrain: 256, shadow: 0, cell: 16 },
+  low: { ss: 1, march: 72, dof: 22, fog: 8, bloom: true, cloud: 26, cloudScale: .5, particles: .4, stars: .4, terrain: 320, shadow: 7, cell: 14 },
+  standard: { ss: 1.5, march: 96, dof: 44, fog: 14, bloom: true, cloud: 44, cloudScale: .75, particles: .7, stars: .7, terrain: 512, shadow: 11, cell: 11 },
+  high: { ss: 2, march: 128, dof: 72, fog: 20, bloom: true, cloud: 96, cloudScale: 1, particles: 1, stars: 1, terrain: 640, shadow: 15, cell: 10 },
 };
 // The probe (see _probe): milliseconds for a fixed noise-heavy frame. Measured 2026-12-07 on the machine this was built
 // on (RTX 4090, ANGLE Direct3D 11, the GPU also busy with other work): the probe takes about 1 ms, and a 1920 x 1080
@@ -108,8 +108,22 @@ void main() {
   c *= 1. - uVignette * smoothstep(.25, 1.05, length(q) * 1.15);
   gl_FragColor = vec4(uTone > .5 ? aces(c * .82) : neutral(c), 1.);
 }`;
-const JOIN = /* glsl */`
-uniform sampler2D tA, tB; uniform float uP, uKind, uRA, uRB, uDim; uniform vec2 uA, uB; varying vec2 vUv;
+// The particle hand-off's front: when each spot of the frame breaks up (0 to .6 of the hand-off; its new picture has
+// landed .4 later). A ragged sweep across the frame, so the break travels instead of happening everywhere at once.
+const FRONT = /* glsl */`
+float front(vec2 h, float aspect) {
+  vec2 q = h * vec2(aspect, 1.);
+  float sweep = h.x * .72 + (1. - h.y) * .28;
+  float rag = (vnoise2(q * 4.1 + 1.7) - .5) * .26 + (vnoise2(q * 19. + 9.1) - .5) * .1;
+  return clamp(sweep * .9 + rag + .05, 0., 1.) * .6;
+}`;
+const JOIN = /* glsl */`${NOISE}${FRONT}
+uniform sampler2D tA, tB; uniform float uP, uKind, uRA, uRB, uAspect; uniform vec2 uA, uB, uPx; varying vec2 vUv;
+vec3 soft(sampler2D t, vec2 uv) {    // a wide, cheap blur: the picture as a haze of its own colours
+  vec3 c = vec3(0.);
+  for (int i = 0; i < 8; i++) { float a = float(i) * .785398 + .3; c += texture2D(t, uv + vec2(cos(a), sin(a)) * uPx * 26.).rgb; }
+  return c / 8.;
+}
 vec2 fold(vec2 uv) { return 1. - abs(1. - mod(uv, 2.)); }       // mirror at the edges, so a moved picture has no hard border
 void main() {
   float e = uP * uP * (3. - 2. * uP); vec3 c;
@@ -126,7 +140,14 @@ void main() {
     }
     c = mix(a, b, smoothstep(.3, .7, uP)) / 14.;
   } else if (uKind < 3.5) c = uP < .5 ? texture2D(tA, vUv).rgb * (1. - smoothstep(0., .5, uP)) : texture2D(tB, vUv).rgb * smoothstep(.5, 1., uP);   // fade-black
-  else c = mix(texture2D(tA, vUv).rgb, texture2D(tB, vUv).rgb, e) * uDim;                         // under the particles
+  else {                                                                                         // under the particles
+    // Each spot keeps the first picture until the front reaches it, is a dim haze of colour while its motes are in the
+    // air, and takes the second picture once that picture's motes have landed there. No frame shows the two at once.
+    float tb = front(vUv, uAspect), tl = tb + .4;
+    float gone = smoothstep(tb, tb + .08, uP), landed = smoothstep(tl - .1, tl, uP), q = clamp((uP - tb) / .4, 0., 1.);
+    vec3 haze = mix(soft(tA, vUv), soft(tB, vUv), smoothstep(.2, .8, q)) * .55;
+    c = mix(mix(texture2D(tA, vUv).rgb, haze, gone), texture2D(tB, vUv).rgb, landed);
+  }
   gl_FragColor = vec4(c, 1.);
 }`;
 const OUTPUT = /* glsl */`
@@ -141,31 +162,39 @@ void main() {
   c += (hash(gl_FragCoord.xy * 1.7 + 5.) - .5) / 255.;
   gl_FragColor = vec4(c, 1.);
 }`;
-// The particle hand-off: over a dimmed dissolve, soft motes that each carry their own spot of the picture. Each one lifts
-// off on its own clock, drifts on a slow swirl, and settles as the next shot.
-const SWARM_VERT = /* glsl */`${NOISE}
-attribute vec4 aRand; uniform float uP, uCell, uAspect; uniform vec2 uRes; varying vec2 vHome; varying float vOwn, vRound, vSize;
+// The particle hand-off's motes, drawn twice: first the first picture's (uRole 0), each a patch of that picture lifting
+// off its own spot when the front reaches it and blowing away downwind as it shrinks and fades; then the second picture's
+// (uRole 1), each a patch of the new picture blown in from upwind that grows and settles on its own spot, which then
+// shows that picture. A mote is exactly its spot's picture at the moment it lifts off or lands, so nothing pops.
+const SWARM_VERT = /* glsl */`${NOISE}${FRONT}
+attribute vec4 aRand; uniform float uP, uCell, uAspect, uRole; uniform vec2 uRes; varying vec2 vHome; varying float vAlpha, vSize, vGlow;
 void main() {
   vec2 home = position.xy;
-  float own = clamp((uP - aRand.x * .4) / .6, 0., 1.), bell = sin(3.14159265 * own);
-  float angle = vnoise2(home * vec2(uAspect, 1.) * 2.6 + 3.) * 12.566 + aRand.y * 1.2;
-  vec2 drift = vec2(cos(angle), sin(angle)) * (.03 + .1 * aRand.z) + vec2(.02, .05);
-  drift.x /= uAspect;
-  vec2 at = home + drift * bell * bell * (.6 + .8 * aRand.w);
-  // A mote is not there until it lifts off and is gone once it lands: no grid of squares at either end.
-  vHome = home; vOwn = own; vRound = smoothstep(.02, .3, bell) * step(aRand.w, .4);
-  vSize = uCell * (.5 + .9 * aRand.z);
-  gl_PointSize = vSize;
+  float tb = front(home, uAspect), start = uRole < .5 ? tb : tb + .1, own = (uP - start) / .3;
+  // Downwind is up and to the right, with a swirl of its own for each mote.
+  float angle = .9 + (vnoise2(home * vec2(uAspect, 1.) * 3.1 + 3.) - .5) * 2.4 + (aRand.y - .5) * .8;
+  vec2 dir = vec2(cos(angle) / uAspect, sin(angle)), side = vec2(-dir.y * uAspect, dir.x / uAspect);
+  float reach = .07 + .2 * aRand.z, flight = uRole < .5 ? own : 1. - own;
+  float ease = flight * flight * (1.6 - .6 * flight);
+  vec2 at = home + (dir * ease + side * sin(flight * 3.14159 * (1. + aRand.w)) * .18 * flight) * reach * (uRole < .5 ? 1. : -1.);
+  float alive = step(0., own) * step(own, 1.);
+  // Full size (a tile of the picture) at the ground end of the flight, a small mote in the air.
+  float big = uRole < .5 ? 1. - smoothstep(0., .3, own) : smoothstep(.7, 1., own);
+  vHome = home;
+  vAlpha = alive * (uRole < .5 ? 1. - smoothstep(.5, 1., own) : smoothstep(0., .45, own));
+  vSize = uCell * mix(.75 + .7 * aRand.x, 1.7, big);
+  vGlow = 1. + .3 * (1. - big);
+  gl_PointSize = vSize * alive;
   gl_Position = vec4(at * 2. - 1., 0., 1.);
 }`;
 const SWARM_FRAG = /* glsl */`
-uniform sampler2D tA, tB; uniform vec2 uRes; varying vec2 vHome; varying float vOwn, vRound, vSize;
+uniform sampler2D tA, tB; uniform vec2 uRes; uniform float uRole; varying vec2 vHome; varying float vAlpha, vSize, vGlow;
 void main() {
   vec2 p = gl_PointCoord - .5;
-  float edge = smoothstep(.5, .15, length(p)) * vRound * .7;
+  float edge = smoothstep(.5, .28, length(p)) * vAlpha;
   if (edge < .01) discard;
   vec2 uv = vHome + vec2(p.x, -p.y) * vSize / uRes;
-  vec3 c = mix(texture2D(tA, uv).rgb, texture2D(tB, uv).rgb, smoothstep(.38, .62, vOwn));
+  vec3 c = (uRole < .5 ? texture2D(tA, uv).rgb : texture2D(tB, uv).rgb) * vGlow;
   gl_FragColor = vec4(c, edge);
 }`;
 const PROBE = `${NOISE} varying vec2 vUv; void main() { float s = 0.; vec3 p = vec3(vUv * 9., 1.); for (int i = 0; i < 24; i++) { s += fbm3(p); p = p * 1.07 + 1.3; } gl_FragColor = vec4(vec3(s / 24.), 1.); }`;
@@ -215,7 +244,8 @@ export class FilmRenderer {
     this.copy = pass('uniform sampler2D tColor; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(tColor, vUv).rgb, 1.); }', { tColor: tex() });
     this.bright = pass(BRIGHT, { tColor: tex() }); this.blur = pass(BLUR, { tColor: tex(), uStep: { value: new THREE.Vector2() } });
     this.grade = pass(GRADE, { tColor: tex(), tBloom: tex(), tWide: tex(), uBloom: num(), uExposure: num(1), uVignette: num(), uTone: num(1), uAspect: num(width / height) });
-    this.join = pass(JOIN, { tA: tex(), tB: tex(), uP: num(), uKind: num(), uRA: num(1), uRB: num(1), uDim: num(1), uA: { value: new THREE.Vector2(.5, .5) }, uB: { value: new THREE.Vector2(.5, .5) } });
+    this.join = pass(JOIN, { tA: tex(), tB: tex(), uP: num(), uKind: num(), uRA: num(1), uRB: num(1), uAspect: num(width / height),
+      uA: { value: new THREE.Vector2(.5, .5) }, uB: { value: new THREE.Vector2(.5, .5) }, uPx: { value: new THREE.Vector2(1 / width, 1 / height) } });
     this.output = pass(OUTPUT, { tColor: tex(), uGrain: num(), uSeed: num() });
     // The particle grid: one point per cell of the frame.
     const cols = Math.ceil(width / q.cell), rows = Math.ceil(height / q.cell), homes = new Float32Array(cols * rows * 3), rand = new Float32Array(cols * rows * 4);
@@ -227,7 +257,7 @@ export class FilmRenderer {
     const grid = new THREE.BufferGeometry();
     grid.setAttribute('position', new THREE.BufferAttribute(homes, 3)); grid.setAttribute('aRand', new THREE.BufferAttribute(rand, 4));
     this.swarm = new THREE.Points(grid, new THREE.ShaderMaterial({ vertexShader: SWARM_VERT, fragmentShader: SWARM_FRAG,
-      uniforms: { tA: tex(), tB: tex(), uP: num(), uCell: num(q.cell), uAspect: num(width / height), uRes: { value: new THREE.Vector2(width, height) } },
+      uniforms: { tA: tex(), tB: tex(), uP: num(), uRole: num(), uCell: num(q.cell), uAspect: num(width / height), uRes: { value: new THREE.Vector2(width, height) } },
       depthTest: false, depthWrite: false, transparent: true }));
     this.swarm.frustumCulled = false;
     this.swarmScene = new THREE.Scene(); this.swarmScene.add(this.swarm);
@@ -338,13 +368,13 @@ export class FilmRenderer {
     ju.tA.value = this.shotRT[0].texture; ju.tB.value = this.shotRT[1].texture; ju.uP.value = p;
     ju.uKind.value = { dissolve: 0, match: 1, zoomblur: 2, 'fade-black': 3, particles: 4 }[kind] ?? 0;
     ju.uA.value.set(sa.x, sa.y); ju.uB.value.set(sb.x, sb.y); ju.uRA.value = sa.r; ju.uRB.value = sb.r;
-    const bell = Math.sin(Math.PI * p);
-    ju.uDim.value = 1 - .25 * bell;
     this._run(this.join, this.joinRT);
     if (kind === 'particles') {
       const su = this.swarm.material.uniforms;
       su.tA.value = this.shotRT[0].texture; su.tB.value = this.shotRT[1].texture; su.uP.value = p;
-      r.autoClear = false; r.setRenderTarget(this.joinRT); r.render(this.swarmScene, this.flat); r.autoClear = true;
+      r.autoClear = false; r.setRenderTarget(this.joinRT);
+      for (const role of [0, 1]) { su.uRole.value = role; r.render(this.swarmScene, this.flat); }
+      r.autoClear = true;
     }
     const grain = a.shot.grade.grain + (b.shot.grade.grain - a.shot.grade.grain) * p;
     return this._out(this.joinRT.texture, grain, a.start + secondsA);
