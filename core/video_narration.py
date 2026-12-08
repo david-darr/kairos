@@ -175,7 +175,7 @@ def missing(project) -> list[str]:
 
 # Beats whose characters speak the line: Pack A scenes, Pack B stage shots and Pack C voxel shots. (Stage shots had no
 # mouth shapes before Pack C: their lips stayed at rest while the narration played.)
-TALKING = ("scene", "stage", "voxel", "story")
+TALKING = ("scene", "stage", "voxel", "story", "world")
 
 
 def prepare(video_id, synthesize=None):
@@ -190,7 +190,9 @@ def prepare(video_id, synthesize=None):
     # Word captions: lines spoken before the video asked for them are aligned from their own audio, without speaking again.
     # A Story Short's lines are always aligned (its captions show one word at a time).
     words = video_store.word_captions(project)
-    wants_words = lambda b: words or b["kind"] == "story"
+    punch = (project.get("narration") or {}).get("caption_style") == "punch"
+    # A world beat times its actions and sounds to its words, so its line is always aligned too.
+    wants_words = lambda b: words or b["kind"] in ("story", "world")
     unaligned = [b["id"] for b in project["beats"] if wants_words(b) and "spoken" in b and "align" not in b["spoken"] and b["id"] not in todo]
     if not todo and not lips and not unaligned:
         return project
@@ -207,7 +209,7 @@ def prepare(video_id, synthesize=None):
                 measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)
             if b["id"] in unaligned:
                 line_parts = [[s - lead, e - lead, t] for s, e, t in b["spoken"]["parts"]]
-                measured[b["id"]].update(_words_for(b, samples, lead, line_parts))
+                measured[b["id"]].update(_words_for(b, samples, lead, line_parts, punch))
             continue
         if b["id"] not in todo:
             continue
@@ -227,7 +229,7 @@ def prepare(video_id, synthesize=None):
             # A speaking character's mouth follows this line's own audio envelope (core/video_mouth.py).
             measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)
         if wants_words(b):
-            measured[b["id"]].update(_words_for(b, samples, lead, parts))
+            measured[b["id"]].update(_words_for(b, samples, lead, parts, punch))
     with video_store._lock("video:" + video_id):
         current = video_store.get(video_id)
         changed = False
@@ -240,10 +242,11 @@ def prepare(video_id, synthesize=None):
         return video_store.save(video_id, current) if changed else current
 
 
-def _words_for(b, samples, lead, parts):
-    """Aligned word times for a line; a story line whisper.cpp could not align confidently shares its parts by letters."""
+def _words_for(b, samples, lead, parts, punch=False):
+    """Aligned word times for a line; a story or world line (or any line under punch captions, which show one or two
+    words at a time) that whisper.cpp could not align confidently shares its parts by letters."""
     found = video_align.for_beat(b["say"], samples, RATE, lead, parts)
-    if b["kind"] == "story" and "words" not in found:
+    if (b["kind"] in ("story", "world") or punch) and "words" not in found:
         spread = letter_words(b["say"], parts)
         if spread:
             note = (found.get("align") or {}).get("note") or "whisper.cpp was unsure of this line"

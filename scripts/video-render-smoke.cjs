@@ -1,5 +1,5 @@
 // A real narrated video render through the app's own render path. Run via run-electron-test.cjs:
-//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --reference] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
+//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --reference | --world] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
 // --reference (Reference Video Styles) reads a fixture reference clip, proposes an exact-match pack from it with a shaped flat
 // cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
+  if (args.includes('--world')) py.push('--world');
   for (const name of ['--motion', '--fps60', '--exports']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
@@ -82,7 +83,7 @@ app.whenReady().then(async () => {
     narration: job.narration, notes: job.notes, sheets: result.sheets, sheet_match: result.sheet_match, pack: result.pack || null, kept: result.kept || null, long: result.long || null,
     renderer: job.renderer || null, capture_fps: job.capture_fps || null, capture_seconds: job.capture_seconds || null, frames: job.frames || null, fps: job.fps || null,
     measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null,
-    reference: result.reference || null };
+    reference: result.reference || null, world: result.world || null };
   console.log(JSON.stringify(summary, null, 2));
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
@@ -95,8 +96,11 @@ app.whenReady().then(async () => {
     if (!(result.sheets || []).length || result.sheets.some(s => !s.metrics || !s.metrics.ok)) return finish(1, 'A character sheet did not render or failed its checks.');
     const drift = (job.notes || []).filter(n => /approved sheet|outside the .* shot|could not be found where the rig/.test(n));
     if (drift.length) return finish(1, 'Frames do not match the approved sheets: ' + drift.join(' '));
-    if (!(match.frames_with_characters > 0)) return finish(1, 'No sampled frame had a character to compare with its sheet.');
-    if (!(match.wrong_palette_notes > 0)) return finish(1, 'The sheet-match check did not notice a wrong palette.');
+    // A world beat draws its cast in ink with white faces (not the sheet's colours), so its figures are not sheet-matched.
+    if (!args.includes('--world')) {
+      if (!(match.frames_with_characters > 0)) return finish(1, 'No sampled frame had a character to compare with its sheet.');
+      if (!(match.wrong_palette_notes > 0)) return finish(1, 'The sheet-match check did not notice a wrong palette.');
+    }
   }
   // Captions stay clear of characters in every sampled moment, close shots included.
   const covered = (job.notes || []).filter(n => /caption covers a character/.test(n));
@@ -172,6 +176,14 @@ app.whenReady().then(async () => {
     if (!(away > 60)) return finish(1, `The video clip is not in its box in the encoded frames: ${JSON.stringify(m.sky_in_box)} against ${JSON.stringify(m.box_before_clip)} before it.`);
     const clipNotes = (job.notes || []).filter(n => /^Clip /.test(n));
     if (clipNotes.length) return finish(1, 'The clip checks named problems: ' + clipNotes.join(' '));
+  }
+  // The 2.5D World pack (--world): three.js, 30 to 45 s, two mounts draw the same frames, and the rule check's numbers.
+  if (args.includes('--world')) {
+    const w = result.world || {};
+    if (job.renderer !== 'threejs') return finish(1, `The world sample rendered with ${job.renderer}, not three.js.`);
+    if (!(job.seconds >= 30 && job.seconds <= 45)) return finish(1, `The world sample runs ${job.seconds} s, outside 30 to 45 s.`);
+    if (!w.deterministic || !w.deterministic.same.length || !w.deterministic.same.every(Boolean)) return finish(1, 'Two mounts drew different world frames: ' + JSON.stringify(w.deterministic));
+    if (!w.rule || !(w.rule.camera_share >= .75) || !(w.rule.three_plus >= .25)) return finish(1, 'The world sample misses its rules: ' + JSON.stringify(w.rule));
   }
   if (args.includes('--fps60') && job.fps !== 60) return finish(1, `Rendered at ${job.fps} frames a second, not 60.`);
   if (args.includes('--exports')) {

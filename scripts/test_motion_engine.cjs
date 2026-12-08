@@ -153,7 +153,8 @@ const path = require('node:path');
     // and reports the 3D pose Blender plays.
     // Pack C's voxel beat the same way (its world is left transparent in the overlay pass).
     // Pack C classic's story beat too (its avatar strip and scene are three.js; its border, divider and captions are 2D).
-    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample, kind === 'stage' || kind === 'voxel' || kind === 'story' ? { layer: 'overlay' } : {});
+    // The 2.5D World pack's world beat too (its set and people are three.js; its label and captions are 2D).
+    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample, kind === 'stage' || kind === 'voxel' || kind === 'story' || kind === 'world' ? { layer: 'overlay' } : {});
     await mounted.ready;
     if (kind === 'stage') { const pose = mounted.pose(.5); assert.ok(pose && pose.camera && pose.groups, 'a stage beat reports its pose'); }
     else assert.equal(mounted.pose(.5), null);

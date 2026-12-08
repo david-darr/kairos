@@ -34,7 +34,7 @@ def videos_dir() -> str:
 
 
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
-KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story")
+KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "world")
 CAMERAS = ("still", "push", "pull", "pan", "shake")
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
 MOODS = ("energetic", "calm", "warm", "dark", "playful")
@@ -71,7 +71,7 @@ STORY_GAP_RANGE, STORY_HOLD_RANGE = (.1, 1.6), (.4, 4.0)
 FPS_CHOICES = (30, 60)
 # Caption styles (step 7): the whole line, or the line with the word being said lit (highlight) or on a box (box). The
 # word styles use word times aligned from the narration (core/video_align.py); a line without them keeps line captions.
-CAPTION_STYLES = ("line", "highlight", "box")
+CAPTION_STYLES = ("line", "highlight", "box", "punch")
 SAY_LIMIT, CLAUSE_LIMIT = 400, 100
 DEFAULT_VOICE = "af_heart"
 VOICE_ID = re.compile(r"[a-z]{2}_[a-z0-9]{1,30}")
@@ -139,7 +139,7 @@ def validate(project: dict) -> dict:
         _error("beats", f"give 1 to {most} beats.")
     ids = set()
     allowed = {"id", "kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment",
-               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold"}
+               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "world"}
     for i, b in enumerate(beats):
         path = f"beats[{i}]"
         if not isinstance(b, dict):
@@ -197,6 +197,12 @@ def validate(project: dict) -> dict:
             _voxel(b.get("voxel"), path + ".voxel")
         elif "voxel" in b:
             _error(path + ".voxel", "only a voxel beat (Pack C, blocky world) has a voxel; set kind to voxel or remove it.")
+        if b["kind"] == "world":
+            # The 2.5D World pack (core/video_world.py): flat characters in a 3D set, a moving camera, word-timed actions.
+            from core import video_world
+            video_world.validate_world(b.get("world"), path + ".world", b.get("say"))
+        elif "world" in b:
+            _error(path + ".world", "only a world beat (the 2.5D World pack) has a world; set kind to world or remove it.")
         if b["kind"] == "story":
             _story_beat(b, path)
         else:
@@ -222,6 +228,9 @@ def validate(project: dict) -> dict:
             _error("renderer", "a video with blocky world beats (voxel, pastel or classic) or a Story Short renders with three.js only: "
                                "Blender is not built for Pack C (its pixel faces change every frame, and a Story Short draws two pictures "
                                "a frame and grades its flashbacks). Leave renderer out or use threejs.")
+        elif p["renderer"] == "blender" and any(b["kind"] == "world" for b in beats):
+            _error("renderer", "a video with world beats (the 2.5D World pack) renders with three.js only: its characters are "
+                               "flat drawings redrawn every frame. Leave renderer out or use threejs.")
     # Tracks and clips over the beats (core/video_tracks.py); a video without them is unchanged.
     from core import video_tracks
     from core import video_media
@@ -702,6 +711,11 @@ def _cast(p, beats):
             if forms.get(member["character"]) != ("block" if classic else "voxel"):
                 _error(f"beats[{i}].voxel.cast[{j}].character", "a classic-look voxel beat casts classic block characters (form block, such as Rook)."
                        if classic else "a voxel beat casts blocky characters (make one with form voxel, such as Pip Block).")
+        for j, member in enumerate(b["world"]["cast"] if b["kind"] == "world" else []):
+            if member["character"] not in pinned:
+                _error(f"beats[{i}].world.cast[{j}].character", "add this character to the project's cast with its version first.")
+            if forms.get(member["character"]) in ("3d", "voxel", "block"):
+                _error(f"beats[{i}].world.cast[{j}].character", "a world beat casts flat characters (a flat person or a 2D character), drawn as ink-outlined cards in the 3D set.")
         for j, member in enumerate(b["story"]["cast"] if b["kind"] == "story" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].story.cast[{j}].character", "add this character to the project's cast with its version first.")
@@ -845,7 +859,8 @@ def _narration(value):
         _error("narration.captions", "use true or false.")
     style = value.get("caption_style", "line")
     if style not in CAPTION_STYLES:
-        _error("narration.caption_style", "choose line, highlight (the word being said in the accent colour) or box (on an accent box).")
+        _error("narration.caption_style", "choose line, highlight (the word being said in the accent colour), box (on an accent box) "
+                                          "or punch (one or two bold outlined words at a time, on the word).")
     if style != "line":
         out["caption_style"] = style     # the line style is the default and is not stored, so older videos stay as they were
     # The narrator's Kokoro speed (a style pack's voice speed, Reference Video Styles); 1 is the default and is not stored.

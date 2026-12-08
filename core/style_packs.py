@@ -88,10 +88,14 @@ RENDER_SPEED = {
     # Measured capture through the render worker: 41.4 and 41.0 frames a second (2x supersampling, the avatar room and the
     # block scene each frame, sharp sun shadows); the whole 35.5 s Story Short took 187 to 196 s, most of it 17 Kokoro lines and
     # their whisper.cpp alignment. Two runs, on this RTX 4090 only.
+    # The 2.5D World pack: a toon-shaded set with outline hulls, one sun shadow, and every figure redrawn to its card each frame.
+    # Measured capture through the render worker: 15.4 and 15.8 frames a second on the high tier (2x supersampling), the
+    # 30 to 35 s 9:16 acceptance sample, two runs, on this RTX 4090 only.
+    "threejs-world": {"fps": 15.6, "measured": "2026-12-07, the 35 s 2.5D World sample (9:16, high tier) in three.js, RTX 4090"},
     "threejs-classic": {"fps": 41.0, "measured": "2026-11-11, the 35.5 s Story Short sample (two pictures a frame) in three.js, RTX 4090"},
 }
 # Which measured speed a pack's renderer uses: Pack C draws a whole world, so it has its own number.
-SPEED_KEYS = {("voxel-3d", "threejs"): "threejs-voxel", ("block-classic", "threejs"): "threejs-classic"}
+SPEED_KEYS = {("voxel-3d", "threejs"): "threejs-voxel", ("block-classic", "threejs"): "threejs-classic", ("world-25d", "threejs"): "threejs-world"}
 
 
 def speed_key(base: str, renderer: str) -> str:
@@ -137,6 +141,14 @@ BUILT_IN = {
                               "scene, pure dialogue with each character's own voice, word captions, sepia flashbacks. Rendered with three.js "
                               "(built in). This look draws children: say on the channel and each post whether it is made for kids. "
                               "Characters are approved from their sheet before a video can use them."},
+    # The 2.5D World pack (core/video_world.py, static/motion/world.js, world3d.js): world beats. three.js only; a machine
+    # without WebGL2 gets a plain 2D painter. Blender is not used by this pack.
+    "world-25d": {"name": "2.5D World", "available": True, "renderer": "threejs", "renderers": ["threejs"],
+                  "max_seconds": 480, "characters": True,
+                  "note": "Flat characters with thick ink outlines and pure white faces inside 3D sets with toon light and matching "
+                          "outlines (street, office, hall, market, countryside). The camera keeps moving, actions and sound effects "
+                          "land on the narration's words, and captions punch one or two bold words at a time. Our own characters "
+                          "and sets. Rendered with three.js (built in), at a quality tier measured on this machine."},
 }
 
 # Pack A's scene palettes: one per channel keeps the series consistent. Each is a short list of flat colours; the

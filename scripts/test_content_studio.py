@@ -746,7 +746,7 @@ class FormatCards(unittest.TestCase):
         self.assertGreater(rows["Strong format"]["score"], rows["Weak format"]["score"])
         # Packs that are built (Pack 0, Pack A since unit 3, Pack B since unit 5, Pack C since unit 6) are listed.
         self.assertEqual([p["id"] for p in board["style_packs"]],
-                         ["crayon-explainers", "illustrated-stories", "motion-type", "flat-2d", "glossy-3d", "voxel-3d", "block-classic"])
+                         ["crayon-explainers", "illustrated-stories", "motion-type", "flat-2d", "glossy-3d", "voxel-3d", "block-classic", "world-25d"])
         self.assertEqual(next(p for p in board["style_packs"] if p["id"] == "motion-type")["posts_scored"], 31)
         first = review.run_review(s, NOW1, dry_run=False)
         self.assertFalse(any(p["subject_type"] == "format" for p in first["proposals"]), "behind once is not enough")
@@ -925,7 +925,7 @@ class Api(unittest.TestCase):
         self.assertIn("Api card", [f["name"] for f in got["formats"]])
         self.assertIn(port["id"], [p["id"] for p in got["ports"]])
         self.assertEqual([p["id"] for p in got["style_packs"]],
-                         ["crayon-explainers", "illustrated-stories", "motion-type", "flat-2d", "glossy-3d", "voxel-3d", "block-classic"])
+                         ["crayon-explainers", "illustrated-stories", "motion-type", "flat-2d", "glossy-3d", "voxel-3d", "block-classic", "world-25d"])
         one = d.get(f"{P}/formats/{saved['id']}").json()
         self.assertEqual((one["name"], [p["id"] for p in one["ports"]], one["posts"]), ("Api card", [port["id"]], []))
         # Kairos's shipped cards (the Story Short) join every store; bea's own store has none of ann's cards.

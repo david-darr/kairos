@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 import weakref
 from PIL import Image
-from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_longform,
+from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_longform, video_world,
                   video_narration, video_plan, video_store)
 
 _jobs = {}
@@ -436,6 +436,7 @@ async def _render(project, aspect, job_id):
         notes += character_notes(project, layouts, frames_kept, times_kept)
         notes += video_checks.overlay_notes(project, aspect, layouts, frames_kept, times_kept)
         notes += pack_notes(project)
+        notes += video_world.rule_notes(project, layouts)      # the 2.5D World pack's rule check (world beats only)
         notes += video_blender.renderer_note(project)
         sheet = folder / f"sheet-{slug}.png"
         sheet.write_bytes(ffmpeg_tools.contact_sheet([f for i, f in samples if i in sheet_indices], 4))
@@ -467,7 +468,7 @@ async def _render(project, aspect, job_id):
 
 def _stage_info(project):
     return {"renderer": video_blender.effective(project), "picked": project.get("renderer", "threejs")} \
-        if any(b["kind"] in ("stage", "voxel", "story") for b in project["beats"]) else None
+        if any(b["kind"] in ("stage", "voxel", "story", "world") for b in project["beats"]) else None
 
 
 async def preview(video_id, aspect, times=None):
@@ -509,7 +510,8 @@ async def _preview(project, video_id, aspect, times, key):
         _held[key]["status"] = "capturing"
         await design_render_bridge.video(_job(project, aspect, secrets.token_hex(8), times), consume)
     notes = (video_checks.check(project, aspect, layouts, frames) + character_notes(project, layouts, frames, times)
-             + video_checks.overlay_notes(project, aspect, layouts, frames, times) + pack_notes(project))
+             + video_checks.overlay_notes(project, aspect, layouts, frames, times) + pack_notes(project)
+             + video_world.rule_notes(project, layouts))
     if video_blender.wants_blender(project):
         notes.append("Preview drawn with three.js; the render uses Blender." if video_blender.effective(project) == "blender"
                      else video_blender.renderer_note(project)[0])

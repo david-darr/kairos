@@ -48,7 +48,18 @@ SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger
           "with, at (later shots: the word they cut on), push 0-0.6, shake, side}; fx: up to 4 of {kind fuse|blast|splat|fall|pop, at, on, x, "
           "y, radius, seconds}; props: up to 6 of {kind crate|cake|lantern|balloon|table, x, y, colour}; sfx: up to 6 of {kind boom|splat|"
           "sting|riser|pop|whoosh|impact|steps|gasp, at}; keys: words shown in the speaker's colour}. A time `at` is {word: n} (the n-th "
-          "word of the line, after: seconds later) or {t: seconds}. Keep shots under 2.5 s; cut on words. ")
+          "word of the line, after: seconds later) or {t: seconds}. Keep shots under 2.5 s; cut on words. "
+          "The 2.5D World pack (three.js only): flat characters (form flat or 2d) as ink-outlined cards with pure white faces inside 3D "
+          "sets. Each beat is kind world with a say line and world={set: street, office, hall, market or countryside; time day|dusk|night; "
+          "seed 0-9999; faces white|own; extras 0-8 (passers-by); ambient true|false (smoke, dust, birds, leaves); cast: up to 6 of "
+          "{character, x -1 to 1, y 0-1 (depth), facing camera|left|right|away or a cast number, expression, action, speaking, scale "
+          ".6-1.4, move {x, y, at, seconds} (a walk)}; props: up to 10 of {kind lamp|coins|box|papers|tree|smoke|barrel|sign|bench|lantern, "
+          "x, y, size}; camera: 1 to 8 keys of {at (not on the first), shot wide|medium|close|low|high|top, move push|orbit|dolly|crane|"
+          "pull|hold, on (a cast number or all), side -1 to 1, cut (true cuts, else the camera travels)}; actions: up to 24 of {at, on, "
+          "action, expression, sfx boom|splat|sting|riser|pop|whoosh|impact|steps|gasp, seconds}}. Keep the camera moving (a key every 3 "
+          "or 4 words, few holds), something new about every second (an action, an expression or a sound on a word, about 8 sounds per "
+          "10 s), three or more people in frame often, and use narration caption_style punch. Consecutive world beats in the same set "
+          "with transition cut continue one camera move; change sets with whip or zoom. The render notes report the pack's rule check. ")
 FLOW = ("Workflow: creative_direction(type=video) -> video_create with a beat sheet (one idea per beat, "
         "3 to 8 words on screen, 1 to 2 bars each, end card last; vary the kinds: at most half statements, a big-number "
         "for a figure, a list, a quote, and an image or split beat with a photo from image_search) -> video_preview -> "
@@ -234,7 +245,7 @@ async def _create(args, ctx):
         defaults = style_pack_store.video_defaults(data)
         defaults.pop("cast", None)  # The pack's sample cast does not carry over to new videos.
         beats_in = args.get("beats") or [b for c in args.get("chapters") or [] if isinstance(c, dict) for b in c.get("beats") or []]
-        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story") for b in beats_in):
+        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story", "world") for b in beats_in):
             defaults.pop("renderer", None)
         for field, value in defaults.items():
             args.setdefault(field, value)
@@ -297,7 +308,7 @@ def edit(project, ops, agent=False):
             draft[op["field"]] = op["value"]
         elif kind == "set":
             if op.get("field") not in ("kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment", "say", "scene", "stage", "voxel",
-                                       "story", "speaker", "flashback", "gap", "hold") or "value" not in op:
+                                       "story", "speaker", "flashback", "gap", "hold", "world") or "value" not in op:
                 raise ValueError(f"ops[{n}].field: choose a beat field from video_outline and give value.")
             if op["field"] == "say" and op["value"] in (None, ""):
                 draft["beats"][index(op.get("id"))].pop("say", None)   # an empty line takes the narration off that beat
@@ -331,7 +342,7 @@ def edit(project, ops, agent=False):
 
 @register("video_edit", "Change a video atomically. ops: set {op:set,id,field,value} (field say sets or, with an empty value, removes a narration line); "
           "insert {op:insert,before|after,beat}; remove {op:remove,id}; move {op:move,id,before|after}; "
-          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel. "
+          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box|punch}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel, a world beat's with field world. "
           + video_tracks.OP_HELP +
           "Use beat, track and clip ids from video_outline. A bad operation changes nothing. Preview again after edits.",
           _object({"video_id": _ID, "ops": {"type": "array", "items": {"type": "object"}}}, ("ops",)), surfaces=ALL, effect=WRITE)

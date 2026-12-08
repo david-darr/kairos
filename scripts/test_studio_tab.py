@@ -189,6 +189,13 @@ class StudioTests(unittest.TestCase):
         self.assertIn(f"VOXEL_MAX_PEOPLE = {style_packs.VOXEL_MAX_PEOPLE};", model)
         self.assertIn(f"STORY_MAX_CAST = {style_packs.STORY_MAX_CAST}, STORY_MAX_SHOTS = {style_packs.STORY_MAX_SHOTS}, STORY_MAX_FX = 4, STORY_MAX_PROPS = 6, STORY_MAX_SFX = 6, STORY_MAX_KEYS = 8", model)
         self.assertIn(f"STORY_GAP = [{video_store.STORY_GAP_RANGE[0]}, {video_store.STORY_GAP_RANGE[1]}], STORY_HOLD = [{video_store.STORY_HOLD_RANGE[0]}, {int(video_store.STORY_HOLD_RANGE[1])}]".replace("0.", "."), model)
+        # The 2.5D World pack's world form offers core/video_world.py's own choices.
+        from core import video_world
+        for name, server in (("WORLD_SETS", "SETS"), ("WORLD_TIMES", "TIMES"), ("WORLD_SHOTS", "SHOTS"), ("WORLD_MOVES", "MOVES"),
+                             ("WORLD_PROPS", "PROPS"), ("WORLD_FACINGS", "FACINGS"), ("WORLD_SFX", "SFX")):
+            self.assertEqual(js_list(model, name), list(getattr(video_world, server)), name)
+        self.assertIn(f"WORLD_MAX_CAST = {video_world.MAX_CAST}, WORLD_MAX_EXTRAS = {video_world.MAX_EXTRAS}, WORLD_MAX_PROPS = "
+                      f"{video_world.MAX_PROPS}, WORLD_MAX_CAMERA = {video_world.MAX_CAMERA}, WORLD_MAX_ACTIONS = {video_world.MAX_ACTIONS}", model)
         self.assertEqual(js_list(view, "KINDS"), list(video_store.KINDS))
         self.assertEqual(js_list(view, "CAMERAS"), list(video_store.CAMERAS))
         self.assertEqual(js_list(view, "TRANSITIONS"), list(video_store.TRANSITIONS))
@@ -202,7 +209,7 @@ class StudioTests(unittest.TestCase):
         overlay = (ROOT / "static/motion/overlay.js").read_text(encoding="utf-8")
         self.assertEqual(js_list(overlay, "COLORS"), list(video_tracks.COLORS))
         for path in ("tabs/studio/view.js", "static/js/studioEditorModel.js", "static/js/studioTimeline.js", "static/js/studioSceneForm.js", "static/js/studioStageForm.js",
-                     "static/js/studioVoxelForm.js", "static/js/studioStoryForm.js",
+                     "static/js/studioVoxelForm.js", "static/js/studioStoryForm.js", "static/js/studioWorldForm.js",
                      "static/js/studioClipForm.js", "static/motion/overlay.js", "static/css/studio-editor.css"):
             self.assertNotIn("—", (ROOT / path).read_text(encoding="utf-8"), path + " has an em-dash")
 

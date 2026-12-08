@@ -144,6 +144,10 @@ class ValidationTests(unittest.TestCase):
                     p["beats"][0]["voxel"] = {}      # Pack C: every voxel field has its default
                 else:
                     p["beats"][0].pop("voxel", None)
+                if kind == "world":
+                    p["beats"][0]["world"] = {}      # the 2.5D World pack: every world field has its default
+                else:
+                    p["beats"][0].pop("world", None)
                 for transition in video_store.TRANSITIONS:
                     p["beats"][0]["transition"] = transition
                     video_store.validate(p)

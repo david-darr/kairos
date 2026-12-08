@@ -17,7 +17,9 @@ const TAU = Math.PI * 2;
 const hex2 = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
 const channels = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 // The one flat darker shade of a colour (core/character_store.shade: each channel times k).
-export const shade = (c, k = .8) => '#' + channels(c).map(v => hex2(v * k)).join('');
+// A world beat's ink look (world.js inkSpec) names one `pure` colour that takes no shade: a white face stays pure white.
+let pure = null;
+export const shade = (c, k = .8) => c === pure ? c : '#' + channels(c).map(v => hex2(v * k)).join('');
 export const mix = (a, b, k) => { const x = channels(a), y = channels(b); return '#' + x.map((v, i) => hex2(v * (1 - k) + y[i] * k)).join(''); };
 const light = c => { const [r, g, b] = channels(c); return (r * .299 + g * .587 + b * .114) / 255; };
 
@@ -582,6 +584,7 @@ function robotHead(g, d, spec, geo, view, state) {
 export function drawFlat(g, spec, x, y, H, state) {
   const view = state.view || 'front', pose = state.pose, facing = state.facing === 'left' ? -1 : 1;
   const geo = flatGeometry(spec, H, view), d = { o: geo.outline, ol: spec.palette.outline };
+  pure = spec.pure || null;
   g.save();
   g.translate(x, y - pose.lift * H);
   g.scale(pose.sx * (view === 'front' || view === 'back' ? 1 : facing), pose.sy);
@@ -605,6 +608,7 @@ export function drawFlat(g, spec, x, y, H, state) {
   if (geo.robot) robotHead(g, d, spec, geo, view, state); else personHead(g, d, spec, geo, view, state);
   g.restore();
   g.restore();
+  pure = null;
   return flatBox(spec, x, y, H, state);
 }
 
