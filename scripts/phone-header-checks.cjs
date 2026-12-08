@@ -81,8 +81,11 @@ async function main() {
         await titleRow(`${width}×${height}: Library ${section}`, safeTop + 30);
       }
       await js("document.querySelector('.design-card').click()");
-      await waitFor("!!document.querySelector('.design-page-identity h2')"); await delay(550);
-      await titleRow(`${width}×${height}: Library design view`, safeTop + 30);
+      // 2026-12-07: a design covers a phone's screen under floating pills (makesPane.js createMakesPhoneBar) instead of a title row.
+      await waitFor("!!document.querySelector('.design-page .makes-phone-bar .makes-phone-close')?.getClientRects().length"); await delay(550);
+      const pills = await js(`(() => { const bar = document.querySelector('.design-page .makes-phone-bar'); const close = bar?.querySelector('.makes-phone-close')?.getBoundingClientRect(); const menu = document.querySelector('.ms-menu-btn'); return close ? { top: Math.round(close.top), w: Math.round(close.width), h: Math.round(close.height), fits: [...bar.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= innerWidth + 1), menu: !menu || menu.hidden || !menu.getClientRects().length } : null; })()`);
+      assertions++;
+      assert.ok(pills && pills.w >= 44 && pills.h >= 44 && pills.fits && pills.menu && pills.top >= safeTop, `${width}×${height}: Library design view: Close leads its pills below the status bar, with no menu button: ${JSON.stringify(pills)}`);
       for (const [name, section] of [['design', null], ['designs', 'designs']]) {
         if (section) await navigate('library', { section });
         const shot = await cdp('Page.captureScreenshot');

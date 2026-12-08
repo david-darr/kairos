@@ -691,17 +691,22 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     const small = await js(`[...document.querySelectorAll('.design-toolbar .btn, .design-modes .btn, .design-composer .btn, .design-page-header .btn')].filter(b => b.offsetParent && Math.round(b.getBoundingClientRect().height) < 44).map(b => b.textContent)`);
     assert.deepEqual(small, [], `44px targets at ${width}`);
     assert.ok(await js("!!document.querySelector('.design-model-btn') && document.querySelector('.design-model-btn').offsetParent !== null"), 'the model picker is on the phone too');
+    // 2026-12-07: at 600px and under the design covers the screen under floating pills (makesPane.js createMakesPhoneBar): close on the
+    // left; comments, share and export and more on the right; the page's own back and options buttons give way to them.
     assert.ok(await js(`(() => {
-      const title = document.querySelector('.design-page-identity h2').getBoundingClientRect();
-      const buttons = [...document.querySelectorAll('.design-page-header > button')].filter(n => n.getClientRects().length);
+      const page = document.querySelector('.design-page').getBoundingClientRect();
+      const bar = document.querySelector('.design-page .makes-phone-bar').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('.design-page .makes-phone-bar button')].filter(n => n.getClientRects().length);
+      const labels = buttons.map(n => n.getAttribute('aria-label'));
       const model = document.querySelector('.design-page .design-model-btn').getBoundingClientRect();
-      const name = document.querySelector('.design-page-identity strong').getBoundingClientRect();
-      return buttons.length === 2 && buttons.every(n => { const r = n.getBoundingClientRect(), s = getComputedStyle(n);
-        return Math.abs(r.top - title.top) <= 1 && r.left >= title.right && Math.round(r.width) === 46 && Math.round(r.height) === 46 && parseFloat(s.borderRadius) >= 23;
-      }) && name.top >= title.bottom && model.top >= title.bottom;
-    })()`), `Library has a title and two round actions above its content at ${width}`);
-    // The phone sidebar's menu button (mobileSidebar.js): the board list has it; the pager hides it.
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+      const old = [...document.querySelectorAll('.design-page-header > button')].filter(n => n.getClientRects().length);
+      return Math.round(page.width) === innerWidth && Math.round(page.bottom) === innerHeight && !old.length
+        && labels[0] === 'Close' && ['Comments', 'Share and export', 'More'].every(l => labels.some(x => x.startsWith(l)))
+        && buttons.every(n => { const r = n.getBoundingClientRect(); return Math.round(r.width) >= 44 && Math.round(r.height) >= 44 && r.right <= innerWidth + 1; })
+        && model.top >= bar.bottom - 1;
+    })()`), `a design from Library covers the phone under its pills, with the model picker below them at ${width}`);
+    // The phone sidebar's menu button (mobileSidebar.js) stays off a full-screen design: Close is the way back.
+    await waitFor("document.querySelector('.ms-menu-btn').hidden");
     await noErrorToasts(`phone ${width}`);
     await capture(`design-phone-${width}`);
     // More lists every tab but Home and Chats; Design is not one of them any more.
@@ -737,15 +742,14 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     await waitFor("/2 \\/ 3/.test(document.querySelector('.design-focus-bar strong').textContent)");
     await capture(`design-phone-pager-${width}`);
     await js("document.querySelector('.design-focus-bar [aria-label=\"Close focus\"]').click()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+    await waitFor("!document.querySelector('.design-focus iframe') && document.querySelector('.ms-menu-btn').hidden");
     // A draft keeps the composer clear of the bottom edge.
     await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = 'warmer'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
     // The draft grows the composer (is-active); its geometry settles a frame or two later.
     await waitFor("Math.abs(document.querySelector('.design-composer').getBoundingClientRect().bottom - (innerHeight - 12)) <= 1");
     assert.ok(true, 'Draft composer clears the bottom edge by 12px');
     await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+    await waitFor("document.querySelector('.ms-menu-btn').hidden");
     await navigate('chat', { sessionId: 's1', mobileConversation: true });
     await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', '${PID}'))`);
     await waitFor("!!document.querySelector('.makes-pane .design-model-btn')?.offsetParent && !document.querySelector('.makes-pane .design-model-btn').disabled");
@@ -759,15 +763,17 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     const settling = "(() => { const pane = document.querySelector('.makes-pane'); return document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1 && (pane.contains(a.effect.target) || a.effect.target.contains(pane))); })()";
     await waitFor(`${settling}.length === 0`, 4000);
     assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], `the Makes pane is measured once it has settled at ${width}`);
+    // 2026-12-07: the pane covers the phone under floating pills instead of its header (makes-pane.css "Phones: full screen").
     assert.ok(await js(`(() => {
       const pane = document.querySelector('.makes-pane'), r = pane.getBoundingClientRect();
-      const title = pane.querySelector('.artifact-tab-panel:not([hidden]) .makes-head h2').getBoundingClientRect();
-      const buttons = [...pane.querySelectorAll('.artifact-tab-panel:not([hidden]) .makes-head :is(button, a)')].filter(n => n.getClientRects().length);
+      const bar = pane.querySelector('.makes-phone-bar').getBoundingClientRect();
+      const buttons = [...pane.querySelectorAll('.makes-phone-bar button')].filter(n => n.getClientRects().length);
       const model = pane.querySelector('.design-model-btn'), m = model.getBoundingClientRect();
-      return r.width <= innerWidth && buttons.length >= 4 && buttons.every(n => { const b = n.getBoundingClientRect();
-        return b.top >= title.top - 1 && Math.round(b.width) >= 44 && Math.round(b.height) >= 44 && b.right <= innerWidth + 1;
-      }) && m.top >= title.bottom && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)?.closest('.design-model-btn') === model;
-    })()`), `a design in the Makes pane keeps its phone header, 44px targets and accessible model picker at ${width}`);
+      return r.width <= innerWidth && Math.round(r.bottom) === innerHeight && buttons.length >= 4 && buttons.every(n => { const b = n.getBoundingClientRect();
+        return Math.round(b.width) >= 44 && Math.round(b.height) >= 44 && b.right <= innerWidth + 1;
+      }) && getComputedStyle(pane.querySelector('.artifact-tab-panel:not([hidden]) .makes-head')).display === 'none'
+        && m.top >= bar.bottom - 1 && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)?.closest('.design-model-btn') === model;
+    })()`), `a design in the Makes pane covers the phone under its pills, with 44px targets and an accessible model picker at ${width}`);
     // A tap focuses the button first (a script's click() does not), and the sheet gives focus back to what had it.
     await js("(() => { const b = document.querySelector('.makes-pane .design-model-btn'); b.focus(); b.click(); })()");
     // Phone menus move into the board's modal sheet, outside the chat pane.
@@ -786,7 +792,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     await js("document.querySelector('.ms-model-sheet .ms-sheet-header [aria-label=\"Close\"]').click()");
     try { await waitFor("!document.querySelector('.ms-model-sheet') && document.querySelector('.makes-pane .design-model-btn').getAttribute('aria-expanded') === 'false' && document.querySelectorAll('.makes-pane .model-connection-item').length >= 2 && document.activeElement === document.querySelector('.makes-pane .design-model-btn')"); }
     catch (error) { throw new Error(error.message + ' ' + JSON.stringify(await js("({ sheet: !!document.querySelector('.ms-model-sheet'), expanded: document.querySelector('.makes-pane .design-model-btn')?.getAttribute('aria-expanded'), items: document.querySelectorAll('.makes-pane .model-connection-item').length, active: String(document.activeElement?.className).slice(0, 60), panes: document.querySelectorAll('.makes-pane').length })"))); }
-    await js("document.querySelector('.makes-pane [aria-label=\"Close Makes\"]').click()");
+    await js("document.querySelector('.makes-pane .makes-phone-close').click()");
     await waitFor("!document.querySelector('.chat-layout .makes-pane')");
     // Closing hides the pane and keeps its makes (the Design pane was disposed); close them too so the next width starts clean.
     await js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");

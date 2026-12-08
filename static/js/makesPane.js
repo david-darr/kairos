@@ -6,11 +6,15 @@
 //   makesPickerRow()       one row of the picker menu: type badge, name, a line under it, a check, and close for an open one.
 //   fullscreenPane()       a true overlay: the pane covers the window, Escape (handled by the caller) leaves, focus comes back.
 //   fadeIn()               the cross-fade when a version changes, on --rd-dur-fade, off under reduced motion.
+//   createMakesPhoneBar()  a phone's controls (600px and under, 2026-12-07): the make covers the screen under floating pills, close on
+//                          the left, comments, share and more on the right, then the make's name, its version and its view.
+//   openMakesSheet()       a bottom sheet of rows (mobileSheet.js) for a phone's comments, share and export, versions and more.
 //
 // The look is the popup family's (redesign-parts.css) with makes-pane.css on top. Colours live in kairos-theme.css only.
 import { el } from './api.js';
 import { iconButton } from './popupKit.js';
 import { motionMs, motionCurve } from './motionTokens.js';
+import { openMobileSheet } from './mobileSheet.js';
 
 const S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 const ICON = {
@@ -24,6 +28,11 @@ const ICON = {
   chevron: `<svg ${S}><path d="m7 10 5 5 5-5"/></svg>`,
   stack: `<svg ${S}><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></svg>`,
   close: `<svg ${S}><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>`,
+  comment: `<svg ${S}><path d="M12 4.5c4.4 0 8 3.1 8 7s-3.6 7-8 7H5.5a1.5 1.5 0 0 1-1.5-1.5v-5.5c0-3.9 3.6-7 8-7z"/></svg>`,
+  more: `<svg ${S}><circle cx="5.5" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="18.5" cy="12" r="1.1"/></svg>`,
+  eye: `<svg ${S}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>`,
+  code: `<svg ${S}><path d="m8.5 7-5 5 5 5"/><path d="m15.5 7 5 5-5 5"/></svg>`,
+  plus: `<svg ${S}><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
 };
 export const MAKES_ICON = ICON;
 
@@ -179,4 +188,103 @@ export function fullscreenPane(panel, { onChange } = {}) {
     onChange?.(false);
   };
   return { isOn: () => on, enter, leave, toggle: () => (on ? leave() : enter()) };
+}
+
+// -- phones (2026-12-07) ----------------------------------------------------------------------------------------------
+// At 600px and under a make or a design covers the screen, and its controls are floating pills (makes-pane.css "Phones:
+// full screen"). Wider windows never see this bar: CSS shows it only at that width.
+export const makesPhone = window.matchMedia('(max-width: 600px)');
+export const makesPhoneOn = () => makesPhone.matches;
+
+/**
+ * The phone bar. Handlers get the button that was pressed: onClose, onComments, onShare, onMore, onPicker, onVersions,
+ * onView(mode), onZoom(-1 | 0 | 1) (0 fits). `picker: false` shows the name as plain words (Library has one make open).
+ * set({ name, badge, version, view, comments, share, zoom }) paints it: version is a label or null, view 'preview' | 'code' | null,
+ * comments a count, true or null (no comments here), zoom a percentage or null.
+ */
+export function createMakesPhoneBar({ picker = true, onClose, onComments, onShare, onMore, onPicker, onVersions, onView, onZoom } = {}) {
+  const press = (label, icon, name, run) => {
+    const button = iconButton({ label, icon, className: `makes-phone-btn makes-phone-${name}`, onclick: () => run?.(button) });
+    return button;
+  };
+  const close = press('Close', ICON.close, 'close', onClose);
+  const comments = press('Comments', ICON.comment, 'comments', onComments);
+  const count = el('span', { class: 'makes-phone-count', hidden: true });
+  comments.append(count);
+  const share = press('Share and export', ICON.export, 'share', onShare);
+  const more = press('More', ICON.more, 'more', onMore);
+  for (const node of [comments, share, more]) node.setAttribute('aria-haspopup', 'dialog');
+  const name = el('span', { class: 'makes-phone-name', text: 'Makes' });
+  const badge = el('span', { class: 'makes-phone-badge', hidden: true });
+  const title = picker
+    ? el('button', { type: 'button', class: 'makes-phone-title rd-press rd-press-row', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': 'Makes in this chat',
+      onclick: () => onPicker?.(title) }, [name, badge])
+    : el('div', { class: 'makes-phone-title' }, [name, badge]);
+  if (picker) title.insertAdjacentHTML('beforeend', ICON.chevron);
+  const version = el('button', { type: 'button', class: 'makes-phone-version rd-press rd-press-row', 'aria-haspopup': 'dialog', hidden: true, onclick: () => onVersions?.(version) });
+  let mode = null;
+  const view = press('Show the code', ICON.code, 'view', () => onView?.(mode === 'code' ? 'preview' : 'code'));
+  const zoomOut = el('button', { type: 'button', class: 'makes-phone-btn makes-phone-zoom-out rd-press rd-press-round', text: '−', 'aria-label': 'Zoom out', onclick: () => onZoom?.(-1) });
+  const zoomLabel = el('button', { type: 'button', class: 'makes-phone-zoom rd-press rd-press-row', text: '100%', 'aria-label': 'Fit all boards', onclick: () => onZoom?.(0) });
+  const zoomIn = el('button', { type: 'button', class: 'makes-phone-btn makes-phone-zoom-in rd-press rd-press-round', text: '+', 'aria-label': 'Zoom in', onclick: () => onZoom?.(1) });
+  const right = el('div', { class: 'makes-phone-pill makes-phone-tools' }, [view, zoomOut, zoomLabel, zoomIn]);
+  const root = el('div', { class: 'makes-phone-bar', role: 'toolbar', 'aria-label': 'This make' }, [
+    el('div', { class: 'makes-phone-row' }, [el('div', { class: 'makes-phone-pill makes-phone-round' }, [close]), el('div', { class: 'makes-phone-pill makes-phone-actions' }, [comments, share, more])]),
+    el('div', { class: 'makes-phone-row' }, [el('div', { class: 'makes-phone-pill makes-phone-identity' }, [title, version]), right]),
+  ]);
+  return {
+    root, close, comments, share, more, title, version, view, zoomLabel,
+    set(state = {}) {
+      name.textContent = state.name || 'Makes';
+      badge.textContent = state.badge || ''; badge.hidden = !state.badge;
+      if (picker) title.setAttribute('aria-label', state.name ? `${state.name}. Makes in this chat` : 'Makes in this chat');
+      version.hidden = !state.version;
+      if (state.version) { version.textContent = state.version.replace(/ of \d+$/, ''); version.setAttribute('aria-label', `Version history, ${state.version}`); }
+      mode = state.view || null;
+      view.hidden = !mode;
+      const label = mode === 'code' ? 'Show the preview' : 'Show the code';
+      view.innerHTML = mode === 'code' ? ICON.eye : ICON.code; view.title = label; view.setAttribute('aria-label', label);
+      const zoomed = Number.isFinite(state.zoom);
+      zoomOut.hidden = zoomLabel.hidden = zoomIn.hidden = !zoomed;
+      if (zoomed) zoomLabel.textContent = `${Math.round(state.zoom)}%`;
+      right.hidden = !mode && !zoomed;
+      comments.hidden = state.comments === null || state.comments === undefined;
+      const n = typeof state.comments === 'number' ? state.comments : 0;
+      count.hidden = !n; count.textContent = n ? String(n) : '';
+      comments.setAttribute('aria-label', n ? `Comments, ${n}` : 'Comments');
+      share.hidden = state.share === false;
+    },
+  };
+}
+
+/**
+ * A bottom sheet of rows for a phone. rows: { text, hint, badge, active, disabled, danger, href, filename, run }. A row with
+ * `href` is a download link; any other runs after the sheet has closed. `add` puts a + in the sheet's header ({ label, run }).
+ * Null on anything wider than a phone (mobileSheet.js), so callers can fall back.
+ */
+export function openMakesSheet({ title, opener, rows = [], empty = '', note = '', kind = '', add = null }) {
+  const list = el('div', { class: 'makes-sheet-list', role: 'list' });
+  const content = el('div', { class: `makes-sheet${kind ? ` makes-sheet-${kind}` : ''}`, 'data-makes-sheet': kind || 'list' }, [note ? el('p', { class: 'makes-sheet-note', text: note }) : null, list].filter(Boolean));
+  const sheet = openMobileSheet({ title, content, opener });
+  if (!sheet) return null;
+  const leave = run => { sheet.close(); if (run) setTimeout(run, 0); };
+  for (const row of rows) {
+    const words = el('span', { class: 'makes-sheet-text' }, [el('strong', { text: row.text }), row.hint ? el('small', { text: row.hint }) : null].filter(Boolean));
+    const parts = [row.badge ? el('span', { class: 'makes-sheet-badge', text: row.badge, 'aria-hidden': 'true' }) : null, words,
+      row.active ? el('span', { class: 'makes-sheet-check', text: '✓', 'aria-hidden': 'true' }) : null].filter(Boolean);
+    const cls = `makes-sheet-row${row.danger ? ' danger' : ''}${row.active ? ' is-active' : ''}`;
+    const node = row.href
+      ? el('a', { class: cls, role: 'listitem', href: row.href, download: row.filename || '', onclick: () => setTimeout(() => sheet.close(), 0) }, parts)
+      : el('button', { type: 'button', class: cls, role: 'listitem', disabled: !!row.disabled, onclick: () => leave(row.run) }, parts);
+    if (row.id) node.dataset.row = row.id;
+    if (row.active) node.setAttribute('aria-current', 'true');
+    list.append(node);
+  }
+  if (!rows.length) list.replaceWith(el('div', { class: 'makes-sheet-empty' }, [el('span', { class: 'makes-sheet-empty-mark', 'aria-hidden': 'true' }), el('p', { text: empty || 'Nothing here yet.' })]));
+  if (!rows.length) content.querySelector('.makes-sheet-empty-mark').innerHTML = kind === 'comments' ? ICON.comment : ICON.stack;
+  if (add) {
+    const plus = iconButton({ label: add.label, icon: ICON.plus, className: 'makes-sheet-add ms-glass', onclick: () => leave(add.run) });
+    sheet.dialog.querySelector('.ms-sheet-header')?.insertBefore(plus, sheet.dismiss);
+  }
+  return sheet;
 }

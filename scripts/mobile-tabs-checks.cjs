@@ -781,8 +781,11 @@ async function run(ctx) {
       await titleRow(`${name}: Library ${section}`, top + nudge + 18);
     }
     await js("document.querySelector('.design-card').click()");
-    await waitFor("!!document.querySelector('.design-page-identity h2')"); await delay(500);
-    await titleRow(`${name}: Library design view`, top + nudge + 18);
+    // 2026-12-07: a design covers a phone's screen under floating pills (makesPane.js createMakesPhoneBar) instead of a title row:
+    // Close leads them, clear of the status bar, and the sidebar's menu button stays off it.
+    await waitFor("!!document.querySelector('.design-page .makes-phone-bar .makes-phone-close')?.getClientRects().length"); await delay(500);
+    const pills = await js(`(() => { const bar = document.querySelector('.design-page .makes-phone-bar'); const close = bar?.querySelector('.makes-phone-close')?.getBoundingClientRect(); const menu = document.querySelector('.ms-menu-btn'); return close ? { top: Math.round(close.top), w: Math.round(close.width), h: Math.round(close.height), fits: [...bar.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= innerWidth + 1), menu: !menu || menu.hidden || !menu.getClientRects().length } : null; })()`);
+    ok(pills && pills.w >= 44 && pills.h >= 44 && pills.fits && pills.menu && pills.top >= top + nudge, `${name}: Library design view: Close leads its pills below the status bar, with no menu button: ${JSON.stringify(pills)}`);
     await openSettings('notes'); await titleRow(`${name}: Settings`, top + nudge + 6);
     await js("document.querySelector('.settings-nav-item[data-section=\"remote\"]').click()"); await waitFor("document.querySelector('.settings-mobile-page').dataset.mobileView === 'page'"); await delay(400);
     await titleRow(`${name}: a Settings page`, top + nudge + 6);

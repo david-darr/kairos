@@ -4,7 +4,7 @@ import { installDesignAutoOpen } from './designAutoOpen.js';
 import { mountChatPane } from './chatPaneLayout.js';
 import { desktopPanes } from './chatPaneStack.js';
 import { motionMs } from './motionTokens.js';
-import { createMakesControls, makesPickerRow, fullscreenPane, fadeIn } from './makesPane.js';
+import { createMakesControls, makesPickerRow, fullscreenPane, fadeIn, createMakesPhoneBar, openMakesSheet, makesPhoneOn } from './makesPane.js';
 import { mountSharedDesignCanvas } from './sharedDesignCanvas.js';
 import { mountDesignModelPicker } from './designModelPicker.js';
 import { renderArtifact, loadingSkeleton, renderSource } from './artifactViewer.js';
@@ -350,7 +350,7 @@ export function showArtifactPane(opener) {
   current.draftOpened = false;
   attachViewer(current, host);
   // The list opens once the pane has settled: the chat column narrows while it slides in, and any scroll that causes would close the menu.
-  if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openMakesPicker(current.controls.picker); }, motionMs('--rd-dur-push', 280) + 80);
+  if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openMakesPicker(makesPhoneOn() ? current.phone.title : current.controls.picker); }, motionMs('--rd-dur-push', 280) + 80);
   else { remountDesign(current.active); ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
 }
 
@@ -471,12 +471,93 @@ function syncControls(current) {
   const controls = current.controls;
   controls.setCount(current.tabs.length);
   current.panel.dataset.count = String(current.tabs.length);
-  if (!tab) return;
+  if (!tab) { current.phone.set({ share: false }); return; }
   const design = isDesign(tab);
-  controls.setView(design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null);
-  controls.setVersion(design ? designVersion(tab) : isMake(tab) ? tab.make?.version() || null : fileVersion(tab));
+  const view = design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null;
+  const version = design ? designVersion(tab) : isMake(tab) ? tab.make?.version() || null : fileVersion(tab);
+  controls.setView(view);
+  controls.setVersion(version);
   controls.setCopy(design ? !!tab.design : !!tab.content.copyText);
   controls.setDownload(design ? (tab.design ? 'export' : null) : tab.download || null);
+  // A phone's floating pills (makesPane.js createMakesPhoneBar) show the same make.
+  const canvas = design && tab.design && !tab.code ? tab.design.state() : null;
+  current.phone.set({ name: tab.name, badge: tab.badge.textContent, version: version?.label || null, view,
+    comments: design ? (tab.design ? tab.design.commentCount() : null) : tab.review ? tab.review.saved().length : null,
+    share: design ? !!tab.design : !!(tab.download || tab.content.copyText), zoom: canvas?.view === 'canvas' ? canvas.zoom * 100 : null });
+}
+
+// -- a phone's sheets (2026-12-07): comments, share and export, versions, more. Each is a bottom sheet (makesPane.js openMakesSheet). --
+function phoneComments(current, anchor) {
+  const tab = current.active;
+  if (!tab) return;
+  if (isDesign(tab)) { tab.design?.togglePanel('comments'); return; }
+  if (!tab.review) return;
+  openMakesSheet({ title: 'Comments', kind: 'comments', opener: anchor, empty: 'No comments yet',
+    note: 'Pick the part you mean, then say what should change. Comments go to the chat with your next message.',
+    add: { label: 'Add a comment', run: () => tab.review?.select() },
+    rows: tab.review.saved().map(item => ({ text: item.comment, hint: item.label, run: () => tab.review?.edit(item) })) });
+}
+function phoneShare(current, anchor) {
+  const tab = current.active;
+  if (!tab) return;
+  const rows = [];
+  if (isDesign(tab)) {
+    if (!tab.design) return;
+    for (const choice of tab.design.exportChoices()) rows.push({ id: `export-${choice.format}`, text: choice.label, hint: choice.ok ? '' : 'Needs the Kairos desktop app', disabled: !choice.ok,
+      run: () => tab.design?.exportAs(choice.format) });
+    rows.push({ id: 'copy', text: 'Copy the board as HTML', run: () => copyMake(tab) });
+  } else {
+    if (tab.download?.href) rows.push({ id: 'download', text: isMake(tab) && tab.make?.meta?.type === 'app' ? 'Download as one HTML file' : 'Download', hint: tab.download.filename || '',
+      href: tab.download.href, filename: tab.download.filename || '' });
+    if (tab.content.copyText) rows.push({ id: 'copy', text: 'Copy', hint: 'The version on show', run: () => copyMake(tab) });
+  }
+  openMakesSheet({ title: 'Share and export', kind: 'share', opener: anchor, rows, note: tab.name, empty: 'Nothing to export yet.' });
+}
+function phoneVersions(current, anchor) {
+  const tab = current.active;
+  if (!tab) return;
+  if (isDesign(tab)) { tab.design?.togglePanel('versions'); return; }
+  let rows = [];
+  if (isMake(tab)) {
+    const list = (tab.make?.meta?.versions || []).map(v => v.n);
+    const at = list.indexOf(tab.make?.shown);
+    rows = (tab.make?.meta?.versions || []).map((v, index) => ({ text: `Version ${v.n}`, hint: [v.n === tab.make.meta.latest ? 'Latest' : '', v.by ? `by ${v.by}` : ''].filter(Boolean).join(' · '),
+      active: index === at, run: async () => { await tab.make?.step(index - at); if (viewer === current) syncControls(current); } })).reverse();
+  } else {
+    const versions = tab.versions || [tab.url];
+    rows = versions.map((url, index) => ({ text: `Version ${index + 1}`, hint: index === versions.length - 1 ? 'Latest' : '', active: url === tab.url,
+      run: () => switchArtifactVersion(current, tab, url) })).reverse();
+  }
+  openMakesSheet({ title: 'Versions', kind: 'versions', opener: anchor, rows, note: tab.name, empty: 'Only one version so far.' });
+}
+function phoneMore(current, anchor) {
+  const tab = current.active;
+  const rows = [];
+  if (tab) {
+    const design = isDesign(tab);
+    const view = design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null;
+    rows.push({ id: 'versions', text: 'Version history', run: () => phoneVersions(current, anchor) });
+    if (view) rows.push({ id: 'view', text: view === 'code' ? 'Show the preview' : 'Show the code', run: () => setView(current, tab, view === 'code' ? 'preview' : 'code') });
+    if (design && tab.design) {
+      const listed = tab.design.state().view === 'list';
+      rows.push({ id: 'canvas', text: listed ? 'Show the canvas' : 'Show the board list', hint: listed ? 'Pan and pinch to zoom' : '', run: () => { tab.design?.setView(listed ? 'canvas' : 'list'); syncControls(current); } },
+        { id: 'fit', text: 'Fit all boards', run: () => { tab.design?.setView('canvas'); tab.design?.fit(); syncControls(current); } },
+        { id: 'board', text: 'Add a board', run: () => tab.design?.addBoard() },
+        { id: 'tokens', text: 'Tokens', run: () => tab.design?.togglePanel('tokens') },
+        { id: 'library', text: 'Open in Library', run: () => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'library', section: 'designs', designId: tab.url.match(DESIGN_URL)[1] } })) });
+    }
+    if (isMake(tab)) rows.push({ id: 'library', text: 'Open in Library', run: () => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'library', section: 'makes', makeId: tab.url.match(MAKE_URL)[1] } })) });
+    if (tab.sessionId !== context.sessionId) rows.push({ id: 'chat', text: 'Open its chat', hint: titleFor(tab.sessionId), run: () => goToChat(tab.sessionId) });
+  }
+  rows.push({ id: 'switch', text: 'Makes in this chat', hint: `${current.tabs.length} open`, run: () => openMakesPicker(current.phone.title) });
+  if (tab) rows.push({ id: 'close', text: 'Close this make', hint: tab.name, run: () => { if (current.tabs.includes(tab)) closeTab(current, tab); } });
+  openMakesSheet({ title: 'More', kind: 'more', opener: anchor, rows });
+}
+function phoneZoom(current, direction) {
+  const canvas = current.active?.design;
+  if (!canvas) return;
+  if (!direction) canvas.fit(); else canvas.zoomTo(canvas.state().zoom * (direction > 0 ? 1.25 : 0.8));
+  syncControls(current);
 }
 
 // Synchronous, right as the tab becomes visible: restoring a frame later
@@ -859,12 +940,26 @@ function createViewer(host, sessionId, opener, { parked = false, design = false 
     onClose: () => hideArtifact(),
   });
   const panel = el('aside', { class: 'artifact-panel artifact-viewer makes-pane', role: 'region', tabindex: '-1', 'aria-label': 'Makes' });
+  // A phone (600px and under) shows the make full screen under these floating pills; CSS hides them on anything wider.
+  const phone = createMakesPhoneBar({
+    onClose: () => hideArtifact(),
+    onComments: anchor => phoneComments(current, anchor),
+    onShare: anchor => phoneShare(current, anchor),
+    onMore: anchor => phoneMore(current, anchor),
+    onPicker: anchor => (anchor.getAttribute('aria-expanded') === 'true' ? closeOptionMenu() : openMakesPicker(anchor)),
+    onVersions: anchor => phoneVersions(current, anchor),
+    onView: mode => { if (current.active) setView(current, current.active, mode); },
+    onZoom: direction => phoneZoom(current, direction),
+  });
+  panel.addEventListener('design-view', () => { if (current?.active && makesPhoneOn()) syncControls(current); });
   const empty = el('div', { class: 'artifact-empty' }, [
     el('header', { class: 'artifact-header makes-head' }, [el('div', { class: 'makes-title' }, [el('h2', { text: 'Makes' })]), controls.root]),
     el('p', { class: 'meta', text: EMPTY_TEXT }),
   ]);
-  panel.append(empty);
-  current = { panel, tabs, opener, controls, empty, visible: true, wanted: true, maximized: false, transcripts: new Map(), completedEntries: new Map() };
+  // After the empty state, never the pane's first child: the desktop shell pads a pane's first child clear of the window buttons
+  // (chat-workspace.css). CSS puts the bar on top at a phone's width (order: -1).
+  panel.append(empty, phone.root);
+  current = { panel, tabs, opener, controls, phone, empty, visible: true, wanted: true, maximized: false, transcripts: new Map(), completedEntries: new Map() };
   current.fullscreen = fullscreenPane(panel, { onChange: on => {
     controls.setFullscreen(on);
     // Full screen is the whole window: a maximized pane steps aside while it lasts and comes back after.
@@ -980,7 +1075,7 @@ export async function openArtifact(sessionId, url, name, opener, { background = 
   if (!background || !current.active) {
     activateTab(current, tab);
     // Opened for you (a design as it is made) keeps your focus where it is.
-    if (!quiet) current.controls.close.focus({ preventScroll: true });
+    if (!quiet) (makesPhoneOn() ? current.phone.close : current.controls.close).focus({ preventScroll: true });
   }
   savePane();
   await tab.ready;

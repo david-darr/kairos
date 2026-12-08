@@ -15,7 +15,7 @@ import { api, el, toast, openPanelDialog, clearSharedReads } from './api.js';
 import { workspaceEmpty as emptyState } from './workspaceParts.js';
 import { segmented } from './kairosParts.js';
 import { mountMake } from './makesViewer.js';
-import { fadeIn } from './makesPane.js';
+import { fadeIn, createMakesPhoneBar, openMakesSheet, makesPhoneOn } from './makesPane.js';
 
 const go = (tab, options = {}) => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
 export const MAKE_TYPES = [{ value: 'all', text: 'All' }, { value: 'design', text: 'Designs' }, { value: 'app', text: 'Apps' },
@@ -327,6 +327,16 @@ export async function renderMakesGallery(host, { type = 'all', onNewDesign, onDe
   return { refresh, state, dispose: () => galleryCleanup() };
 }
 
+// A phone's + (2026-12-07): one sheet to start a design or a make. False on anything wider, where the buttons are on the page.
+export function openNewMakeSheet(opener, { onNewDesign, onDesignChat } = {}) {
+  if (!makesPhoneOn()) return false;
+  return !!openMakesSheet({ title: 'New', kind: 'new', opener, rows: [
+    { id: 'design', badge: 'Design', text: 'New design', hint: 'An empty canvas to add boards to', run: () => onNewDesign?.(opener) },
+    { id: 'design-chat', badge: 'Design', text: 'Design with a model', hint: 'Describe it in a chat and the model builds the boards', run: () => onDesignChat?.() },
+    { id: 'make', badge: 'Make', text: 'Make something in a chat', hint: 'Ask for an app, a document, a diagram or code', run: () => go('chat', { mobileConversation: true }) },
+  ] });
+}
+
 // -- one make, full page in Library -----------------------------------------------------------------------------
 
 let pageCleanup = () => {};
@@ -358,7 +368,32 @@ export async function openMakePage(container, makeId, { version = null } = {}) {
     el('span', { class: 'design-spacer' }), views, stepper, options, actionsHost]);
   const content = el('div', { class: 'artifact-preview makes-page-content' });
   const body = el('div', { class: 'artifact-tab-panel makes-page-body' }, [content]);
-  const page = el('div', { class: 'makes-page rd-push-in', 'data-make-id': makeId }, [header, body]);
+  // A phone (600px and under) shows the make full screen under floating pills, as the chat's Makes pane does (makesPane.js).
+  const copyShown = async () => {
+    try { await navigator.clipboard.writeText(String(await content.copyText?.() ?? '')); toast('Copied.', 'success'); } catch { toast('Could not copy this make.', 'error'); }
+  };
+  const phone = createMakesPhoneBar({ picker: false,
+    onClose: () => go('library', { section: 'makes' }),
+    onView: mode => { content.views?.set(mode); fadeIn(content); sync(); },
+    onVersions: anchor => versionsSheet(anchor),
+    onShare: anchor => openMakesSheet({ title: 'Share and export', kind: 'share', opener: anchor, note: title.textContent, empty: 'Nothing to export yet.', rows: [
+      tab.download?.href ? { id: 'download', text: tab.make?.meta?.type === 'app' ? 'Download as one HTML file' : 'Download', hint: tab.download.filename || '', href: tab.download.href, filename: tab.download.filename || '' } : null,
+      content.copyText ? { id: 'copy', text: 'Copy', hint: 'The version on show', run: copyShown } : null].filter(Boolean) }),
+    onMore: anchor => openMakesSheet({ title: 'More', kind: 'more', opener: anchor, rows: [
+      { id: 'versions', text: 'Version history', run: () => versionsSheet(anchor) },
+      ...(tab.make?.meta && item ? actionsFor(item, { version: tab.make.shown, done: (what, copy) => what === 'duplicate' && copy?.id
+        ? go('library', { section: 'makes', makeId: copy.id }) : go('library', { section: 'makes' }) })
+        .filter(action => action.id !== 'open' && action.id !== 'export')
+        .map(action => ({ id: action.id, text: action.text, disabled: !!action.disabled, danger: !!action.danger, run: () => action.run() })) : [])] }),
+  });
+  function versionsSheet(anchor) {
+    const versions = tab.make?.meta?.versions || [];
+    const at = versions.findIndex(v => v.n === tab.make?.shown);
+    openMakesSheet({ title: 'Versions', kind: 'versions', opener: anchor, note: title.textContent, empty: 'Only one version so far.',
+      rows: versions.map((v, index) => ({ text: `Version ${v.n}`, hint: [v.n === tab.make.meta.latest ? 'Latest' : '', v.by ? `by ${v.by}` : ''].filter(Boolean).join(' · '),
+        active: index === at, run: async () => { await tab.make?.step(index - at); sync(); } })).reverse() });
+  }
+  const page = el('div', { class: 'makes-page rd-push-in', 'data-make-id': makeId }, [phone.root, header, body]);
   container.replaceChildren(page);
   container.classList.add('library-make-open');
   try { history.replaceState(null, '', `#/library/makes/${makeId}`); } catch { /* Not essential. */ }
@@ -377,6 +412,8 @@ export async function openMakePage(container, makeId, { version = null } = {}) {
       [...views.querySelectorAll('button')].forEach((button, i) => { button.setAttribute('aria-checked', String(i === index)); button.tabIndex = i === index ? 0 : -1; });
     }
     if (make?.meta) paintActions(make.meta, make.shown);
+    phone.set({ name: title.textContent, badge: badge.textContent, version: v?.label || null, view: content.views?.mode || null, comments: null,
+      share: !!(tab.download?.href || content.copyText) });
   };
   async function step(delta) { await tab.make?.step(delta); sync(); }
   function paintActions(meta, shown) {
