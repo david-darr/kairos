@@ -737,7 +737,9 @@ if (projectElement && document.getElementById('kd-canvas')) {
   try {
     const params = new URLSearchParams(location.search);
     const m = mount(document.getElementById('kd-canvas'), JSON.parse(projectElement.textContent), { aspect: params.get('aspect') || undefined,
-      layer: params.get('layer') === 'overlay' ? 'overlay' : 'full', strict: !params.has('play') });
+      layer: params.get('layer') === 'overlay' ? 'overlay' : 'full', strict: !params.has('play'),
+      // A workprint (core/video_render.py) draws its 3D shots without the render's 2x supersampling.
+      ss: params.get('ss') === '1' ? 1 : undefined });
     // The render worker awaits what kdDrawFrame returns: the exact video frames for t load first, then the frame draws.
     window.kdInfo = m.info; window.kdDrawFrame = m.drawWhenReady; window.kdLayout = m.layout; window.kdReady = m.ready;
     window.kdPose = m.pose; window.kdStageModels = m.stageModels; window.kdStageInfo = m.stageInfo;

@@ -89,7 +89,31 @@ never installs it. Job IDs are kept in device storage and reconciled with
 server jobs and render files when returning to a project. Completed MP4s,
 contact sheets and WAV soundtracks are recovered from disk after a restart.
 Active jobs are owned by the backend and do not survive a backend restart.
-Publishing is outside this tab.
+
+Workprint then master (Render tab). Make workprint renders the whole video at
+half size with its real sound, fast (`<aspect>-wN.mp4`, kept as the baseline;
+3D shots draw with three.js and no supersampling; the encoder is the NVIDIA
+card only when FFmpeg lists it and a test encode works, otherwise the
+processor). Make master renders the full-size MP4 as before. Every finished
+file gets delivery checks (`core/video_delivery.py`): it decodes, its length
+and frame count match the timeline, sound and picture are the same length,
+loudness and peak level, contact sheets of the whole video and stills at the
+first frame, the last frame and both sides of every beat join. The report is
+saved next to the file (`<file>.delivery.json`, pictures in
+`<file>.delivery/`) and shown as the Delivery panel: pass and fail rows,
+which route made the file, sheets and stills that open full size. A failed
+check marks the job "delivered with problems"; the file is kept. On a clip
+under 10 seconds a loudness miss is a note, not a failure (decode, length and
+sound against picture still fail). If the NVIDIA encoder fails in the middle of
+a workprint, the workprint is made once more on the processor and Kairos stays
+on the processor until it restarts; the Delivery panel says so. Compare
+shows one frame from a workprint and a master at the same time.
+Publishing is outside this tab, but it reads these reports (David,
+2026-12-07): a file delivered with problems is refused by Prepare post, the
+YouTube, TikTok and Instagram posts and hands-off posting, with the failed
+checks named; a file with no report (made before the checks) is unchecked and
+refused until Check this file (here, or in Content's Publishing) runs the
+checks on it (`POST /api/videos/<id>/renders/<file>/check`). Notes never block.
 
 Open in chat (in Ask Kairos) opens a chat owned by the signed-in person and
 linked to this video, with the request as an editable draft. It does not send

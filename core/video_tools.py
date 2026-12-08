@@ -52,7 +52,11 @@ SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger
 FLOW = ("Workflow: creative_direction(type=video) -> video_create with a beat sheet (one idea per beat, "
         "3 to 8 words on screen, 1 to 2 bars each, end card last; vary the kinds: at most half statements, a big-number "
         "for a figure, a list, a quote, and an image or split beat with a photo from image_search) -> video_preview -> "
-        "fix with video_edit -> video_render. ")
+        "fix with video_edit -> video_render(mode=workprint): the whole film at half size with its real sound, made fast -> "
+        "read its delivery checks, fix with video_edit and make another workprint until nothing is wrong -> "
+        "video_render(mode=master) for the full-size file. Every render ends with delivery checks on the finished file "
+        "(it decodes, its length and frame count match the timeline, sound and picture are the same length, loudness and "
+        "peak level); a failed check is an error to fix, not a note. ")
 NARRATION = ("Narration: give a beat a say line (what the narrator speaks over it, one or two short sentences, at most "
              f"{video_store.SAY_LIMIT} characters, no clause over {video_store.CLAUSE_LIMIT} without a comma) and the video is "
              "voiced by Kokoro, locally and free. Each line's spoken length sets its beat's length (bars are ignored there); "
@@ -394,14 +398,20 @@ async def _preview(args, ctx):
 
 
 @register("video_render", FLOW + "Encode the video to MP4 with original music, and the narration and captions when beats have say lines. aspect may be all. "
-          "Queues a job visible in Studio, waits for it (about 10 minutes per aspect, longer for a long narrated video), then returns the real download link, loudness and checks.",
-          _object({"video_id": _ID, "aspect": {"type": "string", "enum": list(video_store.ASPECTS) + ["all"]}}), surfaces=ALL, effect=WRITE)
+          "mode=workprint makes the fast half-size baseline first (kept in Studio beside the master); mode=master (the default) is the full-size file. "
+          "Queues a job visible in Studio, waits for it (about 10 minutes per aspect, longer for a long narrated video), then returns the real download link, "
+          "loudness, checks and the delivery checks on the finished file.",
+          _object({"video_id": _ID, "aspect": {"type": "string", "enum": list(video_store.ASPECTS) + ["all"]},
+                   "mode": {"type": "string", "enum": list(video_render.MODES),
+                            "description": "workprint: half size, fast, real sound, the baseline to review first. master (default): the full-size file."}}),
+          surfaces=ALL, effect=WRITE)
 @_guard
 async def _render(args, ctx):
     project = _video(args, ctx)
     aspects = project["aspects"] if args.get("aspect") == "all" else [args.get("aspect") or project["aspects"][0]]
+    mode = video_render._mode(args.get("mode") or "master")
     lines = []
-    if video_store.chaptered(project):
+    if video_store.chaptered(project) and mode == "master":
         # A long render takes many minutes: start (or resume) it and return; video_render_status follows it.
         for aspect in aspects:
             job = video_render.start(project["id"], aspect)
@@ -409,8 +419,8 @@ async def _render(args, ctx):
                          f"[Studio](/videos/{project['id']}) or with video_render_status. " + _estimate(project))
         return _safe(ctx, "\n".join(lines))
     for aspect in aspects:
-        job = video_render.start(project["id"], aspect)
-        lines.append(f"Job {job['id']} ({aspect}); watch progress in [Studio](/videos/{project['id']}).")
+        job = video_render.start(project["id"], aspect, mode=mode) if mode == "workprint" else video_render.start(project["id"], aspect)
+        lines.append(f"{'Workprint job' if mode == 'workprint' else 'Job'} {job['id']} ({aspect}); watch progress in [Studio](/videos/{project['id']}).")
         try:
             await asyncio.wait_for(asyncio.shield(video_render._tasks[job["id"]]), timeout=video_render.wait_seconds(project))
         except asyncio.TimeoutError:
@@ -428,7 +438,19 @@ async def _render(args, ctx):
         if result.get("file"):
             lines.append(f"Studio render link: /api/videos/{project['id']}/renders/{result['file']}")
         lines += result["notes"]
+        lines += _delivery_lines(result)
+        if mode == "workprint":
+            lines.append("This is the workprint (half size). When it is right, call video_render with mode=master for the full-size file.")
     return _safe(ctx, "\n".join(lines))
+
+
+def _delivery_lines(job):
+    """The delivery checks of a finished job, in plain lines (core/video_delivery.py)."""
+    from core import video_delivery
+    lines = video_delivery.summary_lines(job.get("delivery"))
+    if lines and job.get("encoder_label"):
+        lines.append(f"Encoded on {job['encoder_label']}.")
+    return lines
 
 
 def _estimate(project):
@@ -444,6 +466,7 @@ def _job_text(job, project):
         line = f"{job['aspect']}: {job['status']}"
         if job["status"] == "ready" and job.get("file"):
             line += f"; render link: /api/videos/{project['id']}/renders/{job['file']}"
+            line = "\n".join([line + (" (workprint)" if job.get("mode") == "workprint" else ""), *_delivery_lines(job)])
         return line
     done = sum(c["state"] == "done" for c in job["chapters"])
     lines = [f"{job['aspect']}: {job['status']}; chapters {done}/{len(job['chapters'])} done"
@@ -455,6 +478,7 @@ def _job_text(job, project):
         lines += [f"Render link (use it as render_ref): /api/videos/{project['id']}/renders/{job['file']}",
                   "Loudness: " + json.dumps(job.get("loudness")), "YouTube chapters:\n" + (job.get("chapters_text") or "")]
         lines += job.get("notes") or []
+        lines += _delivery_lines(job)
     elif job["status"] == "paused" or job["status"].startswith("failed:"):
         lines.append("Call video_render again to resume at the first unfinished chapter.")
     return "\n".join(lines)

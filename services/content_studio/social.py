@@ -53,6 +53,7 @@ def package_for(store, post_id, by, platform, allow_schedule=False):
     chosen = next((f for f in found if f["name"] == (package.get("file") or {}).get("name")), None)
     if chosen is None:
         raise social_auth.SocialError("The prepared video file is missing now. Prepare the post again.", 409)
+    prepare.delivered(chosen["path"], social_auth.SocialError)
     return post, channel, prep, chosen["path"], package
 
 

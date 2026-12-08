@@ -93,6 +93,60 @@ def candidates(render_ref):
     return out, folder
 
 
+def delivered(path, error=None):
+    """Refuses a file that may not be posted (core/video_delivery.publish_block): delivered with problems, never
+    checked, or a workprint. The message names the failed checks."""
+    from core import video_delivery
+    blocker = video_delivery.publish_block(path)
+    if blocker:
+        raise (error or PrepareError)(blocker, 409)
+
+
+def render_check(post, package=None):
+    """For the publishing dashboard: whether a post's video file may be posted. {state: ok | problems | unchecked, text}
+    (text is why not), or None when there is no file to judge. The prepared file when there is one, else the render."""
+    from core import video_delivery
+    try:
+        found, _ = candidates(post["render_ref"])
+    except StudioError:
+        return None
+    name = ((package or {}).get("file") or {}).get("name")
+    chosen = next((f for f in found if f["name"] == name), found[0])
+    blocker = video_delivery.publish_block(chosen["path"])
+    state = "ok" if blocker is None else "unchecked" if blocker == video_delivery.UNCHECKED else "problems"
+    return {"state": state, "text": blocker or "", "file": chosen["name"]}
+
+
+def check_render(store, post_id):
+    """Check this file: runs the delivery checks on a post's video files that have none yet (renders made before Kairos
+    checked finished files, or changed since), and says whether the post's video may be posted now."""
+    from core import video_delivery
+    post = store.get_post(post_id)
+    found, _ = candidates(post["render_ref"])
+    from . import youtube_publish
+    match = youtube_publish._STUDIO.match((post["render_ref"] or "").strip())
+    project = None
+    if match:
+        from core import video_store
+        try:
+            project = video_store.get(match.group(1))
+        except Exception:  # noqa: BLE001 - the video is gone: the file is checked on its own
+            project = None
+    files = []
+    for item in sorted(found, key=lambda f: f["type"] != "mp4"):       # an MP4 first: other formats are checked against it
+        if video_delivery.publish_block(item["path"]) == video_delivery.UNCHECKED:
+            try:
+                video_delivery.check_existing(item["path"], project)
+            except Exception as exc:  # noqa: BLE001 - no FFmpeg, or the file cannot be read: it stays unchecked, and says why
+                files.append({"name": item["name"], "checked": False, "blocker": f"The checks could not run on this file ({video_delivery.why(exc, item['path'])})."})
+                continue
+        report = video_delivery.load(item["path"]) or {}
+        files.append({"name": item["name"], "checked": bool(report), "status": report.get("status"), "failures": report.get("failures") or [],
+                      "notes": report.get("notes") or [], "blocker": video_delivery.publish_block(item["path"])})
+    first = next(f for f in files if f["name"] == found[0]["name"])
+    return {"post_id": post["id"], "files": files, "blocker": first["blocker"], "audio_note": video_delivery.NOT_HEARD}
+
+
 def probe(path):
     """{seconds, width, height} of a video through the FFmpeg Kairos already found, or None when it cannot tell."""
     try:
@@ -198,6 +252,7 @@ def assemble(store, post_id, scheduled_at=None, probe_fn=None, api_ready=None):
         problems.append(f"{rules['name']} needs a {aspect} video ({', '.join(t.upper() for t in kind_rules['types'])}); "
                         f"this version has {', '.join(have)}. Render the {aspect} version in Studio, then prepare again.")
         chosen = found[0]
+    delivered(chosen["path"])      # a render delivered with problems, or never checked, is not prepared for posting
     measured = (probe_fn or probe)(chosen["path"]) or {}
     if chosen["aspect"] is None and measured.get("width"):
         chosen["aspect"] = _aspect_of_size(measured["width"], measured["height"])
@@ -396,6 +451,7 @@ def fill_plan(store, prep_id, now=None):
     chosen = next((f for f in found if f["name"] == package["file"]["name"]), None)
     if chosen is None:
         raise PrepareError("The prepared video file is missing now. Prepare the post again.", 409)
+    delivered(chosen["path"])
     rules = platforms.rules(channel["platform"])
     fields = [{"key": "file", "kind": "file", "path": chosen["path"], "name": chosen["name"]}]
     for key, value in package["text"].items():

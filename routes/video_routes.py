@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_export, video_longform,
-                  video_media, video_plan, video_render, three_vendor, video_store)
+from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_delivery, video_export,
+                  video_longform, video_media, video_plan, video_render, three_vendor, video_store)
 from core.auth import auth_manager
 from core.middleware import get_current_user, require_user
 from core.constants import STATIC_DIR
@@ -55,6 +55,8 @@ class RenderBody(BaseModel):
     format: str = Field("mp4", pattern=r"^(mp4|webm|mov|gif)$")   # step 6: other formats are encoded from the MP4
     start: Optional[float] = Field(None, ge=0, le=1200)             # a GIF's stretch (the editor's work area)
     end: Optional[float] = Field(None, ge=0, le=1200)
+    # Workprint then master: "workprint" is the fast half-size baseline, "master" (the default) the full render.
+    mode: str = Field("master", pattern=r"^(master|workprint)$")
 
 
 class CopyAsset(BaseModel):
@@ -410,8 +412,10 @@ async def narrate(video_id: str, user: str = Depends(require_user)):
 async def render_video(video_id: str, body: RenderBody, user: str = Depends(require_user)):
     _video(video_id, user)
     if body.format != "mp4":
+        if body.mode != "master":
+            raise HTTPException(422, "mode: other formats are made from the master; a workprint is an MP4.")
         return _call(video_export.start, video_id, body.aspect, body.format, body.start, body.end)
-    return _call(video_render.start, video_id, body.aspect)
+    return _call(video_render.start, video_id, body.aspect, None, body.mode)
 
 
 def _job(job_id, user):
@@ -435,12 +439,70 @@ async def cancel_job(job_id: str, user: str = Depends(require_user)):
 @router.get("/api/videos/{video_id}/renders/{file}")
 async def download(video_id: str, file: str, user: str = Depends(require_user)):
     _video(video_id, user)
-    if not re.fullmatch(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)", file):
+    return FileResponse(_render_file(video_id, file), filename=file)
+
+
+RENDER_FILE = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:16-9|9-16|1-1)-w[1-9][0-9]*\.mp4|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
+
+
+def _render_file(video_id, file):
+    if not RENDER_FILE.fullmatch(file):
         raise HTTPException(404, "Render not found")
     path = video_store._folder(video_id) / "renders" / file
     if not path.is_file():
         raise HTTPException(404, "Render not found")
-    return FileResponse(path, filename=file)
+    return path
+
+
+# -- delivery checks (core/video_delivery.py): a finished file's report, its sheets and stills, and a frame at a time ---
+
+@router.get("/api/videos/{video_id}/renders/{file}/delivery")
+async def delivery_report(video_id: str, file: str, user: str = Depends(require_user)):
+    """What was checked on this finished file, what failed, and where its contact sheets and stills are."""
+    _video(video_id, user)
+    report = video_delivery.public(video_delivery.load(_render_file(video_id, file)), video_id)
+    if not report:
+        raise HTTPException(404, "This render has no delivery report.")
+    return report
+
+
+@router.post("/api/videos/{video_id}/renders/{file}/check")
+async def check_render_file(video_id: str, file: str, user: str = Depends(require_user)):
+    """Check this file: runs the delivery checks on a render that is already on disk (one made before Kairos checked
+    finished files) and stores its report, so it can be posted or is shown with its problems."""
+    project = _video(video_id, user)
+    path = _render_file(video_id, file)
+    if path.suffix not in (".mp4", ".webm", ".mov", ".gif"):
+        raise HTTPException(404, "Render not found")
+    if any(j.get("file") == file and j.get("status") not in ("ready", "paused") and not str(j.get("status", "")).startswith("failed")
+           for j in video_render.jobs_for(video_id)):
+        raise HTTPException(409, "This file is still being made. Check it when the render is done.")
+    try:
+        report = await asyncio.to_thread(video_delivery.check_existing, path, project)
+    except Exception as error:
+        raise HTTPException(409, f"The checks could not run on this file ({video_delivery.why(error, path)}).") from None
+    return video_delivery.public(report, video_id)
+
+
+@router.get("/api/videos/{video_id}/renders/{file}/delivery/{name}")
+async def delivery_picture(video_id: str, file: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return FileResponse(_call(video_delivery.picture, _render_file(video_id, file), name),
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/api/videos/{video_id}/renders/{file}/frame")
+async def render_frame(video_id: str, file: str, t: float = 0, user: str = Depends(require_user)):
+    """The frame a finished MP4 shows at `t` seconds: Studio compares a workprint and a master at the same time."""
+    _video(video_id, user)
+    path = _render_file(video_id, file)
+    if path.suffix != ".mp4" or not 0 <= t <= 1200:
+        raise HTTPException(404, "Render not found")
+    try:
+        raw = await asyncio.to_thread(video_delivery.frame_at, path, t)
+    except LookupError as error:
+        raise HTTPException(404, str(error).strip("'")) from None
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/api/videos/{video_id}/history")

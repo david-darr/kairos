@@ -159,8 +159,8 @@ def _ready_master(video_id, aspect, version):
     characters and style may be gone by then). None when no render of this revision exists: then it renders first."""
     from core import video_render
     for job in reversed(video_render.jobs_for(video_id)):
-        if (job.get("kind") != "export" and job["aspect"] == aspect and job.get("version") == version and job["status"] == "ready"
-                and job.get("file", "").endswith(".mp4")):
+        if (job.get("kind") != "export" and job.get("mode") != "workprint" and job["aspect"] == aspect
+                and job.get("version") == version and job["status"] == "ready" and job.get("file", "").endswith(".mp4")):
             path = video_store._folder(video_id) / "renders" / job["file"]
             if path.is_file():
                 return path, job
@@ -191,6 +191,18 @@ async def _run(video_id, aspect, fmt, start_s, end_s, job_id):
             master = video_store._folder(video_id) / "renders" / job["file"]
         state["status"] = f"encoding {fmt.upper()}"
         made = await asyncio.to_thread(make, master, fmt, start_s, end_s)
+        # The delivery checks on the exported file, against the MP4 it was made from (core/video_delivery.py).
+        from core import video_audio, video_delivery
+        state["status"] = "checking the finished file"
+        try:
+            lufs = video_audio.STORY_LUFS if video_audio.is_story(video_store.get(video_id)) else -16
+            report = await asyncio.to_thread(video_delivery.deliver_export, master.with_name(made["file"]), master, fmt,
+                                             lufs=lufs, seconds=made.get("seconds"))
+        except Exception as error:
+            report = {"file": made["file"], "kind": "export", "ok": False, "status": video_delivery.PROBLEMS, "checks": [], "passes": [],
+                      "failures": [f"The delivery checks could not run ({str(error)[:300]})."], "sheets": [], "stills": [],
+                      "audio_note": video_delivery.NOT_HEARD, "not_checked": [video_delivery.NOT_HEARD]}
+        state.update(delivery=video_delivery.public(report, video_id), delivered=report["status"], problems=report["failures"])
         state.update(status="ready", master=master.name, file=made["file"], bytes=made["bytes"], seconds_spent=made["seconds_spent"],
                      url=f"/api/videos/{video_id}/renders/{made['file']}", notes=job.get("notes", []),
                      **{k: made[k] for k in ("fps", "long_side", "seconds") if k in made})

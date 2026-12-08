@@ -221,8 +221,11 @@ def prepare(video_id, synthesize=None):
             samples = pitch_shift(samples, voice["pitch"])
             samples, parts = trim(samples, parts)
         _write(clip_path(video_id, key), samples)
-        measured[b["id"]] = {"key": key, "seconds": round(len(samples) / RATE, 3),
-                             "parts": [[round(lead + s, 3), round(lead + e, 3), t] for s, e, t in parts]}
+        seconds = round(len(samples) / RATE, 3)
+        # Each part's end and the line's length are rounded separately: the last end can land a millisecond past the
+        # rounded length, which video_store refuses. Keep every end inside the line.
+        measured[b["id"]] = {"key": key, "seconds": seconds,
+                             "parts": [[round(lead + s, 3), round(min(lead + e, lead + seconds), 3), t] for s, e, t in parts]}
         if b["kind"] in TALKING:
             # A speaking character's mouth follows this line's own audio envelope (core/video_mouth.py).
             measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)

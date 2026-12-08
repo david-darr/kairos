@@ -59,6 +59,71 @@ def version():
 VIDEO_ARGS = ["-vf", "scale=out_range=tv:out_color_matrix=bt709",
               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709",
               "-color_primaries", "bt709", "-color_trc", "bt709", "-crf", "18", "-preset", "medium"]
+# A workprint (core/video_render.py, mode "workprint"): the same colour handling, the fastest encoder settings. It is the
+# quick whole-film baseline, never joined with master parts, so it does not need the master's settings.
+# The encoder is picked by what this computer's FFmpeg can really do (workprint_encoder): libx264 at its fastest preset
+# everywhere, NVIDIA's h264_nvenc only where FFmpeg lists it AND a tiny test encode works (a build can list it on a
+# computer with no NVIDIA card or an old driver). Nothing here needs a GPU.
+_WORKPRINT_COLOUR = ["-vf", "scale=out_range=tv:out_color_matrix=bt709", "-pix_fmt", "yuv420p", "-color_range", "tv",
+                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+WORKPRINT_VIDEO_ARGS = _WORKPRINT_COLOUR + ["-c:v", "libx264", "-crf", "23", "-preset", "ultrafast"]
+WORKPRINT_NVENC_ARGS = _WORKPRINT_COLOUR + ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "26"]
+ENCODER_LABELS = {"libx264": "this computer's processor (libx264)", "h264_nvenc": "the NVIDIA graphics card (h264_nvenc)"}
+_encoders = {}     # FFmpeg path -> the workprint encoder found for it, looked up once
+
+
+def _nvenc_works(exe) -> bool:
+    """FFmpeg lists h264_nvenc and a tiny test encode with it succeeds."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        listed = subprocess.run([exe, "-hide_banner", "-encoders"], capture_output=True, timeout=15, creationflags=flags)
+        if listed.returncode or b" h264_nvenc " not in listed.stdout:
+            return False
+        tried = subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=0.2", *WORKPRINT_NVENC_ARGS,
+                                "-f", "null", "-"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20, creationflags=flags)
+        return tried.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def workprint_encoder(refresh=False) -> dict:
+    """The encoder a workprint uses on this computer: {codec, label, args}. Found once for each FFmpeg and remembered.
+    KAIROS_VIDEO_ENCODER=libx264 keeps it on the processor whatever the computer has."""
+    exe = find()
+    if not exe:
+        raise RuntimeError(MISSING)
+    forced = os.environ.get("KAIROS_VIDEO_ENCODER", "").strip().lower()
+    key = (exe, forced)
+    if "failed" in _encoders and not refresh:     # it failed in a real render this session: stay on the processor
+        return dict(_encoders["failed"])
+    if refresh:
+        _encoders.pop("failed", None)
+    if refresh or key not in _encoders:
+        codec = "h264_nvenc" if forced != "libx264" and _nvenc_works(exe) else "libx264"
+        _encoders[key] = {"codec": codec, "label": ENCODER_LABELS[codec],
+                          "args": list(WORKPRINT_NVENC_ARGS if codec == "h264_nvenc" else WORKPRINT_VIDEO_ARGS)}
+    return dict(_encoders[key])
+
+
+FAILED_NOTE = ("The NVIDIA graphics card's encoder failed during a render, so this file was made on the processor instead. "
+               "Kairos keeps encoding on the processor until it is restarted.")
+
+
+def encoder_failed(codec, reason="") -> dict:
+    """An encoder that passed its test and then failed in a real render: every FFmpeg's choice falls back to the
+    processor for the rest of this session. Returns the encoder to use now, with a `note` that says what happened."""
+    if codec != "h264_nvenc":
+        raise ValueError("Only the NVIDIA encoder has a fallback.")
+    exe = find()
+    fallback = {"codec": "libx264", "label": ENCODER_LABELS["libx264"], "args": list(WORKPRINT_VIDEO_ARGS),
+                "note": FAILED_NOTE, "failed": {"codec": codec, "reason": str(reason)[-300:]}}
+    for key in [k for k in _encoders] + [(exe, os.environ.get("KAIROS_VIDEO_ENCODER", "").strip().lower())]:
+        _encoders[key] = fallback
+    _encoders["failed"] = fallback
+    return dict(fallback)
+
+
+MASTER_ENCODER = {"codec": "libx264", "label": ENCODER_LABELS["libx264"]}
 # loudnorm resamples to 192 kHz internally; bring the audio back to 48 kHz.
 AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k", "-af", LOUDNORM, "-ar", "48000"]
 
@@ -72,7 +137,7 @@ def audio_args(lufs=-16):
 class Encoder:
     """A pipe whose stderr goes to disk so verbose FFmpeg cannot deadlock it. Without a soundtrack it writes a
     picture-only part (a long video's chapter); the whole video's sound is added when the parts are joined."""
-    def __init__(self, out, soundtrack, *, executable=None, timeout=180, fps=30, lufs=-16):
+    def __init__(self, out, soundtrack, *, executable=None, timeout=180, fps=30, lufs=-16, video_args=None):
         self.path = Path(out)
         self.timeout = timeout
         exe = executable or find()
@@ -81,7 +146,7 @@ class Encoder:
         self.stderr = tempfile.TemporaryFile()
         # JPEG frames are full range; players expect TV range BT.709, or the colours wash out.
         self.argv = ([exe, "-y", "-f", "image2pipe", "-framerate", str(int(fps)), "-c:v", "mjpeg", "-i", "-"]
-                     + (["-i", str(soundtrack)] if soundtrack is not None else []) + VIDEO_ARGS
+                     + (["-i", str(soundtrack)] if soundtrack is not None else []) + list(video_args or VIDEO_ARGS)
                      + (audio_args(lufs) + ["-shortest"] if soundtrack is not None else ["-an"])
                      + ["-movflags", "+faststart", str(out)])
         try:
@@ -184,6 +249,71 @@ def count_frames(path, timeout=600):
     if not found:
         raise RuntimeError("FFmpeg did not report the frame count: " + text[-500:])
     return int(found[-1])
+
+
+def ffprobe():
+    """FFprobe, beside the FFmpeg Kairos found (its builds ship both); None when it is not there."""
+    exe = find()
+    if not exe:
+        return None
+    exe = Path(exe)
+    for name in (exe.name.lower().replace("ffmpeg", "ffprobe"), "ffprobe.exe", "ffprobe"):
+        candidate = exe.with_name(name)
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("ffprobe")
+
+
+def _clock(text):
+    """Seconds from a Matroska DURATION tag ("00:00:16.408000000"), or None."""
+    found = re.fullmatch(r"(\d+):(\d\d):(\d\d(?:\.\d+)?)", str(text or "").strip())
+    return int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3]) if found else None
+
+
+def probe(path, timeout=600):
+    """What FFprobe reads from a finished file: {seconds, video: {seconds, frames, fps, width, height}, audio: {seconds,
+    sample_rate} or None}. Frames are counted packet by packet, not taken from the header. A length FFprobe cannot
+    give is None."""
+    exe = ffprobe()
+    if not exe:
+        raise RuntimeError("Checking a finished video needs FFprobe, which comes with FFmpeg; reinstall FFmpeg and try again.")
+    try:
+        result = subprocess.run([exe, "-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", str(path)],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("FFprobe took too long to read the video.") from None
+    try:
+        data = json.loads(result.stdout.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        data = {}
+    streams = [x for x in data.get("streams") or [] if isinstance(x, dict)]
+    if result.returncode or not streams:
+        raise RuntimeError("FFprobe could not read the video: " + result.stderr.decode("utf-8", "replace")[-600:].strip())
+
+    def number(value):
+        try:
+            value = float(value)
+            return value if value == value and value >= 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    def seconds(stream):
+        found = number(stream.get("duration"))
+        return found if found is not None else _clock((stream.get("tags") or {}).get("DURATION"))
+
+    def rate(text):
+        top, _, bottom = str(text or "").partition("/")
+        top, bottom = number(top), number(bottom or 1)
+        return top / bottom if top and bottom else None
+
+    video = next((x for x in streams if x.get("codec_type") == "video"), None)
+    sound = next((x for x in streams if x.get("codec_type") == "audio"), None)
+    packets = lambda stream: int(stream["nb_read_packets"]) if str(stream.get("nb_read_packets", "")).isdigit() else None   # noqa: E731
+    return {"seconds": number((data.get("format") or {}).get("duration")),
+            "video": {"seconds": seconds(video), "frames": packets(video), "fps": rate(video.get("r_frame_rate")),
+                      "width": video.get("width"), "height": video.get("height")} if video else None,
+            "audio": {"seconds": seconds(sound), "sample_rate": number(sound.get("sample_rate"))} if sound else None}
 
 
 def loudness(path, lufs=-16):

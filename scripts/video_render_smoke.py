@@ -612,8 +612,20 @@ async def main(args):
                     result["reference"]["origin"] = style_pack_store.version_of(meta, pack_version).get("reference")
                     result["reference"]["grant"] = style_pack_store.version_of(meta, pack_version).get("exact_grant")
             elif args.long_form:
-                job = await long_form_run(project, result)
+                if args.workprint and args.cpu:
+                    os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"
+                job = await long_form_run(project, result, args.workprint)
             else:
+                if args.workprint:
+                    # Workprint then master (Studio Film and Video Upgrade, S2): the fast half-size baseline first, timed.
+                    if args.cpu:
+                        os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"     # the route a computer without an NVIDIA card takes
+                    started = time.time()
+                    first = await video_render.render(project["id"], spec["aspects"][0], mode="workprint")
+                    result["workprint"] = {**{k: v for k, v in first.items() if k != "path"}, "render_seconds": round(time.time() - started, 1)}
+                    if first["status"] != "ready":
+                        raise RuntimeError("workprint: " + first["status"])
+                    began = time.time()
                 job = await video_render.render(project["id"], spec["aspects"][0])
         finally:
             ticker.cancel()
@@ -672,6 +684,13 @@ async def main(args):
             slug = spec["aspects"][0].replace(":", "-")
             stem = args.name or "narrated-sample"
             shutil.copy2(job["path"], keep / f"{stem}.mp4")
+            if args.workprint:
+                # Both files with their delivery reports, contact sheets and join stills.
+                for name, label in ((result["workprint"]["file"], "workprint"), (job["file"], "master")):
+                    if label == "workprint":
+                        shutil.copy2(folder / name, keep / f"{stem}-workprint.mp4")
+                    shutil.copy2(folder / (name + ".delivery.json"), keep / f"{stem}-{label}-delivery.json")
+                    shutil.copytree(folder / (name + ".delivery"), keep / f"{stem}-{label}-delivery", dirs_exist_ok=True)
             if args.exports:
                 for fmt in ("webm", "gif"):
                     shutil.copy2(Path(job["path"]).with_suffix("." + fmt), keep / f"{stem}.{fmt}")
@@ -731,10 +750,12 @@ async def reference_setup(result):
     return meta
 
 
-async def long_form_run(project, result):
+async def long_form_run(project, result, workprint=False):
     """The long render through the app's own path, with one deliberate stop and resume: the plan is sent and test-approved
     (only the person approves in the app), the render starts, is cancelled halfway into its second chapter, and is
-    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report."""
+    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report. With
+    `workprint`, the half-size workprint of the whole chaptered video is made first (after the plan is approved, as the
+    master), so both delivery reports are real: the workprint's one pass and the master's join of its chapter parts."""
     from core import video_longform, video_narration, video_plan, video_render
     began = time.time()
     project = await asyncio.to_thread(video_narration.prepare, project["id"])
@@ -746,6 +767,12 @@ async def long_form_run(project, result):
         refused = str(error)
     video_plan.submit(project["id"], by="render smoke")
     video_plan.decide(project["id"], True, "render smoke (test approval in a temporary store)")
+    if workprint:
+        began_workprint = time.time()
+        made = await video_render.render(project["id"], "16:9", mode="workprint")
+        result["workprint"] = {**{k: v for k, v in made.items() if k != "path"}, "render_seconds": round(time.time() - began_workprint, 1)}
+        if made["status"] != "ready":
+            raise RuntimeError("workprint: " + made["status"])
     first = video_render.start(project["id"], "16:9")
     started = time.time()
     while True:
@@ -799,6 +826,8 @@ if __name__ == "__main__":
     parser.add_argument("--fps60", action="store_true")
     parser.add_argument("--exports", action="store_true")
     parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--workprint", action="store_true")
+    parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")

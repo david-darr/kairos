@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
-  for (const name of ['--motion', '--fps60', '--exports']) if (args.includes(name)) py.push(name);
+  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
@@ -83,7 +83,24 @@ app.whenReady().then(async () => {
     renderer: job.renderer || null, capture_fps: job.capture_fps || null, capture_seconds: job.capture_seconds || null, frames: job.frames || null, fps: job.fps || null,
     measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null,
     reference: result.reference || null };
+  // --workprint (Studio Film and Video Upgrade, S1 and S2): the half-size workprint first, then the master, each with its
+  // delivery checks. --cpu keeps the workprint's encode on the processor (the route without an NVIDIA card).
+  const brief = j => j && { file: j.file, mode: j.mode, size: `${j.width}x${j.height}`, encoder: j.encoder, renderer: j.renderer, frames: j.frames, capture_seconds: j.capture_seconds, capture_fps: j.capture_fps,
+    render_seconds: j.render_seconds, delivered: j.delivered, problems: j.problems, loudness: j.loudness,
+    checks: (j.delivery?.checks || []).map(c => `${c.ok ? 'pass' : 'FAIL'} ${c.label}: ${c.message}`), sheets: j.delivery?.sheets?.length, stills: j.delivery?.stills?.length, audio_note: j.delivery?.audio_note };
+  if (args.includes('--workprint')) Object.assign(summary, { workprint: brief(result.workprint), master: brief({ ...job, render_seconds: result.render_seconds }) });
   console.log(JSON.stringify(summary, null, 2));
+  if (args.includes('--workprint')) {
+    const w = result.workprint || {};
+    if (w.mode !== 'workprint' || !/-w\d+\.mp4$/.test(w.file || '')) return finish(1, 'No workprint was made first.');
+    if (w.width * 2 !== job.width || w.height * 2 !== job.height) return finish(1, `The workprint is ${w.width}x${w.height}, not half of ${job.width}x${job.height}.`);
+    if (args.includes('--cpu') && w.encoder !== 'libx264') return finish(1, `The workprint was encoded with ${w.encoder}, not on the processor.`);
+    for (const [label, j] of [['workprint', w], ['master', job]]) {
+      if (j.delivered !== 'delivered') return finish(1, `The ${label} was delivered with problems: ${(j.problems || []).join(' ')}`);
+      if (!(j.delivery?.sheets?.length >= 1) || !(j.delivery?.stills?.length >= 2)) return finish(1, `The ${label} has no contact sheets or stills.`);
+      if (j.delivery.audio_note !== 'The audio was measured, not listened to.') return finish(1, `The ${label}'s report does not say the audio was not listened to.`);
+    }
+  }
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
   const match = result.sheet_match || {};
