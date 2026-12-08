@@ -160,9 +160,29 @@ caption band, and a close shot cuts the cast at the near ground layer (`castClip
 figure is framed from the chest up and its box in `layout()` carries that `clip`. The render notes
 name any caption that still covers a character (core/video_checks.caption_clear_notes).
 
-## Flat people (character form `flat`)
+## Role figures (character form `role`)
 
-`flatpeople.js` draws a flat character (core/character_store.py: `kind` person or robot, `build`, an `outfit` whose colours
+`rolefigures.js` draws the people and robots of every video (David, 2026-12-08): a big round head with a pure white
+face, ink bean eyes with a catch light, bold ink brows and a simple mouth, a short costume body that says the role, thin
+ink-outlined limbs, small shoes, and a prop held in the hand that follows the arm (a tool across the fist, a pole upright
+through it, a bag or lantern hanging, a cup or book held up). `ROLES` has 22 roles (citizen, ruler, guard, scholar,
+scientist, worker, farmer, merchant, doctor, chef, pilot, detective, office, teacher, child, elder, sailor, monk, builder,
+athlete, artist, robot), each a costume, headwear, hair, facial hair, glasses, default prop, build and colours; `PROPS`
+has 22 hand props. All of it is our own design. core/character_store.py validates the same choices (ROLE_PRESETS;
+scripts/test_role_figures.py checks they match) and derives the palette and proportions from the outfit, build and role.
+`drawRole`, `roleBox` and `roleGeometry` keep rig.js's contract (four views, five expressions, six mouths, poseAt's
+actions, seeded blinks); rig.js dispatches to them by `spec.form`. The ink line is `spec.outline` thousandths of the
+height; in the 2.5D world, world3d.js redraws it each frame at the sets' own weight for the figure's size and depth
+(world.js `inkWidth`), on unlit cards, so the face stays pure white. Run `node scripts/test_role_figures.cjs`,
+`scripts/test_role_figures.py` and `scripts/role-figures-checks.cjs` (Electron, under the shared lock; it also draws
+data/ui-review/role-gallery.png of every role and prop).
+
+## Flat people (character form `flat`, retired 2026-12-08)
+
+No video draws a flat person any more: layout.js `normalizeProject` and world.js `inkSpec` turn any flat spec that reaches
+the engine into its role figure (`roleFromFlat`, the same as core/character_store.role_from_flat), a library flat person is
+refused at render with how to convert it, and Studio converts one in a click. `flatpeople.js` stays only so old data and
+old sheets still read. It draws a flat character (core/character_store.py: `kind` person or robot, `build`, an `outfit` whose colours
 give the palette) in a modern flat-vector look: solid fills, one flat darker shade shape per part (`shade`: each channel
 times 0.8, the same as core/character_store.shade), crisp edges, no gradient and no outline unless the spec has one.
 People: a rounded torso in a hoodie, tee, jacket or sweater, a skin face with dot eyes and brows, bold hair shapes kept
@@ -172,4 +192,4 @@ chunky feet. `drawFlat`, `flatBox` and `flatGeometry` keep rig.js's contract (fo
 poseAt's actions, seeded blinks); rig.js `drawCharacter`, `figureBox` and `geometry` dispatch to them by `spec.form`, so
 scene.js, lip sync and the sheet are unchanged. core/character_checks.flat_body repeats the body numbers (a test keeps
 them equal) and measures a flat body by its own colours, outline only when the spec has one. Run
-`node scripts/test_flat_people.cjs` and `scripts/flat-people-checks.cjs` (Electron, under the shared lock).
+`node scripts/test_flat_people.cjs`.

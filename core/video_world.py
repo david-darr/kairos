@@ -1,4 +1,4 @@
-"""The 2.5D World pack's own module (world beats): flat characters with ink outlines in 3D sets, a camera that keeps
+"""The 2.5D World pack's own module (world beats): role figures with ink outlines in 3D sets, a camera that keeps
 moving, word-timed actions and sound effects (static/motion/world.js draws the data; world3d.js renders it).
 
 Here: the beat's validation (called by core/video_store.validate), when a word-timed moment happens, the sound effects

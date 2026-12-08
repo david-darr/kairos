@@ -501,7 +501,7 @@ async def main(args):
             from core import film_sample
             spec = {"title": film_sample.TITLE, "characters": [], "beats": film_sample.beats(), **film_sample.options()}
         if args.world:
-            # The 2.5D World pack's acceptance sample (scripts/world_sample.py): four flat characters in three 3D sets.
+            # The 2.5D World pack's acceptance sample (scripts/world_sample.py): four role figures in three 3D sets.
             import world_sample
             spec = {"title": world_sample.TITLE, "characters": world_sample.characters(), "beats": world_sample.beats(),
                     **world_sample.project_options()}

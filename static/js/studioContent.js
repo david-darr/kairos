@@ -1175,15 +1175,20 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   function newCharacterDialog() {
     const design = selectOf('Starting design', M.STARTING_DESIGNS, '2d:round');
+    const role = selectOf('Role', M.NEW_ROLE_CHOICES, '');
+    const roleRow = row({ title: 'Role', description: 'A role figure\'s costume, headwear and hand prop', control: role });
+    const shown = () => { roleRow.hidden = !design.value.startsWith('role:'); };
+    design.addEventListener('change', shown); shown();
     const name = textInput('Name', { maxlength: '40', placeholder: 'For example, Pip' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [
-      note('Kairos starts from one of its own designs: a round, square or triangle mascot with dot eyes, or a flat person or robot in a flat-vector look. Change the colours and outfit in a new version. Never another channel\'s characters.'),
-      group({}, [row({ title: 'Starting design', control: design }), row({ title: 'Name', control: name, stack: true })]), status]);
+      note('Kairos starts from one of its own designs: a round, square or triangle mascot with dot eyes, or a role figure (a person or robot by role: a farmer, a merchant, a scientist, a guard and more, ink outlined, with a prop in the hand). Change the colours and outfit in a new version. Never another channel\'s characters.'),
+      group({}, [row({ title: 'Starting design', control: design }), roleRow, row({ title: 'Name', control: name, stack: true })]), status]);
     const make = btn('Make character', async () => {
       status.textContent = '';
       const [form, family] = design.value.split(':');
-      try { await sendTo(CHARACTERS, { form, family, ...(name.value.trim() ? { name: name.value.trim() } : {}) }); }
+      const changes = form === 'role' && role.value ? { role: role.value } : {};
+      try { await sendTo(CHARACTERS, { form, family, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(Object.keys(changes).length ? { changes } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       dialog.close(); toast('Character made. Make its sheet to send it for approval.'); await draw();
     }, 'primary');
@@ -1192,14 +1197,16 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function versionDialog(character) {
     const got = await api(`${CHARACTERS}/${character.id}`), spec = got.spec;
-    // A character with an outfit (flat people, classic block) is changed through its outfit; its palette follows from it.
+    // A character with an outfit (role figures, classic block) is changed through its outfit; its palette follows from it.
     const label = key => key[0].toUpperCase() + key.slice(1).replace('_', ' ');
     const colour = (key, title, value) => { const node = el('input', { type: 'color', 'aria-label': title, value }); return [key, title, node]; };
     const colours = spec.outfit ? M.outfitColours(spec).map(key => colour(`outfit.${key}`, label(key), spec.outfit[key]))
       : [colour('body', 'Body', spec.palette.body), colour('body_shade', 'Body shade', spec.palette.body_shade), colour('head', 'Head', spec.palette.head), colour('accent', 'Accent', spec.palette.accent)];
     const styles = spec.outfit ? Object.entries(M.outfitStyles(spec)).filter(([key]) => key in spec.outfit)
       .map(([key, options]) => [`outfit.${key}`, label(key), selectOf(label(key), options, spec.outfit[key])]) : [];
-    const build = spec.form === 'flat' ? selectOf('Build', M.FLAT_BUILDS, spec.build) : null;
+    const build = spec.form === 'flat' || spec.form === 'role' ? selectOf('Build', M.FLAT_BUILDS, spec.build) : null;
+    // A role figure's role: a new role starts from that role's own outfit, with the colours and styles changed here on top.
+    const roleSelect = spec.form === 'role' ? selectOf('Role', M.ROLE_CHOICES, spec.role) : null;
     // A flat character's shape: head, eyes, nose, mouth, cut, hands (robots: head, eyes, mouth, antenna, body, hands) and two sizes.
     const shapes = Object.entries(M.shapeStyles(spec)).map(([key, { options, value }]) => [`shape.${key}`, label(key), selectOf(label(key), options, value)]);
     if (spec.form === 'flat') {
@@ -1213,12 +1220,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version. Older versions stay as they were, and videos keep the version they cast.'),
       group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles, ...shapes].map(([, title, node]) => row({ title, control: node })),
+        roleSelect ? row({ title: 'Role', control: roleSelect }) : null,
         build ? row({ title: 'Build', control: build }) : null, accessory ? row({ title: 'Accessory', control: accessory }) : null,
         row({ title: 'What changed', control: why, stack: true })].filter(Boolean)), status]);
     const save = btn('Save new version', async () => {
       status.textContent = '';
       const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles, ...shapes].map(([key, , node]) => [key, node.value])),
-        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}), name: name.value });
+        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}),
+        ...(roleSelect ? { role: roleSelect.value } : {}), name: name.value });
       if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
       try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
@@ -1244,8 +1253,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         return row({ title: `Version ${v.version}`, description: [v.note, v.reason ? `Rejected: ${v.reason}` : ''].filter(Boolean).join(' ') || ' ',
           control: controls, below, attrs: { 'data-character-version': `${character.id}-${v.version}` } });
       });
-      out.push(group({ title: character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
-        actions: [btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` }),
+      // A retired flat person is never offered for a video: one click makes it a role figure (a new draft version).
+      const change = character.retired
+        ? btn('Convert to a role figure', async () => {
+          await sendTo(`${CHARACTERS}/${character.id}/to-role`); toast(`${character.name} is now a role figure. Make its sheet to send it for approval.`); await draw();
+        }, 'primary', { 'aria-label': `Convert ${character.name} to a role figure` })
+        : btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` });
+      out.push(group({ title: character.retired ? `${character.name} (flat person, retired)` : character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
+        actions: [change,
           btn('Delete', () => deleteItem('character', character), 'quiet danger', { 'aria-label': `Delete ${character.name}` })] }, rows));
     }
     const deleted = await trashGroup('character');

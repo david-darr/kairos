@@ -807,7 +807,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       [next] = await Promise.all([preview(canvas, { ...clone(state.p), media: mediaFrames() }, aspect, { onFrame }), layoutModule || import(LAYOUT_URL).then(m => { layoutModule = m; })]);
       if (disposed || generation !== mountGeneration) { next.dispose?.(); return; }
       let named = false;
-      for (const [cid, entry] of Object.entries(await castSpecs(state.p).catch(() => ({})))) { const form = ['3d', 'voxel', 'block'].includes(entry.spec?.form) ? entry.spec.form : '2d'; if ((entry.spec?.name && names[cid] !== entry.spec.name) || forms[cid] !== form) { names[cid] = entry.spec?.name || names[cid]; forms[cid] = form; named = true; } }
+      for (const [cid, entry] of Object.entries(await castSpecs(state.p).catch(() => ({})))) { const form = ['3d', 'voxel', 'block', 'role'].includes(entry.spec?.form) ? entry.spec.form : '2d'; if ((entry.spec?.name && names[cid] !== entry.spec.name) || forms[cid] !== form) { names[cid] = entry.spec?.name || names[cid]; forms[cid] = form; named = true; } }
       if (named) { drawInspector(); drawProject(); }
       const old = player; player = next; old?.dispose?.();
       frameBox.replaceChildren(canvas, guides, selectionLayer, pinsLayer); stage.dataset.aspect = aspect; previewError.textContent = '';
@@ -1389,7 +1389,15 @@ async function editor(host, id, looks, back, parentDisposed) {
       box.append(el('div', { class: 'ste-member', 'data-cast': entry.character }, [el('div', { class: 'ste-member-head' }, [el('strong', { text: name }),
         button('Remove', () => { changed(p => { p.cast.splice(i, 1); if (!p.cast.length) delete p.cast; }); drawProject(); }, { class: 'btn quiet', disabled: used.has(entry.character), 'aria-label': `Remove ${name} from the cast`,
           title: used.has(entry.character) ? 'A scene shows this character; take it out of the scene first.' : 'Remove from the cast' })]),
-      field('Version', select(`Version of ${name}`, versions, String(entry.version), v => changed(p => { p.cast[i].version = Number(v); })), `cast[${i}]`, 'A video renders only an approved version.')]));
+      field('Version', select(`Version of ${name}`, versions, String(entry.version), v => changed(p => { p.cast[i].version = Number(v); })), `cast[${i}]`, 'A video renders only an approved version.'),
+      // A flat person (retired 2026-12-08) never renders: say so, and offer the one-click conversion to a role figure.
+      known?.retired ? el('div', { class: 'studio-actions', 'data-retired': entry.character }, [
+        el('p', { class: 'meta', role: 'status', text: `${name} is a flat person. Flat people are retired, so this video cannot render with it. Convert it to a role figure, approve its sheet, then pick that version here.` }),
+        button(`Convert ${name} to a role figure`, async () => {
+          const meta = await write(`/api/characters/${encodeURIComponent(entry.character)}/to-role`, {});
+          accountCharacters = accountCharacters.map(c => c.id === meta.id ? meta : c);
+          toast(`${name} is now a role figure (version ${meta.versions.at(-1).version}, a draft). Make and approve its sheet in Content > Characters.`); drawProject();
+        }, { class: 'btn' })]) : null].filter(Boolean)));
     });
     const add = select('Add a character to the cast', [['', accountCharacters ? 'Add a character' : 'Loading characters...']], '', v => {
       const c = accountCharacters?.find(x => x.id === v); if (!c) return;
@@ -1401,7 +1409,8 @@ async function editor(host, id, looks, back, parentDisposed) {
       api('/api/characters').then(r => { accountCharacters = r.characters || []; if (!disposed) { drawProject(); if (state.p.beats[selected]?.kind === 'scene') drawInspector(); } }).catch(() => { accountCharacters = []; if (!disposed) drawProject(); });
     } else if (accountCharacters) {
       for (const c of accountCharacters) names[c.id] ||= c.name;
-      const free = accountCharacters.filter(c => !cast.some(e => e.character === c.id));
+      // Retired flat people are not offered for a new video.
+      const free = accountCharacters.filter(c => !c.retired && !cast.some(e => e.character === c.id));
       add.replaceChildren(el('option', { value: '', text: free.length ? 'Add a character' : 'No more characters to add' }), ...free.map(c => el('option', { value: c.id, text: `${c.name}${c.approved_version ? '' : ' (not approved yet)'}` })));
     }
     return box;

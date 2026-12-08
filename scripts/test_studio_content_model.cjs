@@ -183,7 +183,18 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(Object.keys(M.outfitStyles(mara)), ['hair_style', 'top_style', 'shoe_style']);
   assert.deepEqual(M.outfitStyles({ form: 'flat', kind: 'robot' }), {});
   assert.deepEqual(Object.keys(M.outfitStyles({ form: 'block' })), ['hair_style', 'detail_style']);
-  assert.ok(M.STARTING_DESIGNS.some(([v]) => v === 'flat:square') && M.STARTING_DESIGNS.length === 6);
+  // Flat people are retired (2026-12-08): the starting designs are the mascots and the role figures.
+  assert.ok(M.STARTING_DESIGNS.some(([v]) => v === 'role:square') && M.STARTING_DESIGNS.length === 6);
+  assert.ok(!M.STARTING_DESIGNS.some(([v]) => v.startsWith('flat:')), 'no new flat person');
+  // A role figure: its role, every costume, headwear, hair, facial hair, glasses and prop choice, and its changes.
+  const ada = { form: 'role', role: 'scientist', build: 'slim', outfit: { skin: '#ffffff', hair: '#c9a04e', top: '#f4f6f8', costume: 'lab_coat', prop: 'flask', glasses: 'square' } };
+  assert.deepEqual(Object.keys(M.outfitStyles(ada)), ['costume', 'headwear', 'hair_style', 'facial_hair', 'glasses', 'prop']);
+  assert.ok(M.outfitStyles(ada).prop.some(([v, label]) => v === 'coin_bag' && label === 'Coin bag'));
+  assert.ok(M.ROLE_CHOICES.length >= 20 && M.ROLE_CHOICES.some(([v]) => v === 'robot'));
+  assert.equal(M.roleLabel('office'), 'Office worker');
+  assert.deepEqual(M.characterChanges(ada, { role: 'detective', build: 'round', 'outfit.prop': 'lantern' }), { outfit: { prop: 'lantern' }, build: 'round', role: 'detective' });
+  assert.deepEqual(M.characterChanges(ada, { role: 'scientist', build: 'slim' }), {});
+  assert.match(M.castableText({ retired: true, approved_version: 2 }), /retired/);
   // Shape controls (Reference Video Styles unit 3): the dialog shows every shape field at its value or default, and only a
   // changed choice or a size moved inside its range becomes a change.
   const shapes = M.shapeStyles(mara);

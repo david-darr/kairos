@@ -22,6 +22,11 @@ outline, so their body is measured by its own colours: straight down from the bo
 as flatpeople.js flatGeometry), the run of top colours (a person: top, detail and the top's shade; a robot: shell, belly,
 their shades, and the plate's lights) ends at the body's lower edge. An outline is measured after it only when the spec
 has one, and the outline colour's share counts only then.
+
+Role figures (form role, static/motion/rolefigures.js) wear costumes whose details (belts, buttons, lapels, a coat's front
+edge, stripes) cross any column through the body, so a walk down from the body's centre would stop on a detail. They are
+measured by colour shares (costume, head, legs where a long costume leaves them showing, and the ink outline when the
+spec has one) and the silhouette's size, on the sheet and on every sampled frame.
 """
 from __future__ import annotations
 
@@ -317,6 +322,26 @@ def _flat_sheet_metrics(pixels, spec, layout, cell, region, found, metrics):
     return metrics
 
 
+# Costumes that run down over the legs (rolefigures.js HEM): the legs' colour shows only below them.
+ROLE_LONG = ("royal", "robe", "gown", "lab_coat", "trench")
+
+
+def _role_checked(spec, key, close=False) -> bool:
+    if key == "outline" and not spec["outline"]:
+        return False
+    if key == "limb" and (close or (spec.get("outfit") or {}).get("costume") in ROLE_LONG):
+        return False
+    return True
+
+
+def _role_sheet_metrics(spec, found, metrics):
+    problems = [f"The sheet's front view shows too little of its {key} colour ({spec['palette'][key]})."
+                for key, least in MIN_SHARE.items() if _role_checked(spec, key) and found[key] < least]
+    metrics["problems"] = problems
+    metrics["ok"] = not problems
+    return metrics
+
+
 def _column_measure(pixels, palette, cx, cy):
     """Walk down from the body's centre: the outline run at its lower edge, and how far that edge is. Straight down
     from the centre there are no arms or eyes (arms hang at the sides, legs start off-centre), so the first
@@ -373,6 +398,8 @@ def sheet_metrics(png: bytes, spec: dict, layout: dict) -> dict:
                "shares": {k: round(v, 4) for k, v in found.items()}}
     if spec.get("form") == "flat":
         return _flat_sheet_metrics(pixels, spec, layout, cell, region, found, metrics)
+    if spec.get("form") == "role":
+        return _role_sheet_metrics(spec, found, metrics)
     expected = spec["outline"] / 1000
     if row:
         metrics["outline_ratio"] = round(row["outline_px"] / height, 4)
@@ -420,9 +447,11 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
         if x1 - x0 < 8 or y1 - y0 < 8:
             continue
         found = shares(pixels[y0:y1, x0:x1], spec["palette"])
-        flat = spec.get("form") == "flat"
+        flat, role = spec.get("form") == "flat", spec.get("form") == "role"
         for key, least in MIN_SHARE.items():
             if key == "head" and box.get("view") == "back":
+                continue
+            if role and not _role_checked(spec, key, box.get("shot") == "close"):
                 continue
             if key == "outline" and flat and not spec["outline"]:
                 continue
@@ -430,6 +459,8 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
                 continue  # Close-ups can crop out the part of a flat rig that uses the limb colour.
             if found[key] < least * .6:
                 notes.append(f"{label}'s {key} colour is off {source} ({spec['palette'][key]} covers {found[key]:.1%} of the figure).")
+        if role:
+            continue      # a role figure's costume details cross any column through its body (see the module notes)
         others = [b for b in boxes if b is not box and b.get("kind") in ("character", "prop", "text")]
         cx, cy = box["body"]["cx"], box["body"]["cy"]
         bottom = min(fh, box.get("clip") or fh)    # a close shot cuts the figure at the near ground

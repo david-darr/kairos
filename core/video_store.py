@@ -205,7 +205,7 @@ def validate(project: dict) -> dict:
         elif "shot" in b:
             _error(path + ".shot", "only a shot beat (the Cinematic film pack) has a shot; set kind to shot or remove it.")
         if b["kind"] == "world":
-            # The 2.5D World pack (core/video_world.py): flat characters in a 3D set, a moving camera, word-timed actions.
+            # The 2.5D World pack (core/video_world.py): role figures in a 3D set, a moving camera, word-timed actions.
             from core import video_world
             video_world.validate_world(b.get("world"), path + ".world", b.get("say"))
         elif "world" in b:
@@ -855,7 +855,7 @@ def _cast(p, beats):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].scene.cast[{j}].character", "add this character to the project's cast with its version first.")
             if forms.get(member["character"]) in ("3d", "voxel"):
-                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character or a flat person in a scene.")
+                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character or a role figure in a scene.")
         for j, member in enumerate(b["stage"]["cast"] if b["kind"] == "stage" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].stage.cast[{j}].character", "add this character to the project's cast with its version first.")
@@ -872,7 +872,7 @@ def _cast(p, beats):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].world.cast[{j}].character", "add this character to the project's cast with its version first.")
             if forms.get(member["character"]) in ("3d", "voxel", "block"):
-                _error(f"beats[{i}].world.cast[{j}].character", "a world beat casts flat characters (a flat person or a 2D character), drawn as ink-outlined cards in the 3D set.")
+                _error(f"beats[{i}].world.cast[{j}].character", "a world beat casts drawn characters (a role figure or a 2D character), drawn as ink-outlined cards in the 3D set.")
         for j, member in enumerate(b["story"]["cast"] if b["kind"] == "story" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].story.cast[{j}].character", "add this character to the project's cast with its version first.")
@@ -1239,7 +1239,9 @@ def _new_cast(beats, cast):
             _error(where, "give a unique role key such as messenger, and its design.")
         if not isinstance(design, dict) or not design.get("name"):
             _error(where + ".design", "give a character design with an original name.")
-        form, family = design.pop("form", "flat"), design.pop("family", "round")
+        # A design is a role figure unless it names another form; flat people are retired (a request for one is made as
+        # its role figure, character_store.starter_for).
+        form, family = design.pop("form", "role"), design.pop("family", "round")
         if form not in character_store.FORMS or family not in character_store.FAMILIES:
             _error(where + ".design", "choose a supported form and family.")
         try:

@@ -1,5 +1,6 @@
 // Pure logic for the Content section of Studio (no DOM): pipeline columns, ages, channel status, score text,
 // decision numbers and the metrics CSV mapping. studioContent.js draws it; scripts/test_studio_content_model.cjs checks it.
+import { ROLE_NAMES, COSTUMES, HEADWEAR, HAIR_STYLES, FACIAL_HAIR, GLASSES, PROPS } from '../motion/rolefigures.js';
 
 export const OWNERS = { producer: 'Producer', researcher: 'Researcher', evaluator: 'Evaluator', script_writer: 'Script Writer',
   editor: 'Editor', publisher: 'Publisher', executor: 'Executor', user: 'You' };
@@ -662,13 +663,24 @@ export function buildImport(rows, mapping, posts, { defaultLength = null } = {})
 // A character version moves draft -> waiting for your OK (its sheet was rendered) -> approved or rejected.
 export const FAMILIES = [['round', 'Round'], ['square', 'Square'], ['triangle', 'Triangle']];
 export const ACCESSORIES = [['none', 'None'], ['scarf', 'Scarf'], ['antenna', 'Antenna'], ['leaf', 'Leaf'], ['cap', 'Cap'], ['bow', 'Bow']];
-// Kairos's own starting designs, as form:family (core/character_store.py STARTERS and STARTERS_FLAT).
+// Kairos's own starting designs, as form:family (core/character_store.py STARTERS and STARTERS_ROLE). Flat people are
+// retired (2026-12-08): no new one is made; role figures are the people and robots.
 export const STARTING_DESIGNS = [['2d:round', 'Pip, a round mascot'], ['2d:square', 'Bo, a square mascot'], ['2d:triangle', 'Tilly, a triangle mascot'],
-  ['flat:round', 'Mara, a flat person'], ['flat:triangle', 'Theo, a flat person'], ['flat:square', 'Rivet, a flat robot']];
+  ['role:round', 'Mara, a farmer (role figure)'], ['role:triangle', 'Theo, a merchant (role figure)'], ['role:square', 'Rivet, a robot (role figure)']];
 export const FLAT_BUILDS = [['slim', 'Slim'], ['average', 'Average'], ['broad', 'Broad'], ['round', 'Round']];
-const choices = list => list.map(v => [v, v[0].toUpperCase() + v.slice(1)]);
-// The style choices of an outfit: a flat character's (people) or a block character's (Pack C classic).
+const titled = v => v[0].toUpperCase() + v.slice(1).replace(/_/g, ' ');
+const choices = list => list.map(v => [v, titled(v)]);
+// A role figure's roles (static/motion/rolefigures.js, mirrored in core/character_store.ROLE_PRESETS).
+export const ROLE_CHOICES = ROLE_NAMES.map(name => [name, name === 'office' ? 'Office worker' : titled(name)]);
+export const roleLabel = name => (ROLE_CHOICES.find(([v]) => v === name) || [name, name || ''])[1];
+// The starting design's role picker: its own role, or any other (which starts from that role's own outfit).
+export const NEW_ROLE_CHOICES = [['', "The design's own role"], ...ROLE_CHOICES];
+// The style choices of an outfit: a role figure's, a flat character's (retired people) or a block character's (Pack C classic).
 export function outfitStyles(spec) {
+  if (spec.form === 'role') {
+    return { costume: choices(COSTUMES), headwear: choices(HEADWEAR), hair_style: choices(HAIR_STYLES), facial_hair: choices(FACIAL_HAIR),
+      glasses: choices(GLASSES), prop: choices(PROPS) };
+  }
   if (spec.form === 'flat') {
     return spec.kind === 'robot' ? {} : { hair_style: choices(['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'bald', 'afro', 'ponytail', 'spiky', 'bob']),
       top_style: choices(['hoodie', 'tee', 'jacket', 'sweater']), shoe_style: choices(['sneakers', 'boots']) };
@@ -700,6 +712,7 @@ export function characterStatus(status) {
 export const sheetUrl = (id, version) => `/api/characters/${encodeURIComponent(id)}/versions/${Number(version)}/sheet.png`;
 // What a video may cast: the newest approved version, else none.
 export function castableText(character) {
+  if (character.retired) return 'A flat person: flat people are retired, so no video uses it. Convert it to a role figure (its colours, hair and build carry over).';
   const v = character.approved_version;
   return v ? `Videos can cast version ${v}.` : 'No approved version yet, so no video can use it.';
 }
@@ -713,7 +726,8 @@ export function characterChanges(spec, form) {
       if (value !== current && (/^#[0-9a-f]{6}$/.test(value) || !/^#/.test(current))) outfit[key] = value;
     }
     if (Object.keys(outfit).length) changes.outfit = outfit;
-    if (spec.form === 'flat' && form.build && form.build !== spec.build) changes.build = form.build;
+    if ((spec.form === 'flat' || spec.form === 'role') && form.build && form.build !== spec.build) changes.build = form.build;
+    if (spec.form === 'role' && form.role && form.role !== spec.role) changes.role = form.role;
     if (spec.form === 'flat') {
       // Shape fields: a changed choice, or a size moved inside its range.
       const shape = {}, styles = shapeStyles(spec);

@@ -194,7 +194,7 @@ def validate(spec: dict) -> dict:
     look["palette"] = _palette(look.get("palette", "dawn"), "look.palette")
     look["families"] = _subset(look.get("families", list(character_store.FAMILIES)), "look.families", character_store.FAMILIES)
     look.setdefault("outline", 7)
-    # Outline 0 (no outlines) is for a flat-2d pack whose cast is flat people (check_characters holds the cast to it).
+    # Outline 0 (no outlines) is for a flat-2d pack whose cast is role figures (check_characters holds the cast to it).
     if not (s["base"] == "flat-2d" and look["outline"] == 0 and not isinstance(look["outline"], bool)):
         _number(look["outline"], "look.outline", *character_store.OUTLINE)
     look.setdefault("lighting", "soft")
@@ -273,10 +273,12 @@ def validate(spec: dict) -> dict:
 
 
 # Which character form each base casts, and the plain names used in messages.
-FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block", "world-25d": "flat"}
-# A flat-2d pack casts the geometric mascots (2d) or flat people (flat, 2026-11-14): both are drawn by the 2D engine.
-FORMS_OF_BASE = {**{base: (form,) for base, form in FORM_OF_BASE.items()}, "flat-2d": ("2d", "flat")}
-FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block", "flat": "flat people"}
+FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block", "world-25d": "role"}
+# A flat-2d pack casts the geometric mascots (2d) or role figures (role): both are drawn by the 2D engine. Flat people
+# (form flat) were retired from every video on 2026-12-08; a pack that still pins one is told to convert it.
+FORMS_OF_BASE = {**{base: (form,) for base, form in FORM_OF_BASE.items()}, "flat-2d": ("2d", "role")}
+FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block", "role": "role figure",
+              "flat": "flat people (retired)"}
 BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block", "world-25d": "2.5D world"}
 
 
@@ -294,19 +296,21 @@ def check_characters(spec) -> list[str]:
             out.append(f"{meta['name']} is a {data['family']} character; this pack's families are "
                        + ", ".join(spec["look"]["families"]) + ".")
         form, want = character_store.form_of(data), FORMS_OF_BASE.get(spec["base"])
-        if want and form not in want:
+        if form in character_store.RETIRED_FORMS:
+            out.append(character_store.RETIRED_MESSAGE.format(name=meta["name"]))
+        elif want and form not in want:
             out.append(f"{meta['name']} is a {FORM_NAMES[form]} character; a {BASE_NAMES[spec['base']]} pack casts "
                        + " or ".join(f"{FORM_NAMES[w]} characters (form {w})" for w in want) + ", approved on their own sheet.")
-        elif spec["look"]["outline"] == 0 and form != "flat":
+        elif spec["look"]["outline"] == 0 and form != "role":
             out.append(f"{meta['name']} is a {FORM_NAMES[form]} character with outlines; a pack with no outlines (look.outline 0) "
-                       "casts only flat people (form flat). Cast flat characters or give the pack an outline of 4 to 14.")
+                       "casts only role figures (form role). Cast role figures or give the pack an outline of 4 to 14.")
     return out
 
 
 def cast_form(data: dict) -> str:
-    """The character form a pack's default cast is made in: flat people for a flat-2d pack with no outlines."""
+    """The character form a pack's default cast is made in: role figures for a flat-2d pack with no outlines."""
     if data["base"] == "flat-2d" and data["look"]["outline"] == 0:
-        return "flat"
+        return "role"
     return FORM_OF_BASE[data["base"]]
 
 
@@ -950,15 +954,16 @@ STARTER_CLASSIC = {
     "voice": {"voice": "af_heart"},
     "director_brief": STARTER_CLASSIC_BRIEF,
 }
-# The 2.5D World pack's starter: flat people with thick ink outlines and white faces in code-built 3D sets, a camera that
+# The 2.5D World pack's starter: role figures with thick ink outlines and white faces in code-built 3D sets, a camera that
 # never stops, word-timed actions and sound effects, punch captions. Our own characters and sets; a generic name.
 STARTER_WORLD_ID = "world-story-explainer"
 STARTER_WORLD_BRIEF = (
     "2.5D world explainer. Short vertical explainers about history, money and how things came to be, told by a small cast "
-    "of our own flat characters walking through simple 3D places.\n\n"
+    "of our own role figures (a farmer, a merchant, a robot and more, each in costume with a hand prop) walking through "
+    "simple 3D places.\n\n"
     "Before any spending: research and fact-check every claim and keep a source for each; write the script and a "
     "timestamped shot plan, and get them approved.\n\n"
-    "Look: flat characters with thick dark outlines and pure white faces, standing in 3D sets built from simple shapes with "
+    "Look: role figures with thick dark outlines and pure white faces, standing in 3D sets built from simple shapes with "
     "toon light and matching outlines: a street, an office, a hall, a market, the countryside, by day, at dusk or at night. "
     "Passers-by and drifting leaves, dust or birds keep the background alive. Never another channel's characters, sets, "
     "logos, titles or catchphrases.\n\n"
@@ -970,7 +975,7 @@ STARTER_WORLD_BRIEF = (
     "Pacing: about two and a half words a second, the hook in the first three seconds, a new picture every second or two.")
 STARTER_WORLD = {
     "name": "2.5D world explainer",
-    "summary": "Vertical explainers with our own flat, ink-outlined characters in 3D sets, a moving camera and punch captions.",
+    "summary": "Vertical explainers with our own ink-outlined role figures in 3D sets, a moving camera and punch captions.",
     "renderer": "threejs", "base": "world-25d",
     "look": {"design_look": "nordic", "families": ["round", "triangle", "square"], "outline": 7, "lighting": "soft",
              "palette": {"sky": ["#4f9be0", "#cfeaf7"], "far": "#8fc46a", "mid": "#e9b872", "near": "#d98570",
@@ -987,7 +992,7 @@ STARTERS = {STARTER_ID: {"spec": STARTER, "characters": STARTER_CHARACTERS},
             STARTER_3D_ID: {"spec": STARTER_3D, "characters": ("round",), "form": "3d"},
             STARTER_VOXEL_ID: {"spec": STARTER_VOXEL, "characters": ("round",), "form": "voxel"},
             STARTER_CLASSIC_ID: {"spec": STARTER_CLASSIC, "characters": ("square", "round", "triangle"), "form": "block"},
-            STARTER_WORLD_ID: {"spec": STARTER_WORLD, "characters": ("round", "triangle", "square"), "form": "flat"}}
+            STARTER_WORLD_ID: {"spec": STARTER_WORLD, "characters": ("round", "triangle", "square"), "form": "role"}}
 
 
 def _character_for(data: dict, by: str) -> dict:
@@ -1013,7 +1018,7 @@ def _character_for(data: dict, by: str) -> dict:
 
 def default_cast(data: dict, by: str = "") -> dict:
     """A flat-2d, glossy-3d, voxel-3d or world-25d pack with no character set gets one per family it allows (up to three):
-    the newest approved character of that family and form (flat for 2D, flat people for a flat-2d pack with no outlines or a
+    the newest approved character of that family and form (flat for 2D, role figures for a flat-2d pack with no outlines or a
     2.5D world pack, 3D for Pack B, blocky for Pack C) in this account, else
     Kairos's own starting design for it (made here as a draft)."""
     if data["base"] not in FORM_OF_BASE or data["characters"]:
@@ -1026,7 +1031,10 @@ def default_cast(data: dict, by: str = "") -> dict:
             version = character_store.approved_version(meta)
             if meta["family"] == family and version and character_store.form_of(character_store.spec(meta["id"], version)) == form:
                 found = {"character": meta["id"], "version": version}
-        cast.append(found or _character_for(character_store.starter_for(form, family), by))
+        starter = character_store.starter_for(form, family)
+        if form == "role" and data["look"]["outline"] == 0:
+            starter = {**starter, "outline": 0}             # a pack with no outlines: its role figures have none either
+        cast.append(found or _character_for(starter, by))
     return validate({**data, "characters": cast})
 
 

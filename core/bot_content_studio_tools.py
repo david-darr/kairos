@@ -314,10 +314,11 @@ def _pick(args, ctx, bot, role):
         tail += (" Use 9:16 Story Short beats and original project characters with form block. Give every line its speaker role. "
                  "Keep other companies' game names and assets out of the post and record whether it is made for kids.")
     elif base == "flat-2d":
-        tail += " Use scene beats and original project characters with form flat or 2d."
+        tail += " Use scene beats and original project characters with form role or 2d (flat people are retired)."
     elif base == "world-25d":
         tail += (" Use world beats (a 3D set, a camera path, word-timed actions with sound effects) with original project "
-                 "characters with form flat, and narration caption_style punch.")
+                 "characters with form role (role figures: give each a role such as farmer, merchant or robot), and narration "
+                 "caption_style punch.")
     if base in ("glossy-3d", "voxel-3d", "block-classic", "flat-2d", "world-25d"):
         tail += (" Design a cast for this episode in video_create with {character: role_key, design: {...}} entries. "
                  "Use the role keys in the shots and give every character more than one action. Project designs render without a sheet.")
@@ -454,7 +455,7 @@ def _pack_matches(post, render_ref):
             raise StudioError("a Classic block post needs story beats (or classic voxel beats) with cast block characters; this video has none")
     elif base == "world-25d":
         if not any(b["kind"] == "world" for b in project["beats"]) or not project.get("cast"):
-            raise StudioError("a 2.5D World post needs world beats with cast flat characters; this video has none")
+            raise StudioError("a 2.5D World post needs world beats with cast role figures; this video has none")
     elif base != "flat-2d":
         return
     elif not any(b["kind"] == "scene" for b in project["beats"]) or not project.get("cast"):
@@ -1057,7 +1058,7 @@ _PACK_SCHEMA = {
     "base": {"type": "string", "enum": ["motion-type", "flat-2d"], "description": "flat-2d for characters in scenes, motion-type for type"},
     "look": {"type": "object", "description": "design_look (a Studio look id), palette (dawn, mint, dusk, night, paper, or {sky: [top, bottom], far, mid, "
                                               "near, ground, prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no "
-                                              "outlines with a flat people cast), lighting (flat, soft, glow)"},
+                                              "outlines with a role-figure cast), lighting (flat, soft, glow)"},
     "characters": {"type": "array", "maxItems": 6, "items": _obj({"character": _str(12), "version": _int()}, ("character", "version")),
                    "description": "Character ids and versions from character_list (flat-2d only)"},
     "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the pack uses"},
@@ -1072,7 +1073,7 @@ _add("content_studio_style_packs", "Read the style packs: the built-in ones, thi
 _add("content_studio_propose_style_pack", "Producer or Editor: propose a user-made style pack. New: give the person's written brief as brief and turn it "
      "into the pack fields yourself (look, scenes, pacing, captions, music, voice, characters); the brief stays attached as the director brief. "
      "Or duplicate_of an existing pack with changes, or pack_id to make a new version (a change to the brief too). Characters: our own "
-     "geometric mascots, or flat people (people and robots in a flat-vector look, no outlines) designed as cast. Never name or copy a real "
+     "geometric mascots, or role figures (people and robots by role, ink outlined, a prop in the hand) designed as cast. Never name or copy a real "
      "channel's characters, logos, artwork or scenes, and never put a real channel's name on a pack we propose. List in cannot_match what "
      "the brief asks for that the kits cannot draw; the reply lists it, and you tell the person plainly instead of approximating. From a "
      "reference video the person sent (read it with style_reference): give reference and match, inspired by default, or exact when the "

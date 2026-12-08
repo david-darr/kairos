@@ -269,6 +269,15 @@ function characters(method, p, body) {
     const c = { id: 'bbbbbbbbbbbb', name: body.name || 'Bo', family: body.family, approved_version: null, versions: [{ version: 1, status: 'draft', note: 'First version.', reason: '', sheet: false, sheet_url: null }] };
     cast.characters.push(c); return [200, c];
   }
+  // The one-click conversion of a retired flat person (2026-12-08): a new draft version that is a role figure.
+  const toRole = /^\/api\/characters\/([a-f0-9]{12})\/to-role$/.exec(p);
+  if (toRole && method === 'POST') {
+    const c = cast.characters.find(x => x.id === toRole[1]);
+    if (!c || !c.retired) return [409, { detail: 'Only a flat person is converted.' }];
+    Object.assign(c, { form: 'role', retired: false });
+    c.versions.push({ version: c.versions.length + 1, status: 'draft', form: 'role', note: 'Converted from a flat person to a role figure.', reason: '', sheet: false, sheet_url: null });
+    return [200, c];
+  }
   const m = /^\/api\/characters\/([a-f0-9]{12})(?:\/versions(?:\/(\d+))?(?:\/(sheet|approve|reject))?)?$/.exec(p);
   const c = m && cast.characters.find(x => x.id === m[1]);
   if (!c) return [404, { detail: 'No such character.' }];
@@ -1058,12 +1067,32 @@ app.whenReady().then(async () => {
     assert.deepEqual(last('/api/characters/abcdefabcdef/versions').body, { changes: { accessory: 'cap' }, note: 'A cap for winter' });
     await click('.sc button', 'New character');
     await wait("!!document.querySelector('.sc-dialog [aria-label=\"Starting design\"]')");
-    // Flat people (2026-11-14): a starting design is a form and a family, here the flat robot.
-    await fill('Starting design', 'flat:square'); await fill('Name', 'Bo');
+    // Role figures (2026-12-08; flat people are retired): a starting design is a form and a family, here Rivet the robot,
+    // and a role figure may take another role (its costume, headwear and hand prop). The role picker shows only for one.
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-dialog [aria-label=\"Starting design\"] option')].some(o => o.value.startsWith('flat:'))")), 'no flat person is offered');
+    assert.ok(await js("document.querySelector('.sc-dialog [aria-label=\"Role\"]').closest('.set-row').hidden"), 'no role picker for a mascot');
+    await fill('Starting design', 'role:square'); await fill('Name', 'Bo');
+    assert.ok(!(await js("document.querySelector('.sc-dialog [aria-label=\"Role\"]').closest('.set-row').hidden")), 'the role picker shows for a role figure');
+    await fill('Role', 'detective');
     await click('.sc-dialog-panel button', 'Make character');
     await wait("!document.querySelector('.sc-dialog')");
-    assert.deepEqual(last('/api/characters').body, { form: 'flat', family: 'square', name: 'Bo' });
+    assert.deepEqual(last('/api/characters').body, { form: 'role', family: 'square', name: 'Bo', changes: { role: 'detective' } });
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
+    await pause(1100);
+    // A retired flat person: marked retired, with no new version and no video use, and one click makes it a role figure.
+    cast.characters.push({ id: 'dddddddddddd', name: 'Old Flat', family: 'round', form: 'flat', retired: true, approved_version: null, versions: [
+      { version: 1, status: 'approved', form: 'flat', note: 'First version.', reason: '', sheet: true, sheet_url: '/api/characters/dddddddddddd/versions/1/sheet.png' }] });
+    await scopeTo('lib:styles'); await scopeTo('lib:characters');
+    await wait("[...document.querySelectorAll('.sc-character')].some(g => g.textContent.includes('Old Flat (flat person, retired)'))");
+    const oldFlat = await js("[...document.querySelectorAll('.sc-character')].find(g => g.textContent.includes('Old Flat')).textContent");
+    assert.ok(oldFlat.includes('flat people are retired, so no video uses it'), oldFlat);
+    assert.ok(!(await js("!!document.querySelector('[aria-label=\"New version of Old Flat\"]')")), 'a retired flat person gets no new version');
+    await capture('library-characters-retired'); await labels();
+    await click('.sc button', 'Convert Old Flat to a role figure');
+    for (let n = 0; n < 100 && !last('/api/characters/dddddddddddd/to-role'); n++) await pause(50);
+    assert.ok(last('/api/characters/dddddddddddd/to-role'), 'the conversion is asked of the server');
+    await wait("![...document.querySelectorAll('.sc-character')].some(g => g.textContent.includes('(flat person, retired)'))");
+    cast.characters.splice(cast.characters.findIndex(c => c.id === 'dddddddddddd'), 1);
     await pause(1100);
 
     // 5d. Styles: the account's own style packs. Make one from a brief, duplicate, edit the brief, import, render a sample,

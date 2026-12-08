@@ -13,11 +13,13 @@ OUTFITS = (
     ("#5d6f9a", "#374766"), ("#c3854d", "#8c5234"), ("#825978", "#593b57"),
 )
 HAIR = ("#4b372e", "#362b28", "#76503a", "#996844")
-HAIRSTYLES = ("curly", "short", "long", "bob", "bun", "buzz")
+HAIRSTYLES = ("curly", "short", "long", "side", "bun", "tuft")
+# The story's own people are role figures (flat people are retired, 2026-12-08): everyday roles in plain clothes.
+EVERYDAY = (("citizen", "shirt"), ("teacher", "cardigan"), ("office", "suit"))
 
 
 def mascot_pin(value):
-    """Resolve a saved channel mascot to the approved 2D library version it names."""
+    """Resolve a saved channel mascot to the approved 2D library version it names (a 2D mascot or a role figure)."""
     match = re.fullmatch(r"([a-f0-9]{12}):([1-9][0-9]{0,3})", value or "")
     if not match:
         raise ValueError("Choose an approved 2D mascot version.")
@@ -25,7 +27,7 @@ def mascot_pin(value):
     if not character_store.is_approved(character, version):
         raise ValueError("Choose an approved 2D mascot version.")
     spec = character_store.spec(character, version)
-    if character_store.form_of(spec) not in ("flat", "2d"):
+    if character_store.form_of(spec) not in ("role", "2d"):
         raise ValueError("Illustrated Stories uses 2D mascots.")
     return {"character": character, "version": version}
 
@@ -41,7 +43,7 @@ def mascot_options():
                 design = character_store.spec(meta["id"], version)
             except LookupError:
                 continue
-            if character_store.form_of(design) in ("flat", "2d"):
+            if character_store.form_of(design) in ("role", "2d"):
                 options.append({"id": meta["id"], "name": meta["name"], "version": version})
     return options
 
@@ -81,12 +83,13 @@ def episode_cast(video_id, title, beats, library=None, *, preset=style_packs.ILL
     for i, role in enumerate(ROLES):
         if role in used and role not in recurring:
             main, shade = clothes[i]
+            kind, costume = EVERYDAY[i]
             cast.append({"character": role, "design": {
-                "name": role.title(), "form": "flat", "family": character_store.FAMILIES[i],
-                "kind": "person", "build": ("average", "slim", "round")[i], "outline": 9,
+                "name": role.title(), "form": "role", "family": character_store.FAMILIES[i], "role": kind,
+                "build": ("average", "slim", "round")[i], "outline": 9,
                 "outfit": {"skin": skin[i] if preset == style_packs.CRAYON else "#fffaf2",
-                           "hair": randomizer.choice(HAIR), "hair_style": hair_styles[i],
+                           "hair": randomizer.choice(HAIR), "hair_style": hair_styles[i], "costume": costume,
                            "top": main, "detail": shade, "pants": "#82674b", "shoes": "#493831",
-                           "eyes": "#29201c"},
+                           "eyes": "#29201c", "prop": "none"},
             }})
     return beats, cast

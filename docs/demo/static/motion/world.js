@@ -1,4 +1,4 @@
-// The 2.5D World pack (world beats): flat characters with thick ink outlines standing in 3D sets built from code
+// The 2.5D World pack (world beats): role figures (rolefigures.js) with ink outlines standing in 3D sets built from code
 // primitives, a camera that keeps moving, and a background that stays alive. DOM-free and deterministic in (beat, t):
 // this file is the data (sets, props, the camera path, who stands where and does what, ambient life); world3d.js draws
 // it with three.js, and its plain 2D painter draws it where WebGL2 is missing. The beat's data is checked by
@@ -8,6 +8,7 @@
 // plays on x -4..4, y 0..4. Our own sets and people throughout: no channel's characters or worlds.
 import { clamp, hash, inOut, range, seededRandom } from './kit.js';
 import { blinkAt, mouthAt, poseAt } from './rig.js';
+import { roleFromFlat, roleSpec } from './rolefigures.js';
 import { fovs, project } from './stage.js';
 
 export const SETS = ['street', 'office', 'hall', 'market', 'countryside'];
@@ -76,31 +77,40 @@ export function timeOf(beat, at) {
   return 0;
 }
 
-// The ink look of a character in a world beat: thick dark outlines on every part, and (faces white) a pure white face
-// and hands that take no shade, whatever the set's light. The spec itself is not changed.
+// The ink look of a character in a world beat: ink outlines on every part, and (faces white) a pure white face that takes
+// no shade, whatever the set's light (the cards are unlit). The spec itself is not changed. A role figure's line weight is
+// set per frame to the sets' own (inkWidth), so a figure's line matches the toon outlines around it. A flat person (retired)
+// is drawn as its role figure.
 export function inkSpec(spec, faces = 'white') {
   if (!spec || typeof spec !== 'object') return null;
+  if (spec.form === 'flat') spec = roleFromFlat(spec);
   const palette = { ...spec.palette, outline: INK };
-  if (spec.form !== 'flat') return { ...spec, palette, outline: Math.max(spec.outline || 0, 14) };
-  const outfit = { ...spec.outfit }, white = faces === 'white' && spec.kind !== 'robot';
-  if (white) { outfit.skin = '#ffffff'; palette.head = '#ffffff'; palette.cheek = '#ffffff'; }
-  return { ...spec, outfit, palette, outline: 20, ...(white ? { pure: '#ffffff' } : {}) };
+  if (spec.form !== 'role') return { ...spec, palette, outline: Math.max(spec.outline || 0, 14) };
+  const outfit = { ...spec.outfit }, white = faces === 'white' && spec.role !== 'robot';
+  if (white) { outfit.skin = '#ffffff'; palette.head = '#ffffff'; }
+  return { ...spec, outfit, palette, outline: 12 };
+}
+// The sets' line weight in output pixels at 1080 wide (world3d.js OUTLINE_PX), and how it thins with distance there: the
+// hull shader's clamp(11 / depth, .4, 1.35). A figure `pixels` tall on screen at `depth` metres gets the same line, as
+// thousandths of its height (what rig.js reads as spec.outline), kept within what still reads on a tiny or huge figure.
+export const OUTLINE_PX = 3.4;
+export function inkWidth(pixels, depth, w) {
+  const line = OUTLINE_PX * w / 1080 * clamp(11 / Math.max(.01, depth || 11), .4, 1.35);
+  return clamp(line / Math.max(1, pixels) * 1000, 2.5, 40);
 }
 
-// A passer-by: an original flat person from the seed (outfit colours and hair from small lists of our own).
+// A passer-by: an original role figure from the seed (everyday roles, with their colours varied from small lists of our own).
+const X_ROLES = ['citizen', 'citizen', 'citizen', 'office', 'worker', 'farmer', 'merchant', 'teacher', 'child', 'chef', 'artist', 'elder'];
 const X_TOPS = ['#e2574c', '#3f8fd6', '#f2b233', '#4bae7c', '#8d6bd1', '#ef8a3c', '#3c4a6b', '#d9588e'];
 const X_PANTS = ['#2f3a57', '#5b4636', '#3d3d45', '#7a6a55', '#26444f'];
 const X_HAIR = ['#2a1b16', '#6b3f22', '#c9a04e', '#1d1d24', '#8c8c94', '#a44a2a'];
-const X_STYLES = ['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'ponytail', 'spiky', 'bob', 'afro'];
-const X_BUILDS = { slim: [.31, .36, .36, .046], average: [.31, .42, .34, .052], broad: [.30, .5, .33, .06], round: [.31, .54, .31, .058] };
+const X_STYLES = ['short', 'tuft', 'curly', 'long', 'bun', 'ponytail', 'side', 'none'];
 export function extraSpec(seed) {
   const r = seededRandom(`extra:${seed}`), pick = list => list[Math.floor(r() * list.length)];
-  const build = pick(Object.keys(X_BUILDS)), [head, body_width, limb_length, limb_width] = X_BUILDS[build];
-  const outfit = { skin: '#e8c3a0', hair: pick(X_HAIR), hair_style: pick(X_STYLES), top: pick(X_TOPS), top_style: pick(['hoodie', 'tee', 'jacket', 'sweater']),
-    detail: '#f4f1e6', pants: pick(X_PANTS), shoes: pick(['#3b3a46', '#f4f1e6', '#a2543a']), shoe_style: pick(['sneakers', 'boots']), eyes: '#22160f' };
-  return { form: 'flat', kind: 'person', build, family: 'round', accessory: 'none', outline: 0, outfit,
-    proportions: { head, body_width, limb_length, limb_width, eye_size: .021 },
-    palette: { body: outfit.top, body_shade: outfit.detail, head: outfit.skin, limb: outfit.pants, eye: outfit.eyes, mouth: '#481e1c', outline: outfit.hair, accent: outfit.shoes, cheek: '#d9967a' } };
+  const name = pick(X_ROLES), build = pick(['slim', 'average', 'broad', 'round']), everyday = name === 'citizen';
+  const outfit = { hair: pick(X_HAIR), hair_style: pick(X_STYLES), ...(everyday ? { top: pick(X_TOPS), pants: pick(X_PANTS), costume: pick(['shirt', 'tee', 'cardigan', 'suit']) } : {}),
+    ...(everyday ? { facial_hair: r() < .3 ? pick(['moustache', 'beard', 'goatee']) : 'none', prop: 'none' } : {}) };
+  return roleSpec(name, { build, outfit, name: 'Passer-by' });
 }
 
 // -- sets: lists of primitives ---------------------------------------------------------------------------------
@@ -361,6 +371,9 @@ const SKY = {
   night: { top: '#0d1430', horizon: '#34406b', below: '#1d2440', key: '#9fb6ff', keyPower: 1.25, fill: '#6f7fc0', ground: '#2a3050', fillPower: .9, sun: [-.4, -.5, .7], disc: '#f4f6ff', fog: '#2a3458', far: 70 },
 };
 
+// A figure's height in metres: a grown role figure 1.7, a robot 1.5, a child 1.25 (a retired flat robot as a robot).
+const heightOf = spec => spec?.role === 'child' ? 1.25 : spec?.role === 'robot' || spec?.kind === 'robot' ? 1.5 : 1.7;
+
 // The world of one beat: its primitives, light, cast and passers-by. Beats in the same set, time, seed and props share
 // one `key`, so the renderer builds that world once and the camera can travel through it from beat to beat.
 export function worldModel(beat, characters = {}) {
@@ -372,13 +385,14 @@ export function worldModel(beat, characters = {}) {
   const sky = { ...SKY[w.time] };
   if (info.enclosed) Object.assign(sky, { top: '#f1ebe1', horizon: '#e8dfd2', below: '#c9a77a', fog: '#e8dfd2', far: 200, keyPower: sky.keyPower * .8, fillPower: sky.fillPower * 1.15 });
   const cast = w.cast.map((m, index) => ({ index, key: `c${index}`, character: m.character, member: m, spec: inkSpec(characters[m.character]?.spec, w.faces),
-    home: [m.x * 4, .3 + m.y * 3.5], height: (characters[m.character]?.spec?.kind === 'robot' ? 1.5 : 1.7) * m.scale })).filter(a => a.spec);
+    home: [m.x * 4, .3 + m.y * 3.5], height: heightOf(characters[m.character]?.spec) * m.scale })).filter(a => a.spec);
   // Passers-by: walkers along the set's path and people standing at its spots, the same people in every beat of the set
   // (each keeps clear of the beat's cast in the picture: extrasFor).
   const xr = seededRandom(`${w.set}:${w.seed}:extras`), extras = [];
   for (let i = 0; i < w.extras; i++) {
     const walker = info.crowd && (i % 2 === 0 || i >= info.spots.length), spot = info.spots[i % info.spots.length];
-    extras.push({ index: i, key: `e${i}`, spec: inkSpec(extraSpec(`${w.set}:${w.seed}:${i}`), w.faces), height: 1.55 + xr() * .25, walker,
+    const spec = extraSpec(`${w.set}:${w.seed}:${i}`);
+    extras.push({ index: i, key: `e${i}`, spec: inkSpec(spec, w.faces), height: (1.55 + xr() * .25) * heightOf(spec) / 1.7, walker,
       y: info.crowd ? info.crowd.y[0] + xr() * (info.crowd.y[1] - info.crowd.y[0]) : 0, speed: (.55 + xr() * .5) * (xr() < .5 ? -1 : 1), offset: xr() * 40,
       span: info.crowd ? info.crowd.x : [0, 0], spot, phase: xr() * 9, habit: ['idle', 'nod', 'think', 'wave', 'idle', 'shrug'][Math.floor(xr() * 6)] });
   }

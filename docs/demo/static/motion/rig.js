@@ -7,10 +7,14 @@
 // resting mouth; the six mouth shapes (rest, A, E, O, MBP, FV) come from the narration's measured mouth string;
 // blinks are seeded per character and beat; squash and stretch are scale curves on the whole figure from its feet.
 //
-// Flat people (form flat: people and robots in a flat-vector look) are drawn by flatpeople.js with the same contract;
-// drawCharacter, figureBox and geometry dispatch to it by the spec's form, so scenes and sheets need no change.
+// Role figures (form role: the 2.5D explainer genre's people, 2026-12-08) are drawn by rolefigures.js with the same
+// contract; drawCharacter, figureBox and geometry dispatch to it by the spec's form, so scenes and sheets need no change.
+// Flat people (form flat, flatpeople.js) are retired (David, 2026-12-08: never in any video); only a retired character's
+// own sheet still draws them. The engine turns any flat spec that reaches a video into a role figure (rolefigures.js
+// roleFromFlat) before it gets here.
 import { clamp, hash, inOut, range } from './kit.js';
 import { drawFlat, flatBox, flatGeometry } from './flatpeople.js';
+import { drawRole, roleBox, roleGeometry } from './rolefigures.js';
 
 export const VIEWS = ['front', 'three_quarter', 'side', 'back'];
 export const EXPRESSIONS = ['neutral', 'happy', 'surprised', 'worried', 'thinking'];
@@ -21,6 +25,7 @@ const TAU = Math.PI * 2;
 
 // The figure's geometry in pixels for a height H, feet at (0, 0), y up is negative.
 export function geometry(spec, H, view = 'front') {
+  if (spec.form === 'role') return roleGeometry(spec, H, view);
   if (spec.form === 'flat') return flatGeometry(spec, H, view);
   const p = spec.proportions, L = p.limb_length * H, headH = p.head * H;
   const narrow = { front: 1, three_quarter: .9, side: .74, back: 1 }[view] ?? 1;
@@ -229,6 +234,7 @@ export function drawMouth(g, spec, geo, view, shape, expression = 'neutral') {
 // Draws one character with its feet at (x, y), `H` pixels tall. Returns the frame boxes the layout reports.
 // state: {view, expression, mouth, blink, pose, facing}
 export function drawCharacter(g, spec, x, y, H, state = {}) {
+  if (spec.form === 'role') return drawRole(g, spec, x, y, H, { ...state, pose: state.pose || poseAt('idle', 0) });
   if (spec.form === 'flat') return drawFlat(g, spec, x, y, H, { ...state, pose: state.pose || poseAt('idle', 0) });
   const view = state.view || 'front', expression = state.expression || 'neutral', pose = state.pose || poseAt('idle', 0);
   const facing = state.facing === 'left' ? -1 : 1, geo = geometry(spec, H, view), c = spec.palette;
@@ -272,6 +278,7 @@ export function drawCharacter(g, spec, x, y, H, state = {}) {
 // Boxes in frame pixels for layout and the sheet-match checks: the figure (with room for raised arms and the
 // accessory), its height, the body's centre and size, and the outline width it was drawn with.
 export function figureBox(spec, x, y, H, state = {}) {
+  if (spec.form === 'role') return roleBox(spec, x, y, H, { ...state, pose: state.pose || poseAt('idle', 0) });
   if (spec.form === 'flat') return flatBox(spec, x, y, H, { ...state, pose: state.pose || poseAt('idle', 0) });
   const view = state.view || 'front', pose = state.pose || poseAt('idle', 0), geo = geometry(spec, H, view);
   const sx = pose.sx, sy = pose.sy, foot = y - pose.lift * H, top = foot - H * sy * 1.12;
