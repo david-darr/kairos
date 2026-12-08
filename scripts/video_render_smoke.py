@@ -476,6 +476,10 @@ async def main(args):
         else:
             raise RuntimeError("Electron's render worker did not connect.")
         spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
+        if args.film:
+            # The Cinematic film pack's acceptance film (core/film_sample.py): shots only, no narration and no characters.
+            from core import film_sample
+            spec = {"title": film_sample.TITLE, "characters": [], "beats": film_sample.beats(), **film_sample.options()}
         pack3d = args.pack_b or args.pack_c or args.story
         reference_pack = await reference_setup(result) if args.reference else None
         if reference_pack:
@@ -792,6 +796,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-b", action="store_true", dest="pack_b")
     parser.add_argument("--pack-c", action="store_true", dest="pack_c")
     parser.add_argument("--story", action="store_true")
+    parser.add_argument("--film", action="store_true")
     parser.add_argument("--renderer", choices=("threejs", "blender"), default="threejs")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--tracks", action="store_true")

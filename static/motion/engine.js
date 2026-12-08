@@ -4,6 +4,7 @@ import { stageModel, stagePose, labelsAt, actorBoxes } from './stage.js';
 import { voxelModel, voxelPose, asStage } from './voxel.js';
 import { storyModel, storyPose, voxelAsStory, classicBoxes, classicLabels, poseAt, avatarCamera, wordStarts, timeOf } from './classic.js';
 import { LAYOUT as STORY, captionAt as storyWordAt, drawFrameParts, drawCaption as drawStoryCaption, edgeFlash, SPEAKER_COLOURS, CAPTION_FONT } from './story.js';
+import { pathAt } from './film.js';
 import { normalizeTracks, stateAt, drawOverlay, overlayBoxes, frameIndex } from './overlay.js';
 import { isWord, normalizeProject, dimensions, safeArea, captionBand, captionAt, fitText, frameTime, beatAt, transitionAt, beatLayout, cameraAt, beatElapsed, transitionTransform, visibleBox, compositionAt, revealElapsed, listMarker } from './layout.js';
 
@@ -83,7 +84,7 @@ export function mount(canvas, input, options = {}) {
   const cardStyle = packLook ? { ...style, bg: packLook.bg, backdrop: packLook.backdrop, text: packLook.text, dim: packLook.dim, accent: packLook.accent,
     second: packLook.second, surface: packLook.surface, onAccent: packLook.onAccent, rule: packLook.rule, pattern: 'flat', reportBg: packLook.worstBg,
     palette: [packLook.text, packLook.dim, packLook.accent] } : style;
-  const styleOf = beat => beat.kind === 'scene' || beat.kind === 'stage' || beat.kind === 'voxel' || beat.kind === 'story' ? style : cardStyle;
+  const styleOf = beat => beat.kind === 'scene' || beat.kind === 'stage' || beat.kind === 'voxel' || beat.kind === 'story' || beat.kind === 'shot' ? style : cardStyle;
   // Pack B (stage.js): 3D studio shots. three.js draws them here; with the Blender renderer this page is the overlay
   // pass instead (options.layer 'overlay'): stage shots stay transparent, everything else draws as usual, transitions
   // into and out of a stage shot are cuts, and the 3D pose of every frame is reported for Blender (kdPose).
@@ -95,11 +96,14 @@ export function mount(canvas, input, options = {}) {
   const classicOf = beat => beat.kind === 'story' || (beat.kind === 'voxel' && beat.voxel.look === 'classic');
   const hasVoxel = project.beats.some(b => b.kind === 'voxel' && b.voxel.look !== 'classic');
   const hasClassic = project.beats.some(classicOf), hasStory = project.beats.some(b => b.kind === 'story');
+  // The Cinematic film pack (film.js, film3d.js): `shot` beats, drawn by three.js here. Like Pack C they have no Blender
+  // overlay path, so the overlay pass leaves them transparent.
+  const hasShot = project.beats.some(b => b.kind === 'shot');
   const storyRect = hasStory ? STORY.scene : { x: 0, y: 0, w, h };
   const storied = new Map();
   const asStory = beat => { if (beat.kind === 'story') return beat; if (!storied.has(beat.id)) storied.set(beat.id, voxelAsStory(beat)); return storied.get(beat.id); };
   const models = new Map(), poses = new Map();
-  let stage3d = null, voxel3d = null, classic3d = null;
+  let stage3d = null, voxel3d = null, classic3d = null, film3d = null;
   // A blast's blocks stay gone in later story beats at the same place: each classic model sees the blasts before it.
   const blastsBefore = beat => {
     const out = [], here = asStory(beat).story;
@@ -235,8 +239,13 @@ export function mount(canvas, input, options = {}) {
       classic3d = new ClassicRenderer(w, h, { ss: options.ss || 2 });
       for (const beat of project.beats) if (classicOf(beat)) classic3d.build(modelOf(beat));
     }
+    if (hasShot && !overlay) {
+      const { FilmRenderer } = await import('./film3d.js');
+      film3d = new FilmRenderer(w, h, { tier: options.tier, maxSs: options.ss });
+      film3d.world(project.beats.find(b => b.kind === 'shot'));
+    }
     if (hasStory) await doc.fonts.load(`96px ${CAPTION_FONT}`).catch(() => {});
-    if (disposed) { stage3d?.dispose(); stage3d = null; voxel3d?.dispose(); voxel3d = null; classic3d?.dispose(); classic3d = null; throw new Error('This preview was replaced before it was ready.'); }
+    if (disposed) { stage3d?.dispose(); stage3d = null; voxel3d?.dispose(); voxel3d = null; classic3d?.dispose(); classic3d = null; film3d?.dispose(); film3d = null; throw new Error('This preview was replaced before it was ready.'); }
     for (const beat of project.beats) plan(beat);
     await prepare(0).catch(error => { if (strict) throw error; });
     loaded = true; drawFrame(0);
@@ -245,6 +254,7 @@ export function mount(canvas, input, options = {}) {
   function background(g, beat, p) {
     const style = styleOf(beat);
     const seconds = p * (beat.end - beat.start);
+    if (beat.kind === 'shot') { if (!overlay) g.drawImage(film3d.render(beat, seconds), 0, 0); return; }
     if (beat.kind === 'stage') {
       if (!overlay) g.drawImage(stage3d.render(modelOf(beat), poseOf(beat, seconds)), 0, 0);
       return;
@@ -415,8 +425,31 @@ export function mount(canvas, input, options = {}) {
       g.restore();
     }
   }
+  // A film shot's words: a wordmark in white over the picture (the look's display face, wide-set), fading in at the
+  // shot's text_at. The 2D engine draws it so the type stays sharp whatever the 3D tier.
+  function wordmark(beat, t) {
+    if (!beat.text) return null;
+    const local = t - beat.start - beat.shot.text_at, k = clamp(local / .9);
+    if (k <= 0) return null;
+    const size = Math.round(Math.min(w, h) * .092), spacing = size * .42;
+    measureCtx.font = font(style, size, 'title');
+    const text = beat.text.toUpperCase(), width = measureCtx.measureText(text).width + spacing * (Array.from(text).length - 1);
+    const fit = Math.min(1, safe.w * .9 / Math.max(1, width)), subSize = Math.round(Math.min(w, h) * .03);
+    return { text, sub: beat.sub, k: k * k * (3 - 2 * k), size: size * fit, spacing: spacing * fit, subSize,
+      x: w / 2 - width * fit / 2, y: h / 2 - size * fit * .6, w: width * fit, h: size * fit * 1.1 };
+  }
+  function drawWordmark(g, beat, t) {
+    const m = wordmark(beat, t);
+    if (!m) return;
+    g.save(); g.globalAlpha = m.k; g.fillStyle = '#ffffff'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.font = font(style, m.size, 'title'); g.letterSpacing = `${m.spacing}px`;
+    g.fillText(m.text, m.x, m.y + m.size * .86);
+    if (m.sub) { g.letterSpacing = `${m.subSize * .3}px`; g.font = font(style, m.subSize, 'body'); g.textAlign = 'center'; g.globalAlpha = m.k * .72; g.fillText(m.sub, w / 2 + m.subSize * .15, m.y + m.h + m.subSize * 1.6); }
+    g.restore();
+  }
   function foreground(g, beat, t) {
     const style = styleOf(beat);
+    if (beat.kind === 'shot') { drawWordmark(g, beat, t); return; }
     if (beat.kind === 'story') {
       const c = storyCaption(beat, t);
       if (c) drawStoryCaption(g, c, c.colour, (text, size) => { measureCtx.font = `400 ${size}px ${CAPTION_FONT}`; return measureCtx.measureText(text).width; });
@@ -498,6 +531,8 @@ export function mount(canvas, input, options = {}) {
     if (tr && overlay && [tr.from, tr.to].some(i => project.beats[i].kind === 'stage' || classicOf(project.beats[i]))) return { t, beat, transition: null };
     // A Story Short cuts on its words: no transition into or out of a story beat.
     if (tr && (project.beats[tr.from].kind === 'story' || project.beats[tr.to].kind === 'story')) return { t, beat, transition: null };
+    // A film shot's hand-off is three.js's work: none in the Blender overlay pass (its shots are transparent there).
+    if (tr?.film && overlay) return { t, beat, transition: null };
     return { t, beat, transition: tr };
   }
   function composite(layer, tr, incoming, foregroundOnly = false) {
@@ -595,6 +630,33 @@ export function mount(canvas, input, options = {}) {
   function drawOverlays(t) {
     for (const clip of overlays) drawOverlay(ctx, clip, stateAt(clip, t), overlayEnv, t);
   }
+  // A film shot handing off to the next beat. Two shots join in three.js (film3d.js handOff: dissolve, match, particles,
+  // zoomblur, fade-black), each still moving on its own clock; a shot next to any other kind of beat cross-fades in 2D
+  // (through black for fade-black). The words over each side fade with it.
+  const shotSeconds = (beat, t) => beat.kind === 'shot' ? t - beat.start : beatElapsed(beat, t);
+  function filmJoin(tr, t) {
+    const from = project.beats[tr.from], to = project.beats[tr.to], k = tr.p * tr.p * (3 - 2 * tr.p);
+    const black = tr.kind === 'fade-black', ka = black ? clamp(1 - tr.p * 2) : 1 - k, kb = black ? clamp(tr.p * 2 - 1) : k;
+    const layerOf = (beat, kind, index) => {
+      const c = layers[index][kind], g = c.getContext('2d');
+      g.resetTransform(); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h);
+      g.save();
+      if (kind === 'fg') foreground(g, beat, t);
+      else if (beat.kind === 'shot') g.drawImage(film3d.render(beat, t - beat.start), 0, 0);
+      else background(g, beat, clamp(beatElapsed(beat, t) / (beat.end - beat.start)));
+      g.restore(); return c;
+    };
+    if (from.kind === 'shot' && to.kind === 'shot') ctx.drawImage(film3d.handOff(from, t - from.start, to, t - to.start, tr.kind, tr.p), 0, 0);
+    else {
+      ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, w, h);
+      const a = layerOf(from, 'bg', 0), b = layerOf(to, 'bg', 1);
+      ctx.save(); ctx.globalAlpha = black ? ka : 1; ctx.drawImage(a, 0, 0); ctx.globalAlpha = kb; ctx.drawImage(b, 0, 0); ctx.restore();
+    }
+    ctx.save();
+    ctx.globalAlpha = ka; ctx.drawImage(layerOf(from, 'fg', 0), 0, 0);
+    ctx.globalAlpha = kb; ctx.drawImage(layerOf(to, 'fg', 1), 0, 0);
+    ctx.restore();
+  }
   function drawFrame(time) {
     if (!loaded) throw new Error('Await mount.ready before drawing');
     const { t, beat, transition: tr } = active(time);
@@ -604,6 +666,7 @@ export function mount(canvas, input, options = {}) {
     if (!tr) {
       const layer = renderLayer(beat, t, 0); ctx.drawImage(layer.bg, 0, 0); ctx.drawImage(layer.fg, 0, 0); drawOverlays(t); drawCaption(t); return;
     }
+    if (tr.film) { filmJoin(tr, t); drawOverlays(t); drawCaption(t); return; }
     const a = renderLayer(project.beats[tr.from], t, 0), b = renderLayer(project.beats[tr.to], t, 1);
     // Paint scene pairs in order so an incoming background covers outgoing copy.
     for (const [layer, incoming] of [[a, false], [b, true]]) {
@@ -620,6 +683,13 @@ export function mount(canvas, input, options = {}) {
     const { t, beat, transition: tr } = active(time), result = [];
     const candidates = tr ? [[project.beats[tr.from], false], [project.beats[tr.to], true]] : [[beat, true]];
     for (const [b, incoming] of candidates) {
+      // A film shot reports its wordmark (white on the picture) and, outside a hand-off, its camera and where its subject is.
+      if (b.kind === 'shot') {
+        const m = wordmark(b, t);
+        if (m && !tr) result.push({ beat: b.id, kind: 'text', role: 'title', film: true, text: m.text, fontSize: m.size, x: m.x, y: m.y, w: m.w, h: m.h, color: '#ffffff', bg: '#000000', opacity: m.k });
+        if (!tr) result.push({ beat: b.id, kind: 'shot', environment: b.shot.environment, subject: b.shot.subject.kind, into_next: b.shot.into_next, path: pathAt(b, t - b.start), tier: film3d?.tier || null });
+        continue;
+      }
       if (tr?.kind === 'flip' && incoming !== (tr.p >= .5)) continue;
       if (tr?.kind === 'zoom' && (incoming ? inOut(tr.p) === 0 : inOut(tr.p) === 1)) continue;
       const transform = tr ? transitionTransform(tr.kind, tr.p, incoming, w, h) : { sx: 1, sy: 1, dx: 0, dy: 0 };
@@ -716,7 +786,7 @@ export function mount(canvas, input, options = {}) {
   }
   const stageModels = () => Object.fromEntries(project.beats.filter(b => b.kind === 'stage').map(b => [b.id, modelOf(b)]));
   // Studio's editor remounts its preview on every edit: free the 3D renderer's GPU context with the old mount.
-  const dispose = () => { disposed = true; stage3d?.dispose(); stage3d = null; voxel3d?.dispose(); voxel3d = null; classic3d?.dispose(); classic3d = null; loaded = false; };
+  const dispose = () => { disposed = true; stage3d?.dispose(); stage3d = null; voxel3d?.dispose(); voxel3d = null; classic3d?.dispose(); classic3d = null; film3d?.dispose(); film3d = null; loaded = false; };
   // The editor's live canvas edits: new overlay tracks (and media list) drawn at once, without a new mount.
   function setTracks(tracks, nextMedia = media) {
     media = nextMedia && typeof nextMedia === 'object' ? nextMedia : {};
@@ -724,10 +794,12 @@ export function mount(canvas, input, options = {}) {
     const missing = [...new Set(overlays.map(c => c.image).filter(name => name && !images.has(name)))];
     return Promise.all(missing.map(loadImage)).catch(() => {});
   }
-  const three = () => stage3d || voxel3d || classic3d;
-  return { ready, duration: project.duration, drawFrame, drawWhenReady, layout, pose, stageModels, dispose, prepare, setTracks, stageInfo: () => three() && { ...three().info, lost: (stage3d?.lost || 0) + (voxel3d?.lost || 0) + (classic3d?.lost || 0) },
+  const three = () => stage3d || voxel3d || classic3d || film3d;
+  return { ready, duration: project.duration, drawFrame, drawWhenReady, layout, pose, stageModels, dispose, prepare, setTracks, stageInfo: () => three() && { ...three().info, lost: (stage3d?.lost || 0) + (voxel3d?.lost || 0) + (classic3d?.lost || 0) + (film3d?.lost || 0) },
+    // The film renderer's tier and a measured frame of one shot (film3d.js), for estimates and the checks.
+    filmInfo: () => film3d && { ...film3d.info }, filmMeasure: (id, seconds = 1, runs = 5) => film3d && film3d.measure(project.beats.find(b => b.id === id && b.kind === 'shot'), seconds, runs),
     info: { duration: project.duration, fps: project.fps, width: w, height: h, aspect, layer: overlay ? 'overlay' : 'full', captionStyle: project.captionStyle, format: hasStory ? 'story-short' : 'beats',
-      renderer: hasStage ? (overlay ? 'blender' : 'threejs') : hasVoxel || hasClassic ? 'threejs' : '2d-engine', beats: project.beats.map(({ id, start, end }) => ({ id, start, end })),
+      renderer: hasStage ? (overlay ? 'blender' : 'threejs') : hasVoxel || hasClassic || hasShot ? 'threejs' : '2d-engine', beats: project.beats.map(({ id, start, end }) => ({ id, start, end })),
       clips: overlays.map(({ id, track, start, end, kind }) => ({ id, track, start, end, kind })) } };
 }
 
@@ -737,10 +809,10 @@ if (projectElement && document.getElementById('kd-canvas')) {
   try {
     const params = new URLSearchParams(location.search);
     const m = mount(document.getElementById('kd-canvas'), JSON.parse(projectElement.textContent), { aspect: params.get('aspect') || undefined,
-      layer: params.get('layer') === 'overlay' ? 'overlay' : 'full', strict: !params.has('play') });
+      layer: params.get('layer') === 'overlay' ? 'overlay' : 'full', strict: !params.has('play'), tier: params.get('tier') || undefined });
     // The render worker awaits what kdDrawFrame returns: the exact video frames for t load first, then the frame draws.
     window.kdInfo = m.info; window.kdDrawFrame = m.drawWhenReady; window.kdLayout = m.layout; window.kdReady = m.ready;
-    window.kdPose = m.pose; window.kdStageModels = m.stageModels; window.kdStageInfo = m.stageInfo;
+    window.kdPose = m.pose; window.kdStageModels = m.stageModels; window.kdStageInfo = m.stageInfo; window.kdFilmInfo = m.filmInfo; window.kdFilmMeasure = m.filmMeasure;
     if (params.has('play')) m.ready.then(() => preview(m));
   } catch (error) { window.kdReady = Promise.reject(error); }
 }

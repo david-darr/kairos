@@ -3,7 +3,7 @@
 const { spawnSync, execFileSync } = require('node:child_process');
 const path = require('node:path');
 const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'school-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'bot-reports-checks',
-  'chat-typing-latency-checks', 'context-menu-checks', 'flat-people-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'web-capture-checks'];
+  'chat-typing-latency-checks', 'context-menu-checks', 'flat-people-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'web-capture-checks', 'film-checks'];
 // 2026-12-02: these start their own Electron or headless Chrome from plain Node, so the runner starts them with Node
 // (under the same lock); every other suite is given to Electron.
 const NODE_SUITES = ['electron-main-checks', 'side-browser-native-checks', 'phone-header-checks'];

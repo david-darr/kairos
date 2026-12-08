@@ -48,7 +48,17 @@ SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger
           "with, at (later shots: the word they cut on), push 0-0.6, shake, side}; fx: up to 4 of {kind fuse|blast|splat|fall|pop, at, on, x, "
           "y, radius, seconds}; props: up to 6 of {kind crate|cake|lantern|balloon|table, x, y, colour}; sfx: up to 6 of {kind boom|splat|"
           "sting|riser|pop|whoosh|impact|steps|gasp, at}; keys: words shown in the speaker's colour}. A time `at` is {word: n} (the n-th "
-          "word of the line, after: seconds later) or {t: seconds}. Keep shots under 2.5 s; cut on words. ")
+          "word of the line, after: seconds later) or {t: seconds}. Keep shots under 2.5 s; cut on words. "
+          "Cinematic film (three.js only; a photoreal-leaning film of shots, no characters): each beat is kind shot with shot={seconds 1 to "
+          "20; environment: " + ", ".join(style_packs.FILM_ENVIRONMENTS) + " (all built in code; void is black, for a wordmark); seed 0-999; "
+          "tint #rrggbb (a galaxy's or an iris's colour); subject {kind: " + "|".join(style_packs.FILM_SUBJECTS) + ", color, scale}; camera: 2 to "
+          "4 keys of {at 0 to 1 (first 0, last 1), pos [x, y, z], look [x, y, z] in metres, lens 12-200 mm, fstop 0.7-32, focus (metres; "
+          "leave out to follow the subject), ease " + "|".join(style_packs.FILM_EASES) + "}, or leave camera out for the environment's own move "
+          "(each environment has its own scale: an eye is millimetres, mountains kilometres); lighting: " + "|".join(style_packs.FILM_LIGHTING)
+          + "; atmosphere: amounts 0 to 1 of " + ", ".join(style_packs.FILM_ATMOSPHERE) + "; grade {tone aces|neutral, exposure -2 to 2, grain, "
+          f"bloom (capped at {style_packs.FILM_BLOOM_MAX}: no excessive glow), vignette}}; into_next: " + "|".join(style_packs.FILM_INTO)
+          + " with into_seconds 0.2 to 2 (match lines the two subjects up; particles and zoomblur join two shots)}. A shot's text shows as a "
+          "white wordmark (use it on a void shot to end on). Say the film as one shot leading to the next, restrained: no cartoon, no glow. ")
 FLOW = ("Workflow: creative_direction(type=video) -> video_create with a beat sheet (one idea per beat, "
         "3 to 8 words on screen, 1 to 2 bars each, end card last; vary the kinds: at most half statements, a big-number "
         "for a figure, a list, a quote, and an image or split beat with a photo from image_search) -> video_preview -> "
@@ -234,7 +244,7 @@ async def _create(args, ctx):
         defaults = style_pack_store.video_defaults(data)
         defaults.pop("cast", None)  # The pack's sample cast does not carry over to new videos.
         beats_in = args.get("beats") or [b for c in args.get("chapters") or [] if isinstance(c, dict) for b in c.get("beats") or []]
-        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story") for b in beats_in):
+        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story", "shot") for b in beats_in):
             defaults.pop("renderer", None)
         for field, value in defaults.items():
             args.setdefault(field, value)
@@ -297,7 +307,7 @@ def edit(project, ops, agent=False):
             draft[op["field"]] = op["value"]
         elif kind == "set":
             if op.get("field") not in ("kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment", "say", "scene", "stage", "voxel",
-                                       "story", "speaker", "flashback", "gap", "hold") or "value" not in op:
+                                       "story", "speaker", "flashback", "gap", "hold", "shot") or "value" not in op:
                 raise ValueError(f"ops[{n}].field: choose a beat field from video_outline and give value.")
             if op["field"] == "say" and op["value"] in (None, ""):
                 draft["beats"][index(op.get("id"))].pop("say", None)   # an empty line takes the narration off that beat
@@ -331,7 +341,7 @@ def edit(project, ops, agent=False):
 
 @register("video_edit", "Change a video atomically. ops: set {op:set,id,field,value} (field say sets or, with an empty value, removes a narration line); "
           "insert {op:insert,before|after,beat}; remove {op:remove,id}; move {op:move,id,before|after}; "
-          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel. "
+          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel, a film shot's with field shot. "
           + video_tracks.OP_HELP +
           "Use beat, track and clip ids from video_outline. A bad operation changes nothing. Preview again after edits.",
           _object({"video_id": _ID, "ops": {"type": "array", "items": {"type": "object"}}}, ("ops",)), surfaces=ALL, effect=WRITE)

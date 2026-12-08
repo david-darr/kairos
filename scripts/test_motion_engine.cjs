@@ -153,14 +153,15 @@ const path = require('node:path');
     // and reports the 3D pose Blender plays.
     // Pack C's voxel beat the same way (its world is left transparent in the overlay pass).
     // Pack C classic's story beat too (its avatar strip and scene are three.js; its border, divider and captions are 2D).
-    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample, kind === 'stage' || kind === 'voxel' || kind === 'story' ? { layer: 'overlay' } : {});
+    // A Cinematic film shot too (its picture is three.js; its words are a 2D wordmark that fades in at text_at, 0.4 s).
+    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample, kind === 'stage' || kind === 'voxel' || kind === 'story' || kind === 'shot' ? { layer: 'overlay' } : {});
     await mounted.ready;
     if (kind === 'stage') { const pose = mounted.pose(.5); assert.ok(pose && pose.camera && pose.groups, 'a stage beat reports its pose'); }
     else assert.equal(mounted.pose(.5), null);
     mounted.drawFrame(mounted.duration * .7);
     assert.ok(!rectangles.some(([x, y, w, h]) => h === 5), 'no persistent corner score mark');
     rectangles.length = 0;
-    assert.ok(mounted.layout(0).some(b => b.kind === 'text' && b.text.length), `${kind}/${aspect}/${camera}: frame zero has text`);
+    assert.ok(mounted.layout(kind === 'shot' ? 1.5 : 0).some(b => b.kind === 'text' && b.text.length), `${kind}/${aspect}/${camera}: frame zero has text`);
   }
   delete global.getComputedStyle;
   const portraitSafe = L.safeArea('9:16');
