@@ -43,6 +43,56 @@ class FileCheckpointTests(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
 
+    def _write_event(self, folder, event_id, root, created, finished):
+        record = {"id": event_id, "created": created, "finished": finished, "source": "chat:x", "status": "changed",
+                  "roots": [{"path": root, "changes": [{"path": "a.md"}]}]}
+        path = folder / f"{event_id}.json"
+        path.write_text(json.dumps(record))
+        return path
+
+    def test_list_events_reads_each_record_once_until_it_changes(self):
+        # 2026-12-08: every vault note open re-read all 1,492 records (170 MB) and froze the backend.
+        folder = cp.store() / "events"
+        folder.mkdir(parents=True)
+        paths = {e: self._write_event(folder, e, root, created, finished) for e, root, created, finished in [
+            ("a", "X", 1, 5), ("b", "X", 3, 8), ("c", "Y", 4, 6), ("d", "X", 10, 12)]}
+        (folder / "broken.json").write_text("{not json")
+        with patch.object(cp, "_read_event_file", wraps=cp._read_event_file) as reads:
+            first = {e["id"]: e for e in cp.list_events()}
+            self.assertEqual(reads.call_count, 5)
+            self.assertEqual({k: v["overlap"] for k, v in first.items()}, {"a": True, "b": True, "c": False, "d": False},
+                             "Overlap: another event on a shared root whose time span crosses this one")
+            first["a"]["status"] = "edited by a caller"
+            reads.reset_mock()
+            again = {e["id"]: e for e in cp.list_events()}
+            self.assertEqual(reads.call_count, 0, "Unchanged records, and the broken one, are not read again")
+            self.assertEqual(again["a"]["status"], "changed", "A caller's edit never reaches the cache")
+            stamp = paths["c"].stat().st_mtime_ns + 5_000_000_000
+            self._write_event(folder, "c", "X", 4, 6)
+            os.utime(paths["c"], ns=(stamp, stamp))
+            reads.reset_mock()
+            changed = {e["id"]: e for e in cp.list_events()}
+            self.assertEqual(reads.call_count, 1)
+            self.assertTrue(changed["c"]["overlap"], "The re-read record now shares root X with a and b")
+            paths["d"].unlink()
+            self.assertEqual({e["id"] for e in cp.list_events()}, {"a", "b", "c"})
+
+    def test_capped_read_never_reserves_the_whole_limit(self):
+        class Stream:
+            def __init__(self, data):
+                self.data, self.sizes = data, []
+
+            def read(self, size):
+                self.sizes.append(size)
+                block, self.data = self.data[:size], self.data[size:]
+                return block
+        small = Stream(b"x" * 10)
+        self.assertEqual(confined_files.read_capped(small, 256 * 1024 * 1024), b"x" * 10)
+        self.assertLessEqual(max(small.sizes), confined_files.READ_CHUNK)
+        big = Stream(b"y" * (3 * confined_files.READ_CHUNK))
+        self.assertEqual(len(confined_files.read_capped(big, 2 * confined_files.READ_CHUNK)), 2 * confined_files.READ_CHUNK + 1,
+                         "One byte past the limit, so the caller can tell the file is too large")
+
     async def test_git_objects_and_restore_added_modified_deleted_files(self):
         (self.vault / "changed.md").write_text("original\n")
         (self.work / "deleted.txt").write_text("remove me\n")

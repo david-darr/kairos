@@ -14,6 +14,23 @@ if os.name == 'nt':
     from core import windows_file_handles as win
 
 TEXT_CAP = 1024 * 1024
+READ_CHUNK = 1024 * 1024
+
+
+def read_capped(stream, limit):
+    """Up to limit + 1 bytes of the stream, so a caller's "longer than limit" check still works.
+
+    stream.read(limit + 1) reserves the whole limit up front: with a 256 MB cap that cost about 50 ms
+    for every small file, and listing 1,492 checkpoint events took over a minute (2026-12-08). Reading
+    in chunks costs only what the file holds."""
+    parts, total = [], 0
+    while total <= limit:
+        block = stream.read(min(READ_CHUNK, limit + 1 - total))
+        if not block:
+            break
+        parts.append(block)
+        total += len(block)
+    return b"".join(parts)
 
 
 def linked(path):

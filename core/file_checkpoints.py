@@ -486,7 +486,7 @@ def _load_index(repo: Path, identity: str) -> _Index | None:
         with confined_files.anchor(repo) as opened, opened.file("stat-cache") as (_, stream, info):
             if info.st_size > INDEX_MAX_BYTES:
                 return None
-            raw = stream.read(INDEX_MAX_BYTES + 1)
+            raw = confined_files.read_capped(stream, INDEX_MAX_BYTES)
         if len(raw) > INDEX_MAX_BYTES:
             return None
         digest, body = raw.split(b"\n", 1)
@@ -1294,43 +1294,88 @@ def record_file_write(source: str, root: str, name: str, before: bytes | None, a
     return event
 
 
+# Parsed event summaries per events folder: {folder: {name: ((mtime_ns, size), summary or None)}}. Opening a
+# vault note asks for the last 500 events; reading all 1,492 records (170 MB) on every call froze the backend
+# for over a minute (2026-12-08). A record is read again only when its size or modified time changes.
+_EVENT_CACHE: dict[str, dict[str, tuple]] = {}
+_EVENT_CACHE_LOCK = threading.Lock()
+# Most checkpoints of a folder skip the same files, and those lists were most of the cache's memory (144 MB
+# for 1,494 records). Each distinct list is kept once and shared; callers read it and never change it.
+_SKIPPED_LISTS: dict[tuple, list] = {}
+
+
+def _shared_skipped(paths: list) -> list:
+    key = tuple(paths)
+    with _EVENT_CACHE_LOCK:
+        return _SKIPPED_LISTS.setdefault(key, paths)
+
+
+def _event_summary(event: dict) -> dict:
+    return {"id": event["id"], "created": event["created"], "finished": event.get("finished"),
+            "source": event["source"],
+            "status": event["status"], "roots": [{"path": r["path"], "identity": r.get("identity"),
+            "changes": r.get("changes", []),
+            "skipped": _shared_skipped(sorted(set(r.get("before_skipped", [])) | set(r.get("after_skipped", []))))}
+            for r in event["roots"]]}
+
+
 def list_events(limit: int = 100, source: str | None = None) -> list[dict]:
-    events = []
     try:
         folder = _secure(store() / "events")
         with confined_files.anchor(folder) as opened:
-            names = [name for name in os.listdir(folder) if name.endswith(".json")]
-            for name in names:
+            with os.scandir(folder) as entries:
+                stamps = {}
+                for entry in entries:
+                    if entry.name.endswith(".json"):
+                        info = entry.stat(follow_symlinks=False)
+                        stamps[entry.name] = (info.st_mtime_ns, info.st_size)
+            key = os.path.normcase(str(folder))
+            with _EVENT_CACHE_LOCK:
+                cached = dict(_EVENT_CACHE.get(key, {}))
+            fresh, reread = {}, False
+            for name, stamp in stamps.items():
+                hit = cached.get(name)
+                if hit and hit[0] == stamp:
+                    fresh[name] = hit
+                    continue
+                reread = True
                 try:
-                    event = _read_event_file(opened, name)
-                    events.append({"id": event["id"], "created": event["created"], "finished": event.get("finished"),
-                                   "source": event["source"],
-                                   "status": event["status"], "roots": [{"path": r["path"], "identity": r.get("identity"),
-                                   "changes": r.get("changes", []),
-                                   "skipped": sorted(set(r.get("before_skipped", [])) | set(r.get("after_skipped", [])))}
-                                   for r in event["roots"]]})
+                    fresh[name] = (stamp, _event_summary(_read_event_file(opened, name)))
                 except (OSError, ValueError, KeyError):
                     logger.warning("invalid checkpoint record %s", name)
+                    fresh[name] = (stamp, None)  # warned once; read again only if the file changes
+            with _EVENT_CACHE_LOCK:
+                _EVENT_CACHE[key] = fresh
+                if reread or len(fresh) != len(cached):
+                    used = {id(root["skipped"]) for records in _EVENT_CACHE.values() for _, summary in records.values()
+                            if summary for root in summary["roots"]}
+                    for paths in [k for k, v in _SKIPPED_LISTS.items() if id(v) not in used]:
+                        del _SKIPPED_LISTS[paths]
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
         logger.warning("checkpoint events folder is a link or unreadable; not listing it")
         return []
+    # Callers get their own copies: "overlap" is set below and must never reach the cache.
+    events = [dict(summary) for _, summary in fresh.values() if summary is not None]
     recent = sorted((e for e in events if source is None or e['source'] == source),
                     key=lambda e: e['created'], reverse=True)[:limit]
+    by_path: dict[str, list[dict]] = {}
+    for event in events:
+        for path in {r["path"] for r in event["roots"]}:
+            by_path.setdefault(path, []).append(event)
     for event in recent:
-        own_roots = {r["path"] for r in event["roots"]}
         event["overlap"] = any(other["id"] != event["id"]
-                               and own_roots.intersection(r["path"] for r in other["roots"])
                                and event["created"] < (other["finished"] or float("inf"))
                                and other["created"] < (event["finished"] or float("inf"))
-                               for other in events)
+                               for path in {r["path"] for r in event["roots"]}
+                               for other in by_path.get(path, ()))
     return recent
 
 
 def _read_event_file(opened, name: str) -> dict:
     with opened.file(name) as (_, stream, _):  # no link is followed, only a regular file is read
-        raw = stream.read(EVENT_MAX_BYTES + 1)
+        raw = confined_files.read_capped(stream, EVENT_MAX_BYTES)
     if len(raw) > EVENT_MAX_BYTES:
         raise ValueError("Checkpoint record is too large.")
     return json.loads(raw.decode("utf-8"))
@@ -1371,7 +1416,7 @@ def _oid_in(opened, name: str, policy=None) -> str | None:
     """The blob id of the file's current bytes, read through the held root and its privacy policy."""
     try:
         with opened.file(name, policy=policy) as (_, stream, _):
-            body = stream.read(MAX_FILE + 1)
+            body = confined_files.read_capped(stream, MAX_FILE)
     except FileNotFoundError:
         return None
     except (ValueError, OSError) as error:

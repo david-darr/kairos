@@ -369,7 +369,7 @@ def _event_file(file, stamp, size):
             return hit[1]
     try:
         with file.open('rb') as stream:
-            raw = stream.read(MAX_EVENT_BYTES + 1)
+            raw = confined_files.read_capped(stream, MAX_EVENT_BYTES)
         meta = _event_meta(json.loads(raw)) if len(raw) <= MAX_EVENT_BYTES else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         meta = None
@@ -912,7 +912,7 @@ def preview_image(session, root_id, name):
             media_type = PREVIEW_IMAGE_TYPES.get(path.suffix.lower())
             if not media_type:
                 raise ValueError('Choose a supported preview image.')
-            body = stream.read(MAX_PREVIEW_IMAGE_BYTES + 1) if info.st_size <= MAX_PREVIEW_IMAGE_BYTES else None
+            body = confined_files.read_capped(stream, MAX_PREVIEW_IMAGE_BYTES) if info.st_size <= MAX_PREVIEW_IMAGE_BYTES else None
             if body is None or len(body) > MAX_PREVIEW_IMAGE_BYTES:
                 raise ValueError('The preview image is too large.')
             return body, media_type
