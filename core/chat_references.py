@@ -93,6 +93,15 @@ def search(query: str, current_session_id: str | None = None, is_admin: bool = F
     for header in matched[:4]:
         results.append({"kind": "chat", "id": header["id"],
                         "label": header.get("title") or "Untitled chat", "detail": "Conversation"})
+    # David 2026-12-08: built-in tools list first, so they could fill all four tool
+    # slots and hide every connected tool. The last slot goes to the first matching
+    # connected tool when none made the first four.
+    tools = [r for r in results if r["kind"] == "tool"]
+    connected = [r for r in tools if not r["id"].startswith(("builtin:", "native:"))]
+    if connected and connected[0] not in tools[:4]:
+        tools = tools[:3] + [connected[0]] + [r for r in tools[3:] if r is not connected[0]]
+        rest = iter(tools)
+        results = [next(rest) if r["kind"] == "tool" else r for r in results]
     capped, counts = [], {}
     for item in results:
         item_kind = item["kind"]

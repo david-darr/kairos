@@ -182,6 +182,19 @@ class MoreReferenceTests(unittest.TestCase):
             results = chat_references.search("", "current", user="david")
         self.assertEqual(sum(r["kind"] == "skill" for r in results), 4)
 
+    def test_connected_tool_keeps_a_slot_when_builtins_fill_the_cap(self):
+        # David 2026-12-08: built-ins must not push every connected tool out of the four tool slots.
+        from types import SimpleNamespace
+        from core import tool_registry
+        builtins = [SimpleNamespace(name=f"brief_tool_{i}", description="Make a brief") for i in range(6)]
+        with patch.object(tool_registry, "specs", return_value=builtins):
+            tools = [r["label"] for r in chat_references.search("brief", "current", user="david") if r["kind"] == "tool"]
+            self.assertEqual(tools, ["brief_tool_0", "brief_tool_1", "brief_tool_2", "mcp__Library__find"])
+            self.assertEqual([r["label"] for r in chat_references.search("brief", "current", user="david", kind="tool")], tools)
+        with patch.object(tool_registry, "specs", return_value=builtins[:2]):
+            tools = [r["label"] for r in chat_references.search("brief", "current", user="david") if r["kind"] == "tool"]
+            self.assertEqual(tools, ["brief_tool_0", "brief_tool_1", "mcp__Library__find"], "No reordering when there is room")
+
     def test_resolve_new_kinds_framing_canonical_metadata_and_no_secrets(self):
         refs = [{"kind": kind, "id": ref_id, "label": "FORGED"} for kind, ref_id in [
             ("skill", "review-brief"), ("tool", "mcp:server1:find"), ("automation", "task1"), ("document", "doc1")]]
