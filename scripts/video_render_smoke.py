@@ -617,6 +617,10 @@ async def main(args):
                 checked["wrong_palette_notes"] = len(tampered)
             return notes
         video_render.character_notes = watched
+        if args.shot:
+            # One shot's own video (Studio's shot list, S7): the second shot through the real worker and encoder.
+            result.update(await shot_run(project, args), ok=True)
+            return
         began = time.time()
 
         async def progress():
@@ -760,6 +764,57 @@ async def main(args):
         os._exit(0 if result["ok"] else 1)
 
 
+async def shot_run(project, args):
+    """Regenerate one shot as Studio does (core/video_shots.start_segment) and check the file: its length is the shot's,
+    its picture is workprint size, and its sound is that stretch of the whole soundtrack (found by matching the decoded
+    sound against the full mix, not assumed)."""
+    import subprocess
+    import numpy as np
+    from core import ffmpeg_tools, video_audio, video_render, video_shots, video_store
+    aspect = project["aspects"][0]
+    span = video_shots.spans(project)[1]
+    began = time.time()
+    job = video_shots.start_segment(project["id"], aspect, span["id"])
+    while True:
+        state = video_render.status(job["id"])
+        if state["status"] == "ready" or state["status"].startswith("failed"):
+            break
+        await asyncio.sleep(.5)
+    if state["status"] != "ready":
+        raise RuntimeError("shot: " + state["status"])
+    made = video_shots.segments(project["id"], aspect)[span["id"]]
+    path = video_shots.segment_file(project["id"], made["file"])
+    probe = ffmpeg_tools.probe(path)
+    fps, rate = video_store.fps(project), video_audio.SR
+    raw = subprocess.run([ffmpeg_tools.find(), "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    heard = np.frombuffer(raw, "<f4")
+    full = video_audio.synthesize(video_store.get(project["id"])).mean(axis=1)
+    block = rate // 100     # 10 ms envelopes
+    env = lambda x: np.abs(x[:len(x) // block * block]).reshape(-1, block).mean(axis=1)   # noqa: E731
+    a, b = env(heard), env(full)
+    a = (a - a.mean()) / (a.std() or 1)
+    scores = []
+    for k in range(0, len(b) - len(a) + 1):
+        w = b[k:k + len(a)]
+        scores.append(float(np.dot(a, (w - w.mean()) / (w.std() or 1)) / len(a)))
+    best = int(np.argmax(scores))
+    expected = round(span["first"] / fps * 100)
+    result = {"shot": {"beat": span["id"], "kind": span["kind"], "index": span["index"], "file": made["file"], "seconds_spent": round(time.time() - began, 1),
+                       "shot_seconds": round(span["count"] / fps, 3), "frames": span["count"], "probe": probe, "encoder": made.get("encoder_label"),
+                       "renderer": made.get("renderer"), "sound_rms": float(np.sqrt(np.mean(heard ** 2))) if len(heard) else 0.,
+                       "slice_expected_at": expected / 100, "slice_found_at": best / 100, "match_at_expected": round(scores[expected], 3) if expected < len(scores) else None,
+                       "best_match": round(scores[best], 3), "job": {k: v for k, v in state.items() if k != "path"}}}
+    if args.keep:
+        keep = Path(args.keep)
+        keep.mkdir(parents=True, exist_ok=True)
+        stem = args.name or "shot"
+        shutil.copy2(path, keep / f"{stem}.mp4")
+        subprocess.run([ffmpeg_tools.find(), "-v", "error", "-y", "-ss", str(span["count"] / fps / 2), "-i", str(path), "-frames:v", "1", str(keep / f"{stem}-frame.png")], check=True)
+        result["kept"] = str(keep)
+    return result
+
+
 REFERENCE_CAST = [
     {"name": "Nell", "kind": "person", "build": "slim",
      "outfit": {"skin": "#f2cfb1", "hair": "#2b1d16", "hair_style": "bob", "top": "#ef8a3c", "top_style": "tee", "detail": "#ffffff",
@@ -871,6 +926,7 @@ if __name__ == "__main__":
     parser.add_argument("--sound", action="store_true")
     parser.add_argument("--reference", action="store_true")
     parser.add_argument("--world", action="store_true")
+    parser.add_argument("--shot", action="store_true")
     parser.add_argument("--workprint", action="store_true")
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")

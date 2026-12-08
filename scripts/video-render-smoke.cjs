@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
   if (args.includes('--world')) py.push('--world');
-  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound']) if (args.includes(name)) py.push(name);
+  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound', '--shot']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
@@ -81,6 +81,17 @@ app.whenReady().then(async () => {
   let result = {};
   try { result = JSON.parse(fs.readFileSync(out, 'utf8')); fs.rmSync(out, { force: true }); } catch { /* Reported below. */ }
   if (code !== 0 || !result.ok) return finish(1, 'Video render smoke failed: ' + (result.error || `backend exited ${code}`));
+  // --shot (S7, with --film): one shot's own video, made as Studio's Regenerate makes it. Right length, workprint size, and
+  // its sound is that shot's stretch of the whole soundtrack.
+  if (args.includes('--shot')) {
+    const s = result.shot, p = s.probe;
+    console.log(JSON.stringify(s, null, 2));
+    if (Math.abs(p.video.seconds - s.shot_seconds) > .05 || p.video.frames !== s.frames) return finish(1, `The shot video is ${p.video.seconds} s, ${p.video.frames} frames, not ${s.shot_seconds} s.`);
+    if (!p.audio || Math.abs(p.audio.seconds - s.shot_seconds) > .06) return finish(1, 'The shot video has no sound of its length: ' + JSON.stringify(p.audio));
+    if (!(s.sound_rms > .003)) return finish(1, "The shot video's sound is silent.");
+    if (!(s.match_at_expected > .9) || s.best_match - s.match_at_expected > .02) return finish(1, `The sound is not the shot's stretch of the soundtrack: ${s.match_at_expected} at ${s.slice_expected_at} s, best ${s.best_match} at ${s.slice_found_at} s.`);
+    return finish(0, `Shot video passed: ${s.file}, ${p.video.width}x${p.video.height}, ${p.video.seconds} s, sound matched at ${s.slice_found_at} s (${s.match_at_expected}).`);
+  }
   const job = result.job;
   const summary = { seconds: job.seconds, render_seconds: result.render_seconds, real_voice: result.real_voice, loudness: job.loudness,
     narration: job.narration, notes: job.notes, sheets: result.sheets, sheet_match: result.sheet_match, pack: result.pack || null, kept: result.kept || null, long: result.long || null,
