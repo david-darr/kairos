@@ -68,7 +68,7 @@ VOXEL_TIMES = ("day", "dusk", "night")
 # Pack C classic (static/motion/classic.js): its places, props, times and the Story Short's shots.
 from core.style_packs import STORY_PLACES, STORY_PROPS, STORY_TIMES, STORY_SHOTS   # noqa: E402
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")
 LIGHTING = ("flat", "soft", "glow")
 CAPTION_CASES = ("sentence", "upper")
 PALETTE_LAYERS = ("far", "mid", "near", "ground", "prop", "ink", "glow")

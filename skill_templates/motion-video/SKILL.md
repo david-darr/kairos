@@ -53,7 +53,10 @@ is at most 140 characters, sub 100, and items at most five with 60 characters
 each. Use 1 to 40 beats and at most 120 seconds. BPM is 60 to 180, default 120;
 seconds per bar = 240 / BPM. Hold the end card for at least 1.5 seconds and
 keep reading speed below 3.5 words per second. Music moods: energetic, calm,
-warm, dark or playful, with volume from 0 to 1.
+warm, dark, playful or cinematic (a score fitted to the cuts), with volume from
+0 to 1. A beat may carry `sound` with an ambience bed (wind, rain, water, river,
+room, space, city, forest, fire), its level, timed events and `mark` for the
+shot the score builds to.
 
 ### Motion vocabulary and aspects
 

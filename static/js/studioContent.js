@@ -1325,7 +1325,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { maxlength: '60', value: spec.name });
     const summary = el('textarea', { rows: 2, 'aria-label': 'Summary', maxlength: '300' }); summary.value = spec.summary || '';
     const brief = el('textarea', { rows: 12, 'aria-label': 'Director brief', maxlength: '12000' }); brief.value = spec.director_brief || '';
-    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful']], spec.music.mood);
+    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful'], ['cinematic', 'Cinematic']], spec.music.mood);
     const caseSel = selectOf('Caption case', [['sentence', 'Sentence case'], ['upper', 'Upper case']], spec.captions.case);
     const captions = selectOf('Captions', [['on', 'On'], ['off', 'Off']], spec.captions.on ? 'on' : 'off');
     const voice = textInput('Narrator voice', { maxlength: '40', value: spec.voice.voice });

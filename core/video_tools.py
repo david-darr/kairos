@@ -73,6 +73,13 @@ LONG = ("Long videos (a weekly YouTube video): split a narrated video into chapt
         "approves its shot plan: run video_narrate, then video_submit_plan, and wait for them. video_render then starts the render and "
         "returns at once; chapters render one by one, and a stopped render resumes at its first unfinished chapter (call video_render "
         "again). Follow it with video_render_status. ")
+SOUND = ("Sound design (optional): music mood cinematic gives a score fitted to the cuts (bar lines on the cuts, a build to a "
+         "marked shot, home on the last one) instead of the loop. A beat's sound={ambience: none, wind, rain, water, river, room, "
+         "space, city, forest or fire; level 0-1 (default 0.5); events: up to 8 of {t seconds into the beat, kind boom|splat|sting|"
+         "riser|pop|whoosh|impact|steps|gasp|sub|shimmer|swell, level}; mark true on the shot the score should build to; transition: "
+         "the sound of the cut to the next beat (cut, whip, zoom, match, particles, dissolve, fade, none) when it should differ from "
+         "the picture's}. Beds crossfade across cuts, transition sounds peak on the cut, the narration ducks all of it. Everything is "
+         "synthesized; nothing is downloaded. ")
 PACKS = ("For Content Studio, give content_post_id to use the post's style and channel settings. "
          "For standalone videos use an approved user pack, illustrated-stories or crayon-explainers. "
          "These two built-ins cast scene roles lead, support and extra automatically. Crayon Explainers uses "
@@ -167,7 +174,7 @@ _NARRATION = {"type": "object", "properties": {"voice": _str("Kokoro voice id, e
                                                                  "description": "line (default), highlight (the word being said in the accent colour) or box (on an accent box); word styles fall back to line captions where the words cannot be aligned"}}}
 
 
-@register("video_create", FLOW + NARRATION + LONG + SCENES + PACKS + "Create a video project with a chosen look and beats; returns a Studio link. Pick a look with creative_direction(type=video) first.",
+@register("video_create", FLOW + NARRATION + LONG + SCENES + SOUND + PACKS + "Create a video project with a chosen look and beats; returns a Studio link. Pick a look with creative_direction(type=video) first.",
           _object({"title": _str("Video title"), "look": _str("Look id from creative_direction"),
                    "beats": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": video_store.NARRATED_MAX_BEATS},
                    "narration": _NARRATION,
@@ -687,7 +694,7 @@ def _style_schema():
         "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the style uses"},
         "pacing": {"type": "object", "description": "words_per_second (1.5-4), shot_seconds [shortest, longest], hook_seconds"},
         "captions": {"type": "object", "description": "on (true/false), case (sentence or upper)"},
-        "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful), volume 0-1"},
+        "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful, cinematic), volume 0-1"},
         "voice": {"type": "object", "description": "voice: a Kokoro voice id"},
         "cast": style_pack_brief.CAST_SCHEMA, "cannot_match": style_pack_brief.LIMITS_SCHEMA,
         **style_pack_brief.REFERENCE_SCHEMA, "note": _str("What changed and why")})
