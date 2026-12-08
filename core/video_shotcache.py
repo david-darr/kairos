@@ -14,6 +14,9 @@ Because a shot's key names the beats on each side (transitions and captions cros
 that shot and its two neighbours again. Inserting, removing or changing the kind of a beat draws every later shot again
 (the layout's composition order). A change to the whole video (look, cast, style, frame rate, captions) draws them all.
 
+Studio's shot list draws one shot alone through `part` (core/video_shots.py lays that shot's stretch of the sound
+under it), so a shot made from its card and a look-and-fix workprint share parts when their settings match.
+
 The file is an ordinary workprint (<aspect>-wN.mp4) beside the others in Studio. Parts no longer used by the latest
 workprint are removed when it finishes. They live in renders/shots-<aspect>/parts, counted as saved parts on Studio's
 disk line.
@@ -119,6 +122,40 @@ async def _shot(project, aspect, span, key, parts, route, state, done_before, to
         if encoder:
             await asyncio.to_thread(encoder.abort)
         temp.unlink(missing_ok=True)
+
+
+async def part(project, aspect, beat_id, state) -> dict:
+    """One shot's picture-only part (drawn now unless its key is on disk), for a single shot on its own: Studio's shot
+    list (core/video_shots.py) lays the shot's sound under it. The same parts a workprint uses, so a shot made from its
+    card and a look-and-fix workprint reuse each other's parts when the settings match. `project` is narrated and saved.
+    Returns {path, key, span, codec, encoder_label, meta, drawn}. Holds the render machine while it draws."""
+    shot_spans = spans(project)
+    index = next((i for i, s in enumerate(shot_spans) if s["id"] == beat_id), None)
+    if index is None:
+        raise LookupError("This shot is shorter than one frame, so it has no picture of its own.")
+    span, parts = shot_spans[index], folder(project["id"], aspect)
+    parts.mkdir(parents=True, exist_ok=True)
+    for retry in (False, True):
+        route = await asyncio.to_thread(ffmpeg_tools.workprint_encoder)
+        key = keys(project, aspect, route["codec"])[index]
+        if _part_ok(parts, key, span["frames"]):
+            return {"path": parts / f"{key}.mp4", "key": key, "span": span, "codec": route["codec"], "encoder_label": route["label"],
+                    "meta": read_json(str(parts / f"{key}.json"), {}), "drawn": False}
+        failed = None
+        async with video_render._machine():
+            state["status"] = f"rendering 0/{span['frames']} (shot {span['id']})"
+            try:
+                await _shot(project, aspect, span, key, parts, route, state, 0, span["frames"])
+            except RuntimeError as error:
+                # As in a workprint: the NVIDIA encoder failed in a real part, so this session moves to the processor.
+                if retry or route["codec"] != "h264_nvenc" or not str(error).startswith("FFmpeg"):
+                    raise
+                failed = str(error)
+        if failed is None:
+            return {"path": parts / f"{key}.mp4", "key": key, "span": span, "codec": route["codec"], "encoder_label": route["label"],
+                    "meta": read_json(str(parts / f"{key}.json"), {}), "drawn": True}
+        await asyncio.to_thread(ffmpeg_tools.encoder_failed, "h264_nvenc", failed)
+        state["encoder_retry"] = ffmpeg_tools.FAILED_NOTE
 
 
 def _clean_stale(parts, keep):

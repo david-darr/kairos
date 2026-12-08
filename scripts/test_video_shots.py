@@ -24,7 +24,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core import design_render_bridge as bridge, ffmpeg_tools, tab_api, video_audio, video_narration, video_render, video_shots, video_store
+from core import (design_render_bridge as bridge, ffmpeg_tools, tab_api, video_audio, video_narration, video_render, video_shotcache, video_shots,
+                  video_store)
 from core.middleware import require_user
 from routes import video_routes
 
@@ -71,23 +72,33 @@ class Spans(unittest.TestCase):
         a, b = video_shots.spans(p)
         self.assertEqual((a["seconds"], a["into"], b["first"], b["count"]), (2.5, "particles", 75, 45))
 
-    def test_the_key_changes_with_the_shot_its_neighbours_and_the_frame_but_not_the_title(self):
+    def test_a_beat_shorter_than_a_frame_is_a_shot_with_no_frames_of_its_own(self):
+        p = json.loads(json.dumps(make()))
+        p["beats"][0]["seconds"], p["beats"][1]["seconds"] = 2.01, .01   # too short to save, but the placing stays safe
+        hook, middle, end = video_shots.spans(p)
+        self.assertEqual((middle["first"], middle["count"]), (end["first"], 0))
+        self.assertEqual(hook["count"] + end["count"], video_store.frame_count(p))
+
+    def test_one_key_per_shot_and_it_covers_what_a_look_and_fix_pass_can_change(self):
+        # The shot list keys a shot's picture through core/video_shotcache.keys, the workprint's own part key.
         p = make()
-        key = video_shots.shot_key(p, "middle", "16:9")
-        self.assertRegex(key, r"^[0-9a-f]{16}$")
-        self.assertEqual(video_shots.shot_key({**p, "title": "Renamed"}, "middle", "16:9"), key)
-        self.assertNotEqual(video_shots.shot_key(p, "middle", "9:16"), key)
-        for change in (lambda q: q["beats"][1].update(text="Other"), lambda q: q["beats"][0].update(transition="cut"),
-                       lambda q: q["beats"][2].update(text="New end"), lambda q: q.update(look="kairos")):
+        key = lambda q, aspect="16:9": dict(zip([s["id"] for s in video_shotcache.spans(q)], video_shotcache.keys(q, aspect, "libx264")))
+        before = key(p)
+        self.assertEqual(key({**p, "title": "Renamed"}), before)
+        self.assertNotEqual(key(p, "9:16")["middle"], before["middle"])
+        changes = {"its own text": lambda q: q["beats"][1].update(text="Other"), "the hand-off into it": lambda q: q["beats"][0].update(transition="cut"),
+                   "the next shot": lambda q: q["beats"][2].update(text="New end"), "the look": lambda q: q.update(look="kairos"),
+                   "the palette": lambda q: q.update(palette={"accent": "#ff3366"}), "the tempo": lambda q: q.update(bpm=90),
+                   "the caption style": lambda q: q.update(narration={"caption_style": "highlight"}),
+                   "the captions": lambda q: q.update(narration={"captions": False})}
+        for name, change in changes.items():
             q = json.loads(json.dumps(p))
             change(q)
-            self.assertNotEqual(video_shots.shot_key(q, "middle", "16:9"), key)
+            self.assertNotEqual(key(q)["middle"], before["middle"], f"changing {name} must make the shot out of date")
         # A later shot's length moves nothing before it.
         q = json.loads(json.dumps(p))
         q["beats"].append({"id": "extra", "kind": "statement", "bars": 2, "text": "More"})
-        self.assertEqual(video_shots.shot_key(q, "hook", "16:9"), video_shots.shot_key(p, "hook", "16:9"))
-        with self.assertRaises(LookupError):
-            video_shots.shot_key(p, "nope", "16:9")
+        self.assertEqual(key(q)["hook"], before["hook"])
 
 
 class PreviewSound(unittest.TestCase):
@@ -198,10 +209,20 @@ class OneShot(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(float(probed["seconds"]), 1.0, delta=.08)
         self.assertIsNotNone(probed["audio"], "the shot carries its stretch of the soundtrack")
         self.assertEqual(sorted(p.name for p in video_shots.folder(p["id"]).iterdir()), ["16-9-middle.json", "16-9-middle.mp4"], "no part files left")
+        # The picture is the workprint's own part for that shot, keyed as a look-and-fix workprint keys it.
+        part = video_shotcache.plan(video_store.get(p["id"]), "16:9", "libx264")
+        self.assertEqual([(s["id"], s["reuse"]) for s in part], [("hook", False), ("middle", True), ("end", False)])
+        made = json.loads((video_shots.folder(p["id"]) / "16-9-middle.json").read_text())
+        self.assertEqual((made["part"], made["reused"]), (part[1]["key"], False))
         listed = video_shots.segments(p["id"], "16:9")
         self.assertEqual(list(listed), ["middle"])
         self.assertTrue(listed["middle"]["current"])
         self.assertEqual((listed["middle"]["frames"], listed["middle"]["encoder_label"]), (30, "this computer's processor (libx264)"))
+        # Made again with nothing changed, it reuses the part: no frame goes to the worker.
+        with patch.object(bridge, "available", return_value=True), patch.object(ffmpeg_tools, "_nvenc_works", return_value=False):
+            again = video_shots.start_segment(p["id"], "16:9", "middle")
+            await video_render._tasks[again["id"]]
+        self.assertEqual((video_render.status(again["id"])["status"], video_render.status(again["id"])["reused"], len(seen)), ("ready", True, 1))
         # The route serves it, and a changed neighbour makes it out of date.
         shots = api.get(f"/api/videos/{p['id']}/shots?aspect=16:9").json()["shots"]
         self.assertEqual(api.get(shots["middle"]["url"]).status_code, 200)

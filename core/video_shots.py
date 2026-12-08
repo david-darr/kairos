@@ -1,11 +1,12 @@
 """One shot at a time, for Studio's shot list (Studio Film and Video Upgrade plan, S7).
 
-Shared with S6 (the look-and-fix loop re-renders only the shots that changed): `spans` places every beat on the
-timeline in seconds and frames, `shot_key` hashes what one shot's picture depends on (a changed key means that shot
-must be drawn again), and `render_segment` draws one shot alone through the render worker as a short workprint MP4
-with its stretch of the real soundtrack. Studio starts it with `start_segment`; the file is
-renders/shots/<aspect>-<beat id>.mp4, beside a JSON that records the key it was made from. A segment is a draft for
-looking at one shot: it is never posted, never joined into a master and never replaces the workprint.
+`spans` places every beat on the timeline in seconds and frames. `render_segment` makes one shot alone as a short
+workprint MP4 with its stretch of the real soundtrack: the picture is that shot's part from core/video_shotcache.py
+(the one place a shot is drawn and keyed by its content, shared with the look-and-fix workprint, so either reuses the
+other's part when the settings match), and the sound is the shot's slice of the whole mix. Studio starts it with
+`start_segment`; the file is renders/shots/<aspect>-<beat id>.mp4, beside a JSON that records the part key and a hash
+of the sound slice it was made from, so the card says when either has changed. A segment is a draft for looking at
+one shot: it is never posted, never joined into a master and never replaces the workprint.
 
 Two more things Studio's editor needs from the render pipeline live here so they stay in one place:
 - `preview_sound`: the real soundtrack (voice, score, sound plan, sound clips) of the saved version, for the preview
@@ -20,7 +21,6 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import math
 import re
 import secrets
 import time
@@ -29,12 +29,14 @@ from pathlib import Path
 
 import numpy as np
 
-from core import design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_narration, video_render, video_store
+from core import (design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_narration, video_render, video_shotcache,
+                  video_store)
 from core.atomic_io import read_json, write_json_atomic
 
 THREE_D = ("stage", "voxel", "story", "shot", "world")
 SEGMENT = re.compile(r"(16-9|9-16|1-1)-([a-zA-Z][a-zA-Z0-9_-]{0,47})\.mp4")
 SOUND = re.compile(r"sound-[0-9a-f]{16}\.(?:m4a|wav)")
+SLICES = re.compile(r"slices-[0-9a-f]{16}\.json")
 KEEP_SOUNDS = 3      # preview soundtracks kept per video (the newest)
 
 
@@ -42,22 +44,24 @@ KEEP_SOUNDS = 3      # preview soundtracks kept per video (the newest)
 
 def spans(project) -> list[dict]:
     """Every beat as a shot: {id, kind, index, start, end, seconds, first, count, into}. `first` and `count` are its
-    frames (frame f shows time f / fps; a shot starts on the first frame at or after its start, as the joins do in
-    core/video_delivery.joins_of). `into` is how it hands to the next shot (a film shot's own hand-off, else the
-    beat's transition); the last shot's is None."""
-    fps, total, bpm = video_store.fps(project), video_store.frame_count(project), project.get("bpm", 120)
-    out, at, beats = [], 0., project["beats"]
+    frames as core/video_shotcache.spans places them (frame f shows time f / fps; a shot starts on the first frame at
+    or after its start); a beat shorter than one frame has count 0. `into` is how it hands to the next shot (a film
+    shot's own hand-off, else the beat's transition); the last shot's is None."""
+    bpm, beats = project.get("bpm", 120), project["beats"]
+    placed = {s["id"]: s for s in video_shotcache.spans(project)}
+    out, at, nxt = [], 0., video_store.frame_count(project)
     for i, b in enumerate(beats):
         seconds = video_store.beat_seconds(b, bpm)
-        end = at + seconds
-        first = min(total - 1, math.ceil(at * fps - 1e-7))
-        last = total if i == len(beats) - 1 else min(total, math.ceil(end * fps - 1e-7))
         into = None
         if i < len(beats) - 1:
             into = (b.get("shot") or {}).get("into_next", "cut") if b["kind"] == "shot" else b.get("transition", "cut")
-        out.append({"id": b["id"], "kind": b["kind"], "index": i, "start": round(at, 6), "end": round(end, 6), "seconds": round(seconds, 6),
-                    "first": first, "count": max(1, last - first), "into": into})
-        at = end
+        out.append({"id": b["id"], "kind": b["kind"], "index": i, "start": round(at, 6), "end": round(at + seconds, 6),
+                    "seconds": round(seconds, 6), "first": None, "count": 0, "into": into})
+        at += seconds
+    for span in reversed(out):      # a beat with no frame of its own sits where the next one starts
+        own = placed.get(span["id"])
+        span["first"], span["count"] = (own["first_frame"], own["frames"]) if own else (nxt, 0)
+        nxt = span["first"]
     return out
 
 
@@ -66,21 +70,6 @@ def span_of(project, beat_id) -> dict:
         if span["id"] == beat_id:
             return span
     raise LookupError("No such shot in this video.")
-
-
-def shot_key(project, beat_id, aspect) -> str:
-    """What this shot's picture depends on, hashed: the beat, both neighbours (transitions blend them in), where it
-    sits on the timeline, the frame and look settings, the cast pins and the overlay clips over it. Editing a
-    neighbour marks a shot changed too, since a hand-off draws both sides."""
-    span = span_of(project, beat_id)
-    beats, i = project["beats"], span["index"]
-    from core import video_tracks
-    clips = [c for t in project.get("tracks") or [] if t.get("kind") == "overlay" and not t.get("hidden")
-             for c in t.get("clips") or [] if c["start"] < span["end"] and video_tracks.end(c) > span["start"]]
-    parts = {"beat": beats[i], "before": beats[i - 1] if i else None, "after": beats[i + 1] if i + 1 < len(beats) else None,
-             "at": [span["first"], span["count"]], "aspect": aspect, "fps": video_store.fps(project), "bpm": project.get("bpm", 120),
-             "clips": clips, **{k: project.get(k) for k in ("look", "palette", "cast", "narration", "style_pack", "style_preset", "renderer")}}
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()[:16]
 
 
 # -- one shot as a short workprint ---------------------------------------------------------------------------------------
@@ -103,20 +92,30 @@ def segment_file(video_id, name) -> Path:
 
 
 def segments(video_id, aspect) -> dict:
-    """Each shot's video for one aspect: {beat id: {file, url, key, current, seconds, made, encoder_label, version}}.
-    `current` says whether it still shows the shot as the saved version has it."""
+    """Each shot's video for one aspect: {beat id: {file, url, part, current, seconds, frames, made, encoder_label,
+    renderer, version}}. `current` says whether it still shows the shot as the saved version has it: its picture part's
+    key (with the encoder it was made with) and its slice of the sound are both unchanged."""
     project = video_store.get(video_id)
     video_render._aspect(project, aspect)
-    out = {}
+    found = {}
     for span in spans(project):
-        name = segment_name(aspect, span["id"])
-        path = folder(video_id) / name
+        path = folder(video_id) / segment_name(aspect, span["id"])
         meta = read_json(str(path.with_suffix(".json")), None)
-        if not path.is_file() or not isinstance(meta, dict):
-            continue
-        out[span["id"]] = {**{k: meta.get(k) for k in ("key", "seconds", "frames", "made", "encoder_label", "renderer", "version")},
-                           "file": name, "url": f"/api/videos/{video_id}/shots/{name}?m={int(path.stat().st_mtime)}",
-                           "current": meta.get("key") == shot_key(project, span["id"], aspect)}
+        if path.is_file() and isinstance(meta, dict):
+            found[span["id"]] = (path, meta)
+    if not found:
+        return {}
+    ids = [s["id"] for s in video_shotcache.spans(project)]
+    part_keys = {codec: dict(zip(ids, video_shotcache.keys(project, aspect, codec)))
+                 for codec in {meta.get("encoder") for _, meta in found.values()}}
+    sounds = slice_hashes(project)
+    out = {}
+    for beat_id, (path, meta) in found.items():
+        current = (meta.get("part") is not None and part_keys[meta.get("encoder")].get(beat_id) == meta.get("part")
+                   and sounds.get(beat_id) == meta.get("sound"))
+        out[beat_id] = {**{k: meta.get(k) for k in ("part", "seconds", "frames", "made", "encoder_label", "renderer", "version")},
+                        "file": path.name, "url": f"/api/videos/{video_id}/shots/{path.name}?m={int(path.stat().st_mtime)}",
+                        "current": current}
     return out
 
 
@@ -128,9 +127,11 @@ def start_segment(video_id, aspect, beat_id):
         project = video_store.get(video_id)
         video_render._aspect(project, aspect)
         try:
-            span_of(project, beat_id)
+            span = span_of(project, beat_id)
         except LookupError:
             raise ValueError("beat: this video has no shot with that id.") from None
+        if not span["count"]:
+            raise ValueError("beat: this shot is shorter than one frame, so it has no picture of its own.")
         problems = video_render.cast_problems(project) + video_render.pack_problems(project)
         if problems:
             raise ValueError("cast: " + " ".join(problems))
@@ -148,18 +149,48 @@ def start_segment(video_id, aspect, beat_id):
         return video_render._register(job_id, state, _segment(project, aspect, beat_id, job_id))
 
 
-def _write_slice(path, project, span):
-    """The shot's stretch of the whole soundtrack (the same mix the render makes), as 48 kHz stereo PCM."""
-    samples = video_audio.synthesize(project)
+def _slice(samples, project, span):
+    """The shot's frames' stretch of the whole soundtrack (the same mix the render makes), as 16-bit stereo PCM."""
     fps, rate = video_store.fps(project), video_audio.SR
     a, b = round(span["first"] / fps * rate), round((span["first"] + span["count"]) / fps * rate)
     piece = samples[a:b]
     piece = np.pad(piece, ((0, max(0, b - a - len(piece))), (0, 0)))
+    return np.rint(np.clip(piece, -1, 1) * 32767).astype("<i2")
+
+
+def _sound_hash(pcm) -> str:
+    return hashlib.sha256(pcm.tobytes()).hexdigest()[:16]
+
+
+def slice_hashes(project) -> dict:
+    """{beat id: hash of its slice of the sound} for the saved version (lines not spoken yet are silent), made once per
+    sound key and kept beside the preview sound."""
+    missing = video_narration.missing(project) if video_store.narrated(project) else []
+    key = sound_key(project, missing)
+    where = video_store._folder(project["id"]) / "renders" / "preview"
+    cached = read_json(str(where / f"slices-{key}.json"), None)
+    if isinstance(cached, dict):
+        return cached
+    with video_narration.skipping_missing():
+        samples = video_audio.synthesize(project)
+    out = {s["id"]: _sound_hash(_slice(samples, project, s)) for s in spans(project) if s["count"]}
+    where.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(str(where / f"slices-{key}.json"), out)
+    for old in sorted((p for p in where.iterdir() if SLICES.fullmatch(p.name)), key=lambda p: p.stat().st_mtime_ns)[:-KEEP_SOUNDS]:
+        with contextlib.suppress(OSError):
+            old.unlink()
+    return out
+
+
+def _write_slice(path, project, span) -> str:
+    """Write the shot's slice of the sound as a 48 kHz stereo WAV; returns its hash."""
+    pcm = _slice(video_audio.synthesize(project), project, span)
     with wave.open(str(path), "wb") as out:
         out.setnchannels(2)
         out.setsampwidth(2)
-        out.setframerate(rate)
-        out.writeframes(np.rint(np.clip(piece, -1, 1) * 32767).astype("<i2").tobytes())
+        out.setframerate(video_audio.SR)
+        out.writeframes(pcm.tobytes())
+    return _sound_hash(pcm)
 
 
 def _mux(picture, sound, out, seconds):
@@ -169,73 +200,37 @@ def _mux(picture, sound, out, seconds):
 
 
 async def render_segment(project, aspect, beat_id, state):
-    """Draw one shot through the render worker at workprint size (half size, three.js, no supersampling) and encode it
-    with the encoder a workprint uses on this computer, then lay its stretch of the soundtrack under it. Returns the
-    output path. `state` (a job record) gets its progress. Holds the machine's render queue while it runs."""
-    lock = video_render._machine()
-    encoder = picture = sound = temp = None
-    async with lock:
-        try:
-            if video_store.narrated(project):
-                state["status"] = "narrating"      # a line's length sets its shot's place: speak first, as a render does
-                project = await video_render._thread_done(video_narration.prepare, project["id"])
-                video_render.adopt(state, project)
-            span = span_of(project, beat_id)
-            key = shot_key(project, beat_id, aspect)
-            fps = video_store.fps(project)
-            where = folder(project["id"])
-            where.mkdir(parents=True, exist_ok=True)
-            out = where / segment_name(aspect, beat_id)
-            picture, sound, temp = (out.with_name(out.stem + suffix) for suffix in (".picture.mp4", ".partial.wav", ".partial.mp4"))
-            await video_render._thread_done(_write_slice, sound, project, span)
-            route = await asyncio.to_thread(ffmpeg_tools.workprint_encoder)
-            total, layouts = span["count"], []
-            for attempt in (1, 2):
-                encoder = ffmpeg_tools.Encoder(picture, None, fps=fps, video_args=route["args"])
-                seen = 0
-                state["status"] = f"rendering 0/{total}"
-
-                async def consume(frames, layout):
-                    nonlocal seen
-                    layouts.extend(layout)
-                    def feed():
-                        for frame in frames:
-                            encoder.write(frame)
-                    await asyncio.wait_for(asyncio.to_thread(feed), timeout=60)
-                    seen += len(frames)
-                    state["status"] = f"rendering {seen}/{total}"
-                captured = time.monotonic()
-                try:
-                    await design_render_bridge.video(video_render._job(project, aspect, state["id"] if attempt == 1 else secrets.token_hex(8),
-                                                                       frames=(span["first"], total), workprint=True), consume)
-                    state["capture_seconds"] = round(time.monotonic() - captured, 2)
-                    state["status"] = "encoding"
-                    await asyncio.to_thread(encoder.finish)
-                    encoder = None
-                    break
-                except RuntimeError as error:
-                    # The NVIDIA encoder failed part-way: once more on the processor, as a workprint does.
-                    if not (attempt == 1 and route["codec"] == "h264_nvenc" and str(error).startswith("FFmpeg")):
-                        raise
-                    await asyncio.to_thread(encoder.abort)
-                    encoder = None
-                    layouts.clear()
-                    route = await asyncio.to_thread(ffmpeg_tools.encoder_failed, "h264_nvenc", str(error))
-            await video_render._thread_done(_mux, picture, sound, temp, total / fps)
-            temp.replace(out)
-            tier = (video_render._stage_info(project, layouts) or {}).get("tier")
-            meta = {"key": key, "beat": beat_id, "aspect": aspect, "version": project["version"], "seconds": round(total / fps, 4), "frames": total,
-                    "first": span["first"], "made": time.time(), "encoder": route["codec"], "encoder_label": route["label"],
-                    "renderer": "threejs" if any(b["kind"] in THREE_D for b in project["beats"]) else "2d-engine", **({"tier": tier} if tier else {})}
-            write_json_atomic(str(out.with_suffix(".json")), meta)
-            state.update(meta)
-            return out
-        finally:
-            if encoder:
-                await asyncio.to_thread(encoder.abort)
-            for leftover in (picture, sound, temp):
-                if leftover:
-                    leftover.unlink(missing_ok=True)
+    """Make one shot's video: speak its lines if needed, take its picture part from core/video_shotcache.part (drawn
+    at workprint size, three.js, no supersampling, unless a part with the same key is on disk), and lay its slice of
+    the soundtrack under it. Returns the output path. `state` (a job record) gets its progress."""
+    if video_store.narrated(project):
+        async with video_render._machine():
+            state["status"] = "narrating"      # a line's length sets its shot's place: speak first, as a render does
+            project = await video_render._thread_done(video_narration.prepare, project["id"])
+        video_render.adopt(state, project)
+    made = await video_shotcache.part(project, aspect, beat_id, state)
+    span = span_of(project, beat_id)
+    fps = video_store.fps(project)
+    where = folder(project["id"])
+    where.mkdir(parents=True, exist_ok=True)
+    out = where / segment_name(aspect, beat_id)
+    sound, temp = out.with_name(out.stem + ".partial.wav"), out.with_name(out.stem + ".partial.mp4")
+    try:
+        state["status"] = "adding the sound"
+        heard = await video_render._thread_done(_write_slice, sound, project, span)
+        await video_render._thread_done(_mux, made["path"], sound, temp, span["count"] / fps)
+        temp.replace(out)
+    finally:
+        for leftover in (sound, temp):
+            leftover.unlink(missing_ok=True)
+    tier = (video_render._stage_info(project, made["meta"].get("layouts") or []) or {}).get("tier")
+    meta = {"part": made["key"], "sound": heard, "beat": beat_id, "aspect": aspect, "version": project["version"],
+            "seconds": round(span["count"] / fps, 4), "frames": span["count"], "first": span["first"], "made": time.time(),
+            "reused": not made["drawn"], "encoder": made["codec"], "encoder_label": made["encoder_label"],
+            "renderer": "threejs" if any(b["kind"] in THREE_D for b in project["beats"]) else "2d-engine", **({"tier": tier} if tier else {})}
+    write_json_atomic(str(out.with_suffix(".json")), meta)
+    state.update(meta)
+    return out
 
 
 async def _segment(project, aspect, beat_id, job_id):
