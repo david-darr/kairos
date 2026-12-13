@@ -13,6 +13,8 @@
 // count, ids}, reply_to_id, reply_to {id,role,snippet}, citations, via.
 import { h, messageTray, touchTray, reactionBar, versionSwitcher, replyQuote, citationBadges, userEditor } from './botsMessageActions.js';
 import { attachmentGallery } from './botsChatAttachments.js';
+import { callSummaryParts, callDetailsNode } from './callSummaryDetails.js';
+import { mountTopBlur } from './topBlur.js';
 
 export const WINDOW_SIZE = 120, TOP_REVEAL_PX = 250, FOLLOW_PX = 80, QUIET_GAP = 900, JOIN_GAP = 300;
 export const COLLAPSE_CHARS = 600, COLLAPSE_LINES = 8;
@@ -281,6 +283,9 @@ export function mountTranscript(host, opts) {
   const announcer = h('div', { class: 'bots-announcer', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   const root = h('div', { class: 'bots-transcript-wrap' }, [pinned, scroller, later, jump, announcer]);
   host.append(root);
+  // The shared top blur (topBlur.js): messages dissolve at the top of the pane. A page whose header floats over the conversation (Kip's)
+  // hands over that header and the node that holds both (opts.topBlur); otherwise it is a short fade on the pane's own top edge.
+  const topBlur = mountTopBlur(opts.topBlur ? { scroller, ...opts.topBlur } : { scroller, host: root, layerHost: root, edge: true });
   const voiceChanged = event => {
     if (event.detail?.agentId !== opts.agent.id || !event.detail.agent) return;
     const before = opts.agent; opts.agent = { ...before, ...event.detail.agent };
@@ -330,6 +335,11 @@ export function mountTranscript(host, opts) {
       // A reply that failed before any text: say so, and offer the retry the message menu also has.
       const retry = opts.handlers?.regenerate ? h('button', { type: 'button', class: 'bots-btn', text: 'Try again', onclick: () => opts.handlers.regenerate(message) }) : null;
       bubbles.append(h('div', { class: 'bots-msg-bubble bots-msg-failed', role: 'status' }, [h('span', { text: failedReplyText(message, speaker?.name) }), retry].filter(Boolean)));
+    } else if (message.call_summary_id && !raw.has(message.id)) {
+      // A call's summary is one message, never split into bubbles; its transcript and latency fold under it.
+      const { summary, details } = callSummaryParts(message);
+      bubbles.append(h('div', { class: 'bots-msg-bubble bots-call-summary' }, [bodyNode(message, summary),
+        callDetailsNode(details, (node, text) => opts.renderBody(node, text, false))].filter(Boolean)));
     } else {
       const parts = opts.replyStyle?.() === 'conversational' && !raw.has(message.id) ? splitConversational(message.content) : [message.content || ''];
       for (const part of parts) bubbles.append(h('div', { class: 'bots-msg-bubble' }, [bodyNode(message, part)]));
@@ -375,7 +385,11 @@ export function mountTranscript(host, opts) {
     rows = buildRows(win.slice(), { readId, simple: opts.simple ? opts.simple() : true });
     nodes.forEach(destroyRow); nodes.clear();
     const frag = rows.map(row => { const node = rowNode(row); if (row.message) nodes.set(row.message.id, node); return node; });
-    log.replaceChildren(...frag, ...(live ? [live.node] : []));
+    // An empty conversation says so (2026-11-17: a bare pane read as broken).
+    const empty = !frag.length && !live ? [h('div', { class: 'bots-empty-thread', role: 'note' }, [
+      h('p', { class: 'bots-empty-thread-title', text: `Nothing in this conversation with ${opts.agent.name} yet.` }),
+      h('p', { class: 'bots-empty-thread-detail', text: 'Write below to start, or open another one from Chats.' })])] : [];
+    log.replaceChildren(...frag, ...empty, ...(live ? [live.node] : []));
     if (anchor) scroller.scrollTop = anchorAfterPrepend(before, scroller.scrollHeight);
     else if (keep) scroller.scrollTop = before.scrollTop;
     else if (follow.following()) scroller.scrollTop = scroller.scrollHeight;
@@ -528,6 +542,6 @@ export function mountTranscript(host, opts) {
     isFollowing: () => follow.following(),
     announce(text) { announcer.textContent = ''; setTimeout(() => { if (!disposed) announcer.textContent = text; }, 30); },
     redraw: () => draw({ keep: true }),
-    dispose() { disposed = true; clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
+    dispose() { disposed = true; topBlur.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
   };
 }

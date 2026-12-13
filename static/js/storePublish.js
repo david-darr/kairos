@@ -85,7 +85,7 @@ export async function publishDialog(kind, localId, opener = document.activeEleme
   } catch (error) { if (backdrop.isConnected) message.textContent = error.message; }
 }
 
-export async function githubStrip(host) {
+export async function githubStrip(host, { signal } = {}) {
   let account, generation = 0;
   const submissions = el("div", { class: "store-submissions" });
   const strip = el("div", { class: "store-github-strip" });
@@ -145,7 +145,7 @@ export async function githubStrip(host) {
   }
   // The view owns this handler; a detached view must not keep fetching.
   const published = () => { if (host.isConnected) loadSubmissions(); else document.removeEventListener("kairos:store-published", published); };
-  document.addEventListener("kairos:store-published", published);
+  document.addEventListener("kairos:store-published", published, { signal });
   try {
     account = await api("/api/store/github");
     if (!host.isConnected) return;

@@ -31,6 +31,7 @@ from routes import task_routes, trigger_routes  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
 from services.task_service import task_service  # noqa: E402
 from services.trigger_service import trigger_service  # noqa: E402
+from services import trigger_service as trigger_module  # noqa: E402
 
 REAL_TASK_BRAIN = task_scheduler._task_brain  # Base.setUp swaps in a stand-in
 
@@ -55,7 +56,7 @@ class Routes(Base):
         self.web = client_for_users()
 
         @asynccontextmanager
-        async def no_snapshot(source, workspace=None):
+        async def no_snapshot(source, workspace=None, **_):
             # Every run snapshots the vault and the repo twice (~1.5 s here);
             # see the EFFICIENCY finding. Not what these tests are about.
             yield
@@ -179,7 +180,7 @@ class Validation(Routes):
 
         async def go():
             await task_scheduler._tick()
-            lane = task_scheduler._lanes["schedule"]
+            lane = task_scheduler.lane("schedule")
             if lane:
                 await lane
         try:
@@ -187,6 +188,50 @@ class Validation(Routes):
         except ValueError as exc:  # the tick itself raised
             self.fail(f"the scheduler tick died on one bad row: {exc}")
         self.assertTrue(task_service.list_runs(good["id"]), "the good due task still ran")
+
+
+class RunNowAtOnce(Routes):
+    """`Prefer: respond-async` (Cloudflare plan U4): Run now answers 202 with the run's record while the run goes on,
+    because a Cloudflare address gives up on an answer after about 125 s. Without it, Run now waits as before."""
+
+    def test_the_answer_comes_before_the_run_ends_and_the_run_finishes(self):
+        import httpx
+        tid = self.make(name="Long")["id"]
+        web = FastAPI()
+        web.include_router(task_routes.router)
+        web.dependency_overrides[require_user] = lambda: USER["name"]
+
+        async def go():
+            SlowBrain.gate = asyncio.Event()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://t") as client:
+                ran = await asyncio.wait_for(client.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"}), 5)
+                again = await client.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"})
+                running = [r for r in (await client.get(f"/api/tasks/{tid}/runs")).json() if r["id"] == ran.json()["id"]]
+                SlowBrain.gate.set()
+                for _ in range(300):
+                    done = [r for r in (await client.get(f"/api/tasks/{tid}/runs")).json() if r["id"] == ran.json()["id"]]
+                    if done and done[0]["outcome"] not in ("running", "queued"):
+                        break
+                    await asyncio.sleep(0.01)
+                return ran, again, running, done
+        ran, again, running, done = asyncio.run(go())
+        self.assertEqual(ran.status_code, 202)
+        self.assertTrue(ran.json()["id"])
+        self.assertIn(ran.json()["outcome"], ("running", "queued"))
+        self.assertEqual(again.status_code, 409, "a second Run now while it runs is refused as before")
+        self.assertEqual(again.json()["detail"], "this task is already running")
+        self.assertEqual(len(running), 1, "the phone finds the run by its id")
+        self.assertEqual(done[0]["outcome"], "succeeded")
+        self.assertEqual(SlowBrain.started, 1)
+
+    def test_a_quick_run_answers_with_its_result(self):
+        tid = self.make(name="Quick")["id"]
+        ran = self.web.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"})
+        self.assertIn(ran.status_code, (200, 202))
+        if ran.status_code == 200:
+            self.assertEqual(ran.json()["outcome"], "succeeded")
+        plain = self.web.post(f"/api/tasks/{tid}/run")
+        self.assertEqual((plain.status_code, plain.json()["outcome"]), (200, "succeeded"), "without the header: as before")
 
 
 class Ownership(Routes):
@@ -421,7 +466,7 @@ class History(Routes):
             asyncio.run(task_scheduler.start_run(task_service.get_task(busy["id"]), "manual"))
         self.assertEqual(len(task_service.list_runs(busy["id"])), task_module.MAX_RUNS_PER_TASK)
         self.assertEqual(len(task_service.list_runs(quiet["id"])), 1)
-        self.assertEqual(len(json.loads(Path(task_module.TASK_RUNS_FILE).read_text())), task_module.MAX_RUNS_PER_TASK + 1)
+        self.assertEqual(len(json.loads(Path(task_module.runs_file()).read_text())), task_module.MAX_RUNS_PER_TASK + 1)
 
     def test_a_deleted_tasks_history_and_a_removed_models_name_do_not_leak_into_others(self):
         a, b = self.make(name="a"), self.make(name="b")
@@ -544,7 +589,7 @@ class ConcurrencyAndRestart(Routes):
             manual = asyncio.create_task(task_scheduler.start_run(task_service.get_task(task["id"]), "manual"))
             await started()
             await task_scheduler._tick()
-            await task_scheduler._lanes["schedule"]
+            await task_scheduler.lane("schedule")
             SlowBrain.gate.set()
             await manual
         asyncio.run(go())
@@ -631,7 +676,7 @@ class TriggerApprovalStaleness(unittest.TestCase):
     def test_pending_approvals_survive_a_restart_and_a_duplicate_after_restart_is_noted(self):
         trig = self.trigger()
         self.fire(trig, {"type": "a"}, "same")
-        reloaded = type(trigger_service)()
+        reloaded = trigger_module.TriggerService()
         self.assertEqual([p["id"] for p in reloaded.pending()], [p["id"] for p in trigger_service.pending()])
         self.assertEqual(self.fire(trig, {"type": "a"}, "same").json()["status"], "duplicate")
         self.assertEqual(len(trigger_service.pending()), 1)

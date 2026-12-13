@@ -23,11 +23,27 @@ from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from services import bot_resource_fields
 
-BOT_DEFAULTS_FILE = os.path.join(DATA_DIR, "bot_defaults.json")
-BOT_PRESETS_FILE = os.path.join(DATA_DIR, "bot_presets.json")
+BOT_DEFAULTS_FILE: Optional[str] = None  # a test can point it at its own file
+BOT_PRESETS_FILE: Optional[str] = None  # a test can point it at its own file
+
+
+def defaults_file() -> str:
+    from core import accounts
+    return BOT_DEFAULTS_FILE or accounts.path("bot_defaults.json")
+
+
+def presets_file() -> str:
+    from core import accounts
+    return BOT_PRESETS_FILE or accounts.path("bot_presets.json")
 BACKUP_SUFFIX = ".pre-bots"
 
 MAX_BOTS = 100
+
+
+def capped_count(agents) -> int:
+    """How many bots count toward MAX_BOTS. Kip, the system front desk, does not: with 100 bots of the person's
+    own, Kip is still there (decided by Kairos under David's trust, 100-bot scale test, 2026-11-10)."""
+    return sum(1 for agent in agents if agent.get("builtin") != "front_desk")
 MAX_PRESETS = 200
 MAX_DEFAULTS_BYTES = 200 * 1024
 MAX_MEMORY_SEED_CHARS = 8000
@@ -84,10 +100,16 @@ class ConfiguredFailure(Exception):
 
 # -- defaults and the load-time upgrade ---------------------------------------
 
+def default_approval() -> str:
+    """Full, except for an account without machine access (core/accounts.py), whose new bots start at Ask."""
+    from core import accounts
+    return "full" if accounts.has_machine_access() else "ask"
+
+
 def new_defaults() -> dict:
     """A fresh copy of every field a record gains, with its default."""
     return {"section": None, "origin": {"kind": "blank"}, "hidden": False, "hidden_at": None, "order": None,
-            "folders": [], "thread_limit": 3, "approval_mode": "full",
+            "folders": [], "thread_limit": 3, "approval_mode": default_approval(),
             "outbound": {"policy": "ask", "daily_cap": 25}, "fallback": [], "cache_keep_warm": "follow",
             "place": "auto", "tool_scope": {"allow": [], "deny": []}, "connector_scopes": {}, "always_allow": [],
             "builtin": None, "reply_style": "default", "notifications": True, "speak_replies": False,
@@ -309,7 +331,7 @@ def clean_field(key: str, value, current: Optional[dict] = None):
     if key == "reply_style":
         return _choice(value, ("default", "conversational"), key)
     if key == "call_mode":
-        return _choice(value, ("turns", "live"), key)
+        return _choice(value, ("turns", "local", "live", "realtime"), key)   # turns: same as Settings > Models and voice > Speech and voice
     if key == "voice_id":
         if value is None:
             return None
@@ -495,14 +517,14 @@ def clean_defaults(value) -> dict:
 
 def read_defaults() -> dict:
     with _STORE_LOCK:
-        stored = read_json(BOT_DEFAULTS_FILE, {})
+        stored = read_json(defaults_file(), {})
     return stored if isinstance(stored, dict) else {}
 
 
 def write_defaults(value) -> dict:
     cleaned = clean_defaults(value)
     with _STORE_LOCK:
-        write_json_atomic(BOT_DEFAULTS_FILE, cleaned)
+        write_json_atomic(defaults_file(), cleaned)
     return cleaned
 
 
@@ -540,29 +562,29 @@ def clean_preset(value) -> dict:
 
 def list_presets() -> list:
     with _STORE_LOCK:
-        stored = read_json(BOT_PRESETS_FILE, [])
+        stored = read_json(presets_file(), [])
     return [{**item, "source": "saved"} for item in stored] if isinstance(stored, list) else []
 
 
 def add_preset(value) -> dict:
     preset = {"id": uuid.uuid4().hex[:10], **clean_preset(value), "created_at": time.time()}
     with _STORE_LOCK:
-        stored = read_json(BOT_PRESETS_FILE, [])
+        stored = read_json(presets_file(), [])
         stored = stored if isinstance(stored, list) else []
         if len(stored) >= MAX_PRESETS:
             raise BotConflict(f"you can save up to {MAX_PRESETS} presets; delete one first")
-        write_json_atomic(BOT_PRESETS_FILE, [*stored, preset])
+        write_json_atomic(presets_file(), [*stored, preset])
     return {**preset, "source": "saved"}
 
 
 def delete_preset(preset_id: str) -> bool:
     with _STORE_LOCK:
-        stored = read_json(BOT_PRESETS_FILE, [])
+        stored = read_json(presets_file(), [])
         stored = stored if isinstance(stored, list) else []
         kept = [item for item in stored if item.get("id") != preset_id]
         if len(kept) == len(stored):
             return False
-        write_json_atomic(BOT_PRESETS_FILE, kept)
+        write_json_atomic(presets_file(), kept)
     return True
 
 
@@ -615,7 +637,7 @@ def _rollback(agent_id: Optional[str], routine_ids: list) -> list:
     return errors
 
 
-def create_configured(payload: dict, owner_user: Optional[str] = None) -> dict:
+def create_configured(payload: dict, owner_user: Optional[str] = None, *, enable_routines: bool = True) -> dict:
     """Make a bot, its notes and its routines as one step. Anything that goes
     wrong before the bot is verified undoes everything (a ConfiguredFailure,
     cleanup_errors empty when nothing is left over); a routine that cannot be
@@ -623,16 +645,17 @@ def create_configured(payload: dict, owner_user: Optional[str] = None) -> dict:
 
     Routines are made switched off and switched on one by one only after the
     bot is verified, so a routine can never run for a bot that is then rolled
-    back."""
+    back. enable_routines=False leaves them off for the person to turn on (a bot
+    made from a chat, core/bot_maker_tools.py)."""
     from services.agent_service import agent_service
     from services.task_service import task_service
     payload = dict(payload or {})
     profile = dict(payload.get("profile") or {})
     model = dict(payload.get("model") or {})
     try:
-        if len(agent_service.list_agents()) >= MAX_BOTS:
+        if capped_count(agent_service.list_agents()) >= MAX_BOTS:
             raise BotConflict(f"you can have up to {MAX_BOTS} bots; delete or archive one first")
-        approval = check_approval(payload.get("approval_mode", "full"))
+        approval = check_approval(payload.get("approval_mode", default_approval()))
         base = read_defaults() if payload.get("use_defaults") else {}
         for key in ("role", "blurb", "soul", "color", "section"):
             if profile.get(key) in (None, "") and base.get(key) not in (None, ""):
@@ -693,6 +716,9 @@ def create_configured(payload: dict, owner_user: Optional[str] = None) -> dict:
     routines_made = []
     for routine_id in created:
         task = task_service.get_task(routine_id)
+        if not enable_routines:
+            routines_made.append(task or {"id": routine_id})
+            continue
         try:
             routines_made.append(task_service.update_task(routine_id, enabled=True))
         except Exception as error:
@@ -732,7 +758,7 @@ def duplicate(agent_id: str, name: Optional[str] = None) -> dict:
     source = agent_service.get(agent_id)
     if source is None:
         raise KeyError(agent_id)
-    if len(agent_service.list_agents()) >= MAX_BOTS:
+    if capped_count(agent_service.list_agents()) >= MAX_BOTS:
         raise BotConflict(f"you can have up to {MAX_BOTS} bots; delete or archive one first")
     taken = [a["name"] for a in agent_service.list_agents()]
     chosen = name if name else duplicate_name(source["name"], taken)

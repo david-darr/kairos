@@ -7,7 +7,8 @@ What these prove, with no browser and no network:
   - the fixed /api/agents paths ("inbox", "conversations", "presets", "defaults") are
     declared before the generic /{agent_id} route, so none is swallowed by it;
   - /api/notifications is still device enrollment, not the Bots feed;
-  - every Bots route is admin-only (require_admin is somewhere in its dependencies);
+  - the sidebar's agent routes stay admin-only until the machine-access gate (phase 4c), while the chat and
+    attention routers answer any signed-in person with their own account's data (phase 4b);
   - the static mount serves the new sidebar and navigation assets, and answers no /api path;
   - the retired Agents tab is gone from navigation and its view is only a redirect.
 
@@ -107,15 +108,21 @@ class BotsRoutesTests(unittest.TestCase):
         # Device enrollment keeps its own meaning, and nothing of the Bots feed sits on its path.
         self.assertEqual([m for m, t in paths() if t == "/api/notifications"], ["GET"])
 
-    def test_the_sidebars_routes_refuse_members_and_anonymous_callers(self):
+    def test_the_sidebars_routes_let_members_in_and_refuse_anonymous_callers(self):
         swept = 0
         for method, template in paths():
             if not (template in SIDEBAR or any(template.startswith(prefix) for prefix in PHASE1.values())):
                 continue
             path = re.sub(r"\{[^}]+\}", "probe-id", template)
+            # Since multi-account phase 4c every one of these routes works on the caller's own account (a bot
+            # without machine access is capped at "ask"), so a member is let in and reaches only their own bots
+            # (another account's id is simply not found); nobody signed in is refused.
             for who, caller in (("member", self.member), ("anonymous", self.anon)):
                 got = caller.request(method, path, json=None if method == "GET" else {})
-                self.assertIn(got.status_code, (401, 403), f"{who} {method} {path} -> {got.status_code}")
+                if who == "member":
+                    self.assertNotIn(got.status_code, (401, 403), f"{who} {method} {path} -> {got.status_code}")
+                else:
+                    self.assertIn(got.status_code, (401, 403), f"{who} {method} {path} -> {got.status_code}")
             swept += 1
         self.assertGreaterEqual(swept, len(SIDEBAR))
 
@@ -140,7 +147,7 @@ class BotsRoutesTests(unittest.TestCase):
         self.assertNotIn("id: 'agents'", sidebar)
         self.assertIn("id: 'bots'", sidebar)
         self.assertIn("new Set(['home', 'chat'])", (JS / "mobileTabSheet.js").read_text(encoding="utf-8"))
-        self.assertNotIn("Agents", (JS / "redesignHome.js").read_text(encoding="utf-8").split("const DEFAULT_ORDER")[0])
+        self.assertNotIn("Agents", (JS / "views" / "home.js").read_text(encoding="utf-8"))
 
     def test_the_old_agents_view_is_only_a_redirect(self):
         source = (JS / "views" / "agents.js").read_text(encoding="utf-8")
@@ -157,8 +164,10 @@ class BotsRoutesTests(unittest.TestCase):
         legacy = body.index("routeLegacy(tabId, options)")
         self.assertLess(legacy, body.index("phoneRoute(tabId, options)"))
         self.assertLess(legacy, app_js.index("const mode = SHARED_TABS.has(tabId)"))
-        # Notification links go through the one boundary, not their own parsing.
-        self.assertIn("notificationTarget(url, location.origin)", app_js)
+        # Notification links go through the one boundary, not their own parsing: app.js reads every address with
+        # routes.js parseRoute, which reads the old bot links with botsNavigation.js notificationTarget.
+        self.assertIn("parseRoute(url, location.origin)", app_js)
+        self.assertIn("notificationTarget(link.href, origin)", (JS / "routes.js").read_text(encoding="utf-8"))
         self.assertNotIn("switchTab('agents'", app_js)
 
 

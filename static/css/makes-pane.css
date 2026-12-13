@@ -1,0 +1,307 @@
+/* The Makes pane (2026-11-25, Makes unit A): one pane beside a chat for everything the chat makes, designs and files.
+   It is a popup-family panel (.rd-panel, redesign-parts.css) with one header: the make's title and type badge with Copy, Download or Export,
+   Maximize, Full screen and Close on the right, then a row with the make picker, the Preview/Code glass switch and the version stepper. Night shows the glass; Parchment is solid. Gold is not used here: the one gold action in a chat is the composer's Send.
+   Motion reads the --rd-* tokens: the pane enters on the sheet spring, the switch thumb moves on the snappy spring (redesign-parts.css
+   .rd-segmented), a version change cross-fades on --rd-dur-fade (makesPane.js fadeIn). Reduced motion turns the moves into fades. */
+
+/* The header. Each make has its own title block; the shared controls move into whichever make is showing.
+   Three rows at any width: the make's title (left) and its actions (right), the make bar under them, then the open makes as tabs. */
+.kairos-redesign .makes-pane .makes-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "bar bar" "tabs tabs"; align-items: start; gap: 10px 12px; flex: none;
+  box-sizing: border-box; padding: 14px 16px 12px; border-bottom: 1px solid var(--rd-line);
+}
+.kairos-redesign .makes-pane .makes-head > div { min-width: 0; overflow: visible; }
+.kairos-redesign .makes-pane .makes-title { grid-area: title; display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden; }
+.kairos-redesign .makes-pane .makes-controls { display: contents; }
+.kairos-redesign .makes-pane .makes-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kairos-redesign .makes-pane .makes-head h2 {
+  flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 600 15px/1.3 var(--rd-font-ui); font-style: normal; color: var(--rd-ink);
+}
+.kairos-redesign .makes-pane .makes-badge {
+  flex: none; padding: 2px 8px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2);
+  color: var(--rd-ink-dim); font: 500 10.5px/1.5 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase;
+}
+.kairos-redesign .makes-pane .makes-head :is(.artifact-detail, .artifact-origin) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.3 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.kairos-redesign .makes-pane .makes-head .artifact-origin { padding: 0; }
+
+.kairos-redesign .makes-pane .makes-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.kairos-redesign .makes-pane .makes-actions { grid-area: actions; display: flex; align-items: center; gap: 6px; flex: none; justify-self: end; }
+.kairos-redesign .makes-pane :is(.makes-actions [hidden], .makes-bar [hidden]) { display: none; }
+
+/* The open makes as tabs (2026-12-09): the header's last row, one tab per open make (makesPane.js). The showing one is raised with a
+   hairline, the others are quiet until hovered. The row scrolls sideways with no bar; the x shows on the showing tab and on hover. */
+.kairos-redesign .makes-pane .makes-tabs {
+  grid-area: tabs; position: relative; display: flex; gap: 4px; min-width: 0; margin: -4px -4px -4px; padding: 4px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.kairos-redesign .makes-pane .makes-tabs::-webkit-scrollbar { display: none; }
+.kairos-redesign .makes-pane .makes-tabs[hidden] { display: none; }
+.kairos-redesign .makes-pane .makes-tab {
+  position: relative; display: flex; align-items: center; flex: none; max-width: 200px; height: 30px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: var(--rd-radius-pill); color: var(--rd-ink-dim);
+  transition: background-color var(--rd-dur-menu) var(--rd-gentle), color var(--rd-dur-menu) var(--rd-gentle), border-color var(--rd-dur-menu) var(--rd-gentle);
+}
+.kairos-redesign .makes-pane .makes-tab:hover { background: var(--rd-wash, var(--rd-surface-2)); color: var(--rd-ink); }
+.kairos-redesign .makes-pane .makes-tab.is-active { border-color: var(--rd-line-strong); background: var(--rd-surface-2); color: var(--rd-ink); }
+.kairos-redesign .makes-pane .makes-tab-btn {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 4px 0 11px; border: 0; border-radius: inherit;
+  background: transparent; color: inherit; font: 500 12.5px/1 var(--rd-font-ui); cursor: pointer;
+}
+.kairos-redesign .makes-pane .makes-tab-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+.kairos-redesign .makes-pane .makes-tab-badge { flex: none; color: var(--rd-ink-faint, var(--rd-ink-dim)); font: 600 9.5px/1 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase; }
+.kairos-redesign .makes-pane .makes-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .makes-pane .makes-tab-close {
+  flex: none; width: 22px; height: 22px; min-width: 22px; min-height: 22px; margin-right: 4px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--rd-ink-dim); opacity: 0; transition: opacity var(--rd-dur-menu) var(--rd-gentle);
+}
+.kairos-redesign .makes-pane .makes-tab-close svg { width: 12px; height: 12px; }
+.kairos-redesign .makes-pane :is(.makes-tab.is-active, .makes-tab:hover, .makes-tab:focus-within) .makes-tab-close { opacity: 1; }
+.kairos-redesign .makes-pane .makes-tab-close:hover { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink); }
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .makes-pane :is(.makes-tab, .makes-tab-close) { transition: none; }
+}
+
+/* The make picker: this chat's makes. */
+.kairos-redesign .makes-pane .makes-picker-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 36px; box-sizing: border-box; padding: 0 9px 0 11px; border: 1px solid var(--rd-line-strong);
+  border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint); color: var(--rd-ink); font: 500 13px/1 var(--rd-font-ui); cursor: pointer;
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+.kairos-redesign .makes-pane .makes-picker-btn:hover, .kairos-redesign .makes-pane .makes-picker-btn[aria-expanded="true"] { background: var(--rd-surface-2); }
+.kairos-redesign .makes-pane .makes-picker-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.kairos-redesign .makes-pane .makes-picker-btn svg { width: 16px; height: 16px; flex: none; color: var(--rd-ink-dim); }
+.kairos-redesign .makes-pane .makes-picker-count { min-width: 18px; padding: 1px 6px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); color: var(--rd-ink-dim); font: 500 11.5px/1.4 var(--rd-font-ui); text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Preview / Code: the glass switch, a little smaller than a page-level one. */
+.kairos-redesign .makes-pane .makes-switch { padding: 3px; }
+.kairos-redesign .makes-pane .makes-switch .rd-segmented-thumb { inset: 3px auto 3px 3px; width: calc((100% - 6px) / var(--rd-segments)); }
+.kairos-redesign .makes-pane .makes-switch button { min-height: 30px; padding: 0 12px; font-size: 13px; }
+.kairos-redesign .makes-pane .makes-switch[hidden] { display: none; }
+
+/* The version stepper: ‹ v2 of 3 › */
+.kairos-redesign .makes-pane .makes-stepper {
+  display: inline-flex; align-items: center; gap: 2px; height: 36px; box-sizing: border-box; padding: 0 3px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill);
+  background: var(--rd-glass-tint); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+.kairos-redesign .makes-pane .makes-stepper[hidden] { display: none; }
+.kairos-redesign .makes-pane .makes-step { width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-color: transparent; }
+.kairos-redesign .makes-pane .makes-step:disabled { opacity: .35; cursor: default; pointer-events: none; }
+.kairos-redesign .makes-pane .makes-step-label { min-width: 54px; padding: 0 2px; color: var(--rd-ink-dim); font: 500 12.5px/1 var(--rd-font-ui); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kairos-redesign .makes-pane a.rd-icon-btn { text-decoration: none; }
+
+/* The make's own tools (width, zoom, slides, Select) sit in their row; an empty row takes no room. */
+.kairos-redesign .makes-pane .artifact-toolbar:empty { display: none; }
+.kairos-redesign .makes-pane .artifact-empty { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.kairos-redesign .makes-pane .artifact-empty[hidden] { display: none; }
+.kairos-redesign .makes-pane .artifact-empty > p { padding: 18px 18px 0; color: var(--rd-ink-dim); }
+.kairos-redesign .makes-pane > .artifact-tab-panel { position: relative; }
+.kairos-redesign :is(.makes-pane, .makes-page) .artifact-preview { background: var(--rd-surface-2); color: var(--rd-ink); }
+
+/* A design inside the pane: its model menu above, the shared canvas below with a compact toolbar. */
+.kairos-redesign .makes-pane .design-model-host { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 12px; border-bottom: 1px solid var(--rd-line); }
+.kairos-redesign .makes-pane .design-pane-content { position: relative; padding: 0; background: transparent; }
+.kairos-redesign .makes-pane .design-pane-content > .design-canvas { flex: 1; min-height: 0; }
+.kairos-redesign .makes-pane .design-toolbar { gap: 4px 6px; padding: 4px 8px; }
+.kairos-redesign .makes-pane .design-toolbar .btn { min-height: 30px; padding: 0 9px; font-size: 12.5px; }
+.kairos-redesign .makes-pane .design-toolbar-start { display: none; }
+.kairos-redesign .makes-pane .design-toolbar-end { flex: 1; flex-wrap: nowrap; justify-content: flex-end; }
+.design-more-btn { display: none; }
+/* One row at the pane's width: modes, zoom, More. The rest are in the More menu (designCanvas.js openMore). */
+@media (min-width: 769px) {
+  .kairos-redesign .makes-pane .design-toolbar { flex-wrap: nowrap; }
+  .kairos-redesign .makes-pane .design-secondary { display: none; }
+  .kairos-redesign .makes-pane .design-more-btn { display: inline-flex; }
+}
+.kairos-redesign .makes-pane :is(.design-title, .design-system-name, .design-export-btn) { display: none; }
+.kairos-redesign .makes-pane .design-panel { width: 260px; }
+/* Code for a design: the picked board's HTML over the canvas, which keeps its size underneath. */
+.kairos-redesign .makes-pane .makes-design-code { position: absolute; inset: 0; z-index: 30; padding: 16px; background: var(--rd-surface-solid); overflow: auto; }
+.kairos-redesign .makes-pane .makes-design-code[hidden] { display: none; }
+
+/* A make (Makes unit B, 2026-11-29): an app runs edge to edge in its sandboxed frame; a document, diagram or code reads like a file.
+   Notices for an app sit above it: its error with Try fixing, a link it offers, a line it put in the composer. The same
+   body shows full page in Library > Makes (.makes-page, unit D, makes-gallery.css). */
+.kairos-redesign :is(.makes-pane, .makes-page) .artifact-preview.is-app { display: flex; padding: 0; overflow: hidden; }
+.kairos-redesign :is(.makes-pane, .makes-page) .artifact-preview.is-app > .makes-view { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-view[hidden], .kairos-redesign :is(.makes-pane, .makes-page) .makes-code[hidden] { display: none; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-app-stage { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--rd-surface-solid); }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-app-frame {
+  display: block; flex: 1; width: 100%; height: 100%; border: 0; background: transparent;
+  transition: opacity var(--rd-dur-fade) var(--rd-ease);
+}
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-app-stage.is-loading .makes-app-frame { opacity: 0; }
+/* In the desktop shell an app is a <webview> guest (fix pass 2, review N1): its inner frame fills it only as a flex box. */
+.kairos-redesign :is(.makes-pane, .makes-page) webview.makes-app-frame { display: flex; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-notices { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 10px 16px 0; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-notices:not(:has(> :not([hidden]))) { display: none; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-notices > [hidden] { display: none; }
+.kairos-redesign :is(.makes-pane, .makes-page) :is(.makes-app-error, .makes-app-link) {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid var(--rd-line-strong); border-radius: var(--rd-r-tile); background: var(--rd-surface-solid); color: var(--rd-ink); font: 13px/1.4 var(--rd-font-ui);
+}
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-app-error { border-left: 3px solid var(--danger); }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-error-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-error-text strong { font-weight: 600; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-error-line {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 6px; border-radius: 6px; background: var(--rd-surface-2);
+  color: var(--rd-ink); font: 12px/1.45 var(--font-mono, ui-monospace, monospace);
+}
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-error-hint { color: var(--rd-ink-dim); font-size: 12px; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-error-actions { display: flex; gap: 6px; flex: none; }
+.kairos-redesign :is(.makes-pane, .makes-page) :is(.makes-app-error, .makes-app-link) .btn { min-height: 32px; border-radius: var(--rd-radius-pill); font: 500 13px/1 var(--rd-font-ui); }
+.kairos-redesign :is(.makes-pane, .makes-page) :is(.makes-app-error, .makes-app-link) .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-app-note { margin: 0; color: var(--rd-ink-dim); font: 12px/1.4 var(--rd-font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .make-card-link .artifact-icon { letter-spacing: .04em; }
+/* A browser without the desktop shell's frame guard runs an app only after a click. */
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-run-gate { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: auto; max-width: 360px; padding: 24px; color: var(--rd-ink-dim); font: 13px/1.5 var(--rd-font-ui); }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-run-gate p { margin: 0; }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-run-gate .btn { min-height: 36px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign :is(.makes-pane, .makes-page) .makes-run-gate .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .kairos-redesign :is(.makes-pane, .makes-page) :is(.makes-app-error, .makes-app-link) .btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign :is(.makes-pane, .makes-page) .makes-app-frame { transition: none; }
+}
+
+/* The picker menu's rows: type badge, name, a line under it, a check on the make that is showing, close on an open one. */
+.kairos-redesign .makes-picker-menu .makes-row { position: relative; display: flex; align-items: center; gap: 4px; border-radius: var(--rd-r-tile); }
+.kairos-redesign .makes-picker-menu .makes-pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; }
+.kairos-redesign .makes-picker-menu .makes-row-badge {
+  flex: none; min-width: 38px; padding: 2px 6px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2);
+  color: var(--rd-ink-dim); font: 500 10px/1.5 var(--rd-font-ui); letter-spacing: .06em; text-align: center; text-transform: uppercase;
+}
+.kairos-redesign .makes-picker-menu .makes-row-text { display: flex; flex-direction: column; min-width: 0; }
+.kairos-redesign .makes-picker-menu .makes-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13.5px/1.35 var(--rd-font-ui); color: var(--rd-ink); }
+.kairos-redesign .makes-picker-menu .makes-row-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.3 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.kairos-redesign .makes-picker-menu .makes-row.is-active .makes-row-badge { border-color: var(--rd-line-strong); color: var(--rd-ink); }
+.kairos-redesign .makes-picker-menu .makes-pick-close { width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-color: transparent; opacity: 0; }
+.kairos-redesign .makes-picker-menu .makes-row:is(:hover, :focus-within) .makes-pick-close { opacity: 1; }
+.kairos-redesign .makes-picker-menu .makes-row[data-open="false"] .makes-row-text strong { font-weight: 400; }
+
+/* Full screen: a true overlay. The pane covers the window (below the window buttons); Escape leaves. */
+.kairos-redesign .makes-pane.makes-fullscreen {
+  position: fixed; inset: var(--window-controls-h, 0px) 0 0 0; z-index: 1300; width: auto; height: auto; max-width: none; margin: 0; flex: none;
+  border-radius: 0; border-width: 0; box-shadow: none; background: var(--rd-surface-solid); animation: makes-fullscreen-in var(--rd-dur-spring-snappy) var(--rd-spring-snappy) backwards;
+}
+.kairos-redesign .makes-pane.makes-fullscreen[hidden] { display: flex; }
+@keyframes makes-fullscreen-in { from { opacity: 0; transform: scale(.985); } }
+
+/* A narrow window shows the pane as an overlay: it still enters on the sheet spring. */
+@media (max-width: 1100px) {
+  .kairos-redesign .makes-pane.artifact-viewer:not(.makes-fullscreen) { animation: makes-enter var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards; }
+}
+@keyframes makes-enter { from { opacity: 0; transform: translateX(24px); } }
+
+/* Phones: the pane is the bottom sheet (redesign-chat.css); the header stacks and every control is a 44px target. */
+@media (max-width: 768px) {
+  .kairos-redesign .makes-pane .makes-head { padding: 10px 16px 10px; gap: 8px; border-bottom: 0; }
+  .kairos-redesign .makes-pane .makes-head h2 { font: italic 600 24px/1.1 var(--rd-font-title); }
+  .kairos-redesign .makes-pane :is(.makes-picker-btn, .makes-stepper) { height: 44px; }
+  .kairos-redesign .makes-pane .makes-switch button { min-height: 44px; min-width: 44px; }
+  .kairos-redesign .makes-pane .makes-step { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .kairos-redesign .makes-pane .makes-actions { gap: 6px; }
+  .kairos-redesign .makes-pane :is(.makes-fullscreen-btn, .artifact-maximize) { display: none; }
+  .kairos-redesign .makes-pane .design-model-host { padding: 6px 16px; }
+  /* The open makes' tabs are 44px targets too, each close a 44px target of its own, always shown (no hover on a phone). */
+  .kairos-redesign .makes-pane .makes-tab { height: 44px; }
+  .kairos-redesign .makes-pane .makes-tab-btn { min-height: 44px; }
+  .kairos-redesign .makes-pane .makes-tab-close { width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin-right: 0; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .makes-pane.artifact-viewer:not(.makes-fullscreen) { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease); }
+  .kairos-redesign .makes-pane.makes-fullscreen { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kairos-redesign .makes-pane :is(.makes-picker-btn, .makes-stepper) { background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Phones: full screen (2026-12-07). At 600px and under a make or a design covers the screen instead of sitting in a sheet, and its
+   controls are floating pills (makesPane.js createMakesPhoneBar): close on the left; comments, share and export and more on the right;
+   under them the make's name with its version, and its view (Preview or Code, zoom for a design's canvas). Comments, share and export,
+   versions and more open as bottom sheets (openMakesSheet, on mobileSheet.js). The same bar and sheets serve Library's make and design
+   pages (makes-gallery.css). Wider windows never see the bar. Tokens only; every control is a 44px target. */
+.makes-phone-bar { display: none; }
+@media (max-width: 600px) {
+  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel:not(.makes-fullscreen) {
+    position: fixed; inset: var(--window-controls-h, 0px) 0 0 0; top: var(--window-controls-h, 0px); width: 100%; padding: 0; border: 0; border-radius: 0;
+    background: var(--rd-ground); box-shadow: none;
+  }
+  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel::before { display: none; }
+  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .makes-head { display: none; }
+  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .artifact-preview { margin: 0; border-radius: 0; }
+  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .artifact-toolbar { padding: 0 12px 8px; }
+
+  .kairos-redesign .makes-phone-bar {
+    display: flex; flex-direction: column; gap: 8px; flex: none; order: -1; box-sizing: border-box; min-width: 0;
+    padding: calc(10px + var(--mobile-safe-top, env(safe-area-inset-top, 0px))) 12px 10px; color: var(--rd-ink); font-family: var(--rd-font-ui);
+  }
+  .kairos-redesign .makes-phone-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .kairos-redesign .makes-phone-pill {
+    display: inline-flex; align-items: center; gap: 2px; min-width: 0; height: 48px; box-sizing: border-box; padding: 0 2px; border: 1px solid var(--rd-line-strong);
+    border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint); box-shadow: var(--rd-shadow);
+    -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  }
+  .kairos-redesign .makes-phone-bar [hidden] { display: none; }
+  .kairos-redesign .makes-phone-round { flex: none; }
+  .kairos-redesign .makes-phone-actions, .kairos-redesign .makes-phone-tools { flex: none; margin-left: auto; }
+  .kairos-redesign .makes-phone-identity { flex: 0 1 auto; }
+  .kairos-redesign .makes-phone-btn {
+    position: relative; display: inline-grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0;
+    border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink); font: 500 20px/1 var(--rd-font-ui); cursor: pointer;
+  }
+  .kairos-redesign .makes-phone-btn svg { width: 20px; height: 20px; }
+  .kairos-redesign .makes-phone-title {
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 8px 0 14px; border: 0;
+    border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink); font: 600 14px/1.2 var(--rd-font-ui); text-align: left;
+  }
+  .kairos-redesign button.makes-phone-title { cursor: pointer; }
+  .kairos-redesign .makes-phone-title > svg { flex: none; width: 16px; height: 16px; color: var(--rd-ink-dim); }
+  .kairos-redesign .makes-phone-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kairos-redesign .makes-phone-badge {
+    flex: none; padding: 2px 7px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2);
+    color: var(--rd-ink-dim); font: 500 10px/1.5 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase;
+  }
+  .kairos-redesign :is(.makes-phone-version, .makes-phone-zoom) {
+    flex: none; min-width: 44px; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 0; border-radius: var(--rd-radius-pill); background: transparent;
+    color: var(--rd-ink-dim); font: 500 13px/1 var(--rd-font-ui); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+  }
+  .kairos-redesign .makes-phone-version { border-left: 1px solid var(--rd-line); border-radius: 0 var(--rd-radius-pill) var(--rd-radius-pill) 0; }
+  .kairos-redesign .makes-phone-bar :is(button, a):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+  .kairos-redesign .makes-phone-bar :is(.makes-phone-btn, .makes-phone-title, .makes-phone-version, .makes-phone-zoom):is(button):active { background: var(--rd-surface-2); }
+  .kairos-redesign .makes-phone-count {
+    position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: var(--rd-radius-pill);
+    background: var(--rd-ink); color: var(--rd-surface-solid); font: 600 10px/16px var(--rd-font-ui); text-align: center;
+  }
+
+  /* The sheets' rows. */
+  .kairos-redesign .makes-sheet-note { margin: 0 0 10px; overflow: hidden; text-overflow: ellipsis; color: var(--rd-ink-dim); font: 13px/1.45 var(--rd-font-ui); }
+  .kairos-redesign .makes-sheet-list { display: grid; }
+  .kairos-redesign .makes-sheet-row {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; box-sizing: border-box; padding: 8px 10px; border: 0; border-radius: var(--rd-r-tile);
+    background: transparent; color: var(--rd-ink); font: 15px/1.3 var(--rd-font-ui); text-align: left; text-decoration: none; cursor: pointer;
+  }
+  .kairos-redesign .makes-sheet-row + .makes-sheet-row { box-shadow: 0 -1px 0 var(--rd-line); }
+  .kairos-redesign .makes-sheet-row.is-active { background: var(--rd-surface-2); }
+  .kairos-redesign .makes-sheet-row:disabled { opacity: .5; cursor: default; }
+  .kairos-redesign .makes-sheet-row.danger strong { color: var(--danger); }
+  .kairos-redesign .makes-sheet-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
+  .kairos-redesign .makes-sheet-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .kairos-redesign .makes-sheet-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rd-ink-dim); font-size: 12.5px; }
+  .kairos-redesign .makes-sheet-badge {
+    flex: none; min-width: 46px; padding: 2px 6px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2);
+    color: var(--rd-ink-dim); font: 500 10px/1.5 var(--rd-font-ui); letter-spacing: .06em; text-align: center; text-transform: uppercase;
+  }
+  .kairos-redesign .makes-sheet-check { flex: none; color: var(--rd-ink); font-size: 15px; }
+  .kairos-redesign .makes-sheet-empty { display: grid; justify-items: center; gap: 12px; padding: 34px 16px 44px; color: var(--rd-ink-dim); font: 15px/1.4 var(--rd-font-ui); text-align: center; }
+  .kairos-redesign .makes-sheet-empty p { margin: 0; }
+  .kairos-redesign .makes-sheet-empty-mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--rd-surface-2); color: var(--rd-ink-dim); }
+  .kairos-redesign .makes-sheet-empty-mark svg { width: 24px; height: 24px; }
+  .kairos-redesign .ms-sheet-header .makes-sheet-add { margin-left: auto; padding: 0; }
+  .kairos-redesign .ms-sheet-header .makes-sheet-add svg { width: 20px; height: 20px; }
+}
+@media (max-width: 600px) and (prefers-reduced-transparency: reduce) {
+  .kairos-redesign .makes-phone-pill { background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

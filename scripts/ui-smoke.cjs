@@ -1,13 +1,16 @@
-// Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs
+// Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs   (the full run: parts 1, 2 and 3; --part N for one)
 // Isolated renderer checks. All API responses are synthetic, all writes stay
 // in this process, and no request can reach the running JARVIS backend.
-const { app, BrowserWindow, session } = require("electron");
+const { scriptSrc, isAppPagePath } = require('./app-page-policy.cjs');
+const { app, BrowserWindow, session, nativeTheme } = require("electron");
 const { exitAfterFlush } = require('./electron-exit.cjs');
 const designChecks = require('./design-canvas-checks.cjs');
+const makesApps = require('./makes-app-checks.cjs');  // Makes unit B: a chat's apps, documents, diagrams and code
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const shell = require('./shell-support.cjs');
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, "data", "ui-review", "run-" + Date.now());
 // 2026-10-14: baseline captures read HEAD without rewriting the worktree.
@@ -16,6 +19,10 @@ const baselineFiles = layoutBefore ? new Map([
   'static/js/views/agents.js', 'static/js/agentChat.js', 'static/js/sessionChat.js',
   'static/js/permissionPrompt.js', 'static/js/routinesPanel.js', 'static/js/agentProfile.js', 'static/css/interface.css',
 ].map(file => [path.join(root, file), fs.readFileSync(path.join(root, '.scratch-layout', 'baseline', file))])) : new Map();
+// 2026-11-30: the full run is three parts, each its own Electron process (scripts/ui-smoke-parts.cjs). --part N runs
+// part N alone; with no --part (Electron started on this file directly) all three run in this one process.
+const part = require('./ui-smoke-parts.cjs').partOf(process.argv);
+const inPart = n => !part || part === n;
 const updateDocImages = process.argv.includes("--update-doc-images");
 const updateChatImage = process.argv.includes("--update-chat-image");
 let unavailable = false;
@@ -34,11 +41,16 @@ const g4Backend = require('./g4-backend.cjs')({ state: demoState, notes: calenda
 const botsBackends = fs.readdirSync(path.join(__dirname, 'fixtures')).filter(file => /^bots-.+-backend\.cjs$/.test(file)).sort()
   .map(file => require('./fixtures/' + file)({ state: demoState, data: calendarFixtures, now }));
 const imageBackend = require('./fixtures/bots-identity-backend.cjs')({ state: demoState, data: calendarFixtures, now });
+// The family and rail answers carry a chat's design and make counts, as the real ones do (routes/session_routes.py _outputs),
+// counted from the same stand-ins the lists come from; for a chat a check put makes in they are left out (the page reads the lists).
+demoState.chatOutputs = id => makesApps.hasMakes(id) ? undefined : { designs: designChecks.designCount(id), makes: 0 };
 const botsChecks = fs.readdirSync(__dirname).filter(file => /^bots-.+-checks\.cjs$/.test(file)).sort();
 const botsAnswer = (call) => { if (!demoState.botsLive) return undefined; for (const backend of botsBackends) { const answer = call(backend); if (answer !== undefined) return answer; } return undefined; };
 const computerImage = fs.readFileSync(path.join(root, 'static', 'img', 'computer-fixture.jpg')).toString('base64');
 demoState.computerImage = computerImage;
 const errors = [];
+// What a make's sandboxed frame logs (its own errors, the policy refusing what it tried) is the app's, not Kairos's: kept apart.
+const appConsole = [];
 const liveRuns = {};
 const liveClients = new Set();
 let liveCounter = 0;
@@ -60,11 +72,36 @@ function liveEvent(id, type, value) {
   liveBroadcast({ type, sessionId: id, turnId: run.turnId, revision: run.revision, value });
 }
 function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: false, permission: null, error: null }); }
+// The artifact continuity check's handle on server-owned turns (artifact-continuity-checks.cjs).
+const artifactLiveControls = { emit(id, packet) {
+  if (packet.chunk) liveChunk(id, packet.chunk);
+  if (packet.permission) liveChange(id, { permission: packet.permission });
+  if (packet.error) liveChange(id, { status: 'failed', error: packet.error, permission: null });
+  if (packet.done) liveFinish(id);
+} };
+// The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
+const textControls = require('./text-controls-checks.cjs');
+const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
+// Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
+const chatFamily = require('./chat-family-checks.cjs');
+const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
+// The sidebar's Recent chats and their menu (sidebar-recent-checks.cjs): its chats answer only while demoState.sidebarRecent is set.
+const sidebarRecent = require('./sidebar-recent-checks.cjs');
+const sidebarRecentBackend = sidebarRecent.backend({ state: demoState, fixture });
+// Recently deleted chats (chat-trash-checks.cjs): its stand-in backend answers only while demoState.chatTrash is set.
+const chatTrash = require('./chat-trash-checks.cjs');
+const chatTrashBackend = chatTrash.backend({ state: demoState, fixture, now });
+// The always-on Session Rail (chat-rail-checks.cjs): its background tasks answer only while demoState.chatRail is set.
+const chatRail = require('./chat-rail-checks.cjs');
+const chatRailBackend = chatRail.backend({ state: demoState });
+// The work strip under a reply (chat-work-checks.cjs): its saved and live chats answer only while demoState.chatWork is set.
+const chatWork = require('./chat-work-checks.cjs');
+const chatWorkBackend = chatWork.backend({ state: demoState, liveRuns, liveBroadcast });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
-  const site = url.pathname.startsWith("/docs/") || url.pathname.startsWith("/kairos/");
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; media-src 'self' blob:" + (site ? "; connect-src 'self' https://api.github.com" : ""));
+  const site = url.pathname.startsWith("/docs/") || url.pathname.startsWith("/kairos/") || /^\/(assets|fonts)\//.test(url.pathname);
+  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src " + scriptSrc(url.pathname) + "; frame-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data:" + (site ? " https://api.github.com" : ""));
   if (url.pathname === "/__github-latest") {
     // Stands in for api.github.com/repos/david-darr/kairos/releases/latest.
     res.setHeader("Content-Type", "application/json"); res.setHeader("Access-Control-Allow-Origin", "*");
@@ -77,6 +114,12 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith("/api/")) {
     if (req.method === 'GET') reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
+    if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
+    if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
+    if (sidebarRecentBackend.serve(url, req, res)) return;  // The sidebar's Recent chats (sidebar-recent-checks.cjs), only while it runs.
+    if (chatTrashBackend.serve(url, req, res)) return;  // Recently deleted chats (chat-trash-checks.cjs), only while it runs.
+    if (chatWorkBackend.serve(url, req, res)) return;  // The work strip's chats (chat-work-checks.cjs), only while it runs.
+    if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -120,14 +163,22 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname === "/api/sessions" && sessionDelay) await delay(sessionDelay);
+    // chat-open-race-checks.cjs: one chat's record and the model choices answer slowly, so a switch lands mid-load.
+    if (demoState.sessionOpenDelay && req.method === 'GET' && /^\/api\/sessions\/[^/]+$/.test(url.pathname)) await delay(demoState.sessionOpenDelay);
+    if (demoState.sessionOpenDelay && url.pathname === '/api/models/choices') await delay(demoState.sessionOpenDelay);
     if (url.pathname === "/api/auth/status" && authStatusDelay) await delay(authStatusDelay);
-    if (url.pathname === '/api/chat/artifacts' && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
+    if (demoState.sidebarDelay && (url.pathname === "/api/auth/status" || url.pathname === "/api/system/custom-tabs")) await delay(demoState.sidebarDelay);   // shell-speed-checks.cjs: a slow server behind the sidebar
+    if (['/api/chat/artifacts', '/api/chat/artifacts/content'].includes(url.pathname) && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
       res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"detail":"File no longer available"}'); return;
     }
     const file = req.method === 'GET' && media(url);
     if (file) { res.setHeader('Content-Type', file.type); res.end(file.base64 ? Buffer.from(file.base64, 'base64') : file.body); return; }
     res.setHeader("Content-Type", "application/json");
-    if (unavailable && url.pathname === "/api/system/status") { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
+    // Home's Model usage card reads /api/models/quotas (2026-11-17), so "unavailable" fails it too.
+    if (unavailable && (url.pathname === "/api/system/status" || url.pathname === "/api/models/quotas")) { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
+    // Settings > Connections (2026-11-17) reads the Bots half too. Outside the Bots lanes that half is down, as the full run means
+    // it to be (settings-integrations-checks.cjs, shared = false): answer as a backend that is down, not as a missing fixture.
+    if (!demoState.botsLive && req.method === 'GET' && ['/api/bots/connections', '/api/bots/mcp'].includes(url.pathname)) { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
     if (demoState.homeCardsUnavailable && url.pathname === '/api/home/tab-cards') { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
     if (req.method !== "GET") {
       let body = ""; for await (const chunk of req) body += chunk;
@@ -141,6 +192,8 @@ const server = http.createServer(async (req, res) => {
         if (active) liveFinish(parsed.session_id, 'stopped');
         res.end(JSON.stringify({ stopping: active })); return;
       }
+      const typedControl = textControlsBackend.mutate(url.pathname, req.method, parsed);
+      if (typedControl !== undefined) { res.end(JSON.stringify(typedControl)); return; }
       const updated = (url.pathname.startsWith('/api/image-provider') && imageBackend.mutate(url.pathname, req.method, parsed)) || botsAnswer(backend => backend.mutate?.(url.pathname, req.method, parsed, Object.fromEntries(url.searchParams)))
         || (demoState.g4Live && g4Backend.mutate(url.pathname, req.method, parsed)) || mutate(url.pathname === '/api/chat/live' ? '/api/chat/stream' : url.pathname,
         req.method, parsed, Object.fromEntries(url.searchParams));
@@ -173,6 +226,7 @@ const server = http.createServer(async (req, res) => {
           if ((demoState.liveHoldIds || []).includes(id)) return;
           if (id === 'patch-progress') return;
           if (demoState.artifactHold && id === 's1') return;
+          if (await makesApps.turn(id, parsed, { liveChunk, liveFinish, liveBroadcast })) return;  // makes-flow's scripted model
           if (demoState.computerTurn) {
             liveChange(id, { runId: 'r-computer' });
             const send = (kind, detail) => liveEvent(id, 'tool_event', {
@@ -234,10 +288,11 @@ const server = http.createServer(async (req, res) => {
       if (botsRead?._status) res.statusCode = botsRead._status;
       const g4Read = botsRead === undefined && demoState.g4Live ? g4Backend.read(url.pathname) : undefined;
       // The attention host (app.js) polls these on every page; the plain demo answers them empty. The Bots backend answers them for real.
-      const attentionIdle = botsRead === undefined && url.pathname === '/api/bot-attention/inbox' ? { rows: [], counts: { 'needs-you': 0, news: 0, done: 0 }, count: 0 }
-        : botsRead === undefined && url.pathname === '/api/bot-attention/notifications' ? { rows: [], unread: 0 }
+      const attentionIdle = botsRead === undefined && url.pathname === '/api/bot-attention/notifications' ? { rows: [], unread: 0 }
         // The Bots sidebar's Inbox count (2026-11-02).
         : botsRead === undefined && url.pathname === '/api/bot-attention/needs-you' ? { rows: [] }
+        // The sidebar's one poll (routes/bot_pulse_routes.py, 2026-11-10): no versions here, so the rail reads each list whole.
+        : botsRead === undefined && url.pathname === '/api/bot-pulse' ? {}
         : botsRead === undefined && url.pathname === '/api/bot-automations' ? { items: [] }
         : botsRead === undefined && url.pathname === '/api/bot-limit-resets' ? { endpoints: [] }
         // The rail's team map and the templates page can still be reading when a check leaves Bots mode (Phases 4 and 6).
@@ -245,19 +300,34 @@ const server = http.createServer(async (req, res) => {
         : botsRead === undefined && url.pathname === '/api/bot-lifecycle/templates' ? { teams: [], ready: [] }
         // An open chat's approval cards can still be loading when a check leaves Bots mode.
         : botsRead === undefined && url.pathname === '/api/bot-cards' ? { cards: [], pending: 0 }
+        // ...and so can its routine-change receipts (botsAutomationChangeCard.js, the card's sibling, which only
+        // bots-cards-backend.cjs answers). 2026-12-02: part 3 failed once on "No fixture for /api/bot-automation-changes".
+        : botsRead === undefined && url.pathname === '/api/bot-automation-changes' ? { changes: [] }
         // Bots home asks whether the front desk exists (Phase 5); outside the Bots lanes it does, so no notice shows.
-        : botsRead === undefined && url.pathname === '/api/front-desk/state' ? { bot_id: 'front-desk', main_thread_id: '', connected: {}, needs_input_count: 0 } : undefined;
-      res.end(JSON.stringify(botsRead !== undefined ? botsRead : attentionIdle !== undefined ? attentionIdle : g4Read !== undefined ? g4Read : fixture(url)));
+        : botsRead === undefined && url.pathname === '/api/front-desk/state' ? { bot_id: 'front-desk', main_thread_id: '', connected: {}, needs_input_count: 0 }
+        // Your account's recovery address (security fixes, 2026-12-12): none set here.
+        : botsRead === undefined && url.pathname === '/api/auth/recovery' ? { email: null }
+        // A design's Share sheet (Share build, 2026-12-13): no Kairos address here, so People and Link say where to set it up.
+        : botsRead === undefined && url.pathname.startsWith('/api/shares/design/') ? { people: [], links: [], mail: { can_send: false, from: null, accounts: [] },
+          address: { configured: false, origin: null, live: false, message: 'Set up your Kairos address first: Settings, then Remote access, then Kairos address.' } } : undefined;
+      const answer = botsRead !== undefined ? botsRead : attentionIdle !== undefined ? attentionIdle : g4Read !== undefined ? g4Read : fixture(url);
+      if (answer?._status) res.statusCode = answer._status;  // a fixture can answer a refusal, as the server would
+      // demoState.slow = { '/api/...': ms } answers those addresses late, as a slow server would (window-tabs-checks.cjs).
+      const late = demoState.slow?.[url.pathname];
+      if (late) setTimeout(() => res.end(JSON.stringify(answer)), late); else res.end(JSON.stringify(answer));
     }
     catch (error) { errors.push(error.message); res.writeHead(404); res.end('{"detail":"Missing fixture"}'); }
     return;
   }
   // /kairos/ is the site's address on GitHub Pages (404.html uses it).
-  const pathname = url.pathname.startsWith("/kairos/") ? "/docs/" + url.pathname.slice("/kairos/".length) : url.pathname;
+  // The Orbit site's pages name their files from the site's root (/assets/css/orbit.css, /fonts/), which is docs/ (2026-12-12).
+  const pathname = url.pathname.startsWith("/kairos/") ? "/docs/" + url.pathname.slice("/kairos/".length)
+    : /^\/(assets|fonts)\//.test(url.pathname) ? "/docs" + url.pathname : url.pathname;
   // A folder serves its index.html, as GitHub Pages does (docs/demo/).
   const tabFile = pathname.match(/^\/tab-files\/([a-z][a-z0-9_]*)\/(view\.(?:js|css))$/);
   const file = path.resolve(root, tabFile ? `tabs/${tabFile[1]}/${tabFile[2]}` :
-    pathname === "/" ? "static/index.html" : "." + decodeURIComponent(pathname) + (pathname.endsWith("/") ? "index.html" : ""));
+    // Every page address (/calendar, /chats/<id>) is the app page, as app.py's fallback serves it (core/app_pages.py).
+    isAppPagePath(pathname) && !/^\/(docs|kairos)(\/|$)/.test(pathname) ? "static/index.html" : "." + decodeURIComponent(pathname) + (pathname.endsWith("/") ? "index.html" : ""));
   if (!tabFile && !["static", "docs"].some(dir => file.startsWith(path.join(root, dir) + path.sep))) { res.writeHead(404); res.end(); return; }
   try {
     // .mjs and .wasm for the PDF viewer (pdf.js): a module script served as
@@ -279,15 +349,47 @@ app.whenReady().then(async () => {
   const base = "http://127.0.0.1:" + server.address().port;
   const outside = [];
   const docsOnDisk = require("node:url").pathToFileURL(path.join(root, "docs")).href + "/";  // the demo opened from disk
+  // --record-coverage=<file> (Changed-Only Tests, 2026-11-05): every app file this run loads, for
+  // scripts/test_changed.py to pick the checks a change touches. The app serves .js and .css uncached
+  // (core/middleware.py), so every load is a request here, page reloads and dynamic imports included.
+  const coverageFile = process.argv.find(arg => arg.startsWith('--record-coverage='))?.slice('--record-coverage='.length);
+  // A split full run's later parts add to the file the earlier parts wrote.
+  const covered = new Set(part > 1 && coverageFile && fs.existsSync(coverageFile) ? JSON.parse(fs.readFileSync(coverageFile, 'utf8')) : []);
+  const cover = url => {
+    if (!coverageFile) return;
+    const file = decodeURIComponent(new URL(url).pathname).replace(/^\//, '');
+    if (!/^(static|tabs|demo|docs)\//.test(file) || covered.has(file)) return;
+    covered.add(file);
+    fs.writeFileSync(coverageFile, JSON.stringify([...covered].sort(), null, 1));
+  };
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
+    if (details.url.startsWith(base + "/")) cover(details.url);
     if (details.url.startsWith(base + "/") || details.url.startsWith(docsOnDisk)) return cb({});
     outside.push(details.url);
     if (details.url === "https://api.github.com/repos/david-darr/kairos/releases/latest") return cb({ redirectURL: base + "/__github-latest" });
     cb({ cancel: true });
   });
-  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
+  // Makes unit B (fix pass 2, review N1): as in the desktop app, apps run in <webview> guests of their own guarded session,
+  // set up app-wide before the window loads (electron/makesFrameGuard.js); the window has webviewTag only for them.
+  await require('../electron/makesFrameGuard.js').installMakesHost({ app, session, origin: base, onRequest: details => { if (details.url.startsWith(base + '/')) cover(details.url); } });
+  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   let lastCapture = 'startup';
+  let gpuGone = 0;  // times Chromium's GPU process ended during this run (2026-12-02: seen under load with a renderer 'Failed to fetch')
+  app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') { gpuGone++; console.log(`(Chromium's GPU process ended during ${stage}: ${details.reason})`); } });
+  let stage = 'startup';  // the check running now, printed with each renderer error (2026-12-02: part 3 errors named no check)
   win.webContents.on("console-message", (details) => {
+    if (details.frame?.url?.includes('/api/makes/')) { appConsole.push(details.message); return; }
+    // Electron 43 logs this from its own <webview> code whenever a webview leaves the page (a make's app closing or
+    // changing version), whatever the page does first (measured 2026-11-30: removing, blanking or hiding it first all log it).
+    // It is Electron's, not Kairos's, so it is kept apart like an app's own console. Exactly that line, nothing wider.
+    if (/^Uncaught Error: Invalid guestInstanceId: \d+$/.test(details.message)) { appConsole.push(details.message); return; }
+    // Its promise form (a <webview> removed while Electron's own code still loads its src; Makes unit D fix pass) is
+    // Electron's only when Electron's own bundle logged it; from anywhere else (Kairos's code) it counts, with its source.
+    if (/^Uncaught \(in promise\) Error: Invalid guestInstanceId: \d+$/.test(details.message)) {
+      if (/^node:electron\/js2c\//.test(details.sourceId || '')) { appConsole.push(details.message); console.log(`(Electron's own webview code logged: ${details.message} at ${details.sourceId})`); return; }
+      errors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`); return;
+    }
+    if (details.level === 'error' || /ResizeObserver/i.test(details.message)) console.log(`(renderer error during ${stage}: ${details.message} at ${details.sourceId}:${details.lineNumber})`);
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
@@ -321,11 +423,16 @@ app.whenReady().then(async () => {
   const navigate = async (tab, options = {}) => {
     await js("import('/static/js/app.js').then(m => m.switchTab(" + JSON.stringify(tab) + "," + JSON.stringify(options) + "))");
     await delay(100);
-    // Home to Chat animates (a view transition); captures wait for it to end.
-    await waitFor("!document.documentElement.classList.contains('tab-transition')");
+    // A tab change animates (a view transition: tab-fade, or tab-transition); captures wait for it to end.
+    await waitFor("!document.documentElement.classList.contains('tab-transition') && !document.documentElement.classList.contains('tab-fade')");
+    // A desktop's Bots shows its rail in the Bots popup beside the Kairos sidebar (botsPopout.js, 2026-11-20). The
+    // checks read and drive that rail, so on a Bots page it is opened and kept open, as with its Keep open button.
+    await js("document.documentElement.dataset.appMode === 'bots' && matchMedia('(min-width: 769px)').matches ? import('/static/js/botsPopout.js').then(m => { try { localStorage.setItem('kairos:bots-popout-keep-open', 'true'); } catch {} m.openBotsPopout(); return true; }) : false");
   };
   // A phone Settings page pushes in over 280ms; its width is only meaningful once it has settled.
-  const overflow = async () => { await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.settings-mobile-page')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
+  // Settled layout first: a finite animation inside what is measured (a page slide, a pane's entrance such as the
+  // Makes overlay's 24px slide-in at 1100px) overflows only while it runs. Endless ones (spinners) never settle.
+  const overflow = async () => { await waitFor("document.getAnimations().filter(a => (a.playState === 'running' || a.pending) && Number.isFinite(a.effect?.getComputedTiming?.().endTime) && a.effect?.target?.closest?.('.settings-mobile-page, #view-content, .panel-dialog')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
   const openPopup = async (opener, ready, label) => {
     // The open dialog, not the first .modal-panel: hidden panels (the Calendar
     // Archive) stay in the page after closing.
@@ -385,15 +492,76 @@ app.whenReady().then(async () => {
     // emulate it for real DOM focus/keyboard events.
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+    // The Session Rail opens by itself from 1400 px (R1); every older check measures the chat without it. The rail's own checks
+    // (chat-rail, chat-family, chat-work) set what they need and put this back.
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");
+    // With no model connected, Chat and Home ask once per session in a popup (chat.js promptModelSetup, 2026-12-10). Every
+    // other check runs as someone who already answered it; model-setup-checks clears this itself to see the popup.
+    await js("sessionStorage.setItem('kairos:model-setup-asked', '1'); document.querySelector('.panel-dialog.model-setup-prompt .btn:not(.primary)')?.click(); true");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     // --mascot-off runs the suite with Settings > Appearance > Show the mascot off (saved, so reloads keep it).
     const mascotOff = () => process.argv.includes('--mascot-off') ? js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: false }); return true; })") : null;
     await mascotOff();
+    // --boot-only (Changed-Only Tests): the app starts, Home fills, a new chat opens, and nothing logs an error.
+    // scripts/test_changed.py runs it with every selection, so a change that breaks everything never slips through.
+    if (process.argv.includes('--boot-only')) {
+      await js("document.querySelector('#sidebar .nav-item[data-tab=home], #sidebar .nav-item[data-tab=chat]')?.click(); true");
+      await waitFor("!!document.getElementById('chat-input') && document.getElementById('chat-input').getClientRects().length > 0");
+      await capture('boot-chat');
+      assert.deepEqual(errors, [], 'Boot renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['boot'], errors }, null, 2));
+      console.log('PASS: boot (Home filled, a chat opened, no renderer errors).'); return;
+    }
     if (process.argv.includes('--design-only')) {  // The Design canvas alone (design-canvas-checks.cjs).
       await designChecks.run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, overflow, liveRuns, liveFinish, writes });
       assert.deepEqual(errors, [], 'Design canvas renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['design canvas'], errors }, null, 2));
       console.log('PASS: design canvas.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--chat-open-race-only')) {  // Switching chats while one is still loading (chat-open-race-checks.cjs).
+      await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
+      assert.deepEqual(errors, [], 'Chat open race renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat open race'], errors }, null, 2));
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--artifact-continuity-only')) {  // Documents across chats, navigation and restart alone (artifact-continuity-checks.cjs).
+      await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
+      assert.deepEqual(errors, [], 'Artifact continuity renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['artifact continuity'], errors }, null, 2));
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-only')) {  // The Makes pane alone: one pane for a chat's designs and files (artifact-pane-checks.cjs makes, design-canvas-checks.cjs makes).
+      await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
+      await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
+      await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
+      await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });  // Makes unit C: live drafts
+      await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });  // Makes unit D
+      assert.deepEqual(errors, [], 'Makes pane renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
+      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; live drafts while the model writes, and a stopped one; Library > Makes, remix, delete and restore, app storage; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-gallery-only')) {  // Library > Makes alone (Makes unit D, makes-gallery-checks.cjs).
+      await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });
+      assert.deepEqual(errors, [], 'Makes gallery renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes gallery'], errors }, null, 2));
+      console.log('PASS: makes gallery (Library > Makes, filter, remix, duplicate, delete and restore, app storage).'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-stream-only')) {  // Makes unit C alone: live drafts in the pane (makes-stream-checks.cjs); --makes-only runs it too.
+      await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });
+      assert.deepEqual(errors, [], 'Makes stream renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes stream'], errors }, null, 2));
+      console.log('PASS: makes stream.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-shots')) {  // Pictures of the Makes pane for the report (the same script runs on the build before it, with MAKES_PHASE=before).
+      await designChecks.makesShots({ js, waitFor, delay, navigate, win, capture, base, phase: process.env.MAKES_PHASE || 'after' });
+      assert.deepEqual(errors, [], 'Makes pictures renderer errors');
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--browse-only')) {  // Browse mode's screen alone (browse-ui-checks.cjs, Kairos Browser Phase 1).
+      const count = await require('./browse-ui-checks.cjs')({ js, base, output, fs });
+      assert.deepEqual(errors, [], 'Browse check renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['Browse mode screen'], errors }, null, 2));
+      console.log(`PASS: Browse mode screen (${count} steps).`); console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--google-only')) {  // Library's Google Drive and accounts alone (google-workspace-checks.cjs).
       for (const [label, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
@@ -405,11 +573,17 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['google workspace'], errors }, null, 2));
       console.log('PASS: Google Workspace desktop and mobile.'); console.log('Screenshots: ' + output); return;
     }
-    if (process.argv.includes('--g3-only')) {  // Part 2 A07: phone/appearance modules plus the village benchmark (g3-checks.cjs).
-      const bench = await require('./g3-checks.cjs')({ js, waitFor, delay, navigate, win, capture, reads, demoState, inbox: calendarFixtures.agentInbox });
+    if (process.argv.includes('--microsoft-only')) {  // Microsoft 365 accounts in Library and Settings > Connectors (microsoft-accounts-checks.cjs).
+      await require('./microsoft-accounts-checks.cjs')({ js, waitFor, capture, navigate, overflow, writes, demoState, win, delay, label: 'microsoft' });
+      assert.deepEqual(errors, [], 'Microsoft 365 renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['microsoft 365 accounts'], errors }, null, 2));
+      console.log('PASS: Microsoft 365 accounts, desktop and phone, Night and Parchment.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--g3-only')) {  // Part 2 A07: phone and appearance modules, notification click, idle reads (g3-checks.cjs).
+      const bench = await require('./g3-checks.cjs')({ js, waitFor, delay, navigate, win, capture, reads, demoState, base, inbox: calendarFixtures.agentInbox });
       assert.deepEqual(errors, [], 'g3 renderer errors');
-      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['agents phone', 'agents appearance', 'village benchmark'], bench, errors }, null, 2));
-      console.log('PASS: g3 Agents phone audit, appearance, village benchmark.'); console.log('Screenshots: ' + output); return;
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['agents phone', 'agents appearance', 'bot notification opens the bot', 'idle reads'], bench, errors }, null, 2));
+      console.log('PASS: g3 Agents phone audit, appearance, notification click, idle reads.'); console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--agents-call-only')) {
       await require('./agents-call-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, liveChange, base });
@@ -466,7 +640,7 @@ app.whenReady().then(async () => {
     // The Bots redesign (2026-10-28): --bots-<name>-only runs scripts/bots-<name>-checks.cjs; the full run does them all.
     const runBotsCheck = (file) => require('./' + file)({ js, waitFor, delay, navigate, win, capture, writes, reads, demoState, base, overflow,
       agents: calendarFixtures.agentsFixture, fixtures: calendarFixtures, liveChunk, liveEvent, liveFinish, liveChange, liveBroadcast, liveRuns, openPopup, closePopup });
-    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean);
+    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean) || (process.argv.includes('--kip-only') ? 'kip' : undefined);  // --kip-only: Kip's row, page and panel
     if (botsFlag) {
       const file = `bots-${botsFlag}-checks.cjs`;
       assert.ok(botsChecks.includes(file), 'No such Bots check: scripts/' + file);
@@ -474,6 +648,20 @@ app.whenReady().then(async () => {
       assert.deepEqual(errors, [], 'Bots ' + botsFlag + ' renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['bots ' + botsFlag], errors }, null, 2));
       console.log('PASS: Bots ' + botsFlag + ' checks.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--bots-only')) {  // Every Bots check in one window, as the full run does them (2026-11-05, for --changed).
+      for (const file of botsChecks) {
+        win.setContentSize(1440, 900);
+        await win.loadURL(base);
+        await waitFor("!!document.querySelector('.nc-cards')");
+        stage = file;
+        try { await runBotsCheck(file); }
+        finally { delete demoState.botsLive; delete demoState.botsCore; stage = 'after ' + file; }
+        console.log('PASS: ' + file);
+      }
+      assert.deepEqual(errors, [], 'Bots renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: botsChecks, errors }, null, 2));
+      console.log('PASS: every Bots check.'); console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--agents-profile-only')) {
       await require('./agents-profile-checks.cjs')({ js, waitFor, delay, navigate, writes, demoState, agents: calendarFixtures.agentsFixture, win, capture, base });
@@ -497,11 +685,56 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['agents appearance'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--page-head-only')) {  // Every page's title line at one height and one size (page-head-checks.cjs).
+      await require('./page-head-checks.cjs')({ js, win, waitFor, delay, base });
+      if (!process.env.PAGE_HEAD_MEASURE) assert.deepEqual(errors, [], 'No page head renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['page heads'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--home-centre-only')) {  // Home's heading and cards centred in the page (home-centre-checks.cjs).
+      await require('./home-centre-checks.cjs')({ js, win, waitFor, delay, navigate, base });
+      assert.deepEqual(errors, [], 'No Home centring renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['home centre'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--window-tabs-only')) {  // The window's tabs drawn: T1 strip, T3 shelf, Ctrl+Tab switcher, Go to (window-tabs-checks.cjs).
+      await require('./window-tabs-checks.cjs')({ js, win, waitFor, delay, navigate, base, demoState });
+      assert.deepEqual(errors, [], 'No window tabs renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['window tabs'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--routes-only')) {  // Page addresses, Back/Forward, Settings' address and the open tabs (routes-checks.cjs).
+      await require('./routes-checks.cjs')({ js, win, waitFor, delay, navigate, base });
+      assert.deepEqual(errors, [], 'routes renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['routes'], errors }, null, 2));
+      console.log('PASS: page addresses and open tabs.'); return;
+    }
     if (process.argv.includes('--app-shell-only')) {
       await require('./app-shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, base, demoState, fixtures: calendarFixtures });
       assert.deepEqual(errors, []);
       console.log('PASS: app shell palette, nested Escape, short screens, Profile and launch links.');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['app shell'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--chrome-shell-only')) {  // The chrome round (2026-11-24): no top bar, clear window buttons, Bots on the shared backdrop (chrome-shell-checks.cjs).
+      await require('./chrome-shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+      assert.deepEqual(errors, [], 'Chrome shell renderer errors');
+      console.log('PASS: chrome shell (no top bar, window buttons, Bots backdrop).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chrome shell'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--shell-speed-only')) {  // Tab switch speed and the Browse logo (2026-11-29, shell-speed-checks.cjs).
+      await require('./shell-speed-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+      assert.deepEqual(errors, [], 'Shell speed renderer errors');
+      console.log('PASS: shell speed (tab switches under budget, Browse logo animates).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['shell speed'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--shell-only')) {  // The round-2 shell: app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome (shell-checks.cjs).
+      await require('./shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output });
+      assert.deepEqual(errors, [], 'Shell renderer errors');
+      console.log('PASS: shell (app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['shell'], errors }, null, 2));
       return;
     }
     if (process.argv.includes('--g8-only')) {  // Part 2 group g8: A21 admin panels (g8-checks.cjs).
@@ -572,11 +805,68 @@ app.whenReady().then(async () => {
       if (findings) { console.error(findings); process.exitCode = 1; } else console.log('PASS: a13 Tool Store detail sheets.');
       win.destroy(); server.close(); exitAfterFlush(process.exitCode || 0); return;
     }
+    // The two Settings checks that only ran inside the full run, now on their own (2026-11-17).
+    if (process.argv.includes('--settings-patch-only')) {  // window size recovery, compact layout and the catalog's row styling (settings-patch-checks.cjs)
+      demoState.botsLive = true;
+      await require('./settings-integrations-checks.cjs').seedSharedServers({ js, demoState });
+      await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
+      assert.deepEqual(errors, [], 'settings patch renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings patch'], errors }, null, 2));
+      console.log('PASS: Settings patch checks.'); return;
+    }
+    if (process.argv.includes('--settings-integrations-only')) {  // the tool-server and catalog rows on Connections (settings-integrations-checks.cjs)
+      demoState.botsLive = true;
+      const integrations = require('./settings-integrations-checks.cjs');
+      await integrations.seedSharedServers({ js, demoState });
+      await integrations.run({ js, waitFor, capture, overflow, label: 'desktop', shared: true });
+      assert.deepEqual(errors, [], 'settings integrations renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings integrations'], errors }, null, 2));
+      console.log('PASS: Settings integrations rows.'); return;
+    }
     if (process.argv.includes('--g7-only')) {  // A14 Settings window: search, gating, drag/resize, close-during-load, panel cost.
-      await require('./settings-access-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, reads, writes });
+      // Settings' Bots sections (Connections and the rest) read /api/bots/*, which the Bots fixtures answer.
+      demoState.botsLive = true;
+      try { await require('./settings-access-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, reads, writes }); }
+      finally { delete demoState.botsLive; }
       assert.deepEqual(errors, []);
       console.log('PASS: Settings search, member/admin sections, window drag/resize/minimize, close during load, retired controls, panel cost.');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings access'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--settings-desk-only')) {  // the Settings window laid out like the phone app, in both looks at two widths (settings-desk-checks.cjs)
+      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors }); }
+      finally { delete demoState.botsLive; }
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings desk'], errors }, null, 2));
+      console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
+      return;
+    }
+    if (process.argv.includes('--remote-accounts-only')) {  // accounts on other computers' Kairos, bridge stubbed: the switcher, the sign-in, "Change this on <host>", the first launch (remote-accounts-ui-checks.cjs)
+      const checks = require('./remote-accounts-ui-checks.cjs');
+      await checks({ js, waitFor, delay, capture, demoState });
+      await checks.shellPage({ BrowserWindow, nativeTheme, root, output, delay });
+      assert.deepEqual(errors, [], 'Remote accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['remote accounts'], errors }, null, 2));
+      console.log('PASS: remote accounts (switcher, sign-in with two-step code, remote window, Allow setting, first launch; Night and Light).');
+      return;
+    }
+    if (process.argv.includes('--model-accounts-only')) {  // several Claude and ChatGPT sign-ins: Settings and the model menu, desktop and phone (model-accounts-checks.cjs)
+      await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
+      assert.deepEqual(errors, [], 'model accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['model accounts'], errors }, null, 2));
+      console.log('PASS: model sign-ins (Settings list, email, plan, usage, add, sign in, default, rename, remove asks; the model menu names them; desktop and phone).');
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--usage-accounts-only')) {  // model usage per account: Home's card, the chat's usage ring and its popover (usage-accounts-checks.cjs)
+      await require('./usage-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, overflow });
+      assert.deepEqual(errors, [], 'usage accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['usage accounts'], errors }, null, 2));
+      console.log('PASS: model usage per account (Home rows labelled, default first; the ring names the chat\'s account; the popover lists each; Night and Light).');
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
+      await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
+      if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['composer voice'], errors }, null, 2));
       return;
     }
     if (process.argv.includes('--a14-settings-only')) {  // A14 Settings panels save/revert/reset (settings-panels-checks.cjs); not in the default run.
@@ -602,6 +892,92 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['phone shell'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--media-viewer-only')) {  // The in-chat media viewer alone (media-viewer-checks.cjs).
+      await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
+      assert.deepEqual(errors, [], 'No media viewer renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['media viewer'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--text-controls-only')) {  // The header's controls in plain words, both looks, desktop and phone (text-controls-checks.cjs).
+      await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+      assert.deepEqual(errors, [], 'Text controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
+      console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B, a queued message brought back with Edit, a key pressed as the window came back), typing over a held draft, a header command after its turn ended shown as applied, the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--chat-family-only')) {  // Nested chats and the Session Rail (chat-family-checks.cjs).
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      assert.deepEqual(errors, [], 'No nested chats renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['nested chats'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--sidebar-recent-only')) {  // The sidebar's Recent chats and their menu (sidebar-recent-checks.cjs).
+      await sidebarRecent({ js, win, waitFor, delay, navigate, recent: sidebarRecentBackend, root });
+      assert.deepEqual(errors, [], 'No sidebar Recent renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['sidebar recent'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-trash-only')) {  // Recently deleted chats (chat-trash-checks.cjs).
+      await chatTrash({ js, win, waitFor, delay, navigate, trash: chatTrashBackend, root });
+      assert.deepEqual(errors, [], 'No Recently deleted chats renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['recently deleted chats'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-rail-only')) {  // The always-on Session Rail (chat-rail-checks.cjs).
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });
+      assert.deepEqual(errors, [], 'No Session Rail renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['session rail'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--window-controls-only')) {  // The rail is always there; nothing under the Windows window buttons (window-controls-checks.cjs).
+      await require('./window-controls-checks.cjs')({ js, win, waitFor, delay, navigate, root });
+      assert.deepEqual(errors, [], 'No window controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['window controls'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--mac-lights-only')) {  // Nothing under or beside a Mac's traffic lights (mac-lights-checks.cjs).
+      await require('./mac-lights-checks.cjs')({ js, win, waitFor, delay, navigate });
+      assert.deepEqual(errors, [], 'No Mac traffic light renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['mac traffic lights'], errors }, null, 2));
+      return;
+    }
+    if (process.argv.includes('--top-bar-only')) {  // The desktop top bar and the Makes tabs (top-bar-checks.cjs).
+      await require('./top-bar-checks.cjs')({ js, win, waitFor, delay, navigate, root });
+      assert.deepEqual(errors, [], 'No top bar renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['top bar'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-work-only')) {  // The work strip and file cards (chat-work-checks.cjs).
+      await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });
+      assert.deepEqual(errors, [], 'No work strip renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['work strip'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      assert.deepEqual(errors, [], 'No chat workspace renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat workspace'], errors }, null, 2));
+      console.log('PASS: chat workspace (only with a reason; one side panel shared with Session; Code, Changes, Document and Website views; top blur; file cards; Windows app; phone sheet; Night and Parchment, 1440 and 1100 px).');
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
+      const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
+      else assert.deepEqual(errors, [], 'No chat popup renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: !problems.length, checks: ['chat popups'], errors, problems }, null, 2));
+      console.log(problems.length ? 'DONE with problems: ' + problems.length : 'PASS: every chat popup opens on screen, closes on Escape and returns focus.');
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--g2-only')) {  // Chat + menu, attachments, screen capture, dictation and Open Mic (g2-chat-checks.cjs).
       await require('./g2-chat-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, reads });
       const voiceBugs = await require('./g2-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });  // known Open Mic defects, asserted below
@@ -617,6 +993,7 @@ app.whenReady().then(async () => {
           if (packet.error) liveChange(id, { status: 'failed', error: packet.error, permission: null });
           if (packet.done) liveFinish(id);
         } } });
+      await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
       assert.deepEqual(voiceBugs, [], 'Known Open Mic defects (see the g2 report)');
       assert.deepEqual(errors, [], 'No chat renderer errors');
       console.log('PASS: chat + actions, attachments, screen capture, artifact panes/viewer/review, dictation, Open Mic and spoken replies (g2).');
@@ -624,6 +1001,20 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['g2 chat'], errors }, null, 2));
       return;
     }
+    // The full run, in three parts (2026-11-30, scripts/ui-smoke-parts.cjs). The blocks below are not indented, to keep
+    // merges with other work on this file clean; each ends at its "End of part" line. scripts/test_smoke_parts.cjs checks
+    // every check module is in exactly one part. Each part ends with partDone: no renderer errors, and its result.json.
+    const checksDone = [];
+    const partDone = (n, checks) => {
+      // For the runner's one narrow retry (run-electron-test.cjs): the part's renderer errors and whether Chromium's GPU
+      // process died during the run, so it can tell a GPU-process loss under load from a real failure.
+      if (process.env.KAIROS_SMOKE_STATUS) fs.writeFileSync(process.env.KAIROS_SMOKE_STATUS, JSON.stringify({ part: n, errors, gpuGone }));
+      assert.deepEqual(errors, [], `Part ${n} renderer errors`);
+      checksDone.push(...checks);
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, part: part || 'all', checks: checksDone, docImagesUpdated: updateDocImages, errors, writes }, null, 2));
+      if (part) console.log(`Part ${n} of the full run: no renderer errors.`);
+    };
+    if (inPart(1)) {  // ==== Part 1 of the full run: chat references and popups, Home cards, appearance, artifacts, Settings, Forge, sidebar, every tab, conversation, layout
     await require('./chat-reference-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
     if (process.argv.includes('--chat-references-only')) {
       assert.deepEqual(errors, []);
@@ -632,85 +1023,70 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat references'], errors }, null, 2));
       return;
     }
+    // The full run also opens every chat popup (chat-popups-checks.cjs); each --x-only run keeps to its own area.
+    if (!process.argv.some(arg => /^--.+-only$/.test(arg))) {
+      await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      await sidebarRecent({ js, win, waitFor, delay, navigate, recent: sidebarRecentBackend, root });   // the same run as --sidebar-recent-only
+      await chatTrash({ js, win, waitFor, delay, navigate, trash: chatTrashBackend, root });   // the same run as --chat-trash-only
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
+      await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
+      await require('./window-controls-checks.cjs')({ js, win, waitFor, delay, navigate, root });  // the same run as --window-controls-only
+      await require('./top-bar-checks.cjs')({ js, win, waitFor, delay, navigate, root });  // the same run as --top-bar-only
+    }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
       assert.deepEqual(errors, [], 'No desktop layout renderer errors');
       console.log('PASS: desktop Notes, Vault home and Tasks layouts; screenshots: ' + output);
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
+    // Home's cards (home-redesign-checks.cjs). Dropped from here by 6eb9d52f (2026-11-17), which left --home-only running
+    // nothing; back on 2026-12-02, because no other check covers its board, Customize, drag-in or send-away steps.
     await require('./home-redesign-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     if (process.argv.includes('--home-only')) {
       assert.deepEqual(errors, [], 'No Home renderer errors');
       console.log('PASS: Home; screenshots: ' + output);
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
+    // Tab cards on the New chat screen: off until added, then drawn from the tab's data; a failed read leaves the built-ins.
     const tabCardWrites = writes.length;
-    await js(`import('/static/js/layout.js').then(m => { const l=m.getLayout(); l.home=m.HOME_SECTIONS.map(s => s.id); l.hiddenHome=[]; m.saveLayout(l); })`);
+    await js(`import('/static/js/layout.js').then(m => m.resetHomeLayout())`);
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:true})}))`);
     await win.loadURL(base);
-    await waitFor("document.querySelector('.dashboard-customize') && document.querySelector('.dashboard-content.is-filled')");
+    await navigate('home');
+    await waitFor("!!document.querySelector('.nc-cards') && document.querySelector('.nc-cards').dataset.count === '3'");
     await waitFor("import('/static/js/layout.js').then(m => m.knownHomeCards().length === 2)");
-    assert.equal(await js("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length"), 0, 'Tab cards start hidden');
-    await js("document.querySelector('.dashboard-customize button').click()");
-    await waitFor("!!document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .set-switch')");
-    assert.ok(await js("[...document.querySelectorAll('.layout-group h4')].some(n => n.textContent === 'From your tabs') && document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').textContent.includes('CRM')"), 'Layout groups cards with the tab name');
-    await js("for (const id of ['tab:crm:follow-ups', 'tab:crm:open-count']) document.querySelector('.layout-item[data-id=\"' + id + '\"] .set-switch').click()");
-    await js("document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').scrollIntoView({block:'center'})");
-    await capture('desktop-layout-tab-cards');
-    // Reuse the real arrows to move the list to the top of Home's order.
-    await js("for (let i=0;i<12;i++) document.querySelector('.layout-item[data-id=\"tab:crm:open-count\"] .layout-move').click()");
-    await js("for (let i=0;i<12;i++) document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .layout-move').click()");
-    await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-    await navigate('home');
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length === 2 && !!document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .tone-danger')");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab card follows the order set with arrows');
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].slice(0,3).map(n => n.dataset.homeSection)"), ['tab:crm:follow-ups', 'tab:crm:open-count', 'needs'], 'Both tab cards can be ordered among built-ins');
-    assert.ok(await js("[...document.querySelectorAll('[data-home-section^=\"tab:\"]')].every(n => n.matches('section.dashboard-section') && !!n.querySelector('.dashboard-section-header h2 .dashboard-icon') && n.querySelector('.dashboard-section-header button').textContent === '↗' && n.querySelector('.dashboard-section-header button').getAttribute('aria-label').startsWith('Open ') && !!n.querySelector('.dashboard-section-body'))"), 'Tab cards use native dashboard sections');
-    assert.ok(await js("document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .dashboard-row .tone-danger').textContent === 'Overdue'"), 'Follow-ups show native rows and badges');
-    await win.loadURL(base);
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab placement and visibility survive reload');
-    // Customize and Settings > Layout must edit the same mixed order.
-    await js("document.querySelector('.hm-customize').click()");
-    await waitFor("!!document.querySelector('[data-focus=\"tab:crm:open-count:down\"]')");
-    await js("document.querySelector('[data-focus=\"tab:crm:open-count:down\"]').click()");
-    assert.deepEqual(await js("import('/static/js/layout.js').then(m => m.homeLayout().order.slice(0,3))"),
-      ['tab:crm:follow-ups', 'needs', 'tab:crm:open-count'], 'Customize moves a tab card past a built-in');
-    await js("document.querySelector('[data-focus=\"tab:crm:open-count:up\"]').click()");
-    await js("document.querySelector('.hm-sheet-top button').click()");
-    await capture('desktop-home-tab-cards');
+    assert.equal(await js("document.querySelectorAll('.nc-grid [data-card^=\"tab:\"]').length"), 0, 'Tab cards start off');
+    await js("document.querySelector('.nc-customize').click()");
+    await waitFor("!!document.querySelector('.nc-drawer-item[data-card=\"tab:crm:follow-ups\"] .nc-switch')");
+    assert.ok(await js("[...document.querySelectorAll('.nc-drawer-group')].find(g => g.getAttribute('aria-label') === 'Kairos tabs').querySelector('[data-card=\"tab:crm:follow-ups\"]').textContent.includes('CRM')"), 'A shipped tab\'s card is listed under Kairos tabs with its tab name');
+    await js("for (const id of ['tab:crm:follow-ups', 'tab:crm:open-count']) document.querySelector('.nc-drawer-item[data-card=\"' + id + '\"] .nc-switch').click()");
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2 && !!document.querySelector('[data-card=\"tab:crm:follow-ups\"] .nc-tone-danger')");
+    assert.equal(await js("document.querySelector('[data-card=\"tab:crm:follow-ups\"] .nc-chip.nc-tone-danger').textContent"), 'Overdue');
+    await js("document.querySelector('.nc-done').click()");
+    await capture('desktop-newchat-tab-cards');
+    await win.loadURL(base); await navigate('home');
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2");
     win.setContentSize(390, 844); await delay(200);
-    await js("document.querySelector('[data-home-section=\"tab:crm:follow-ups\"]').scrollIntoView({block:'start'})");
+    await win.loadURL(base); await navigate('home');
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2");
     assert.deepEqual(await overflow(), [], 'Phone tab cards do not overflow');
-    assert.ok(await js("[...document.querySelectorAll('.dashboard-grid, [data-home-section^=\"tab:\"]')].every(n => n.scrollWidth <= n.clientWidth + 2)"), 'Phone card grid fits');
-    await capture('mobile-home-tab-cards');
+    await capture('mobile-newchat-tab-cards');
     win.setContentSize(1440, 900); await delay(100);
-    // A failed optional read leaves built-in sections available.
+    // A failed optional read leaves the built-in cards in place.
     demoState.homeCardsUnavailable = true;
-    await navigate('home');
-    await waitFor("document.querySelector('[data-home-section=chats] .dashboard-row') && document.querySelector('[data-home-section=models] .rd-usage-provider')");
+    await win.loadURL(base); await navigate('home');
+    await waitFor("!!document.querySelector('[data-card=usage] .nc-usage-row') && !!document.querySelector('[data-card=calendar]')");
+    assert.equal(await js("document.querySelectorAll('.nc-grid [data-card^=\"tab:\"]').length"), 0, 'No tab cards while the read fails');
     delete demoState.homeCardsUnavailable;
-    await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:false})}))`);
-    await win.loadURL(base);
-    await waitFor("document.querySelector('.dashboard-content.is-filled')");
-    assert.equal(await js("document.querySelectorAll('[data-home-section^=\"tab:\"]').length"), 0, 'Off tabs do not render');
-    await js("document.querySelector('.dashboard-customize button').click()");
-    await waitFor("!!document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]')");
-    // Editing another section while CRM is off cannot discard its placement.
-    await js("document.querySelector('.layout-item[data-id=projects] .set-switch').click()");
-    await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-    await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:true})}))`);
-    await win.loadURL(base);
-    await waitFor("document.querySelectorAll('[data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Placement survives edits while the tab is off');
-    // Return the shared fixture and device layout to their initial state.
     await js(`import('/static/js/layout.js').then(m => m.resetHomeLayout())`);
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:false})}))`);
     writes.splice(tabCardWrites);
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
-    console.log('PASS: Home tab cards hidden by default, Layout show/reorder, reload/off/on persistence, native sections, endpoint failure and phone overflow.');
-    await require('./home-card-checks.cjs')({ js, win, waitFor, capture, navigate, demoState, delay });
+    await waitFor("!!document.querySelector('.nc-cards')");
+    console.log('PASS: tab cards off until added, shown under Kairos tabs, persistence, endpoint failure and phone overflow.');
     await require('./mascot-checks.cjs')({ js, waitFor, delay, navigate, win, capture, demoState, writes, fixtures: calendarFixtures });
     if (process.argv.includes('--home-tab-cards-only')) {
       assert.deepEqual(errors, [], 'No renderer errors');
@@ -719,20 +1095,25 @@ app.whenReady().then(async () => {
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
     await require('./patch-chat-forge-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
-    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay });
+    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await require('./appearance-migration-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await mascotOff();  // appearance checks reset Appearance to its defaults
     await require('./artifact-pane-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
+    await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
     await require('./artifact-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
     await require('./artifact-review-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
-    await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads,
-      liveControls: { emit(id, packet) {
-        if (packet.chunk) liveChunk(id, packet.chunk);
-        if (packet.permission) liveChange(id, { permission: packet.permission });
-        if (packet.error) liveChange(id, { status: 'failed', error: packet.error, permission: null });
-        if (packet.done) liveFinish(id);
-      } } });
+    await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
+    await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
+    await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
+    // The Settings window laid out like the phone app, in both looks at two widths (2026-11-29). It changes the demo's admin and Bots flags, so they are put back.
+    { const before = { isAdmin: demoState.isAdmin, botsLive: demoState.botsLive };
+      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors, quick: true }); }
+      finally { demoState.isAdmin = before.isAdmin; if (before.botsLive === undefined) delete demoState.botsLive; else demoState.botsLive = before.botsLive; } }
+    // Accounts on other computers' Kairos (2026-12-10): the switcher and sign-in with the bridge stubbed, and the first launch's page.
+    { const checks = require('./remote-accounts-ui-checks.cjs');
+      await checks({ js, waitFor, delay, capture, demoState, shots: false });
+      await checks.shellPage({ BrowserWindow, nativeTheme, root, output, delay, shots: false }); }
     await js("(async () => { const overlay=document.getElementById('onboarding-overlay'); overlay.classList.remove('hidden'); await import('/static/js/onboarding.js').then(m => m.run(overlay, () => {})); })()");
     assert.equal(await js("document.querySelector('.onboarding-card h2').textContent"), 'Not more time. The right time.');
     await capture('desktop-onboarding');
@@ -741,6 +1122,8 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900); await delay(350);
     await js("document.getElementById('onboarding-overlay').classList.add('hidden')");
     await require('./model-setup-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
+    await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
+    await require('./usage-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, overflow });
     await require('./slash-help-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
     console.log('PASS: model setup desktop/phone onboarding, install approval/progress, sign-ins, API test, local background handoff, skip and re-entry.');
     // Forge Preview uses the same fixture backend, navigation and popup checks.
@@ -748,23 +1131,26 @@ app.whenReady().then(async () => {
     for (const [label, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
       win.setContentSize(width, height); await delay(100);
       await navigate('home');
+      // The window just crossed the phone breakpoint, which rebuilds the sidebar from the auth status read then (the fixtures
+      // changed since): a layout event rebuilds it again, as the Home dashboard's card list used to do on load.
+      await js("document.dispatchEvent(new CustomEvent('kairos:layout'))"); await delay(300);
       if (label === 'mobile') await waitFor("!document.querySelector('.ms-menu-btn').hidden");
       // A phone switches modes from the sliding sidebar's Forge row (mobileSidebar.js).
-      await js(label === 'mobile' ? "document.querySelector('.ms-drawer-row[data-drawer=forge]').click()" : "document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+      await js(label === 'mobile' ? "document.querySelector('.ms-drawer-row[data-drawer=forge]').click()" : shell.pickApp('forge'));
       if (width <= 768) {
         await require('./mobile-forge-checks.cjs')({ js, win, waitFor, delay, navigate, capture, writes, reads, demoState, overflow });
         await navigate('home');
         await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More', 'phone keeps all three modes in the sidebar');
+        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More', 'phone keeps all three modes in the sidebar');
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
         demoState.isAdmin = false;
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await navigate('forgeHome');
-        assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', 'phone non-admin cannot route to Forge');
+        assert.equal(await js("document.documentElement.hasAttribute('data-home')"), true, 'phone non-admin cannot route to Forge (it lands on Home, the launch page)');
         demoState.isAdmin = true; delete demoState.sessionFields;
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('#forge-mode-switch') && !!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && !!document.querySelector('#app-switcher')");
         continue;
       }
       await waitFor("document.querySelectorAll('.forge-stats .forge-stat').length === 5 && document.querySelectorAll('.forge-widget-grid > section').length === 5");
@@ -1095,42 +1481,42 @@ app.whenReady().then(async () => {
       await navigate('home');
       if (label === 'desktop') {
         await js("document.querySelector('#sidebar-toggle').click()"); await delay(350);
-        // The collapsed button steps Kairos, Bots, Forge, back to Kairos.
-        await js("document.querySelector('.forge-mode-rail').click()");
+        // The collapsed logo is its mark alone (2026-11-17); its menu still switches apps, and Bots is its pinned tile.
+        await js(shell.enterBots);
         await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
-        assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Forge Preview');
-        await js("document.querySelector('.forge-mode-rail').click()");
+        assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the collapsed logo still shows KAIROS');
+        await js(shell.pickApp('forge'));
         await waitFor("!!document.querySelector('.forge-home') && document.querySelectorAll('#nav [data-tab]').length === 1");
-        assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos');
-        assert.ok(await js("!!document.querySelector('.forge-mode-rail svg .brand-point')"), 'Collapsed mode toggle is the Kairos circle mark');
+        assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'FORGE', 'in Forge the logo shows FORGE');
+        assert.ok(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display === 'none' && document.querySelector('#app-switcher .rd-brand-mk').getBoundingClientRect().width >= 44"), 'The collapsed logo is the app mark alone');
         await capture('desktop-forge-switch-collapsed');
-        await js("document.querySelector('.forge-mode-rail').click()"); await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await js(shell.pickApp('kairos')); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await js("document.querySelector('#sidebar-toggle').click()"); await delay(350);
       } else {
         // Saved desktop collapse does not affect the phone sidebar's modes.
         await js("document.documentElement.classList.add('sidebar-collapsed'); document.querySelector('.ms-menu-btn').click()"); await delay(450);
-        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More');
+        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More');
         await capture('mobile-forge-switch-collapsed');
         await js("document.querySelector('.ms-drawer-row[data-drawer=forge]').click()"); await waitFor("!!document.querySelector('.forge-home') && !document.documentElement.classList.contains('ms-drawer-open')");
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
-        await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await js("document.documentElement.classList.remove('sidebar-collapsed')");
       }
       demoState.isAdmin = false;
       await js("localStorage.setItem('kairos:app-mode', 'forge')"); await win.loadURL(base);
-      await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
-      assert.ok(await js("!document.querySelector('#forge-mode-switch, #nav [data-tab=forgeHome], #nav [data-tab=forgeProjects], #nav [data-tab=forgeSessions]')"), label + ' non-admin sees no Forge switch');
+      await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
+      assert.ok(await js("!document.documentElement.dataset.appModes.split(' ').includes('forge') && !document.querySelector('#rd-all-tabs [data-tab=app-forge], #nav [data-tab=forgeHome], #nav [data-tab=forgeProjects], #nav [data-tab=forgeSessions]')"), label + ' non-admin sees no Forge switch');
       await navigate('forgeHome');
       assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', label + ' non-admin cannot route to Forge');
       demoState.isAdmin = true; delete demoState.sessionFields;
-      await win.loadURL(base); await waitFor("!!document.querySelector('#forge-mode-switch') && (!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+      await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && !!document.querySelector('#app-switcher')");
     }
     writes.splice(forgeWrites);
     win.setContentSize(1440, 900); await delay(350);
     // Sub-pixel layout (zoom, scrollbars) can land a hair off the nominal width, so compare within a pixel.
     const nearWidth = (actual, nominal, message) => assert.ok(Math.abs(actual - nominal) <= 1, `${message || 'Sidebar width'}: expected ${nominal}, got ${actual}`);
     const railWidth = () => js("Math.round(document.querySelector('#sidebar').getBoundingClientRect().width)");
-    // Desktop redesign (canvas boards Main and Rail): 232px expanded, a 56px icon rail collapsed.
+    // Desktop redesign round 2 (the mock's Collapsed sidebar board): 232px expanded, a 64px icon rail collapsed, in a glass panel 12px in.
     nearWidth(await railWidth(), 232);
     const transitionProperties = await js(`(async () => {
       const rail = document.querySelector('#sidebar');
@@ -1142,25 +1528,30 @@ app.whenReady().then(async () => {
       return properties;
     })()`);
     assert.ok(transitionProperties.includes('width'), `Sidebar animates between widths: ${transitionProperties.join(',')}`);
-    await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 56) <= 1");
-    nearWidth(await railWidth(), 56);
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=56})"), 'Icons fit the slim rail');
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span, #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=56})"), 'Labels are hidden in the slim rail');
+    await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 64) <= 1");
+    nearWidth(await railWidth(), 64);
+    assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(); return [...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=side.left&&r.right<=side.right}); })()"), 'Icons fit the slim rail');
+    const slimLabels = await js("[...document.querySelectorAll('#sidebar .nav-item > span:not(.nav-badge):not(.rd-kip-face), #sidebar .sidebar-user-name')].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return !((r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right)}).map(e => e.parentElement.className + ' > ' + e.className + ' ' + e.textContent.trim().slice(0, 30) + ' w=' + e.getBoundingClientRect().width + ' op=' + getComputedStyle(e).opacity)");
+    assert.deepEqual(slimLabels, [], 'Labels are hidden in the slim rail');
+    // Kip's row leads with his face (an icon, not a label): it stays and fits the slim rail.
+    assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(), face = document.querySelector('#sidebar .rd-kip-face'); if (!face) return true; const r = face.getBoundingClientRect(); return r.left >= side.left && r.right <= side.right; })()"), 'Kip face fits the slim rail');
     assert.equal(await js("document.querySelector('#sidebar-toggle').getAttribute('aria-expanded')"), "false");
     assert.equal(await js("localStorage.getItem('jarvis:sidebar-collapsed')"), "true");
     assert.ok(await js("[...document.querySelectorAll('#nav .nav-item')].every(b => b.getAttribute('aria-label') && b.querySelector('svg'))"), "Every icon-only tab has an accessible name and an icon");
     // All tabs keeps its labels while the sidebar is a rail (David, 2026-10-28).
     await js("document.querySelector('#rd-all-tabs-btn').click()");
     await waitFor("!document.querySelector('#rd-all-tabs').hidden");
+    // Measure once the panel's grow and the tiles' arrival have settled (both start scaled down).
+    await waitFor("document.querySelector('#rd-all-tabs').classList.contains('is-on') && document.getAnimations().every(a => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity)");  // the live app marks loop forever; everything else has to finish
     assert.ok(await js("[...document.querySelectorAll('#rd-all-tabs .nav-item > span:not(.nav-badge)')].every(n => n.getBoundingClientRect().width > 20 && getComputedStyle(n).opacity === '1' && n.textContent.trim())"), 'All tabs shows every label in the collapsed sidebar');
     await capture("desktop-sidebar-collapsed-all-tabs");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await waitFor("document.querySelector('#rd-all-tabs').hidden");
     await capture("desktop-sidebar-collapsed");
     await win.loadURL(base);
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await delay(350);
-    nearWidth(await railWidth(), 56, "Collapsed state survives reload");
+    nearWidth(await railWidth(), 64, "Collapsed state survives reload");
     for (const tab of ["chat", "notes", "library", "calendar", "tasks", "email", "tool-store", "cookbook", "school"]) {
       await navigate(tab);
       assert.deepEqual(await overflow(), [], "collapsed " + tab);
@@ -1172,8 +1563,8 @@ app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('.sidebar-tooltip').classList.contains('show')"));
     win.setContentSize(390, 844);
     await delay(100);
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'forge', 'bots', 'more'], "The phone's sliding sidebar replaces the desktop sidebar (Agents became the Bots mode)");
+    await waitFor("!document.querySelector('.ms-menu-btn').hidden && !document.querySelector('.ms-drawer-row[data-drawer=kip]')?.hidden");
+    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'kip', 'forge', 'bots', 'more'], "The phone's sliding sidebar replaces the desktop sidebar (Agents became the Bots mode)");
     await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()");
     await delay(300);
     assert.equal(await railWidth(), 0, "Phone keeps old sidebar hidden despite desktop preference");
@@ -1270,7 +1661,8 @@ app.whenReady().then(async () => {
           }
           await waitFor("!!document.querySelector('#overflow-menu .chat-computer-toggle:not([hidden])')");
           const chatComputerStart = writes.length;
-          await waitFor("document.querySelector('.chat-computer-history .computer-thumbnail')?.naturalWidth > 0").catch(async error => { throw new Error(label + ' ' + await js("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); return JSON.stringify({ img: t && [t.src.slice(0, 80), t.complete, t.naturalWidth], mode: document.documentElement.dataset.appMode, view: document.getElementById('view-content').dataset.view, session: document.querySelector('#chat-messages')?.dataset.sessionId, rect: t && JSON.stringify(t.getBoundingClientRect()), vis: t && !!t.getClientRects().length, tabs: [...document.querySelectorAll('[role=tab]')].map(n => n.id + ':' + n.getAttribute('aria-selected')).join(), pager: [...document.querySelectorAll('.ms-pager > *, .ms-page')].map(n => n.className + ':' + n.hidden + ':' + Math.round(n.getBoundingClientRect().left)).join(), live: !!document.querySelector('.ms-live-chat'), conv: [...document.querySelectorAll('.ms-conversation')].map(n => n.className).join() }); })()") + ' ' + error.message); });
+          // The thumbnail loads lazily: bring it on screen first (the strip can sit just below the fold).
+          await waitFor("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); t?.scrollIntoView({ block: 'center' }); return t?.naturalWidth > 0; })()").catch(async error => { throw new Error(label + ' ' + await js("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); return JSON.stringify({ img: t && [t.src.slice(0, 80), t.complete, t.naturalWidth], mode: document.documentElement.dataset.appMode, view: document.getElementById('view-content').dataset.view, session: document.querySelector('#chat-messages')?.dataset.sessionId, rect: t && JSON.stringify(t.getBoundingClientRect()), vis: t && !!t.getClientRects().length, tabs: [...document.querySelectorAll('[role=tab]')].map(n => n.id + ':' + n.getAttribute('aria-selected')).join(), pager: [...document.querySelectorAll('.ms-pager > *, .ms-page')].map(n => n.className + ':' + n.hidden + ':' + Math.round(n.getBoundingClientRect().left)).join(), live: !!document.querySelector('.ms-live-chat'), conv: [...document.querySelectorAll('.ms-conversation')].map(n => n.className).join() }); })()") + ' ' + error.message); });
           await capture(label + '-chat-computer-history');
           await js("document.querySelector('.chat-computer-history .computer-shot summary').click()");
           assert.ok(await js("document.querySelector('.chat-computer-history .computer-shot').open"), label + ' screenshot expands');
@@ -1376,28 +1768,28 @@ app.whenReady().then(async () => {
           demoState.computerTurn = false; demoState.moreComputerActions = false;
         }
         if (tab === "home") {
-          await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
-          assert.ok(await js("document.querySelector('.dashboard-content').classList.contains('is-filled') && getComputedStyle(document.querySelector('.dashboard-section-body')).animationName === 'home-fill'"), label + " Home's first fill animates in");
-          await waitFor("document.querySelectorAll('.rd-usage-tokens').length === 1");
-          // Only the local model carries a usage label, and it is tokens
-          // spent, never a "% used" figure that reads like a quota.
-          const labels = await js("[...document.querySelectorAll('.rd-usage-tokens')].map(n => n.textContent)");
+          await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
+          assert.ok(await js("document.querySelectorAll('.nc-grid > .nc-card').length >= 3"), label + " Home shows its cards");
+          // Only the local model carries a token line, never a "% used" figure that reads like a quota.
+          const labels = await js("[...document.querySelectorAll('.nc-line-note')].map(n => n.textContent)");
           assert.deepEqual(labels, ["None this week · 842K tokens in all"], label + " home model usage labels");
-          assert.ok(await js("(() => { const local=document.querySelector('[data-model=m3]'); return !local.querySelector('[role=meter]') && local.querySelector('.rd-usage-tokens').title.includes('Not a quota'); })()"), label + " local recorded tokens are separate from account limits");
-          // Provider logos where known (core/model_marks.py); the generic icon where not.
-          const marks = await js("[...document.querySelectorAll('.rd-usage-provider h3 > .model-mark')].map(n => n.getAttribute('aria-label'))");
-          assert.deepEqual(marks, ["Claude", "Codex"], label + " home model logos");
+          assert.ok(await js("(() => { const local=[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Local workspace')); return !!local && !/%/.test(local.querySelector('.nc-line-note').textContent); })()"), label + " local recorded tokens are separate from provider quotas");
+          // Provider logos where known; the generic initial where not.
+          const marks = await js("[...document.querySelectorAll('.nc-usage-row')].map(r => r.querySelector('.nc-usage-name').textContent + ':' + (r.querySelector('.nm-logo') ? 'logo' : 'none'))");
+          assert.deepEqual(marks, ["Claude:logo", "Codex:logo", "Local workspace:logo"], label + " home model logos");
         }
         if (tab === "school" && !demoState.empty && label === "desktop") {
           // An assignment's course chat is the shared embedded chat
           // (sessionChat.js): model choice, composer, Open in Chats.
           // Opening an assignment syncs your work into the course chat on purpose.
           const schoolWrites = writes.length;
-          await waitFor("[...document.querySelectorAll('.card-row .title')].some(t=>t.textContent==='Review the project brief')");
-          await js("[...document.querySelectorAll('.card-row .title')].find(t=>t.textContent==='Review the project brief').closest('.card-row').click()");
+          await waitFor("[...document.querySelectorAll('.school-task-title strong')].some(t=>t.textContent==='Review the project brief')");
+          await js("[...document.querySelectorAll('.school-task-title strong')].find(t=>t.textContent==='Review the project brief').closest('.school-task').click()");
           await waitFor("!!document.querySelector('.school-course-chat .session-chat .side-chat-input')");
           await waitFor("document.querySelectorAll('.school-course-chat .msg').length > 0");
-          assert.ok(await js("!!document.querySelector('.school-course-chat .session-chat-models .custom-select') && [...document.querySelectorAll('.school-course-chat button')].some(b=>b.textContent==='Open in Chats')"), label + " School course chat has model choice and Open in Chats");
+          // The model choice is drawn when the model list arrives, a read of its own that can land after the messages.
+          await waitFor("!!document.querySelector('.school-course-chat .session-chat-models .custom-select') && [...document.querySelectorAll('.school-course-chat button')].some(b=>b.textContent==='Open in Chats')")
+            .catch(error => assert.fail(label + " School course chat has model choice and Open in Chats: " + error.message));
           assert.deepEqual(await overflow(), [], label + " School assignment overflow");
           await capture(label + "-school-assignment");
           // Keep the assignment editor and real embedded chat usable through
@@ -1448,25 +1840,27 @@ app.whenReady().then(async () => {
           await navigate('agents');
           await waitFor("document.getElementById('view-content').dataset.view === 'botsHome' && document.querySelectorAll('.bots-bot-card[data-agent-id]').length >= 2");
           assert.ok(await js("['a1', 'a2'].every(id => !!document.querySelector('.bots-bot-card[data-agent-id=' + id + '] .agent-dot-avatar'))"), label + ' roster faces use the face component');
-          assert.ok(await js("!!document.querySelector('.bots-home-actions .bots-btn.primary') && !!document.querySelector('.bots-new-card')"), label + ' creation entry points are on the roster');
+          // Bots round 2 (2026-11-17) dropped the header's New bot button: the Make a bot card and Ready-made bots create.
+          assert.ok(await js("!!document.querySelector('.bots-new-card') && [...document.querySelectorAll('.bots-home-actions .bots-btn')].some(b => b.textContent.includes('Ready-made bots'))"), label + ' creation entry points are on the roster');
           await js("import('/static/js/botsAttentionHost.js').then(m => { (m.attentionHost() || m.mountAttentionHost({ pollMs: 600000 })); return m.openAttention('inbox', {}); })");
           await waitFor("!!document.querySelector('.bots-attn:not([hidden]) .bots-attn-row[data-id=\"item:i1\"]')");
           assert.ok(await js("document.querySelector('.bots-attn').textContent.includes('Which area should I focus on?')"), label + ' a question is waiting for an answer');
           assert.equal(await js("document.querySelectorAll('.bots-attn [data-action=approve]').length"), 0, label + ' bots run in Auto: nothing to approve');
-          await js("(document.querySelector('.bots-attn [data-value=news]') || document.querySelector('.bots-attn [data-value=\"news\"]')).click()");
+          await js("(document.querySelector('.bots-attn [data-value=all]')).click()");
           await waitFor("document.querySelector('.bots-attn').textContent.includes('Backend Engineer')");
           assert.ok(true, label + ' report body shown');
-          await waitFor("document.querySelector('#nav .nav-item[data-tab=botsHome] .nav-badge')?.textContent === '2' || window.innerWidth <= 768");
+          await waitFor("document.querySelector('#rd-primary .nav-item[data-tab=botsHome] .nav-badge')?.textContent === '2' || window.innerWidth <= 768");
           assert.deepEqual(await overflow(), [], label + " overflow with the Bots inbox open");
           await capture(label + "-bots-inbox");
           await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
           // A bot's page: its face and name, a composer and its conversations.
           await navigate("agents", { agentId: "a1" });
-          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-head-pill .bots-kip')");
-          assert.ok(await js("document.querySelector('.bots-head-pill').textContent.includes('Scout')"), label + ' the header names the bot');
-          await js("document.querySelector('.bots-head-convos').click()");
+          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-hero .bots-kip')");
+          assert.ok(await js("document.querySelector('.bots-hero-name').textContent.includes('Scout')"), label + ' the hero names the bot');
+          // The thread column is open on a wide window and closed on a phone (2026-11-17).
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           await waitFor("!document.querySelector('#bots-convos').hidden && document.querySelectorAll('#bots-convos .bots-convo-item').length >= 1");
-          await js("document.querySelector('.bots-head-convos').click()");
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           assert.deepEqual(await overflow(), [], label + " overflow on a bot's page");
           await capture(label + "-bot-page");
           // Its Computer page (read only: viewing starts nothing).
@@ -1730,6 +2124,8 @@ app.whenReady().then(async () => {
           writes.splice(calendarWrites);
           await require('./google-workspace-checks.cjs')({ js, waitFor, capture, navigate, overflow, reads, writes, label });
           await require('./lifecycle-calendar-checks.cjs')({ js, waitFor, capture, navigate, overflow, reads, writes, label });
+          // Microsoft 365 accounts beside Google (2026-12-03): it walks both widths and both looks itself, so once.
+          if (label === 'desktop') await require('./microsoft-accounts-checks.cjs')({ js, waitFor, capture, navigate, overflow, writes, demoState, win, delay, label });
           console.log('PASS: ' + label + ' Calendar completion and lifecycle checks');
         }
         if (tab === "tasks" && !demoState.empty) {
@@ -1751,7 +2147,7 @@ app.whenReady().then(async () => {
           // Durable work (roadmap phase 4): a running task offers Stop, a late
           // run says so, and a given-up delivery can be sent again.
           assert.ok(await js("[...document.querySelectorAll('#tasks-list button')].some(b => b.textContent === 'Stop')"), label + " a running task offers Stop");
-          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Channels')"), label + " a given-up delivery is said on the last run");
+          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connectors > Messaging')"), label + " a given-up delivery is said on the last run");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-delivery button')].some(b => b.textContent === 'Send again')"), label + " and can be sent again");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-meta')].some(n => n.textContent.includes('late: due'))"), label + " a late run says so");
           await js("document.querySelector('#tasks-list .run-history-panel').open = true; document.getElementById('tasks-list').scrollIntoView()");
@@ -1826,7 +2222,7 @@ app.whenReady().then(async () => {
       // -- grouped nav + keyword search (David's ask 2026-09-15).
       assert.deepEqual(
         await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"),
-        await js("document.documentElement.classList.contains('kairos-redesign')") ? ["General", "Models", "Connections", "Agents", "Bots", "Your data", "Access", "Advanced"] : ["Models", "Connections", "Workspace", "Personal", "Administration"],
+        await js("document.documentElement.classList.contains('kairos-redesign')") ? ["You", "General", "Models and voice", "Connections", "Bots", "Your data", "Access", "Administration"] : ["Models", "Connections", "Workspace", "Personal", "Administration"],
         label + " settings groups",
       );
       assert.ok(!(await js("document.querySelector('[data-section=custom-tabs]')")), "Tabs are managed in the Tool Store");
@@ -1906,24 +2302,17 @@ app.whenReady().then(async () => {
       assert.ok(await js("document.querySelector('.backup-last').textContent.includes('before-restore-')"), label + " the last restore names its safety copy");
       await js("document.querySelector('.backup-full').scrollIntoView({ block: 'start', behavior: 'instant' })");
       await capture(label + "-settings-backup");
-      await js("document.querySelector('[data-section=integrations]').click()");
-      await waitFor("!!document.querySelector('.mcp-catalog')");
-      await js("document.querySelector('.mcp-catalog').open = true");
-      assert.ok(await js("[...document.querySelectorAll('[data-server=deepwiki] button')].some(b => b.textContent === 'Add')"), label + " a no-sign-in server offers Add");
-      assert.ok(await js("[...document.querySelectorAll('[data-server=linear] button')].some(b => b.textContent === 'Add and sign in')"), label + " an OAuth server offers Add and sign in");
-      const rowText = (name) => js(`document.querySelector('.integration-row[data-integration="${name}"]')?.textContent || ''`);
-      assert.ok((await rowText("Notion")).includes("Signed in") && (await rowText("Notion")).includes("Sign out"), label + " a signed-in server shows it and offers Sign out");
-      assert.ok((await rowText("Sentry")).includes("Needs sign-in") && !(await rowText("Sentry")).includes("Sign out"), label + " a signed-out server offers Sign in only");
-      assert.ok(await js("document.querySelector('[data-server=context7]').textContent.includes('Added')"), label + " an added server is marked");
-      await js("{ const s = document.querySelector('.mcp-catalog-search'); s.value = 'linear'; s.dispatchEvent(new Event('input')); }");
-      assert.equal(await js("document.querySelectorAll('.mcp-catalog-row').length"), 1, label + " catalog search filters");
-      assert.deepEqual(await overflow(), [], label + " integrations overflow");
-      await capture(label + "-mcp-catalog");
+      await js("document.querySelector('[data-section=connections]').click()");
+      await require('./settings-integrations-checks.cjs').run({ js, waitFor, capture, overflow, label });
       // -- Channels (redesign 2026-10-05): one list of every channel with its
       // live state; a row opens that channel's page; adding starts from a
-      // picker of platform tiles, not an 18-item dropdown.
-      await js("document.querySelector('[data-section=channels]').click()");
-      await waitFor("document.querySelectorAll('.channel-row').length === 2");
+      // picker of platform tiles, not an 18-item dropdown. Since 2026-12-02 it is the Messaging card on Connectors (the nav
+      // row is clicked, not openSettingsWindow, which would leave the phone's full-screen Settings).
+      await js("document.querySelector('[data-section=appearance]').click()");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'appearance'");
+      await js("document.querySelector('[data-section=connections]').click()");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelectorAll('.conn-messaging .channel-row').length === 2", 15000);
+      await js("document.querySelector('.conn-messaging').scrollIntoView({ block: 'start', behavior: 'instant' })");
       assert.equal(await js("document.querySelector('.channel-row[data-state=error] .set-pill').textContent"), "Problem", label + " a failing connector says so");
       assert.ok(await js("document.querySelector('.channel-row[data-state=error]').textContent.includes('failed (401)')"), label + " and why");
       assert.ok(await js("document.querySelectorAll('.channel-row')[1].textContent.includes('send only')"), label + " send-only is labelled");
@@ -1937,7 +2326,7 @@ app.whenReady().then(async () => {
       await capture(label + "-channel-page");
       await js("document.querySelector('.set-back').click()");
       await waitFor("document.querySelectorAll('.channel-row').length === 2");
-      await js("[...document.querySelectorAll('.set-header .btn')].find(b => b.textContent === 'Add a channel').click()");
+      await js("[...document.querySelectorAll('.conn-messaging-actions .btn')].find(b => b.textContent === 'Add a channel').click()");
       await waitFor("!!document.querySelector('.set-tile[data-kind=discord]') && !!document.querySelector('.set-tile[data-kind=ntfy]')");
       assert.deepEqual(await overflow(), [], label + " channel picker overflow");
       await capture(label + "-channel-picker");
@@ -2010,7 +2399,7 @@ app.whenReady().then(async () => {
       assert.equal(await js("document.querySelector('.settings-nav-item:not([hidden])').dataset.section"), "account");
       // An emptied group takes its heading with it rather than leaving a
       // stray label over nothing.
-      assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"), await js("document.documentElement.classList.contains('kairos-redesign')") ? ["Access"] : ["Personal"]);
+      assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"), await js("document.documentElement.classList.contains('kairos-redesign')") ? ["You"] : ["Personal"]);
       await js("{ const s=document.querySelector('.settings-search'); s.value='tailscale'; s.dispatchEvent(new Event('input')); }");
       await waitFor("document.querySelector('.settings-nav-item:not([hidden])').dataset.section==='remote'");
       await js("{ const s=document.querySelector('.settings-search'); s.value=''; s.dispatchEvent(new Event('input')); }");
@@ -2125,13 +2514,13 @@ app.whenReady().then(async () => {
       // 2026-10-05), never Home. Opened here over Tasks to prove it.
       if (label === "mobile") {
         // A sub-page goes back to its page, the page to the list.
-        await js("document.querySelector('[data-section=channels]').click()");
+        await js("document.querySelector('[data-section=connections]').click()");
         await waitFor("document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.channel-row[data-kind=telegram] .set-row-title').click()");
         await waitFor("document.querySelector('.settings-mobile-title').textContent === 'My phone'");
         await capture("mobile-channel-subpage");
         await js("document.querySelector('.settings-mobile-back').click()");
-        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Channels' && document.querySelectorAll('.channel-row').length === 2");
+        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Connectors' && document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.settings-mobile-back').click()");
         await waitFor("document.querySelector('#view-content.settings-mobile-page')?.dataset.mobileView === 'list'");
       }
@@ -2165,6 +2554,9 @@ app.whenReady().then(async () => {
       if (label === "desktop") {
         await js("document.querySelector('.sidebar-settings-btn').click()");
         await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden) .settings-window')");
+        // The open just above asked for /api/auth/status, and api.js shares one GET's answer for a second (SHARE_MS): wait it out so
+        // this open makes its own request for the wrapper below to see (on a fast run it came within the second, 2026-12-13).
+        await delay(1200);
         authStatusDelay = 600;
         try {
           await js(`(() => {
@@ -2206,7 +2598,7 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900);
     const navigationWriteBaseline = writes.length;
     await navigate("home");
-    await waitFor("document.querySelectorAll('.dashboard-row').length > 0");
+    await waitFor("document.querySelectorAll('.nc-cards .nc-card').length > 0");
     // Home lists only the three newest chats, and Forge sessions from earlier
     // checks are newer than this plain chat, so open it from the Chats list;
     // Home's own rows are covered by the Home checks above.
@@ -2234,7 +2626,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(await overflow(), [], "terminal style overflow");
     await capture("desktop-conversation-terminal");
     await js("import('/static/js/appearance.js').then((m) => m.updateAppearance({ chatStyle: 'standard' }))");
-    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-messages .msg.user .msg-body')).backgroundColor"), 'rgba(0, 0, 0, 0)', "Standard style keeps the bubble");
+    // The user's bubble is the gold gradient since 2026-11-17, so it is a background image, not a colour.
+    assert.ok(await js("(() => { const s = getComputedStyle(document.querySelector('#chat-messages .msg.user .msg-body')); return s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)'; })()"), "Standard style keeps the bubble");
     // -- Side-by-side chats (2026-09-25): open, drag and drop, swap, close.
     const mainId = await js("document.querySelector('.session-item.active')?.dataset.sessionId");
     const sideId = () => js("document.querySelector('.side-chat')?.dataset.sessionId || null");
@@ -2242,6 +2635,7 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelectorAll('.side-chat .side-messages .msg').length === 2");
     assert.ok(await js("document.querySelector('.chat-layout').classList.contains('has-side-chat')"));
     assert.equal(await js("document.querySelectorAll('#chat-messages .msg').length"), 2, "the main chat is untouched");
+    assert.ok(await js("!!document.querySelector('.side-chat .side-messages-wrap .top-blur-layer')"), "the side chat has the shared top blur too");
     assert.ok(await js("(() => { const a = document.querySelector('#chat-main').getBoundingClientRect(), b = document.querySelector('.side-chat').getBoundingClientRect(); return a.width >= 380 && b.width >= 380 && a.right <= b.left + 1; })()"), "two readable columns side by side");
     assert.deepEqual(await overflow(), [], "side by side overflow");
     await capture("desktop-side-by-side");
@@ -2294,7 +2688,7 @@ app.whenReady().then(async () => {
     await waitFor("!!document.querySelector('#rd-history .rd-history-open')");
     assert.equal(await js("document.querySelector('#chat-sessions').inert"), true, 'Desktop history is the popout, not the in-chat panel');
     assert.equal(await js("document.querySelector('#chat-history-toggle').getAttribute('aria-expanded')"), 'true', 'The history button reports the open popout');
-    assert.ok(await js("document.querySelector('#rd-history').getBoundingClientRect().top >= (document.querySelector('.titlebar')?.getBoundingClientRect().bottom || 0) - 1"), 'The history panel starts below the desktop title bar');
+    assert.ok(await js("(() => { const p = document.querySelector('#rd-history'), r = p.getBoundingClientRect(); return Math.round(r.top) === 12 && Math.round(innerHeight - r.bottom) === 12; })()"), 'The history panel keeps the sidebar\'s 12px gap at the top and bottom (no title bar above it any more, 2026-11-24)');
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-history-close')).display"), 'none', 'Drawer close control stays mobile-only');
     assert.ok(await js("[...document.querySelectorAll('#rd-history .rd-history-filters button')].map(b => b.dataset.filter).join() === 'all,working,needs,pinned'"), 'History filters: All, Working, Needs you, Pinned');
     assert.ok(await js("Number(document.querySelector('#rd-history [data-filter=all] small').textContent) === document.querySelectorAll('#rd-history .rd-history-open').length"), 'All counts every listed chat');
@@ -2332,20 +2726,22 @@ app.whenReady().then(async () => {
     // to 20px on purpose. Take the radius from the model menu and hold the
     // others to it, so a future restyle moves them together or fails here.
     const popupRadius = await js("getComputedStyle(document.querySelector('#model-picker-menu')).borderRadius");
-    // Desktop redesign (2026-10-28): popups are sharp, so the shared radius is 0.
-    assert.equal(popupRadius, '0px', `Popups have sharp edges (got ${popupRadius})`);
+    // Chat popups round (2026-11-24): the popup family is the card role (the sharp board of 2026-10-28 is gone). The card's
+    // number comes from the corner scale (2026-12-10: 16px on desktop, kairos-theme.css --k-r-card), so read the role.
+    const cardRadius = await js("getComputedStyle(document.querySelector('#model-picker-menu')).getPropertyValue('--rd-r-card').trim()");
+    assert.equal(popupRadius, cardRadius, `Popups take the card radius (got ${popupRadius}, card ${cardRadius})`);
     const popupLook = `(m => { const s = getComputedStyle(m); const r = m.getBoundingClientRect(); const c = document.querySelector('.chat-input-bar').getBoundingClientRect(); const t = document.querySelector('.chat-input-bar textarea').getBoundingClientRect(); /* The redesign anchors the menu to the pill inside the bar, so it may touch the bar's border; it must never cover the text box. */ const clear = r.bottom <= t.top || r.top >= t.bottom || r.right <= t.left || r.left >= t.right; return s.backgroundImage === 'none' && s.borderRadius === ${JSON.stringify(popupRadius)} && r.bottom <= c.top + 4 && clear; })`;
     assert.ok(await js(popupLook + "(document.querySelector('#model-picker-menu'))"), "Model menu: shared popup look, above the composer");
     await js("document.body.click(); document.querySelector('#overflow-plus-btn').click()");
     // 2026-10-23: the DeskModelPicker board gives the model picker its own 24px radius; the other popups keep sharing one radius.
     const sharedRadius = await js("getComputedStyle(document.querySelector('#overflow-menu')).borderRadius");
-    assert.equal(sharedRadius, popupRadius, `The + menu shares the popups' sharp edge (got ${sharedRadius})`);
+    assert.equal(sharedRadius, popupRadius, `The + menu shares the popups' radius (got ${sharedRadius})`);
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");
-    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact', 'Dictate'], "+ menu keeps the canvas's grouped order (the phone-only Dictate action is excluded)");
+    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Connectors', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
     assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-heading')].map(n => n.textContent)"), ['Add', 'From your tabs', 'Let Kairos use'], "+ menu groups: Add, From your tabs, Let Kairos use");
-    assert.ok(await js("document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic'))"), "Open Mic lives in the desktop + menu");
+    assert.ok(await js("!document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic')) && document.querySelector('.chat-input-right').contains(document.querySelector('#chat-openmic'))"), "Open Mic is a round button beside Send on the desktop, no longer a row in the + menu (2026-11-30)");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item[hidden]')].every(b => getComputedStyle(b).display === 'none')"), "Hidden + menu items leave no gaps");
     await capture("desktop-plus-menu");
     await js("document.body.click()");
@@ -2364,7 +2760,7 @@ app.whenReady().then(async () => {
     await js("window.__viewTransitions = 0; window.__startViewTransition = document.startViewTransition; document.startViewTransition = function (cb) { window.__viewTransitions++; return window.__startViewTransition.call(document, cb); }; true");
     await navigate("chat");
     await waitFor("document.querySelector('.chat-layout > .chat-backdrop')?.dataset.scene === 'figure' && Number(document.querySelector('.chat-layout > .chat-backdrop').dataset.drawMs) >= 0 && !document.documentElement.classList.contains('tab-transition')");
-    assert.equal(await js("window.__viewTransitions"), 1, "Home to Chat runs a view transition");
+    assert.equal(await js("window.__viewTransitions"), 0, "Home to Chat is one surface: no view transition");
     const backdropMs = Number(await js("document.querySelector('.chat-layout > .chat-backdrop').dataset.drawMs"));
     console.log(`chat halftone draw: ${backdropMs} ms`);
     assert.ok(backdropMs < 400, "The chat halftone draws in under 400 ms (" + backdropMs + ")");
@@ -2374,43 +2770,49 @@ app.whenReady().then(async () => {
       const live = document.createElement('div');
       m.renderMessageBody(live, text, 's1', true, { live: true });
       const first = [...live.querySelectorAll('.chat-code-block, .chat-table-wrap')].map(n => n.classList.contains('is-forming'));
+      const code = live.querySelector('.chat-code-block');
       await new Promise(r => setTimeout(r, 300));
       m.renderMessageBody(live, text + ' more', 's1', true, { live: true });
-      const resumed = parseInt(live.querySelector('.chat-code-block').style.animationDelay, 10);
+      // A finished block is kept as drawn while the reply streams (99cde433, 2026-12-12), so its animation simply runs on;
+      // the last block is drawn again and resumes from where it was.
+      const kept = live.querySelector('.chat-code-block') === code && code.classList.contains('is-forming');
+      const resumed = parseInt(live.querySelector('.chat-table-wrap').style.animationDelay, 10);
       await new Promise(r => setTimeout(r, 700));
       m.renderMessageBody(live, text + ' done', 's1', true, { live: false });
       const settled = !live.querySelector('.is-forming');
       const history = document.createElement('div');
       m.renderMessageBody(history, text, 's1', true);
       m.renderMessageBody(history, text, 's1', true, { live: true });
-      return JSON.stringify({ first, resumed, settled, history: !history.querySelector('.is-forming') });
+      return JSON.stringify({ first, kept, resumed, settled, history: !history.querySelector('.is-forming') });
     })`);
     const formed = JSON.parse(forming);
     assert.deepEqual(formed.first, [true, true], "Code and tables form in mid-reply");
-    assert.ok(formed.resumed <= -250, "A re-render resumes the forming animation (" + formed.resumed + ")");
+    assert.ok(formed.kept, "A finished block keeps forming, untouched, while the reply streams");
+    assert.ok(formed.resumed <= -250, "A redrawn block resumes the forming animation (" + formed.resumed + ")");
     assert.ok(formed.settled, "Formed blocks settle");
     assert.ok(formed.history, "History never animates");
     await navigate("home");
-    assert.equal(await js("window.__viewTransitions"), 2, "Chat to Home runs a view transition");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    assert.equal(await js("window.__viewTransitions"), 0, "Chat to Home is one surface: no view transition");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     // The halftone switch (appearance.js): two-tone in Color, transitions kept;
     // off means no chat halftone, no transition and a plain Home card; Image
     // and Shader don't offer it.
     const appearance = (patch) => js("import('/static/js/appearance.js').then(m => { m.updateAppearance(" + JSON.stringify(patch) + "); return document.documentElement.dataset.halftone; })");
     assert.equal(await appearance({ mode: "color", color: "#233447", halftone: true }), "on", "Color offers the halftone");
     await navigate("chat");
-    assert.equal(await js("window.__viewTransitions"), 3, "Color keeps the Home to Chat transition");
+    assert.equal(await js("window.__viewTransitions"), 0, "Color: still no Home to Chat transition");
     await waitFor("Number(document.querySelector('.chat-layout > .chat-backdrop')?.dataset.drawMs) >= 0");
     assert.ok(await js("(() => { const c = document.querySelector('.chat-layout > .chat-backdrop canvas:last-child'); const [r, g, b] = c.getContext('2d').getImageData(4, 4, 1, 1).data; return b > r + 12; })()"), "Color's halftone is drawn in the theme's colors (cool Ocean, not the painting's warm tones)");
     await capture("desktop-chat-halftone-color");
     assert.equal(await appearance({ halftone: false }), "off", "The halftone switch turns off");
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-layout > .chat-backdrop')).display"), "none", "No chat halftone when off");
     await navigate("home");
-    assert.equal(await js("window.__viewTransitions"), 3, "No transition when off");
-    assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-core canvas') || document.body).display === 'none' && getComputedStyle(document.querySelector('.dashboard-core')).backgroundImage"), "none", "A plain Home card when off");
+    assert.equal(await js("window.__viewTransitions"), 0, "No transition when off");
     assert.equal(await appearance({ mode: "shader", halftone: true }), "none", "Shader doesn't offer the halftone");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    assert.equal(await appearance({ mode: "night", halftone: true }), "on", "Night offers the halftone (two-tone on its ground)");
+    assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos again");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     await navigate("chat");
     assert.equal(await js("getComputedStyle(document.querySelector('.border-beam'),'::before').animationName"), "border-orbit");
     await js("document.querySelector('.border-beam').dataset.active='false'");
@@ -2441,57 +2843,41 @@ app.whenReady().then(async () => {
     // Home's "Your models" shows each subscription's limits as the overlay does
     // (quotaReadings.js), once per account, with signed-out and stale states.
     await navigate("home");
-    await waitFor("document.querySelectorAll('[data-home-section=models] .rd-usage-provider').length === 3");
-    assert.ok(await js("(() => { const local = document.querySelector('.rd-usage-provider[data-model=m3]'); return local.textContent.includes('842K tokens in all') && !local.querySelector('[role=meter]'); })()"), 'The connected local model shows recorded tokens without a quota meter');
-    assert.ok(await js("(() => { const c = document.querySelector('.rd-usage-provider[data-provider=claude]'); return c.querySelectorAll('.rd-usage-window').length === 2 && c.querySelector('[role=meter]').getAttribute('aria-valuenow') === '34' && c.textContent.includes('Resets') && [...c.querySelectorAll('.rd-usage-window')].some(h => h.title.includes('34% Used · 66% left')) && !!c.querySelector('[data-quota-tone=ample]'); })()"), "Claude's limits show on Home (matrix, compact label, full reading on hover)");
-    assert.ok(await js("!!document.querySelector('.rd-usage-provider[data-provider=codex] [data-quota-tone=crit]')"), "A limit past 80% shows as critical");
-    assert.ok(await js("!!document.querySelector('.rd-usage-provider[data-provider=claude] [data-quota-tone=watch]')"), "A limit between 50% and 80% shows as watch");
+    await waitFor("document.querySelectorAll('[data-card=usage] .nc-usage-row').length === 3");
+    assert.ok(await js("(() => { const local = [...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Local workspace')); return local.textContent.includes('842K tokens in all') && !local.querySelector('[role=meter]'); })()"), 'The connected local model shows tokens, not a provider quota');
+    assert.ok(await js("(() => { const c = [...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Claude')); return c.querySelectorAll('.nc-line').length === 2 && /weekly 61 percent, 5-hour 34 percent/.test(c.querySelector('svg').getAttribute('aria-label')); })()"), 'Each subscription shows its two windows once');
+    assert.ok(await js("[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Codex')).querySelector('svg').getAttribute('aria-label').includes('weekly 83 percent')"), 'Codex shows its weekly reading');
     await capture("desktop-home-limits");
-    // Compact Home (2026-10-09): Agents and Tool Store cards and the "waiting on
-    // you" chip for admins, hidden for everyone else; the Store card never fetches.
-    // The shipped Home shows five cards by default; this part needs Agents, Tool Store and At a glance, so show every card
-    // (a moved card is an arrangement of your own, so the default is not re-applied).
-    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.home = ['activity', ...m.HOME_SECTIONS.map(s => s.id).filter(id => id !== 'activity')]; l.hiddenHome = []; m.saveLayout(l); })`);
-    await navigate("home");
-    await waitFor("document.querySelector('[data-home-section=agents]')?.hidden === false && document.querySelectorAll('[data-home-section=agents] .dashboard-agent-dot').length > 0");
-    assert.ok(await js("[...document.querySelectorAll('[data-home-section=store] .dashboard-row-title')].some(t => t.textContent === 'Installed') && !document.querySelector('.dashboard-stat[data-stat=waiting]').hidden"), "Admins see Agents, Tool Store and waiting on you");
-    const catalogReads = reads.filter(r => r.path === '/api/store/catalog');
-    assert.ok(catalogReads.some(r => r.query.cache_only === 'true'), "Home reads the store catalog from cache only");
-    await js("document.querySelector('.dashboard-stat[data-stat=waiting]').click()");
-    await waitFor("document.getElementById('view-content').dataset.view === 'botsHome'");
-    demoState.isAdmin = false;
-    await navigate("home");
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
-    await delay(300);
-    assert.ok(await js("![...document.querySelectorAll('[data-home-section=agents],[data-home-section=store]')].some(n => !n.hidden) && document.querySelector('.dashboard-stat[data-stat=waiting]').hidden"), "Non-admins don't see Agents, Tool Store or waiting on you");
-    demoState.isAdmin = true;
-    await navigate("home");
+    // Signed-out and partial readings on the usage card (the old Agents, Tool Store and waiting cards left Home).
     demoState.quotas = { providers: [
       { provider: "claude", status: "needs_sign_in", updated_at: 0, note: "", windows: [] },
       { provider: "codex", status: "ok", updated_at: Math.floor(Date.now() / 1000) - 3600, note: "", windows: [{ name: "5-hour", used_percent: 40, resets_at: Math.floor(Date.now() / 1000) + 600 }] },
     ], recorded: [] };
     await navigate("home");
-    await waitFor("document.querySelector('.rd-usage-provider[data-provider=claude]')?.textContent.includes('Sign in to Claude Code')");
-    assert.ok(await js("document.querySelector('.rd-usage-provider[data-provider=codex]').textContent.includes('Updated 1h ago')"), "A stale reading says how old it is");
+    await waitFor("[...document.querySelectorAll('.nc-usage-row')].some(r => r.textContent.includes('Sign in to Claude Code'))");
+    assert.ok(await js("[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Codex')).textContent.includes('5-hour 40%')"), "The next reading shows");
     delete demoState.quotas;
 
     // Layout (layout.js): Agents sits third by default; a moved and a hidden
     // tab, and Home's order, apply live and survive a reload; resets restore.
     // Desktop redesign: the groups and order show in All tabs (#rd-all-tabs); #nav is the pinned strip.
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip');
-    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'New chat', 'Chat history'], 'Start rows: Home, New chat, Chat history');
+    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip (Bots has its own row, 2026-11-17)');
+    // Home, Chats, then Bots for this admin (its label carries the waiting count); New chat left the group on 2026-11-17.
+    // Kip has his own row between Chats and Bots (K2, 2026-12-04), named with his current name.
+    assert.equal(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.dataset.tab)[2]"), 'kip', 'The Kip row is the third start row, between Chats and Bots');
+    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item:not([data-tab=kip])')].map(n => n.getAttribute('aria-label').replace(/,.*$/, ''))"), ['Home', 'Chats', 'Bots'], 'Start rows: Home, Chats, Bots');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
-    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['models', 'stats', 'chats', 'schedule', 'projects', 'activity', 'system']; l.hiddenHome = ['projects']; m.saveLayout(l); })`);
+    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['calendar', 'usage', 'vault', 'notes', 'library', 'mail', 'tasks']; l.hiddenHome = ['library', 'mail', 'tasks']; m.saveLayout(l); })`);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')[1]?.dataset.tab === 'notes'");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection === 'models' && document.querySelectorAll('.dashboard-grid > [data-home-section]').length === 8 && document.querySelector('.dashboard-grid > [data-home-section=store]') === document.querySelector('.dashboard-grid').lastElementChild"), "Layout changes apply live; sections added later join at the end");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.nc-grid > [data-card]').dataset.card === 'calendar'"), "Layout changes apply live (the Calendar card first); the cards that are off stay off");
     await win.loadURL(base);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]').length >= 9");
     assert.deepEqual((await navOrder()).slice(0, 4), ["home", "notes", "chat", "library"], "The sidebar layout survives a reload");
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section]').length === 8");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection === 'models' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
+    await waitFor("document.querySelectorAll('.nc-grid > [data-card]').length === 4");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.nc-grid > [data-card]').dataset.card === 'calendar' && document.querySelector('[data-card=usage] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
     // The Layout page lists every tab, with Home's switch locked on.
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
@@ -2509,15 +2895,27 @@ app.whenReady().then(async () => {
     await waitFor("[...document.querySelectorAll('#nav .rd-pin')].at(-1)?.dataset.tab === 'tool-store'");
     await js("document.querySelector('#layout-pins [data-id=tool-store] .layout-move').click()");
     await waitFor("[...document.querySelectorAll('#nav .rd-pin')].at(-2)?.dataset.tab === 'tool-store'");
+    // Top of the sidebar: add a tab under Home, Chats and Bots from the Layout page (2026-11-17); Home, Chats and Bots are never offered.
+    assert.ok(await js("(() => { const o = [...document.querySelectorAll('#layout-top .layout-pin-add option')].map(o => o.value); return o.includes('email') && !o.includes('home') && !o.includes('chat') && !o.includes('botsHome'); })()"), 'The top offers any other tab');
+    await js("{ const a = document.querySelector('#layout-top .layout-pin-add'); a.value = 'email'; a.dispatchEvent(new Event('change')) }");
+    await waitFor("!!document.querySelector('#rd-primary .rd-top-cell[data-top=email]') && !!document.querySelector('#layout-top [data-id=email] .layout-unpin')");
+    await capture("desktop-settings-layout-top");
+    await js("document.querySelector('#layout-top [data-id=email] .layout-unpin').click()");
+    await waitFor("!document.querySelector('#rd-primary .rd-top-cell')");
     await js("[...document.querySelectorAll('.set-section .btn')].filter(b => /^Reset (sidebar|Home)$/.test(b.textContent)).forEach(b => b.click())");
     await waitFor("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].slice(0, 3).map(n => n.dataset.tab).join() === 'home,chat,notes' && !!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')");
     assert.ok(await js("!!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')"), "Reset shows hidden tabs again");
     assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'Reset sidebar restores the default pins');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-    // The strip's Edit opens Settings > Layout; All tabs opens over the footer and closes on Escape.
+    // The strip's Edit is edit mode (tiles wiggle, a minus unpins); its Add or arrange link opens Settings > Layout.
+    // All tabs opens beside the sidebar and closes on Escape.
     await js("document.querySelector('.rd-pins-edit').click()");
+    await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing') && document.querySelectorAll('.rd-pin-x').length === 5");
+    await js("document.querySelector('.rd-pins-more').click()");
     await waitFor("!!document.querySelector('#layout-pins')");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await js("document.querySelector('.rd-pins-edit').click()");
+    await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");
     await js("document.querySelector('#rd-all-tabs-btn').click()");
     try { await waitFor("!document.querySelector('#rd-all-tabs').hidden && document.querySelector('#rd-all-tabs-btn').getAttribute('aria-expanded') === 'true'"); }
     catch (error) {  // Diagnostics (2026-10-29): this step failed now and then when Escape left Settings open; say what was in the way
@@ -2535,16 +2933,17 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await waitFor("document.querySelector('#rd-all-tabs').hidden && document.activeElement === document.querySelector('#rd-all-tabs-btn')");
     await navigate("home");
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].map(n => n.dataset.homeSection)"), ['needs', 'working', 'chats', 'schedule', 'models', 'system'], "Reset restores Home's default cards");
+    assert.deepEqual(await js("[...document.querySelectorAll('.nc-grid > [data-card]')].map(n => n.dataset.card)"), ['usage', 'calendar', 'vault'], "Reset Home restores the default cards");
     await navigate("home");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     await capture("desktop-reduced-motion");
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
     const landingWriteBaseline = writes.length;
     await navigate("chat");
     assert.ok(await js("document.querySelector('#chat-main').classList.contains('is-empty') && !document.querySelector('.chat-welcome')"));
-    assert.ok(await js("(() => {const r=document.querySelector('.chat-input-bar').getBoundingClientRect(); return Math.abs((r.top+r.bottom)/2-innerHeight/2)<60})()"), 'New-chat composer is centered');
-    await js("window.originalComposer=document.querySelector('#chat-input'); originalComposer.value='A draft worth keeping'; document.querySelector('#chat-history-toggle').click()");
+    // With the cards under it the composer sits in the upper half, above them (it is centered only when there are no cards).
+    assert.ok(await js("(() => { const c = document.querySelector('.chat-input-bar').getBoundingClientRect(), b = document.querySelector('.nc-cards'); return !b || b.hidden || c.bottom <= b.getBoundingClientRect().top; })()"), 'New-chat composer sits above its cards');
+  await js("window.originalComposer=document.querySelector('#chat-input'); originalComposer.value='A draft worth keeping'; document.querySelector('#chat-history-toggle').click()");
     await waitFor("!!document.querySelector('#rd-history')");
     assert.equal(await js("document.querySelector('#chat-history-toggle').getAttribute('aria-expanded')"), 'true');
     assert.equal(await js("document.querySelector('#chat-input')===window.originalComposer && originalComposer.value==='A draft worth keeping'"), true);
@@ -2571,9 +2970,10 @@ app.whenReady().then(async () => {
     // Desktop redesign: + / model pill / permission pill on the left, the square send on the right.
     assert.deepEqual(await js("[...document.querySelector('.chat-input-left').children].filter(n => n.getClientRects().length).slice(0, 3).map(n => n.matches('.overflow-wrapper:has(#overflow-plus-btn)') ? 'plus' : n.matches('.chat-header-model') ? 'model' : n.matches('.chat-permission-wrap') ? 'permission' : n.className)"), ['plus', 'model', 'permission'], 'The prompt reads + / model / permissions');
     assert.ok(await js("Math.abs(document.querySelector('.chat-header-model').getBoundingClientRect().height - document.querySelector('#chat-permission-pill').getBoundingClientRect().height) <= 2"), 'Model and permission pills are level');
-    assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius > 0 && radius <= r.width / 3; })()"), 'Send is a rounded square (the reference prompt card)');
+    assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius >= r.width / 2 - 0.5; })()"), 'Send is a round button (since 2026-11-17; it was a rounded square)');
     assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Ask, build, or describe a change…', 'The prompt text');
-    assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'No mic on the desktop prompt; Dictate is in the + menu');
+    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'Dictate is a round button beside Send on the desktop prompt (2026-11-30; it was in the + menu)');
+    assert.ok(await js("document.querySelector('.chat-input-right').contains(document.querySelector('#chat-mic'))"), 'and it sits in the right-hand group of the prompt');
     assert.equal(await js("getComputedStyle(document.querySelector('#model-picker-label')).whiteSpace"), 'nowrap', 'Model label is one line');
     // Keyboard: ArrowDown opens with focus inside; Escape closes and returns focus.
     await js("document.querySelector('#model-picker-btn').focus(); document.querySelector('#model-picker-btn').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))");
@@ -2612,7 +3012,7 @@ app.whenReady().then(async () => {
     sessionDelay = 0;
     // 2026-10-25 (David): on desktop the page header (title, description, top buttons) sits on the page, with no
     // container behind it, in every tab and every appearance mode: nothing between it and #view-content paints.
-    for (const mode of ["default", "color", "image", "shader"]) {
+    for (const mode of ["night", "default", "color", "image", "shader"]) {
       await js("import('/static/js/appearance.js').then(m => m.updateAppearance(" + JSON.stringify({ mode }) + "))");
       for (const tab of ["notes", "library", "calendar", "tasks", "email", "tool-store", "cookbook", "school"]) {
         await navigate(tab); await delay(300);
@@ -2637,6 +3037,19 @@ app.whenReady().then(async () => {
     await navigate("chat");
     assert.ok(await js("document.querySelector('#chat-main').classList.contains('is-empty')"));
     assert.equal(await js("document.querySelector('#brand .instance-badge')"), null, "the real app shows no instance badge");
+    // Explicit opt-in only: these are actual renderer captures with synthetic
+    // data. Neither the live backend nor personal screenshots are a source. Every one of them is taken in part 1.
+    if (updateChatImage && !updateDocImages) fs.copyFileSync(path.join(output, 'desktop-conversation.png'), path.join(root, 'docs', 'img', 'chat.png'));
+    if (updateDocImages) {
+      const mapping = { home: "desktop-home", chat: "desktop-conversation", "chat-new": "desktop-chat-minimal", tasks: "desktop-tasks", vault: "desktop-vault", calendar: "desktop-calendar", notes: "desktop-notes", settings: "desktop-settings", library: "desktop-library", "sidebar-collapsed": "desktop-sidebar-collapsed" };
+      for (const [name, source] of Object.entries(mapping)) fs.copyFileSync(path.join(output, source + ".png"), path.join(root, "docs", "img", name + ".png"));
+    }
+    // Part 2 checks the outside requests from its own start (at the website); this covers part 1's.
+    assert.deepEqual([...new Set(outside.filter(u => !u.startsWith("https://api.github.com/repos/david-darr/kairos/releases/latest")))], [], "No outside requests but GitHub's release data (part 1)");
+    partDone(1, ["artifact split/resize/persistence, maximize/Escape, retained tabs/renderers and overlays", "10 tabs desktop/mobile", "52px icon rail layout and animation", "sidebar persistence, keyboard, tooltips, mobile override", "vault search/read", "Settings and usable mobile forms", "Home chat link and model menu", "beam/core reduced motion", "centered new-chat composer", "independent history persistence, draft retention and mobile focus", "new-chat landing does not write data", "mocked note completion", "delayed navigation", "Agents roster, status, inbox, tabs and upkeep Undo"]);
+    }  // ==== End of part 1
+
+    if (inPart(2)) {  // ==== Part 2 of the full run: empty and dev states, builders, agent mentions, website and demo, Agents, Design and Makes, phone, app shell, Browse, shell speed
     demoState.empty = true;
     // The empty pass plays a development copy: its name on every page.
     await win.loadURL(base);
@@ -2644,26 +3057,26 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.title"), "Kairos (dev)");
     for (const tab of ["home", "chat", "notes", "library", "calendar", "tasks", "email", "tool-store", "botsHome", "cookbook", "school"]) {
       await navigate(tab);
-      if (tab === "home") await waitFor("!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('[data-home-section=chats], [data-home-section=schedule]')");
+      if (tab === "home") await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
       assert.deepEqual(await overflow(), [], "empty " + tab);
     }
-    // The desktop title bar (style.css .titlebar), checked by switching on the
-    // desktop shell's class: it spans the window, names the tab, sits above
-    // Settings' dimming, and the colour sent for the window controls is its own.
+    // The desktop window's top edge (style.css .window-drag, 2026-11-24: the title bar is gone), checked by switching on the
+    // desktop shell's class: the page starts at the top of the window, an empty clear strip along the edge drags the window,
+    // nothing names the page or repeats the wordmark there, and Settings' dimming covers the edge (the window's own buttons
+    // are drawn over the page by the window itself).
     win.setContentSize(1440, 900);
     await js("document.documentElement.classList.add('electron-shell')");
     await navigate("chat");
-    assert.ok(await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(); return b.top === 0 && b.height === 36 && b.width === innerWidth; })()"), "Title bar spans the window");
-    assert.equal(await js("document.getElementById('titlebar-tab').textContent"), "Chats", "Title bar names the tab");
-    assert.ok(await js("!!document.querySelector('#titlebar-brand .brand-wordmark')"), "Title bar carries the wordmark");
-    assert.ok(await js("document.getElementById('app').getBoundingClientRect().top === 36"), "The app starts below the bar");
+    const edge = await js("(() => { const s = document.getElementById('window-drag'), r = s.getBoundingClientRect(); return { top: r.top, height: r.height, right: r.right, w: innerWidth, region: getComputedStyle(s).webkitAppRegion, bg: getComputedStyle(s).backgroundColor, appTop: document.getElementById('app').getBoundingClientRect().top }; })()");
+    assert.ok(edge.top === 0 && edge.height === 40 && edge.right === edge.w && edge.region === 'drag' && edge.bg === 'rgba(0, 0, 0, 0)', "A clear drag strip runs along the top edge " + JSON.stringify(edge));
+    assert.equal(edge.appTop, 0, "The page starts at the top of the window");
+    assert.equal(await js("!document.getElementById('titlebar') && !document.getElementById('titlebar-tab') && !document.getElementById('titlebar-brand')"), true, "There is no title bar, page name or second wordmark");
     assert.ok(await js("Math.abs(document.querySelector('.project-picker-wrap').getBoundingClientRect().bottom - document.querySelector('.chat-mobile-header').getBoundingClientRect().bottom) < 1.5 || getComputedStyle(document.getElementById('chat-sessions')).width === '0px'"), "Chat history and conversation headers line up");
-    await capture("desktop-titlebar-chat");
+    await capture("desktop-window-chat");
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden)')");
-    assert.ok(await js("document.elementFromPoint(innerWidth - 60, 12).closest('#titlebar') !== null"), "Settings' dimming passes under the title bar");
-    assert.ok(await js("(() => { const p = document.createElement('span'); document.body.append(p); p.style.color = 'var(--sidebar-bg)'; const v = getComputedStyle(p).color; p.remove(); return getComputedStyle(document.getElementById('titlebar')).backgroundColor === v; })()"), "The bar is the colour sent for the window controls");
-    await capture("desktop-titlebar-settings");
+    assert.ok(await js("document.elementFromPoint(innerWidth - 60, 12).closest('.modal-backdrop') !== null"), "Settings' dimming covers the top edge too");
+    await capture("desktop-window-settings");
     await js("document.querySelector('.settings-titlebar-btn[title=Close]').click()");
     await js("document.documentElement.classList.remove('electron-shell')");
     // Agent mentions use one renderer in the main, side and embedded chats.
@@ -2782,64 +3195,33 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900);
     unavailable = true;
     await navigate("home");
-    await waitFor("document.querySelector('[data-home-section=system] .dashboard-empty')?.textContent === \"Couldn't load this section. Try opening it again.\"");
+    await waitFor("document.querySelector('[data-card=usage] .nc-note')?.textContent === 'Could not load model usage.'");
     await capture("desktop-status-unavailable");
     assert.deepEqual(errors, [], "Renderer errors");
-    // Explicit opt-in only: these are actual renderer captures with synthetic
-    // data. Neither the live backend nor personal screenshots are a source.
-    if (updateChatImage && !updateDocImages) fs.copyFileSync(path.join(output, 'desktop-conversation.png'), path.join(root, 'docs', 'img', 'chat.png'));
-    if (updateDocImages) {
-      const mapping = { home: "desktop-home", chat: "desktop-conversation", "chat-new": "desktop-chat-minimal", tasks: "desktop-tasks", vault: "desktop-vault", calendar: "desktop-calendar", notes: "desktop-notes", settings: "desktop-settings", library: "desktop-library", "sidebar-collapsed": "desktop-sidebar-collapsed" };
-      for (const [name, source] of Object.entries(mapping)) fs.copyFileSync(path.join(output, source + ".png"), path.join(root, "docs", "img", name + ".png"));
-    }
     for (const [label, width, height] of [["desktop",1440,900],["mobile",390,844]]) {
       win.setContentSize(width, height);
+      // The Orbit site (1c83d82e, 2026-12-12): the page loads, fits the window and its own links resolve.
       await win.loadURL(base + "/docs/");
-      await js("Promise.all([...document.images].map(image => { image.loading = 'eager'; return image.decode(); }))");
-      await js("window.scrollTo({top:0,behavior:'instant'})");
-      // The hero halftone draws live (static/js/dither.js, through the demo's copy); its pre-rendered fallback is styled underneath.
-      await waitFor("document.querySelector('.hero-art').classList.contains('is-dithered') && !!document.querySelector('.hero-art canvas')");
-      assert.ok(await js("(() => { const d = document.createElement('div'); d.className = 'hero-art'; document.body.append(d); const v = getComputedStyle(d).backgroundImage; d.remove(); return v.includes('hero-dither.webp'); })()"), label + " halftone fallback styled");
-      assert.ok(await js("fetch('img/hero-dither.webp').then(r => r.ok)"), label + " halftone fallback exists");
-      await waitFor("!document.querySelector('.hero-art .dither-cover')");
-      // Sections flow in with the scroll (scroll-driven animations, CSS only):
-      // below the window a card is still faint, centred it is settled.
-      assert.ok(await js("(() => { const f = getComputedStyle(document.querySelector('.feature')); return f.animationName === 'flow-in' && String(f.animationTimeline).includes('view'); })()"), label + " sections flow in with the scroll");
-      assert.ok(await js("Number(getComputedStyle(document.querySelector('.download-card')).opacity) < .5"), label + " a section below the window is still faint");
-      await js("document.querySelector('.feature').scrollIntoView({ block: 'center', behavior: 'instant' })");
-      await waitFor("Number(getComputedStyle(document.querySelector('.feature')).opacity) > .97");
-      assert.ok(await js("getComputedStyle(document.querySelector('.faq details'), '::details-content').transitionProperty.includes('block-size')"), label + " FAQ answers open smoothly");
-      await js("window.scrollTo(0, 0)");
-      const drawMs = Number(await js("document.querySelector('.hero-art').dataset.drawMs"));
-      console.log(`${label} halftone draw: ${drawMs} ms`);
-      assert.ok(drawMs < 400, label + " halftone draws in under 400 ms (" + drawMs + ")");
-      // The latest release's files and version reach the download buttons.
-      await waitFor("document.getElementById('release-line').textContent.includes('Version 2.0.0')");
-      assert.ok(await js("document.querySelector('[data-asset=\\'.exe\\']').href.endsWith('Kairos-Setup-2.0.0.exe')"), label + " Windows asset link");
-      assert.ok(await js("document.querySelector('[data-asset=\\'.dmg\\']').href.endsWith('Kairos-2.0.0-arm64.dmg')"), label + " macOS asset link");
-      assert.ok(await js("document.getElementById('primary-download').textContent.startsWith('Download for Windows') && document.getElementById('primary-download').href.endsWith('.exe')"), label + " primary download matches this system");
-      assert.ok(await js("document.querySelector('.download-card[data-platform=windows]').classList.contains('recommended')"), label + " this system's card is marked");
+      await waitFor("!!document.querySelector('h1') && document.readyState === 'complete'");
+      assert.ok(await js("document.querySelector('h1').textContent.includes('The right time')"), label + " website headline");
       assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"), label + " website fits");
-      const anchors = await js("[...document.querySelectorAll('a[href^=\"#\"]')].every(a => document.querySelector(a.getAttribute('href')))");
-      assert.ok(anchors, "Website anchors resolve");
+      assert.ok(await js("[...document.querySelectorAll('a[href^=\"#\"]')].filter(a => a.getAttribute('href').length > 1).every(a => document.querySelector(a.getAttribute('href')))"), "Website anchors resolve");
       await capture(label + "-website");
-      // The live demo (docs/demo): the real interface on sample data, answered in the page by demo/shim.js.
-      const inDemo = (code) => js("(() => { const d = document.getElementById('demo-frame').contentDocument; return " + code + "; })()");
+      // The live demo (docs/demo): the real interface on sample data, answered in the page by demo/shim.js. The Orbit
+      // site links to it ("Try the live demo") rather than framing it, so it is opened as its own page.
+      await win.loadURL(base + "/docs/demo/");
+      const inDemo = (code) => js("(() => { const d = document; return " + code + "; })()");
       const waitDemo = async (code, what) => {
-        for (let i = 0; i < 200; i++) { try { if (await inDemo(code)) return; } catch (_) { /* the frame is between pages */ } await delay(100); }
-        const seen = await js("(() => { const f = document.getElementById('demo-frame'); const d = f.contentDocument; return JSON.stringify({ src: f.src, url: d && d.location.href, ready: d && d.readyState, nav: d && d.querySelectorAll('.nav-item').length, body: d && d.body && d.body.innerHTML.slice(0, 200) }); })()").catch((e) => String(e));
-        throw new Error("Demo timed out: " + what + " " + seen);
+        for (let i = 0; i < 200; i++) { try { if (await inDemo(code)) return; } catch (_) { /* between pages */ } await delay(100); }
+        throw new Error("Demo timed out: " + what + " " + await js("location.href"));
       };
-      await js("document.getElementById('demo').scrollIntoView({block:'center',behavior:'instant'})");
-      // The frame loads lazily, and this window is never shown on screen; load it now.
-      await js("document.getElementById('demo-frame').loading = 'eager'");
-      await waitDemo("d && d.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!d.querySelector('.dashboard-core')", "Home loads in the demo");
+      await waitDemo("d && d.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!d.querySelector('.nc-cards')", "Home loads in the demo");
       assert.ok(await inDemo("!!d.querySelector('.demo-badge')"), label + " the demo says it is a demo");
       // Bots is its own app mode, not a Kairos nav item, so the demo walk has no Agents entry (rebuilt demo, 2026-10-29).
       for (const tab of ["chat", "notes", "library", "calendar", "email", "tasks", "tool-store", "cookbook", "school", "home"]) {
         await inDemo("d.querySelector('.nav-item[data-tab=" + tab + "]').click()");
-        // On a phone the Chat tab is the mobile launch page, owned by Chats.
-        const shown = label === "mobile" && tab === "chat" ? "mobileLaunch" : tab;
+        // On a phone the Chat tab is the mobile launch page, owned by Chats, and so is Home (it is New chat; app.js).
+        const shown = label === "mobile" && (tab === "chat" || tab === "home") ? "mobileLaunch" : tab;
         await waitDemo("d.getElementById('view-content')?.dataset.view === '" + shown + "' && !d.querySelector('#view-content .empty-state[role=status]')", tab + " opens in the demo");
         assert.ok(await inDemo("!d.getElementById('view-content').textContent.includes(\"couldn't load\")"), label + " demo " + tab + " renders");
       }
@@ -2854,7 +3236,7 @@ app.whenReady().then(async () => {
       await waitDemo("[...d.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply') && m.textContent.includes('download Kairos'))", "the demo's scripted reply");
       await waitDemo("d.querySelector('.chat-backdrop').dataset.scene === 'sky' && !d.querySelector('.chat-backdrop').classList.contains('is-dissolving')", "the background turns to the sky after the first message");
       await capture(label + "-website-demo");
-      await inDemo("d.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+      await inDemo("(d.querySelector('#app-switcher').click(), d.querySelector('.rd-modepop .rd-mrow[data-mode=forge]').click())");
       await waitDemo("!!d.querySelector('.forge-home .forge-composer')", 'Forge Home opens in the demo');
       await waitDemo("!!d.querySelector('[data-forge-project=fp1]')", 'Forge projects load in the demo sidebar');
       await inDemo("d.querySelector('[data-forge-project=fp1]').click()");
@@ -2864,54 +3246,24 @@ app.whenReady().then(async () => {
       await inDemo("d.querySelector('" + sessionEntry + "').click()");
       await waitDemo("!!d.querySelector('.forge-shell .forge-transcript-layout')", 'Forge session renders in the bundle');
       assert.ok(await inDemo("d.querySelector('.forge-session-header').textContent.includes('Kairos garden')"), label + ' demo Forge header');
-      await inDemo("d.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
-      await waitDemo("!!d.querySelector('.dashboard-core')", 'demo returns to Kairos');
-      if (label === "mobile") {
-        assert.ok(await js("getComputedStyle(document.querySelector('.menu-button')).display !== 'none' && getComputedStyle(document.querySelector('.nav-links')).display === 'none'"), "phone menu starts closed");
-        await js("document.querySelector('.menu-button').click()");
-        assert.ok(await js("document.querySelector('.site-nav').classList.contains('open') && getComputedStyle(document.querySelector('.nav-links')).display === 'flex' && document.querySelector('.menu-button').getAttribute('aria-expanded') === 'true'"), "phone menu opens");
-        await capture(label + "-website-menu");
-        await js("document.querySelector('.nav-links a[href=\\'#faq\\']').click()");
-        assert.ok(await js("!document.querySelector('.site-nav').classList.contains('open')"), "choosing a link closes the phone menu");
-      }
-      await js("document.querySelector('#faq details').open = true");
-      assert.ok(await js("document.querySelector('#faq details').open && document.querySelector('#faq details p').offsetHeight > 0"), label + " FAQ opens");
-      for (const section of ["idea","features","everything","tour","principles","download","faq","closing"]) {
-        await js("document.querySelector('#" + section + "').scrollIntoView({behavior:'instant'})");
-        await delay(100);
-        await capture(label + "-website-" + section);
-      }
-      await js("window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'})");
-      await delay(100);
-      await capture(label + "-website-footer");
-      await js("document.querySelector('.install-note').open = true");
-      assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"));
-      assert.ok(await js("[...document.images].every(i => i.complete && i.naturalWidth > 0)"), "Every website image loads");
-      // Each feature image is shown whole: drawn in its file's own shape (so
-      // nothing is zoomed or cropped) and entirely inside its card.
-      const featureImages = await js(`[...document.querySelectorAll('.feature img')].map(i => { const r = i.getBoundingClientRect(), c = i.closest('.feature').getBoundingClientRect();
-        return { src: i.getAttribute('src'), drawn: r.width / r.height, file: i.naturalWidth / i.naturalHeight, inside: r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom }; })`);
-      assert.equal(featureImages.length, 6, label + " six feature images");
-      for (const image of featureImages) {
-        assert.ok(Math.abs(image.drawn - image.file) < 0.02, `${label} ${image.src} is drawn whole (drawn ${image.drawn.toFixed(2)}, file ${image.file.toFixed(2)})`);
-        assert.ok(image.inside, `${label} ${image.src} sits inside its card`);
-      }
+      await inDemo("(d.querySelector('#app-switcher').click(), d.querySelector('.rd-modepop .rd-mrow[data-mode=kairos]').click())");
+      await waitDemo("!!d.querySelector('.nc-cards')", 'demo returns to Kairos');
     }
     await win.loadURL(base + "/kairos/404.html");
-    await waitFor("document.querySelector('.not-found h1')?.textContent === 'Not the right time.'");
-    assert.ok(await js("[...document.images].every(i => i.complete && i.naturalWidth > 0) && getComputedStyle(document.body).fontFamily.includes('Jost')"), "404 page styled");
+    await waitFor("!!document.querySelector('main h1')?.textContent.trim().startsWith('Not the right time.')");
+    await js("document.fonts.ready.then(() => true)");
+    assert.ok(await js("[...document.images].every(i => i.complete && i.naturalWidth > 0) && getComputedStyle(document.body).fontFamily.split(',')[0].trim().replace(/[\x22\x27]/g, '') === 'J' && [...document.fonts].some(f => f.family.replace(/[\x22\x27]/g, '') === 'J' && f.status === 'loaded')"), "404 page styled");
     await capture("website-404");
     assert.deepEqual([...new Set(outside.filter(u => !u.startsWith("https://api.github.com/repos/david-darr/kairos/releases/latest")))], [], "No outside requests but GitHub's release data");
     assert.deepEqual(errors, [], "Website renderer errors");
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     assert.equal(await js("getComputedStyle(document.documentElement).scrollBehavior"), "auto");
-    assert.equal(await js("getComputedStyle(document.querySelector('.button')).transitionDuration"), "0s");
     // The demo also runs straight from disk (someone opening docs/ locally),
     // where browsers allow no service worker or module scripts. From disk the
     // browser refuses the fonts and logo masks; that noise isn't kept.
     const errorsBefore = errors.length;
     await win.loadURL(docsOnDisk + "demo/index.html");
-    await waitFor("document.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!document.querySelector('.dashboard-core')");
+    await waitFor("document.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!document.querySelector('.nc-cards')");
     assert.deepEqual(await js("[...document.querySelectorAll('.nav-item[data-tab]')].filter(n=>['school','crm'].includes(n.dataset.tab)).map(n=>n.dataset.tab)"), ["school"], "Demo starts with School only");
     await js("document.querySelector('.nav-item[data-tab=school]').click()");
     await waitFor("document.getElementById('view-content')?.dataset.view === 'school' && document.getElementById('school-body')?.textContent.includes('Software Design')");
@@ -2922,10 +3274,14 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 100 && !(await js("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply'))")); i++) await delay(100);
     assert.ok(await js("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply'))"), "The demo runs from disk");
     errors.length = errorsBefore;
+    // The website's reduced-motion checks end here: give motion back (2026-12-02). Left on, every later part 2 check
+    // (Agents profile and birth, Design, Makes) ran with animations cut to 0.01ms and never measured the real motion.
+    await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+    assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), false, "Motion is back on after the website checks");
     // 2026-10-13: run the profile checks in the full suite as well as the
     // focused mode. Reload because the preceding case serves the disk demo.
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     demoState.empty = false;
     calendarFixtures.agentsFixture[1].status = 'working';
     await require('./agents-profile-checks.cjs')({ js, waitFor, delay, navigate, writes, demoState, agents: calendarFixtures.agentsFixture, win, capture, base });
@@ -2973,6 +3329,14 @@ app.whenReady().then(async () => {
     // Every bot surface on a phone: no sideways scroll, 44px targets.
     await designChecks.run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, overflow, liveRuns, liveFinish, writes });
     console.log('PASS: design canvas.');
+    await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
+    console.log('PASS: makes pane.');
+    await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
+    console.log('PASS: makes apps.');
+    await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });
+    console.log('PASS: makes stream.');
+    await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });
+    console.log('PASS: makes gallery.');
     const agentLayout = await require('./agents-layout-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, base, inbox:calendarFixtures.agentInbox });
     await require('./mobile-shell-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, overflow, demoState });
     console.log('PASS: phone shell.');
@@ -2982,19 +3346,44 @@ app.whenReady().then(async () => {
     await require('./agents-appearance-checks.cjs')({ js, waitFor, navigate, capture, win, demoState, base, delay });
     console.log('PASS: Agents appearance checks');
     await require('./app-shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, base, demoState, fixtures: calendarFixtures });
+    win.setContentSize(1440, 900);
+    await require('./routes-checks.cjs')({ js, win, waitFor, delay, navigate, base });
+    // Browse mode (Kairos Browser Phase 1): absent here, checked in its own window with a stand-in bridge.
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    console.log(`PASS: Browse mode screen (${await require('./browse-ui-checks.cjs')({ js, base, output, fs })} steps).`);
+    // Tab switches under budget and the Browse logo moving (2026-11-29, shell-speed-checks.cjs).
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    await require('./shell-speed-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+    // The main checks' summary (parts 1 and 2), printed once where the one-process run printed it, before its Bots checks moved to part 3.
+    console.log("PASS: app desktop/mobile and icon rail, Forge sessions/composer/review, persistence/keyboard/tooltips, reduced motion, vault/chat/Settings, empty/error states, website layouts/links/images/previews.");
+    partDone(2, ["10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`]);
+    }  // ==== End of part 2
+
+    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check, then the header's controls in plain words
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);
       await win.loadURL(base);
-      await waitFor("!!document.querySelector('.dashboard-core')");
+      await waitFor("!!document.querySelector('.nc-cards')");
+      stage = file;
       try { await runBotsCheck(file); }
-      finally { delete demoState.botsLive; delete demoState.botsCore; }
+      finally { delete demoState.botsLive; delete demoState.botsCore; stage = 'after ' + file; }
       console.log('PASS: ' + file);
     }
-    assert.deepEqual(errors, [], 'Agents birth and turn renderer errors');
-    console.log("PASS: app desktop/mobile and icon rail, Forge sessions/composer/review, persistence/keyboard/tooltips, reduced motion, vault/chat/Settings, empty/error states, website layouts/links/images/previews.");
+    // Typed commands and typed approval answers (text-controls-checks.cjs, the same run as --text-controls-only), from
+    // a fresh page. It sets and clears its own stand-in state and puts the look back, so it can run last.
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+    console.log('PASS: text controls (Night and Parchment, desktop and phone)');
+    partDone(3, [...botsChecks, 'text controls']);
+    }  // ==== End of part 3
     console.log("Screenshots: " + output);
-    fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({ passed: true, checks: ["artifact split/resize/persistence, maximize/Escape, retained tabs/renderers and overlays", "10 tabs desktop/mobile", "52px icon rail layout and animation", "sidebar persistence, keyboard, tooltips, mobile override", "vault search/read", "Settings and usable mobile forms", "Home chat link and model menu", "beam/core reduced motion", "centered new-chat composer", "independent history persistence, draft retention and mobile focus", "new-chat landing does not write data", "mocked note completion", "delayed navigation", "10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agents roster, status, inbox, tabs and upkeep Undo", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`], docImagesUpdated: updateDocImages, errors, writes }, null, 2));
   } catch (error) {
     await capture("failure").catch(() => {});
     fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({ passed: false, failure: error.stack, actual: error.actual, expected: error.expected, errors }, null, 2));

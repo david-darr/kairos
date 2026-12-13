@@ -3,12 +3,14 @@
    this file holds the tokens and the movement. No raw colours: every value
    derives from the theme, so Appearance carries through. Movement runs only
    when the system allows motion, pauses off screen and in a hidden window,
-   and never uses SVG filters. */
+   and never animates an SVG filter (the one static blur is the flat finish's floor shadow). */
 
 :root {
   --m-point: var(--point);
   --m-stage: var(--bg-panel-solid);
   --m-shadow: rgba(var(--shade-rgb), .13);
+  /* The flat finish's soft floor shadow: black, .45 on a dark stage and .18 on a light one, easing between by the stage's lightness. */
+  --m-shadow-soft: oklab(from var(--m-stage) 0 0 0 / calc(.45 - .27 * clamp(0, (l - .3) / .4, 1)));
   --m-halo: var(--k-gold-hi);
   --m-danger: var(--danger);
   --m-ripple: var(--accent);
@@ -33,11 +35,12 @@ kairos-mascot {
 kairos-mascot > svg { width: 100%; height: 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* 2026-11-23 motion exception: the pose, blink, hop and loop timings below (raw seconds and ease keywords) are Kip's own, matched to his idle drawing; the app tokens do not apply. */
   kairos-mascot .ajar .aj-pt { transition: transform .35s ease, opacity .35s; }
   kairos-mascot .ajar .aj-tilt { transition: transform .35s ease; }
   kairos-mascot .ajar .aj-eyes { transition: transform .3s ease; }
   kairos-mascot .ajar:is([data-state=listening], [data-state=speaking]) :is(.aj-pt, .aj-eye, .aj-mouth, .aj-voice) { transition: transform .12s ease-out, opacity .12s; }
-  kairos-mascot.kip-swap > svg { animation: kip-swap .28s ease-out; }
+  kairos-mascot.kip-swap > svg { animation: kip-swap .28s ease-out; } /* Kip's own swap, unchanged (2026-11-23) */
   kairos-mascot .ajar .aj-breathe { animation: aj-breathe 3.8s ease-in-out infinite alternate; }
   kairos-mascot .ajar[data-state=idle] .aj-eye { animation: aj-blink 4.6s infinite; }
   kairos-mascot .ajar[data-state=idle] .aj-eyes { animation: aj-glance 9s infinite; }
@@ -162,3 +165,9 @@ kairos-mascot[still] * { animation: none !important; transition: none !important
 :root:not([data-mascot="off"]) .agent-call-orb::before, :root:not([data-mascot="off"]) .agent-call-orb-core { display: none; }
 :root:not([data-mascot="off"]) .agent-call-orb kairos-mascot { display: block; width: 100%; height: 100%; --m-stage: var(--ui-wash, var(--bg-panel-solid)); }
 .agent-call-orb .ajar:is([data-state=listening], [data-state=speaking]) .aj-voice { opacity: calc(.14 + var(--m-v) * .4); transform: scale(calc(1 + var(--m-v) * .32)); }
+
+/* 2.2.1: every assistant message carries a mascot, and laying out hundreds of
+   them made each send re-layout the whole chat (about 250 ms at 200 messages).
+   The mascot always has a fixed size, so it can skip its own layout and paint
+   while it is off screen without moving anything around it. */
+.msg kairos-mascot { contain: strict; content-visibility: auto; }

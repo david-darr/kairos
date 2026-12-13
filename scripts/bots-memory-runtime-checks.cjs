@@ -46,7 +46,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
     delete demoState.botsMemoryRuntime;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__prior = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.message)));
       window.addEventListener('unhandledrejection', e => window.__errs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason))); return true; })()`);

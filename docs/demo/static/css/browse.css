@@ -1,0 +1,431 @@
+/* Browse uses the surrounding appearance for the rail and insets the
+   native page beside it. Site controls stay inside the trusted shell.
+
+   2026-11-24: Browse has the normal Kairos sidebar. Its own content (address, pins, tabs, tools) is put into #nav
+   (views/browse.js placeSide), where the rules marked "in the sidebar" below style it with the redesign tokens; a
+   detached Browse window and a window narrower than a desktop have no such sidebar and draw the same content as a
+   panel beside the page, the older rules. */
+
+html[data-app-mode="browse"] #view-content { padding: 0; }
+
+.browse-window { margin: 0; overflow: hidden; }
+/* The appearance layers are positioned at z-index 0. Put the browser chrome
+   on the same foreground plane as #app in the primary window. */
+.browse-window #browse-window { position: relative; z-index: 1; height: 100dvh; }
+.browse-view { height: 100%; min-height: 0; }
+.browse {
+  --browse-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  display: flex; height: 100%; min-height: 0; gap: 10px; padding: 9px; box-sizing: border-box;
+}
+
+/* -- the sidebar as a panel (a detached window, a narrow window) */
+.browse-side:not(.is-docked) {
+  flex: 0 0 260px; min-width: 0; display: flex; flex-direction: column; gap: 9px;
+  box-sizing: border-box; padding: 10px; border-radius: 15px;
+  background: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);
+  font-family: var(--k-font-sans, system-ui, sans-serif); font-size: 14px; color: var(--text);
+  overflow-y: auto; overflow-x: hidden;
+}
+.browse.side-hidden .browse-side { flex: 0 0 52px; min-width: 52px; max-width: 52px; padding: 4px; }
+.browse-side > [hidden], .browse-side > div:empty { display: none !important; }
+.browse-top, .browse-bottom { display: flex; align-items: center; gap: 2px; }
+.browse-spacer, .browse-grow { flex: 1; }
+.browse-icon-btn {
+  display: inline-grid; place-items: center; flex-shrink: 0;
+  font: inherit; color: var(--text-dim); background: transparent; border: 0; border-radius: 6px;
+  min-width: 30px; height: 30px; padding: 0 6px; cursor: pointer;
+}
+.browse-icon-btn:hover:not(:disabled) { background: var(--accent-dim); color: var(--text); }
+.browse-icon-btn:disabled { opacity: .4; cursor: default; }
+.browse-icon-btn:focus-visible, .browse-tab-main:focus-visible, .browse-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.browse-address-row {
+  display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 10px;
+  background: color-mix(in srgb, var(--bg-panel-solid) 62%, var(--sidebar-bg)); border: 1px solid var(--border); border-radius: 11px;
+}
+.browse-address-row:focus-within, .browse-address-row.open { border-color: var(--accent); }
+.browse-address { flex: 1; min-width: 0; font: inherit; color: var(--text); background: transparent; border: 0; outline: none; }
+/* redesign.css styles every input through .kairos-redesign :is(input:not(...)x5),
+   which outranks any reasonable selector here; only the font needs to win. */
+.browse-address { font-family: var(--k-font-sans, system-ui, sans-serif) !important; font-weight: 600; padding: 0 !important; box-shadow: none !important; }
+.browse-address-extras { display: flex; align-items: center; gap: 2px; }
+.browse-blocked {
+  font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 5px;
+  background: var(--danger); color: var(--bg-panel-solid);
+}
+.browse-site-btn { color: var(--success); }
+
+.browse-suggest, .browse-site {
+  list-style: none; margin: 0; padding: 6px; background: var(--bg-panel-solid);
+  border: 1px solid var(--border-strong); border-radius: 10px;
+}
+.browse-suggest li { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.browse-suggest li.selected, .browse-suggest li:hover { background: var(--accent-dim); }
+.browse-suggest-title { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-suggest-url { color: var(--text-faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.browse-site { display: flex; flex-direction: column; gap: 8px; padding: 12px; font-family: var(--k-font-sans, system-ui, sans-serif); font-size: 13px; }
+.browse-site-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.browse-secure { color: var(--success); font-size: 12px; }
+.browse-insecure { color: var(--danger); font-size: 12px; }
+.browse-site-label, .browse-side-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); }
+.browse-site-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.browse-site-row select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px; }
+.browse-site-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.browse-pins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.browse-pin-slot { position: relative; min-width: 0; }
+.browse-pin {
+  width: 100%; height: 49px; display: grid; place-items: center; cursor: pointer;
+  background: color-mix(in srgb, var(--sidebar-bg) 45%, var(--bg-panel-solid));
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.browse-pin:hover { background: var(--bg-panel-solid); border-color: var(--border-strong); }
+.browse-pin.active {
+  background: var(--bg-panel-solid); border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), 0 2px 4px var(--border);
+}
+.browse-pin .browse-favicon { width: 20px; height: 20px; }
+.browse-pin-tip {
+  display: none; position: absolute; z-index: 3; top: calc(100% + 5px); left: 0;
+  width: 145px; padding: 8px 10px; border: 1px solid var(--border-strong);
+  border-radius: 9px; background: var(--bg-panel-solid); color: var(--text); pointer-events: none;
+  box-shadow: 0 5px 15px var(--border);
+}
+.browse-pin-tip > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-pin-tip > span { font-size: 12px; color: var(--text-dim); }
+.browse-pin-slot:nth-child(3n) .browse-pin-tip { left: auto; right: 0; }
+.browse-pin-slot:nth-child(3n - 1) .browse-pin-tip { left: 50%; transform: translateX(-50%); }
+.browse-pin:hover + .browse-pin-tip, .browse-pin:focus-visible + .browse-pin-tip { display: block; }
+.browse-pin-more { position: absolute; top: 2px; right: 2px; min-width: 21px; height: 21px; opacity: 0; }
+.browse-pin-more svg { width: 13px; height: 13px; }
+.browse-pin-slot:hover .browse-pin-more, .browse-pin-slot:focus-within .browse-pin-more { opacity: 1; }
+.browse-folder { margin-top: 5px; }
+.browse-folder-row { display: flex; align-items: center; gap: 3px; }
+.browse-folder-toggle {
+  flex: 1; min-width: 0; min-height: 35px; display: flex; align-items: center; gap: 8px;
+  padding: 0 6px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.browse-folder-toggle:hover { background: var(--accent-dim); }
+.browse-folder-toggle:focus-visible, .browse-new-tab:focus-visible { outline: 2px solid var(--accent); }
+.browse-folder-toggle > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-folder-icon { display: inline-grid; place-items: center; color: var(--accent); }
+.browse-folder-chevron { color: var(--text-dim); font-size: 17px; }
+.browse-folder-toggle[aria-expanded="true"] .browse-folder-chevron { transform: rotate(90deg); }
+.browse-folder-contents { padding: 4px 0 1px; }
+.browse-pin-editor-dialog {
+  width: min(365px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+  padding: 0; border: 0; border-radius: 12px; color: var(--text); background: var(--bg-panel-solid);
+}
+.browse-pin-editor-dialog::backdrop { background: rgb(var(--on-image-shade) / .30); }
+.browse-pin-editor {
+  display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-panel-solid); color: var(--text);
+}
+.browse-pin-editor-label { display: grid; gap: 5px; min-width: 0; }
+.browse-pin-editor :is(input, select) {
+  width: 100%; box-sizing: border-box; padding: 6px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px;
+}
+.browse-new-row { display: flex; align-items: center; gap: 3px; border-top: 1px solid var(--border); padding-top: 5px; }
+.browse-new-row .browse-new-tab { flex: 1; }
+.browse-favicon { width: 16px; height: 16px; flex: 0 0 16px; border-radius: 3px; object-fit: contain; }
+.browse-favicon-letter {
+  display: inline-flex; align-items: center; justify-content: center; font-size: 10px;
+  background: var(--accent-dim); color: var(--text-dim);
+}
+
+.browse-tabs { display: flex; flex-direction: column; gap: 2px; }
+.browse-new-tab { font: inherit; color: var(--text-dim); background: transparent; border: 0; text-align: left; padding: 8px; border-radius: 7px; cursor: pointer; white-space: pre; }
+.browse-new-tab:hover { background: var(--accent-dim); color: var(--text); }
+.browse-tab-group { display: flex; flex-direction: column; gap: 2px; }
+.browse-divider { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
+.browse-tab { display: flex; align-items: center; border-radius: 7px; }
+.browse-tab.active { background: var(--bg-panel-solid); box-shadow: 0 0 0 1px var(--border); }
+.browse-tab:hover:not(.active) { background: var(--accent-dim); }
+.browse-tab-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; font: inherit; color: var(--text-dim);
+  background: transparent; border: 0; text-align: left; padding: 7px 8px; cursor: pointer;
+}
+.browse-tab.active .browse-tab-main { color: var(--text); }
+.browse-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-tab-audio { font-size: 11px; color: var(--text-faint); }
+.browse-tab-close { visibility: hidden; }
+.browse-tab:hover .browse-tab-close, .browse-tab.active .browse-tab-close, .browse-tab-close:focus-visible { visibility: visible; }
+
+.browse-botwork { display: flex; flex-direction: column; gap: 2px; }
+.browse-botwork-row { display: flex; align-items: center; gap: 8px; font: inherit; color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; text-align: left; cursor: pointer; }
+.browse-bot-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: 0 0 8px; }
+
+/* -- page column */
+.browse-page {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg-panel-solid); border: 1px solid var(--border); border-radius: 16px;
+}
+.browse-strips:empty { display: none; }
+.browse-strips > div:empty { display: none; }
+.browse-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.browse-strip[hidden] { display: none; }
+.browse-strip > span:first-child { flex: 1 1 240px; min-width: 0; }
+.browse-prompt { background: var(--accent-dim); }
+.browse-notice.error { color: var(--danger); }
+.browse-remember { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+.browse-find-input { flex: 1 1 200px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 5px 8px; }
+.browse-find-count { color: var(--text-faint); min-width: 70px; }
+.browse-ask-text { flex: 1 1 320px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 10px; resize: vertical; }
+.browse-ask-status { color: var(--text-faint); }
+.browse-ask-btn { color: var(--accent); }
+
+/* Main uses these bounds and rounds the matching native view. */
+.browse-viewport { flex: 1; min-height: 0; margin: 1px; border-radius: 14px; background: var(--bg-panel-solid); }
+.browse-viewport[hidden], .browse-inner[hidden] { display: none; }
+.browse-inner { flex: 1; min-height: 0; overflow: auto; }
+
+
+.browse-internal { max-width: 860px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.browse-internal-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.browse-internal-head h2 { margin: 0; flex: 1; font-size: 20px; }
+.browse-page-search { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 10px; min-width: 200px; }
+.browse-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.browse-list li { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); padding: 4px 0; }
+.browse-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font: inherit; color: var(--text); background: transparent; border: 0; text-align: left; padding: 6px 4px; cursor: pointer; border-radius: 6px; }
+.browse-list-main.static { cursor: default; }
+.browse-list-main:not(.static):hover { background: var(--accent-dim); }
+.browse-list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-list-meta { color: var(--text-faint); font-size: 12px; margin: 0; }
+.browse-empty { color: var(--text-faint); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .browse-side:not(.is-docked) { transition: flex-basis var(--rd-dur-fade) var(--rd-ease); }
+}
+
+/* -- home screen (Speed Dial, browseHome.js) */
+.browse-home { position: relative; min-height: 100%; display: flex; justify-content: center; overflow: hidden; }
+.browse-home-backdrop { position: absolute; inset: 0; background-size: cover; background-position: center; }
+.browse-home-dim { position: absolute; inset: 0; background: rgb(var(--on-image-shade)); pointer-events: none; }
+/* The Kairos background: the app's own ground shows through the page panel. */
+.browse-page:has(.browse-home[data-background="kairos"]:not([hidden])) { background: transparent; }
+.browse-home-body { position: relative; width: min(920px, 100%); padding: 56px 24px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; }
+.browse-home-gear { position: absolute; top: 12px; right: 12px; z-index: 2; width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--bg-panel); color: var(--text); font-size: 16px; cursor: pointer; }
+.browse-home-gear:hover { border-color: var(--border-strong); }
+
+.browse-home-search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: 12px;
+  background: var(--bg-panel-solid); border: 1px solid var(--border-strong); max-width: 620px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.browse-home-search:focus-within { border-color: var(--accent); }
+.browse-home-g { width: 24px; height: 24px; border-radius: 6px; background: var(--on-image); color: var(--google-blue); font: 700 14px/24px system-ui, sans-serif; text-align: center; }
+.browse-home-search-input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: transparent !important; border: 0 !important; outline: none; padding: 0 !important; box-shadow: none !important; }
+
+.browse-dials { --tile: 150px; display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); justify-content: center; gap: 16px; }
+.browse-home[data-tiles="small"] .browse-dials { --tile: 112px; }
+.browse-home[data-tiles="large"] .browse-dials { --tile: 196px; }
+.browse-dial { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.browse-dial.dragging { opacity: .5; }
+.browse-dial-open { aspect-ratio: 16 / 10; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer;
+  background: var(--bg-panel-solid); display: flex; align-items: center; justify-content: center; transition: transform var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease); }
+.browse-dial-open:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+.browse-dial-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browse-dial-picture { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.browse-dial-letter { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box;
+  color: var(--on-image); font: 600 15px/1.2 var(--k-font-sans, system-ui, sans-serif); text-align: center; overflow: hidden; word-break: break-word; }
+.browse-dial-add { font-size: 28px; color: var(--text-dim); background: var(--bg-panel); border-style: dashed; }
+.browse-dial-name { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; color: var(--text); text-align: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 18px; text-shadow: 0 1px 2px rgba(var(--on-image-shade), .25); }
+.browse-dial-name > span { overflow: hidden; text-overflow: ellipsis; }
+.browse-dial-pin { border: 0; background: transparent; color: var(--accent); cursor: pointer; font-size: 15px; padding: 0 2px; }
+.browse-home-label { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-faint); }
+.browse-home-suggest-label { margin-top: 8px; }
+.browse-home-note { margin: 0; color: var(--text-dim); font-size: 13px; }
+
+.browse-home-menu { position: absolute; z-index: 3; min-width: 190px; display: flex; flex-direction: column; padding: 6px; border-radius: 10px;
+  background: var(--bg-panel-solid); border: 1px solid var(--border-strong); box-shadow: 0 12px 30px rgba(var(--on-image-shade), .25); }
+.browse-home-menu button { font: inherit; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+.browse-home-menu button:hover, .browse-home-menu button:focus-visible { background: var(--accent-dim); }
+
+.browse-home-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 14px; border-radius: 12px;
+  background: var(--bg-panel-solid); border: 1px solid var(--border-strong); max-width: 620px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.browse-home-form label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; font-size: 12px; color: var(--text-dim); }
+.browse-home-form-actions { display: flex; gap: 8px; margin-left: auto; }
+.browse-home-error { flex-basis: 100%; color: var(--danger); font-size: 12px; }
+.browse-home-error:empty { display: none; }
+
+.browse-home-customize { position: absolute; top: 56px; right: 12px; z-index: 3; width: min(300px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px;
+  padding: 14px; border-radius: 12px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong); box-shadow: 0 12px 30px rgba(var(--on-image-shade), .25); font-size: 13px; }
+.browse-home-customize[hidden] { display: none; }
+.browse-home-customize-head { display: flex; justify-content: space-between; align-items: center; }
+.browse-home-choice { display: flex; align-items: center; gap: 8px; }
+.browse-home-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.browse-home-row input[type="file"] { max-width: 150px; font-size: 11px; }
+.browse-home-slider { display: flex; flex-direction: column; gap: 4px; }
+
+/* -- right-click tab menu, inside the sidebar under its tab */
+/* On a colour or picture of the person's choosing, names and labels go light so they read on dark grounds. */
+.browse-home:not([data-background="kairos"]) .browse-dial-name,
+.browse-home:not([data-background="kairos"]) .browse-home-body > .browse-home-label,
+.browse-home:not([data-background="kairos"]) .browse-home-note { color: var(--on-image); text-shadow: 0 1px 3px rgba(var(--on-image-shade), .7); }
+/* redesign.css restyles every input; the colour picker must stay a swatch. */
+.browse-home-row input[type="color"] { width: 44px !important; height: 28px !important; padding: 0 !important; border-radius: 6px !important; background: none !important; cursor: pointer; }
+
+/* -- icon buttons (Kairos line icons) */
+.browse-icon-btn { display: inline-flex; align-items: center; justify-content: center; }
+.browse-icon-btn svg { display: block; }
+.browse-icon-btn:active:not(:disabled) { transform: translateY(1px); }
+
+/* -- collapsed rail: the open tabs as icons */
+.browse-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 0; flex: 1; }
+.browse-rail[hidden] { display: none; }
+.browse-rail .browse-divider { width: 28px; }
+.browse-rail-tabs { display: flex; flex-direction: column; align-items: center; gap: 4px; overflow-y: auto; min-height: 0; padding: 2px 0; }
+.browse-rail-tab { width: 38px; height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: center; border-radius: 9px;
+  border: 1px solid transparent; background: transparent; cursor: pointer; }
+.browse-rail-tab:hover { background: var(--accent-dim); }
+.browse-rail-tab.active { background: var(--bg-panel-solid); border-color: var(--border-strong); }
+.browse-rail-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.browse-rail-tab .browse-favicon { width: 18px; height: 18px; flex-basis: 18px; }
+
+/* -- Customize: Browse's own look */
+.browse-look-choice { display: flex; align-items: center; gap: 8px; }
+.browse-look-swatches { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 24px; }
+.browse-look-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-strong); cursor: pointer; padding: 0; }
+.browse-look-swatch.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browse-look-picker { width: 32px !important; height: 26px !important; padding: 0 !important; border-radius: 6px !important; background: none !important; }
+.browse-look-chips { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 24px; }
+.browse-look-chips .btn.active { background: var(--accent-dim); }
+.browse-look-art { margin-left: 24px; max-width: calc(100% - 24px); }
+
+/* Chameleon: colours change with the open site; a short fade, none with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-browse-chameleon] body, html[data-browse-chameleon] .browse-page,
+  html[data-browse-chameleon] .browse-address-row, html[data-browse-chameleon] .browse-tab {
+    transition: background-color var(--rd-dur-sheet) var(--rd-ease), color var(--rd-dur-sheet) var(--rd-ease), border-color var(--rd-dur-sheet) var(--rd-ease);
+  }
+}
+
+/* Browser settings sections, the password manager and its strips (Kairos
+   Browser feedback, 2026-11-06). */
+.browse-settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.browse-settings-title { margin: 0; font-size: 15px; flex: 1; }
+.browse-pw-form, .browse-pw-unlock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; }
+.browse-pw-form > input, .browse-pw-pass { flex: 1 1 220px; min-width: 0; }
+.browse-pw-pass { display: flex; gap: 6px; }
+.browse-pw-pass input { flex: 1; min-width: 0; }
+.browse-pw-unlock > span { flex: 1 1 100%; color: var(--text-dim); }
+.browse-pw-editing { display: block !important; }
+.browse-pw-secret { font-family: var(--font-mono, ui-monospace, monospace); color: var(--text); user-select: all; word-break: break-all; }
+.browse-pw-suggest { background: var(--accent-dim); }
+.browse-pw-bot-use { padding: 6px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.browse-pw-bots { font-weight: 600; }
+.browse-settings-section .browse-list li { flex-wrap: wrap; }
+
+/* -- cameras, microphones and screen sharing (browser-media.js) */
+.browse-tab-live { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: 0 0 8px; }
+.browse-capture { background: var(--accent-dim); }
+.browse-capture-text { display: flex; align-items: center; gap: 8px; }
+.browse-capture-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); flex: 0 0 9px; animation: browse-live 1.6s ease-in-out infinite; }
+@keyframes browse-live { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .browse-capture-dot { animation: none; } }
+.browse-screen-ask { margin: 0; color: var(--text-dim); }
+.browse-screen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.browse-screen-source { display: flex; flex-direction: column; gap: 6px; padding: 8px; font: inherit; font-size: 12px; color: var(--text-dim); text-align: left;
+  background: var(--bg-panel-solid); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; min-width: 0; }
+.browse-screen-source:hover { background: var(--accent-dim); }
+.browse-screen-source.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
+.browse-screen-source:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.browse-screen-thumb { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: var(--bg); border-radius: 6px; }
+.browse-screen-thumb.empty { display: block; }
+.browse-screen-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-screen-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ===== in the sidebar (2026-11-24) =====================================================================================
+   Browse's part of Kairos's own sidebar: the address field, pins, tabs and tools sit in #nav under the logo, above Search,
+   the profile row and Settings, which are the app's. The panel is the redesign's glass (redesign-sidebar.css), so there
+   is no panel of its own here: just the rows, in the sidebar's ink and the role radii (tile 14, field 18). Only while
+   the content is docked there (.is-docked); the panel form above is untouched. */
+html[data-app-mode="browse"].kairos-redesign nav#nav { gap: 0; padding: 0 2px 4px; margin: 0 -2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.browse-side.is-docked {
+  flex: 1 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; box-sizing: border-box;
+  padding: 2px 0 0; font-family: var(--rd-font-ui); font-size: 14px; color: var(--rd-ink);
+}
+.browse-side.is-docked > [hidden], .browse-side.is-docked > div:empty { display: none !important; }
+.browse-side.is-docked .browse-top, .browse-side.is-docked .browse-bottom { gap: 2px; justify-content: space-between; }
+.browse-side.is-docked .browse-top { padding: 0 2px; }
+.browse-side.is-docked .browse-bottom { padding: 8px 2px 0; border-top: 1px solid var(--rd-line); }
+.browse-side.is-docked .browse-icon-btn {
+  width: 34px; min-width: 34px; height: 34px; padding: 0; border-radius: 11px; color: var(--rd-ink-dim); --rd-press: .9;
+}
+.browse-side.is-docked .browse-icon-btn:hover:not(:disabled) { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-icon-btn[aria-expanded="true"] { background: var(--rd-raised); color: var(--rd-ink); box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
+.browse-side.is-docked .browse-ask-btn { color: var(--accent); }
+.browse-side.is-docked :is(.browse-icon-btn, .browse-tab-main, .browse-pin, .browse-new-tab, .browse-folder-toggle, .browse-botwork-row, .browse-rail-tab):focus-visible {
+  outline: 2px solid var(--rd-focus); outline-offset: -2px;
+}
+.browse-side.is-docked .browse-address-row {
+  min-height: 40px; padding: 0 6px 0 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-surface);
+}
+.browse-side.is-docked .browse-address-row:focus-within, .browse-side.is-docked .browse-address-row.open { border-color: var(--rd-gold); }
+.browse-side.is-docked .browse-address { font-weight: 500; font-size: 14px; }
+.browse-side.is-docked .browse-address::placeholder { color: var(--rd-ink-faint); }
+.browse-side.is-docked :is(.browse-suggest, .browse-site) {
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); color: var(--rd-ink);
+}
+.browse-side.is-docked .browse-suggest li { border-radius: 12px; }
+.browse-side.is-docked .browse-suggest li.selected, .browse-side.is-docked .browse-suggest li:hover { background: var(--rd-wash); }
+.browse-side.is-docked :is(.browse-site-label, .browse-side-label) { color: var(--rd-ink-faint); letter-spacing: var(--rd-label-tracking, .06em); }
+.browse-side.is-docked .browse-pins { gap: 6px; }
+.browse-side.is-docked .browse-pin {
+  height: 46px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile); background: var(--rd-surface); --rd-press: .94;
+}
+.browse-side.is-docked .browse-pin:hover { background: var(--rd-raised); border-color: var(--rd-line-strong); }
+.browse-side.is-docked .browse-pin.active { background: var(--rd-raised); border-color: var(--rd-gold); box-shadow: inset 0 0 0 1px var(--rd-gold); }
+.browse-side.is-docked .browse-pin-tip { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); border-radius: 12px; color: var(--rd-ink); box-shadow: var(--rd-elev-float); }
+.browse-side.is-docked .browse-pin-tip > span { color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-folder-toggle { color: var(--rd-ink); border-radius: 12px; }
+.browse-side.is-docked .browse-folder-toggle:hover { background: var(--rd-wash); }
+.browse-side.is-docked .browse-folder-icon { color: var(--rd-gold); }
+.browse-side.is-docked .browse-new-row { border-top: 1px solid var(--rd-line); padding-top: 8px; gap: 4px; }
+.browse-side.is-docked .browse-new-tab { padding: 0 12px; height: 38px; display: flex; align-items: center; border-radius: var(--rd-radius-pill); color: var(--rd-ink-dim); font: 14px var(--rd-font-ui); }
+.browse-side.is-docked .browse-new-tab:hover { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-tabs { gap: 2px; }
+.browse-side.is-docked .browse-tab { border-radius: 12px; border: 1px solid transparent; }
+.browse-side.is-docked .browse-tab:hover:not(.active) { background: var(--rd-wash); }
+.browse-side.is-docked .browse-tab.active { background: var(--rd-raised); border-color: var(--rd-line); box-shadow: none; }
+.browse-side.is-docked .browse-tab-main { color: var(--rd-ink-dim); padding: 8px 8px; border-radius: 12px; }
+.browse-side.is-docked .browse-tab.active .browse-tab-main { color: var(--rd-ink); }
+.browse-side.is-docked .browse-favicon-letter { background: var(--rd-surface); color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-divider { border-top-color: var(--rd-line); }
+.browse-side.is-docked .browse-botwork-row { border: 1px solid var(--rd-line); border-radius: 12px; color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-botwork-row:hover { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-bot-dot { background: var(--rd-gold); }
+.browse-side.is-docked .browse-look-swatch.active, .browse-side.is-docked .browse-look-choice input:focus-visible { outline-color: var(--rd-gold); }
+.browse-side.is-docked .browse-look-chips .btn.active { background: var(--rd-raised); }
+/* The rail (the shared collapse button): the open tabs as icons on the rail's centre line, 40 px each like the rest of it. */
+.sidebar-collapsed .browse-side.is-docked { align-items: center; gap: 6px; padding-top: 0; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail { width: 100%; gap: 4px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail .browse-icon-btn { width: 40px; height: 40px; border-radius: 13px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab { width: 40px; height: 40px; flex-basis: 40px; border-radius: 13px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab:hover { background: var(--rd-wash); }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab.active { background: var(--rd-raised); border-color: var(--rd-line-strong); }
+.sidebar-collapsed .browse-side.is-docked .browse-rail .browse-divider { width: 20px; }
+html[data-app-mode="browse"].kairos-redesign.sidebar-collapsed nav#nav { scrollbar-width: none; margin: 0; padding: 0 0 4px; }
+html[data-app-mode="browse"].kairos-redesign.sidebar-collapsed nav#nav::-webkit-scrollbar { display: none; }
+/* The collapsed rail's hover names are drawn beside the sidebar (sidebar.js), where the page's native view sits above them,
+   so they stay out of Browse. The rail's buttons keep their own titles and labels. */
+html[data-app-mode="browse"] .sidebar-tooltip { display: none; }
+/* The page sits beside the sidebar with the same gap the sidebar keeps from the window's edge. */
+.browse:not(:has(> .browse-side)) { padding: var(--rd-side-gap, 12px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .browse-side.is-docked .browse-icon-btn, .browse-side.is-docked .browse-pin { transition: none; }
+}
+
+/* The window's own buttons (Windows) sit on the page's background, above the page panel, never on it: a strip of the page's
+   prompts, History's close button and the like would otherwise end up under them. So the page panel starts below their
+   height (--window-controls-h, style.css). Macs keep theirs at the left, over the sidebar's corner. */
+:root.electron-shell.platform-mac .browse:has(> .browse-side) { padding-top: var(--window-controls-h); }  /* the traffic lights, over the panel's first row */
+:root.electron-shell:not(.platform-mac) .browse-page { margin-top: calc(var(--window-controls-h) - 9px); }
+:root.electron-shell:not(.platform-mac) .browse:not(:has(> .browse-side)) .browse-page { margin-top: calc(var(--window-controls-h) - var(--rd-side-gap, 12px)); }
+/* The Browse window on a Mac with no side panel: its lights (16,13, electron/browser-window.js) sit at the top left, where
+   the page panel's tabs and toolbar would start, so the panel starts below them as it does under the Windows buttons
+   (David's M3, 2026-12-10). In the main window the lights sit over the sidebar card instead, so this is the window's only. */
+:root.electron-shell.platform-mac body.browse-window .browse:not(:has(> .browse-side)) .browse-page { margin-top: calc(var(--window-controls-h) - var(--rd-side-gap, 12px)); }

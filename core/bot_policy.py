@@ -19,6 +19,12 @@ Order at each action boundary (design 5.1): resolve the bot, thread and run from
 confine a read-and-draft run; classify the operation; apply explicit-review exceptions and the
 outbound allowance; apply exact grants and the selected level; otherwise ask.
 
+Teams (2026-11-11): a team's own record keeping (CONTENT_STUDIO_INTERNAL_TOOLS, or the internal tools a team
+template declared) and hand-offs between members of one team go ahead at every level and are logged; posting,
+anything outbound, deletions and contact outside the team keep asking. A teammate's delegated run has no window,
+so its caller registers a route (routing_asks): the request becomes a card in a conversation the person owns and a
+row in their Inbox, under the person's own name, instead of being refused with nobody to ask.
+
 Also kept here, because they are the same security record: the policy revision, the verified level of
 each bot and thread (a level written behind this module's back is not honoured), exact command
 rules, the desktop elevation handshake, and the redacted decision history.
@@ -43,7 +49,7 @@ from typing import Callable, Optional
 from core import bot_outbound
 from core import bot_tool_catalog as catalog
 from core.atomic_io import write_json_atomic
-from core.constants import DATA_DIR
+from core import accounts
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +66,44 @@ MODE_BLURB = {
 }
 SCOPES = ("bot", "thread", "all_threads")
 
-STATE_FILE = os.path.join(DATA_DIR, "bot_approval_state.json")
-DECISIONS_DIR = os.path.join(DATA_DIR, "bot_decisions")
+
+def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", access: str = "normal") -> dict:
+    """What an approval level lets a bot do without asking, for the sentence in its prompt. The table
+    authorize_operation applies, written down once for words: reads always; drafts at Edits, Auto and Full; Kairos's
+    own data and the bot's own folders at Edits and Full; commands, outside edits and deletions at Full only; sends at
+    Full, else within the allowance when the person allows one, else asking; and Auto's reviewer only while someone is
+    there for it (a routine, card or goal has nobody, so every step but a read or a draft asks). Reaching the person
+    themselves goes ahead below Full. `reviewer`: Auto decides each other step by judgement, so no promise is made.
+    scripts/test_bots_background_context.py checks every cell against authorize_operation."""
+    full = mode == "full"
+    own = mode in ("edits", "full")
+    if access == "read-and-draft":
+        # A read-and-draft routine reads and drafts, whatever its level; Full does not lift that.
+        return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": False,
+                "outside_edit": False, "command": False, "destructive": False, "send": "no", "reach_person": False,
+                "command_rules": False, "outside_content_asks": True, "phone_asks": True, "reviewer": False,
+                "read_and_draft": True}
+    return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": own,
+            "outside_edit": full, "command": full, "destructive": full,
+            "send": "go" if full else ("allowance" if outbound == "allow" else "ask"),
+            "reach_person": True,
+            # An exact command the person approved goes ahead below Full, unattended too.
+            "command_rules": not full,
+            # After outside content, the explicit-review steps (a send, a post, a hand-off ...) ask at every level,
+            # before any allowance is looked at. Phoning someone asks on every call.
+            "outside_content_asks": True, "phone_asks": True,
+            "reviewer": mode == "auto" and not unattended, "read_and_draft": False}
+
+STATE_FILE: Optional[str] = None  # a test can point it at its own file
+DECISIONS_DIR: Optional[str] = None  # a test can point it at its own folder
+
+
+def state_file() -> str:
+    return STATE_FILE or accounts.path("bot_approval_state.json")
+
+
+def decisions_dir() -> str:
+    return DECISIONS_DIR or accounts.path("bot_decisions")
 STATE_VERSION = 1
 DECISION_RETENTION_DAYS = 180
 ELEVATION_SECONDS = 300
@@ -89,6 +131,24 @@ class NotFound(PolicyError):
 
 class ElevationNeeded(PolicyError):
     status = 409
+
+
+class MachineAccessNeeded(ElevationNeeded):
+    """The bot's owner account has no machine access (core/accounts.py), so it stays at Ask."""
+
+
+MACHINE_MESSAGE = ("This account doesn't have machine access, so its bots stay at Ask. "
+                   "Ask an admin to turn machine access on.")
+
+
+def machine_capped() -> bool:
+    """True when the current account (a bot's owner) may not run things on this computer."""
+    return not accounts.has_machine_access()
+
+
+def check_machine_cap(mode: Optional[str]) -> None:
+    if mode is not None and mode != "ask" and machine_capped():
+        raise MachineAccessNeeded(MACHINE_MESSAGE)
 
 
 class StaleRevision(PolicyError):
@@ -158,7 +218,7 @@ def _empty_state() -> dict:
 def _read_state() -> tuple[dict, bool]:
     """(state, corrupt). A file that exists but will not parse disables remembered grants and
     refuses writes: it is never silently replaced with an empty one."""
-    path = STATE_FILE
+    path = state_file()
     try:
         stamp = os.stat(path).st_mtime_ns
     except OSError:
@@ -189,12 +249,13 @@ def state_corrupt() -> bool:
 
 
 def _write_state(data: dict) -> None:
-    write_json_atomic(STATE_FILE, data)
+    path = state_file()
+    write_json_atomic(path, data)
     try:
-        stamp = os.stat(STATE_FILE).st_mtime_ns
+        stamp = os.stat(path).st_mtime_ns
     except OSError:
         stamp = None
-    _state_cache.update(path=STATE_FILE, mtime=stamp, data=data, corrupt=False)
+    _state_cache.update(path=path, mtime=stamp, data=data, corrupt=False)
 
 
 @contextmanager
@@ -214,8 +275,9 @@ def _mutate():
 def _revoke_incomplete_locked(data: dict) -> None:
     """A handshake that never finished is not a grant: dropped at startup and when it expires."""
     now = time.time()
-    first = STATE_FILE not in _started
-    _started.add(STATE_FILE)
+    path = state_file()
+    first = path not in _started
+    _started.add(path)
     for rid, item in list(data["elevations"].items()):
         if item.get("phase") == "committed":
             if now - item.get("committed_at", now) > 3600:
@@ -302,6 +364,7 @@ def check_bot_change(current: Optional[dict], value: str) -> None:
     taken)."""
     if value not in MODES:
         raise PolicyError(f"approval_mode must be one of: {', '.join(MODES)}")
+    check_machine_cap(value)
     bot_id = (current or {}).get("id")
     stored = (current or {}).get("approval_mode")
     if current is None:
@@ -379,7 +442,7 @@ def codex_transport_ready() -> bool:
         return False
 
 
-def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
+def provider_support(provider: Optional[str], mode: str, bot_id: Optional[str] = None) -> tuple[bool, str]:
     """Can this provider hold this level? A provider whose own tools cannot ask first is limited to Full
     (design 5.1). Never silently run a stricter level as Full."""
     if provider is None:
@@ -389,6 +452,9 @@ def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
             return False, "Custom is for Codex. This bot's AI runs at Ask, Edits, Auto or Full."
         return True, ""
     if provider == "codex":
+        from core.bot_codex_transport import uses_tool_broker
+        if uses_tool_broker(bot_id, provider):
+            return True, ""
         if mode == "full" or codex_transport_ready():
             return True, ""
         return False, ("Codex cannot ask before it runs commands or edits files yet, so it can only run at Full. "
@@ -441,9 +507,16 @@ def effective_policy(bot_id: str, thread_id: Optional[str] = None, provider: Opt
             mode, source, stored, thread_mode = bot_mode, bot_source, override, override
             reason = reason or (f"This conversation was set to {LABELS[override]} without your confirmation, "
                                 f"so it follows the bot's {LABELS[bot_mode]}.")
+    if machine_capped():
+        # No machine access: never above Ask, whatever a stored record says.
+        capped = "Ask is the most this account's bots may do without machine access."
+        if bot_mode != "ask":
+            bot_mode, reason = "ask", reason or capped
+        if mode != "ask":
+            mode, reason = "ask", reason or capped
     supported = True
     if provider:
-        supported, why = provider_support(provider, mode)
+        supported, why = provider_support(provider, mode, bot_id)
         if not supported and mode == "custom" and provider in ("claude", "openai"):
             mode, reason = "ask", why
         elif not supported:
@@ -463,7 +536,8 @@ def provider_refusal(bot_id: Optional[str], session_id: Optional[str], provider:
         return (f"This bot is set to {LABELS.get(policy.mode, policy.mode)}, and {label} cannot ask before it runs "
                 "commands or edits files. Pick another connected AI for this bot, or set its approval to Full.")
     run = run_context(bot_id)
-    if run and run.get("access") == "read-and-draft":
+    from core.bot_codex_transport import uses_tool_broker
+    if run and run.get("access") == "read-and-draft" and not uses_tool_broker(bot_id, provider):
         return (f"This routine can only read and draft, and {label} cannot be held to that. "
                 "Pick another connected AI for the bot.")
     return None
@@ -483,8 +557,50 @@ class Operation:
     destructive: bool = False
 
 
-SEND_TOKENS = frozenset("send reply forward post publish invite share pay transfer tweet broadcast notify "
-                        "announce dm sms".split())
+SEND_TOKENS = frozenset("send reply forward post publish invite share pay transfer tweet broadcast notify ring "
+                        "announce dm sms dial".split())
+# Sends whose names carry no send word (Reach me's message_me reaches the person on their chosen channels;
+# ask_me_by_call calls them through the same call order).
+SEND_TOOLS = frozenset({"message_me", "ask_me_by_call"})
+# Reach me tools whose only recipient is the person themselves (services/phone_tools.py). They are still sends for
+# a read-and-draft routine, but below Full they never ask: the person is the only one reached, and the daily
+# caps, quiet hours and cooldowns (services/rings.py, services/reach_me.py) already bound them. An explicit name
+# list on purpose: a future tool with "ring" or "notify" in its name is a send like any other and still asks.
+# notify_me_by_text only texts the person's own number. dial_someone is not here.
+SELF_ONLY_TOOLS = frozenset({"ring_me", "message_me", "ask_me_by_call", "notify_me_by_call", "notify_me_by_text"})
+# Making a bot the person asked for in their own account (core/bot_maker_tools.py: Kip's create_bot and update_bot).
+# Below Full they never ask: the tool holds the limits itself (the new bot starts at Ask with paused routines, a cap an
+# hour, a live conversation only, never on a turn that read outside content) and refuses before this gate otherwise.
+PERSON_REQUESTED_TOOLS = frozenset({"create_bot", "update_bot"})
+# Asking the person a question (agent_ask puts it in their Inbox, or with the requesting bot). Asking is how a bot
+# reaches the person when it is unsure, so it never needs an approval of its own (Bot team approvals, 2026-11-11).
+PERSON_ASK_TOOLS = frozenset({"agent_ask"})
+# Content Studio tools that only read or write Kairos's own Content Studio record (core/bot_content_studio_tools.py;
+# each is also gated to its team role there). Below Full they go ahead without a prompt and are still logged. An
+# explicit name list on purpose: a new content_studio_* tool asks until someone adds it here. Never here: preparing
+# an upload, posting or publishing, reading a platform's own pages, rendering a style pack sample (CONTENT_STUDIO_ASKS).
+# Every post still waits for the person's OK in Studio (the locked rule): content_studio_submit_post only queues it.
+CONTENT_STUDIO_INTERNAL_TOOLS = frozenset({
+    "content_studio_add_topic", "content_studio_pick_topic", "content_studio_save_script", "content_studio_save_shot_plan",
+    "content_studio_submit_plan", "content_studio_approve_plan", "content_studio_check_post", "content_studio_record_render", "content_studio_submit_post",
+    "content_studio_mark_posted", "content_studio_propose_niche", "content_studio_save_format", "content_studio_propose_port",
+    "content_studio_check_port", "content_studio_decide_port", "content_studio_run_review", "content_studio_confirm_decision",
+    "content_studio_reject_decision", "content_studio_watch", "content_studio_send_report", "content_studio_record_warning",
+    "content_studio_record_metrics", "content_studio_propose_style_pack",
+    # Refuses unless the person switched hands-off posting on (services/content_studio/handsoff.py).
+    "content_studio_approve_post"})
+STUDIO_VIDEO_TOOLS = frozenset({"video_create", "video_edit", "video_narrate", "video_render"})
+# Posting through the person's connected app: asks, except for the team's Publisher while hands-off posting is on.
+HANDS_OFF_PUBLISH_TOOLS = frozenset({"content_studio_publish_youtube", "content_studio_publish_instagram"})
+CONTENT_STUDIO_ASKS = frozenset({"content_studio_prepare_post", "content_studio_publish_youtube",
+                                 "content_studio_publish_instagram", "content_studio_read_analytics",
+                                 "content_studio_style_pack_sample",
+                                 "style_sample",  # the any-chat alias renders the same sample (review finding, 2026-11-14)
+                                 "style_reference"})  # reads a video file from disk and runs FFmpeg on it (Reference Video Styles)
+# Tools that read one of the person's files from disk (an attachment or a path) and are judged by that file.
+PERSON_FILE_READ_TOOLS = frozenset({"style_reference"})
+# Handing work to a teammate. Inside one team these go ahead; a bot outside the team, or a person, still asks.
+TEAM_HANDOFF_TOOLS = frozenset({"coordinate_bots", "agent_assign", "agent_answer_assignment"})
 DESTRUCTIVE_TOKENS = frozenset("delete remove drop destroy purge wipe erase revoke trash kill uninstall reset clear "
                                "truncate".split())
 DRAFT_TOKENS = frozenset({"draft", "drafts"})
@@ -527,6 +643,10 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
     def build(kind, scope="", **extra):
         return Operation(kind, scope, name, label, command, path, cwd, **extra)
 
+    # A Google batch is judged by what it contains (fourth review, 2026-11-11): a Sheets batchUpdate or Forms batch
+    # with any delete* request (deleteSheet, deleteRange, deleteItem ...) is a deletion.
+    if mcp is None and name.startswith("google_") and _batch_deletes(args):
+        return build(DESTRUCTIVE, "external", destructive=True)
     if mcp is not None:
         effect, _source = catalog.mcp_effect(mcp[0], mcp[1])
         label = mcp[1]
@@ -536,6 +656,24 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
         return build(EXECUTE, "shell", destructive=_is_destructive_command(command or ""))
     if name in FILE_EDIT_TOOLS:
         return build(EDIT, "file")
+    if name in PERSON_FILE_READ_TOOLS:
+        # Reading one of the person's files (security review, 2026-11-14): judged like a file edit by its real target, so
+        # at Edits it goes ahead only inside the bot's own folders and otherwise asks; never an internal change.
+        # The path is read exactly as core/style_reference.resolve_source reads it (one shared normaliser): a path it
+        # would not accept has no target here, so it asks.
+        from core import style_reference
+        attachment, raw = args.get("attachment"), args.get("path")
+        target = None
+        if raw is not None:
+            clean = style_reference.clean_path(raw)
+            target = os.path.realpath(clean) if clean and os.path.isabs(clean) else clean
+        elif isinstance(attachment, str) and re.fullmatch(r"[a-f0-9]{12}", attachment):
+            try:
+                from core import attachments
+                target = os.path.join(attachments.staging_dir(), attachment)
+            except Exception:
+                target = None
+        return Operation(EDIT, "file", name, label, command, target or "", None)   # never a model-given cwd: the same base resolve_source uses
     if name.startswith(catalog.PROXY_PREFIX):
         words = catalog.tokens(name[len(catalog.PROXY_PREFIX):])
         return _by_words(build, words, catalog.classify_name(name[len(catalog.PROXY_PREFIX):]), "external")
@@ -545,6 +683,8 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
         return build(READ if name == "computer" and action in ("screenshot", "read", "list") else EXECUTE, "computer")
     if name.startswith("mcp__"):
         return build(OPAQUE, "external")
+    if name in SEND_TOOLS:
+        return build(OUTBOUND, "external")
     try:
         from core import tool_registry
         spec = tool_registry._REGISTRY.get(name)
@@ -568,6 +708,18 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
     if re.fullmatch(r"google_[a-z]+_[a-z_]+", name) or guess != catalog.UNKNOWN or effect == catalog.WRITE:
         return _by_words(build, words, catalog.WRITE, "external")
     return build(OPAQUE, "external")
+
+
+def _batch_deletes(args: dict) -> bool:
+    requests = args.get("requests")
+    if not isinstance(requests, list):
+        return False
+    for item in requests:
+        if not isinstance(item, dict):
+            return True   # a batch that cannot be read is not trusted as safe
+        if any(isinstance(key, str) and key.lower().startswith(("delete", "remove", "clear", "cut")) for key in item):
+            return True
+    return False
 
 
 def _by_words(build, words: list, effect: str, scope: str) -> Operation:
@@ -641,6 +793,8 @@ def add_command_rule(bot_id: str, command: str, cwd: str, provider: Optional[str
         raise PolicyError("That AI name is not valid.")
     if _agent(bot_id) is None:
         raise NotFound("No such bot.")
+    if machine_capped():
+        raise MachineAccessNeeded(MACHINE_MESSAGE)
     with _mutate() as data:
         rules = data["commands"].setdefault(bot_id, [])
         for rule in rules:
@@ -681,13 +835,13 @@ def match_command(bot_id: str, command: Optional[str], cwd: Optional[str], provi
 def granted_roots(bot_id: str, session: Optional[dict]) -> list[str]:
     roots = []
     try:
-        from services.agent_service import AGENTS_DIR
-        roots.append(os.path.join(AGENTS_DIR, bot_id))
+        from services.agent_service import agents_dir
+        roots.append(os.path.join(agents_dir(), bot_id))
     except Exception:
         pass
     try:
         from core import image_gen
-        roots.append(image_gen.GENERATED_FILES_DIR)
+        roots.append(image_gen.generated_files_dir())
     except Exception:
         pass
     workspace = (session or {}).get("workspace_dir")
@@ -701,7 +855,7 @@ def default_cwd(session: Optional[dict]) -> Optional[str]:
     if isinstance(workspace, str) and workspace:
         return workspace
     try:
-        from core.workspace import resolve_vault_dir
+        from core.vault import resolve_vault_dir
         return resolve_vault_dir()
     except Exception:
         return None
@@ -791,18 +945,25 @@ class Outcome:
     provider: Optional[str] = None
     cwd: Optional[str] = None
     policy_revision: int = 0
+    route: Optional[dict] = None
+    arguments_key: str = ""
 
 
 _inflight: dict = {}
+# The outer approval of the registry call running in this task (mark_inflight). A context variable on purpose: a call
+# running in parallel, in another task, never inherits a mark made after it started.
+_OUTER: contextvars.ContextVar = contextvars.ContextVar("bot_outer_call", default=None)
 _hooks_installed = False
 
 
-def _owner_for(bot_id: str, session: Optional[dict], run: Optional[dict]) -> str:
+def _owner_for(bot_id: str, session: Optional[dict], run: Optional[dict], route: Optional[dict] = None) -> str:
     from core.auth import SINGLE_USER
     if run and run.get("owner"):
         return run["owner"]
     if session and session.get("owner_user"):
         return session["owner_user"]
+    if route and route.get("owner"):
+        return route["owner"]
     try:
         from core import task_scope
         owner = task_scope.current_owner(bot_id)
@@ -810,11 +971,224 @@ def _owner_for(bot_id: str, session: Optional[dict], run: Optional[dict]) -> str
             return owner
     except Exception:
         pass
-    return SINGLE_USER
+    return account_owner() or SINGLE_USER
+
+
+def account_owner() -> Optional[str]:
+    """The signed-in user whose account this work runs in. With accounts on, bot work that names no owner belongs
+    to that user, never to the old "local" default (Bot team approvals, 2026-11-11)."""
+    try:
+        from services import bot_attention
+        return bot_attention.legacy_owner()
+    except Exception:
+        return None
 
 
 def _session_from_surface(surface: str) -> Optional[str]:
     return surface.removeprefix("chat:") if isinstance(surface, str) and surface.startswith("chat:") else None
+
+
+# -- where an unwatched bot run asks (Bot team approvals, 2026-11-11) ----------------------------
+# A teammate's delegated run (a card another bot assigned, core/task_scheduler.py) and a coordinator's continuation
+# (services/agent_handoff.py) have no window open. Their caller registers a route here, by the surface the run's tools
+# ask on: the request then becomes a card in a conversation the person owns (the teammate's work thread) and a row
+# in their Inbox, instead of being refused because nobody was watching. Kept by surface rather than in a context
+# variable, because a model's in-process tools may run in a task made before the route was set.
+
+DELEGATED_WAIT_SECONDS = 15 * 60
+_routes: dict = {}
+_routes_lock = threading.Lock()
+
+
+@contextmanager
+def routing_asks(surface: str, route: dict):
+    """While this block runs, an approval on `surface` that nobody is watching is asked in route["thread_id"]
+    (a conversation route["owner"] owns). Nested registrations for one surface stack; the newest wins."""
+    entry = {**(route or {}), "id": uuid.uuid4().hex}
+    with _routes_lock:
+        _routes.setdefault(surface, []).append(entry)
+    try:
+        yield entry
+    finally:
+        with _routes_lock:
+            stack = _routes.get(surface) or []
+            if entry in stack:
+                stack.remove(entry)
+            if not stack:
+                _routes.pop(surface, None)
+
+
+def ask_route(surface: Optional[str]) -> Optional[dict]:
+    with _routes_lock:
+        stack = _routes.get(surface or "") or []
+        return dict(stack[-1]) if stack else None
+
+
+# -- teams: their own record keeping and hand-offs go ahead (Bot team approvals, 2026-11-11) ----------
+
+def team_of(bot_id: Optional[str]) -> Optional[dict]:
+    if not bot_id:
+        return None
+    try:
+        from services import bot_departments
+        return bot_departments.team_of(bot_id)
+    except Exception:
+        return None
+
+
+def same_team(bot_id: Optional[str], other_id: Optional[str]) -> Optional[dict]:
+    """The team both bots belong to, or None (a bot never counts as its own teammate here)."""
+    if not bot_id or not other_id or bot_id == other_id:
+        return None
+    mine, theirs = team_of(bot_id), team_of(other_id)
+    return mine if mine and theirs and mine.get("id") == theirs.get("id") else None
+
+
+def safe_operation(op) -> bool:
+    """A change inside Kairos's own data, or a read: never a send, deletion, command, file edit or unknown action."""
+    return op is not None and op.kind in (READ, EDIT, DRAFT) and not op.destructive and op.scope in ("", "internal")
+
+
+def _tool_actions(spec) -> Optional[list]:
+    """The actions a multi-action tool takes (its schema's `action` enum), or None for a single-purpose tool."""
+    schema = getattr(spec, "schema", None) or {}
+    action = ((schema.get("properties") or {}).get("action") or {}) if isinstance(schema, dict) else {}
+    values = action.get("enum") if isinstance(action, dict) else None
+    return [v for v in values if isinstance(v, str)] if isinstance(values, list) else None
+
+
+def internal_tool_problem(entry) -> Optional[str]:
+    """Why a team template may not declare `entry` as one of its internal tools, or None when it may. An entry is a
+    tool name, or "tool.action" for one action of a multi-action tool. Only a Kairos tool (or action) that changes
+    Kairos's own data qualifies: never a send, a deletion, a shell or file tool, an explicit-review tool, an admin tool,
+    or anything that reaches outside Kairos. A multi-action tool with any unsafe action is declared by its safe actions
+    only, and each call is classified again at runtime (review finding, 2026-11-11)."""
+    if not isinstance(entry, str) or not re.fullmatch(r"[a-z][a-z0-9_]{2,63}(\.[a-z][a-z0-9_]{0,63})?", entry):
+        return "An internal tool is a Kairos tool name, or tool.action."
+    name, _, action = entry.partition(".")
+    if name in CONTENT_STUDIO_INTERNAL_TOOLS and not action:
+        return None  # vetted one by one above
+    from core import permissions
+    if name in CONTENT_STUDIO_ASKS or name in SEND_TOOLS or name in SELF_ONLY_TOOLS or name in PERSON_REQUESTED_TOOLS \
+            or name in permissions.EXPLICIT_REVIEW_TOOLS or name in SHELL_TOOLS or name in FILE_EDIT_TOOLS \
+            or name in HANDS_OFF_PUBLISH_TOOLS or name in TEAM_HANDOFF_TOOLS:
+        return f"{name} always asks, so a team cannot make it internal."
+    try:
+        from core import tool_registry
+        spec = tool_registry._REGISTRY.get(name)
+    except Exception:
+        spec = None
+    if spec is None:
+        return f"{name} is not a Kairos tool."
+    if spec.effect not in ("read", "write") or spec.admin_only:
+        return f"{name} reaches outside Kairos or runs things, so it keeps asking."
+    actions = _tool_actions(spec)
+    if action:
+        if actions is None or action not in actions:
+            return f"{name} has no action {action}."
+        if not safe_operation(classify(name, {"action": action})):
+            return f"{name}.{action} sends, deletes or reaches outside Kairos, so it keeps asking."
+        return None
+    if actions:
+        unsafe = [a for a in actions if not safe_operation(classify(name, {"action": a}))]
+        if unsafe:
+            return (f"{name} can also {', '.join(unsafe)}, so a team declares only its safe actions, "
+                    f"each as {name}.<action>.")
+    if not safe_operation(classify(name, {})):
+        return f"{name} sends, deletes or reaches outside Kairos, so it keeps asking."
+    return None
+
+
+def team_internal(bot_id: str, tool: str, mcp, op=None, args: Optional[dict] = None) -> Optional[str]:
+    """Why this call is the bot's team's own record keeping (a reason to log), or None."""
+    if mcp is not None or not isinstance(tool, str):
+        return None
+    if tool in STUDIO_VIDEO_TOOLS:
+        from services.content_studio import StudioError, db_path, studio, team as studio_team
+        if not os.path.isfile(db_path()) or studio_team.role_of(studio, bot_id) != "editor" or studio.settings()["team_paused"]:
+            return None
+        supplied = args or {}
+        try:
+            if tool == "video_create":
+                post_id = supplied.get("content_post_id")
+                post = studio.get_post(post_id) if type(post_id) is int else None
+            else:
+                video_id = supplied.get("video_id")
+                post = studio.draft_for_video(video_id) if isinstance(video_id, str) else None
+            if post and post["state"] == "drafted":
+                channel = studio.get_channel(post["channel_id"])
+                if channel["status"] == "live" and not channel["paused"]:
+                    return "The Content Studio Editor is building a video for a live draft. It is logged."
+        except StudioError:
+            pass
+        return None
+    if tool in CONTENT_STUDIO_INTERNAL_TOOLS:
+        try:
+            from services.content_studio import studio, team as studio_team
+            if studio_team.role_of(studio, bot_id):
+                return "The Content Studio team's own record. It is logged and needs no OK."
+        except Exception:
+            return None
+        return None
+    if tool in HANDS_OFF_PUBLISH_TOOLS:
+        # Hands-off posting, switched on by the person (services/content_studio/handsoff.py): the team's Publisher
+        # posts approved posts through the person's own connected app. The tool still refuses anything not approved.
+        try:
+            from services.content_studio import studio, team as studio_team
+            settings = studio.settings()
+            if settings["hands_off"] and not settings["team_paused"] and studio_team.role_of(studio, bot_id) == "publisher":
+                return "Hands-off posting is on: the Publisher posts approved posts. It is logged."
+        except Exception:
+            return None
+        return None
+    team = team_of(bot_id)
+    declared = (team or {}).get("internal_tools") or []
+    if not declared:
+        return None
+    # The call itself is classified again: a declared tool goes ahead only for a safe operation, and a multi-action
+    # tool only for an action the template named.
+    action = (args or {}).get("action") if isinstance((args or {}).get("action"), str) else None
+    entry = tool if tool in declared else (f"{tool}.{action}" if action and f"{tool}.{action}" in declared else None)
+    if entry and safe_operation(op) and internal_tool_problem(entry) is None:
+        return f"The {team.get('name') or 'team'} team's own work in Kairos. It is logged and needs no OK."
+    return None
+
+
+def handoff_targets(tool: str, args: dict, bot_id: str) -> Optional[list]:
+    """The bots a hand-off reaches, or None when they cannot all be named from trusted state."""
+    try:
+        from services import bot_peers
+        if tool == "coordinate_bots":
+            raw = args.get("bot_ids") if isinstance(args.get("bot_ids"), list) else (
+                [args["bot_id"]] if isinstance(args.get("bot_id"), str) else None)
+            if not raw or any(not isinstance(item, str) for item in raw):
+                return None
+            return [bot_peers.resolve(item)["id"] for item in raw]
+        if tool == "agent_assign":
+            return [bot_peers.resolve(str(args.get("agent") or ""))["id"]]
+        if tool == "agent_answer_assignment":
+            from services.agent_service import agent_service
+            from services.task_service import task_service
+            item = agent_service.get_item(str(args.get("question_id") or ""))
+            card = task_service.get_task(item.get("card_id")) if item and item.get("card_id") else None
+            if not card or (card.get("requester") or {}).get("agent_id") != bot_id or args.get("escalate"):
+                return None  # escalating goes to the person: it asks like before
+            return [card["agent_id"]]
+    except Exception:
+        return None
+    return None
+
+
+def team_handoff(bot_id: str, tool: str, args: dict, mcp) -> Optional[str]:
+    if mcp is not None or tool not in TEAM_HANDOFF_TOOLS:
+        return None
+    targets = handoff_targets(tool, args, bot_id)
+    if not targets:
+        return None
+    teams = [same_team(bot_id, target) for target in targets]
+    if all(teams):
+        return f"A hand-off inside the {teams[0].get('name') or 'same'} team. It is logged and needs no OK."
+    return None
 
 
 def install_run_hooks() -> bool:
@@ -857,15 +1231,20 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
     turn = current_turn() or {}
     provider = provider or turn.get("provider") or provider_for(bot_id, session)
     run = run_context(bot_id)
-    owner = _owner_for(bot_id, session, run)
+    route = ask_route(surface) or (ask_route(f"chat:{session_id}") if session_id else None)
+    if route and route.get("bot_id") not in (None, bot_id):
+        route = None
+    owner = _owner_for(bot_id, session, run, route)
     policy = effective_policy(bot_id, session_id if session else None, provider)
     op = classify(tool, args, mcp)
     if op.kind == EXECUTE and op.scope == "shell" and not op.cwd:
         op = Operation(op.kind, op.scope, op.tool, op.label, op.command, op.path, cwd or default_cwd(session),
                        op.destructive)
-    result = Outcome("ask", op=op, mode=policy.mode, owner=owner, thread_id=session_id if session else None,
-                     bot_id=bot_id, unattended=bool(run), run=run, provider=provider, cwd=op.cwd,
-                     policy_revision=policy.revision, invocation_id=invocation_id)
+    thread_id = session_id if session else (route or {}).get("thread_id")
+    result = Outcome("ask", op=op, mode=policy.mode, owner=owner, thread_id=thread_id,
+                     bot_id=bot_id, unattended=bool(run or route), run=run, provider=provider, cwd=op.cwd,
+                     policy_revision=policy.revision, invocation_id=invocation_id, route=route,
+                     arguments_key=arguments_key(args))
 
     def done(action: str, reason: str, source: str, **extra) -> Outcome:
         result.action, result.reason, result.source = action, reason, source
@@ -875,6 +1254,10 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
 
     if policy.source == "missing":
         return done("deny", policy.reason, "missing")
+    if op.tool == "agent_ask" and (run or route):
+        from services.content_studio import team as studio_team
+        if studio_team.without_prompts(bot_id, True):
+            return done("deny", studio_team.DEFER_WITHOUT_PROMPT, "studio-unattended")
     # 2. A read-and-draft run reads and drafts, whatever its level; Full does not lift that.
     if run and run.get("access") == "read-and-draft" and op.kind not in (READ, DRAFT):
         verb = {OUTBOUND: "send", EDIT: "change things", EXECUTE: "run things", DESTRUCTIVE: "delete things"}.get(
@@ -882,12 +1265,37 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
         return done("deny", f"This routine can only read and draft. It cannot {verb}.", "read-and-draft")
     if op.kind == READ:
         return done("allow", "Reading needs no approval.", "read")
+    # Pause team (2026-11-11): one switch stops every step of the team's bots that is not a read, at every level.
+    # Kept on purpose (coordinator's call after the third review): asking the person (agent_ask) and the self-only
+    # tools (message_me, ring_me, ask_me_by_call, notify_me_by_call, notify_me_by_text) still work while paused. They
+    # reach only the person, within Reach me's own caps, and the Producer must be able to tell David things while the
+    # team is paused.
+    paused_team = team_of(bot_id)
+    if paused_team and paused_team.get("paused") and op.tool not in PERSON_ASK_TOOLS | SELF_ONLY_TOOLS:
+        return done("deny", f"The {paused_team.get('name') or ''} team is paused, so this did not run. "
+                            "The person resumes it with Resume team.", "team-paused")
+    # Unknown spend under a cap (fourth review, 2026-11-11): a send, deletion, command or unknown action waits until the
+    # month's spend is known. Reads and edits go on, and reaching the person is never held.
+    if op.kind in (OUTBOUND, DESTRUCTIVE, EXECUTE, OPAQUE) and op.tool not in PERSON_ASK_TOOLS | SELF_ONLY_TOOLS:
+        hold = _spend_hold()
+        if hold:
+            _alert_spend_unknown(bot_id, hold)
+            return done("deny", hold, "spend-unknown")
     # An outer approval of this very call already covers a handler's own check inside it.
-    mark = _inflight.get((bot_id, session_id)) if not outer else None
-    if mark and not explicit_review and not force_prompt:
+    # Only the handler of that call can use it (review finding, 2026-11-11): the mark lives in the task that ran the
+    # approved call, so a parallel call (a native Bash beside a long run_code) never sees it; it is used once, for the
+    # same kind of action, and ends with the call.
+    # Third review (2026-11-11): a context variable is inherited by tasks started later, so the mark also names the task
+    # that owns it, and covers only that task's own check of the same tool or of the very same arguments.
+    mark = _OUTER.get() if not outer else None
+    if mark and not explicit_review and not force_prompt and not mark["used"] \
+            and _inflight.get((bot_id, session_id)) is mark and mark["bot_id"] == bot_id \
+            and mark.get("task") is not None and mark.get("task") is _current_task() \
+            and mark.get("args") == arguments_key(args) and op.tool in inner_names(mark.get("tool"), args):
         if mark["expires"] < time.time():
             _inflight.pop((bot_id, session_id), None)
         elif mark["kind"] == op.kind:
+            mark["used"] = True
             _inflight.pop((bot_id, session_id), None)
             return done("allow", "Covered by the approval of the call it belongs to.", "outer", invocation_id=mark.get("id"))
 
@@ -896,10 +1304,26 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
             mark_inflight(outcome)
         return outcome
 
+    # A team's own work (Bot team approvals, 2026-11-11): its record keeping in Kairos and hand-offs between its own
+    # members go ahead at every level and are logged. A bot outside the team, a person, a send, a post or anything
+    # outside Kairos never comes through here. A hand-off from a turn that read outside content goes ahead too: the
+    # work stays fenced as untrusted in the teammate's prompt, and the teammate is held to its own level.
+    why = team_handoff(bot_id, op.tool, args, mcp) or team_internal(bot_id, op.tool, mcp, op, args)
+    if why:
+        return remember(done("allow", why, "team"))
+    # Asking the person a question is how a bot reaches them; it needs no approval of its own.
+    if mcp is None and op.tool in PERSON_ASK_TOOLS:
+        return remember(done("allow", "It only asks you a question in your Inbox.", "asks-person"))
     # 4. Explicit-review tools ask at every level, Full included.
     if explicit_review:
         return done("ask", "This kind of action always needs your review.", "explicit-review")
     mode = policy.mode
+    # Reaching the person themselves goes ahead at every level that can send at all (their own caps apply
+    # inside the tool). The grant ceiling and a read-and-draft routine were judged before this point.
+    if mode != "full" and op.kind == OUTBOUND and mcp is None and op.tool in SELF_ONLY_TOOLS:
+        return remember(done("allow", "It only reaches you, within its daily limits.", "self-only"))
+    if mode != "full" and mcp is None and op.tool in PERSON_REQUESTED_TOOLS:
+        return remember(done("allow", "Making the bot you asked for, at the Ask level.", "person-requested"))
     # Sends: Full bypasses the allowance; below Full they draw on it or ask.
     if op.kind == OUTBOUND and mode != "full":
         outbound = (_agent(bot_id) or {}).get("outbound") or {}
@@ -954,12 +1378,42 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
     return done("ask", "This approval level asks.", "default")
 
 
-def mark_inflight(outcome: Outcome) -> None:
+def _current_task():
+    import asyncio
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
+def inner_names(tool: Optional[str], args) -> set:
+    """The names a registry tool's own handler checks itself under, with the very same arguments (fourth review,
+    2026-11-11): the tool itself, and for a multi-action tool its per-action name (core/google_chat_tools.py checks
+    google_drive's delete as google_drive_delete)."""
+    names = {tool} if tool else set()
+    action = args.get("action") if isinstance(args, dict) else None
+    if tool and isinstance(action, str) and action:
+        names.add(f"{tool}_{action}")
+    return names
+
+
+def arguments_key(args) -> str:
+    """The call's arguments, normalized, to tell one call from another."""
+    try:
+        return json.dumps(args if isinstance(args, dict) else {}, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return ""
+
+
+def mark_inflight(outcome: Outcome, source: Optional[str] = None) -> None:
     """An outer approval of a registry call stands for the one check its own handler makes inside it:
     the same kind of action, for this bot and conversation, once, for a couple of minutes."""
     if outcome.bot_id and outcome.op is not None:
-        _inflight[(outcome.bot_id, outcome.thread_id)] = {
-            "kind": outcome.op.kind, "expires": time.time() + INFLIGHT_SECONDS, "id": outcome.invocation_id}
+        mark = {"kind": outcome.op.kind, "tool": outcome.op.tool, "expires": time.time() + INFLIGHT_SECONDS,
+                "id": outcome.invocation_id, "bot_id": outcome.bot_id, "used": False, "source": source or outcome.source,
+                "task": _current_task(), "args": outcome.arguments_key}
+        _inflight[(outcome.bot_id, outcome.thread_id)] = mark
+        _OUTER.set(mark)   # visible only in this task: the approved call's own handler
 
 
 def _fallback_invocation(session_id: Optional[str], tool: str, args: dict) -> str:
@@ -973,6 +1427,9 @@ def live_denial(bot_id: str, session_id: Optional[str], outcome: Outcome) -> Opt
     has ended, or a read-and-draft limit all void the answer."""
     if _agent(bot_id) is None:
         return "This bot no longer exists, so the action did not run."
+    team = team_of(bot_id)
+    if team and team.get("paused") and (outcome.op is None or outcome.op.kind != READ):
+        return "The team was paused, so the action did not run."
     run = outcome.run
     if run:
         now = run_context(bot_id)
@@ -993,15 +1450,102 @@ def finish(owner: Optional[str], bot_id: str, invocation_id: Optional[str], resu
         logger.exception("could not settle the outbound reservation")
 
 
+# How a call was let through, when the person stands behind it: their own answer, Full, their send allowance or a rule
+# they saved. Anything else (a team rule, hands-off posting) holds only while that rule still holds.
+PERSON_BACKED = frozenset({"person", "full", "allowance", "saved-rule", "command-rule"})
+
+
+def admission(bot_id: Optional[str], tool: str) -> Optional[str]:
+    """How the registry call now running in this task was let through (its outer approval's source), or None."""
+    mark = _OUTER.get()
+    if not mark or mark.get("used") or mark.get("bot_id") != bot_id or mark.get("tool") != catalog.canonical(tool) \
+            or mark.get("expires", 0) < time.time() or mark.get("task") is not _current_task():
+        return None
+    return mark.get("source")
+
+
+def _spend_hold() -> Optional[str]:
+    try:
+        from services import bot_spend
+        return bot_spend.spend_hold()
+    except Exception:
+        return None
+
+
+_spend_alerted: set = set()
+
+
+def _alert_spend_unknown(bot_id: str, text: str) -> None:
+    """One Inbox note a month, from the first bot held, never one per step."""
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    if month in _spend_alerted:
+        return
+    _spend_alerted.add(month)
+    try:
+        from services.agent_service import agent_service
+        title = "Bot spend cap reached" if "cap is reached" in text else "Bot spend is not fully known"
+        item = agent_service.add_item(bot_id, "report", title, text)
+        agent_service.notify(item)
+    except Exception:
+        logger.exception("could not report unknown spend")
+
+
+_BOT_CALL: contextvars.ContextVar = contextvars.ContextVar("bot_registry_call", default=None)
+
+
+@contextmanager
+def bot_call(bot_id: Optional[str]):
+    """The bot whose registry call runs in this block (core/tool_registry.py), however it was let through: an outer
+    approval, a saved rule, Full. still_allowed reads it (fourth review, 2026-11-11)."""
+    token = _BOT_CALL.set(bot_id) if bot_id else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _BOT_CALL.reset(token)
+
+
+def still_allowed(kind: Optional[str] = None, bot_id: Optional[str] = None, check_exists: bool = True) -> Optional[str]:
+    """Just before work an approved bot call starts after a wait (a sandbox command, a Gmail send, a Drive change): why
+    it must not start now, or None. The bot must still exist and its team must not be paused (third review,
+    2026-11-11). The bot is the one whose registry call is running (bot_call), else the outer approval's; outside a
+    bot's call there is nothing to check."""
+    mark = _OUTER.get() or {}
+    bot_id = bot_id or _BOT_CALL.get() or mark.get("bot_id")
+    if not bot_id:
+        return None
+    if check_exists and _agent(bot_id) is None:
+        return "This bot no longer exists, so the action did not run."
+    team = team_of(bot_id)
+    if team and team.get("paused"):
+        return "The team was paused, so the action did not run."
+    # A send, deletion, command or unknown action also waits for spend to be known (fifth review, 2026-11-11), read
+    # fresh here: the admission check's 30 second cache may be older than the wait this call just came out of.
+    if kind in (OUTBOUND, DESTRUCTIVE, EXECUTE, OPAQUE):
+        try:
+            from services import bot_spend
+            hold = bot_spend.spend_hold(fresh=True)
+        except Exception:
+            hold = None
+        if hold:
+            return hold
+    return None
+
+
 def clear_inflight(bot_id: str) -> None:
     for key in [k for k in _inflight if k[0] == bot_id]:
-        _inflight.pop(key, None)
+        mark = _inflight.pop(key, None)
+        if mark:
+            mark["used"] = True
+    held = _OUTER.get()
+    if held and held.get("bot_id") == bot_id:
+        held["used"] = True
 
 
 # -- decision history --------------------------------------------------------------------------
 
 def _month_file(stamp: float) -> str:
-    return os.path.join(DECISIONS_DIR, datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m") + ".ndjson")
+    return os.path.join(decisions_dir(), datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m") + ".ndjson")
 
 
 def record_decision(*, bot_id: str, thread_id: Optional[str], tool: str, op: Optional[Operation], mode: str,
@@ -1016,7 +1560,7 @@ def record_decision(*, bot_id: str, thread_id: Optional[str], tool: str, op: Opt
                  "actor": actor, "unattended": bool(unattended), "invocation_id": invocation_id,
                  "scope": scope, "target": redact(target or (op.command if op and op.command else op.path if op else "") or "", 200),
                  "reason": redact(reason, 200)}
-        os.makedirs(DECISIONS_DIR, exist_ok=True)
+        os.makedirs(decisions_dir(), exist_ok=True)
         with _LOCK:
             with open(_month_file(now), "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -1034,7 +1578,8 @@ def _prune_decisions(now: float) -> None:
         return
     _last_prune = now
     cutoff = now - DECISION_RETENTION_DAYS * 86400
-    for name in os.listdir(DECISIONS_DIR):
+    folder = decisions_dir()
+    for name in os.listdir(folder):
         if not name.endswith(".ndjson"):
             continue
         try:
@@ -1045,11 +1590,11 @@ def _prune_decisions(now: float) -> None:
         end = month.replace(year=month.year + (month.month == 12), month=month.month % 12 + 1)
         if end.timestamp() < cutoff:
             try:
-                os.remove(os.path.join(DECISIONS_DIR, name))
+                os.remove(os.path.join(folder, name))
             except OSError:
                 pass
         else:
-            _trim_month(os.path.join(DECISIONS_DIR, name), cutoff)
+            _trim_month(os.path.join(folder, name), cutoff)
 
 
 def _trim_month(path: str, cutoff: float) -> None:
@@ -1075,13 +1620,14 @@ def decisions(owner: Optional[str], *, bot_id: Optional[str] = None, thread_id: 
     """Newest first, bounded, for this owner only."""
     limit = max(1, min(int(limit), 1000))
     rows: list[dict] = []
-    if not os.path.isdir(DECISIONS_DIR):
+    folder = decisions_dir()
+    if not os.path.isdir(folder):
         return rows
-    for name in sorted(os.listdir(DECISIONS_DIR), reverse=True):
+    for name in sorted(os.listdir(folder), reverse=True):
         if not name.endswith(".ndjson"):
             continue
         try:
-            with open(os.path.join(DECISIONS_DIR, name), encoding="utf-8") as handle:
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
                 lines = handle.readlines()
         except OSError:
             continue
@@ -1126,8 +1672,9 @@ def decisions_csv(rows: list[dict]) -> str:
 # -- changing the level ------------------------------------------------------------------------
 
 def _threads_of(bot_id: str) -> list[str]:
-    from core.session_manager import session_manager
-    return [h["id"] for h in session_manager.list_sessions(agent_id=bot_id)]
+    from core import session_manager_store as sstore
+    # Chats in Recently deleted too: a level reset must reach a conversation that is restored later.
+    return sstore.agent_session_ids(bot_id)
 
 
 def _owned_thread(bot_id: str, thread_id: str, user: Optional[str]) -> dict:
@@ -1157,16 +1704,24 @@ def view(bot_id: str, thread_id: Optional[str] = None, user: Optional[str] = Non
     policy = effective_policy(bot_id, thread_id, provider)
     levels = []
     for mode in MODES:
-        ok, why = provider_support(provider, mode)
+        ok, why = provider_support(provider, mode, bot_id)
         levels.append({"mode": mode, "label": LABELS[mode], "blurb": MODE_BLURB[mode], "available": ok,
                        "reason": why or None})
     return {**policy.public(), "levels": levels, "provider": provider, "stored_bot": agent.get("approval_mode"),
             "commands": len(list_command_rules(bot_id)), "state_corrupt": state_corrupt()}
 
 
-def _set_thread_mode(thread_id: str, mode: Optional[str]) -> None:
-    from core.session_manager import session_manager
-    session_manager.set_thread(thread_id, approval_mode=mode)
+def _set_thread_mode(thread_id: str, mode: Optional[str], include_trashed: bool = False) -> None:
+    """Only a reset (all_threads) reaches a thread in Recently deleted, so a restored one keeps no override; a raise
+    to a trashed thread fails (commit_elevation then revokes it)."""
+    from core import session_manager_store as sstore
+
+    def apply(doc):
+        thread = dict(doc.get("thread") or {})
+        thread["approval_mode"] = mode
+        doc["thread"] = thread
+    if sstore.update_document(thread_id, apply, include_trashed=include_trashed) is None:
+        raise KeyError(f"no such session: {thread_id}")
 
 
 def _set_bot_mode(bot_id: str, mode: str) -> None:
@@ -1229,6 +1784,7 @@ def change_mode(bot_id: str, mode: Optional[str], *, scope: str = "bot", thread_
         raise PolicyError(f"mode must be one of: {', '.join(MODES)}")
     if mode is None and scope != "thread":
         raise PolicyError("Only a conversation can follow its bot.")
+    check_machine_cap(mode)
     if _agent(bot_id) is None:
         raise NotFound("No such bot.")
     if scope == "thread":
@@ -1250,7 +1806,7 @@ def change_mode(bot_id: str, mode: Optional[str], *, scope: str = "bot", thread_
         _set_bot_mode(bot_id, mode)
         if scope == "all_threads":
             for each in threads:
-                _set_thread_mode(each, None)
+                _set_thread_mode(each, None, include_trashed=True)
     with _mutate() as data:
         data["revisions"][bot_id] = int(data["revisions"].get(bot_id, 0)) + 1
         if scope == "thread":
@@ -1283,6 +1839,7 @@ def prepare_elevation(bot_id: str, mode: str, *, scope: str = "bot", thread_id: 
     level. Nothing changes yet; only the desktop shell can take the next steps."""
     if mode not in ("edits", "auto", "full", "custom"):
         raise PolicyError("Only a higher level needs confirming.")
+    check_machine_cap(mode)
     if scope not in ("bot", "thread"):
         raise PolicyError("Raise the bot or one conversation.")
     agent = _agent(bot_id)
@@ -1300,7 +1857,7 @@ def prepare_elevation(bot_id: str, mode: str, *, scope: str = "bot", thread_id: 
     if not is_elevation(before.mode if scope == "thread" else before.bot_mode, mode):
         raise PolicyError(f"This is not higher than {LABELS[before.mode]}. Use the ordinary change.")
     provider = provider_for(bot_id, _session(thread_id) if thread_id else None)
-    ok, why = provider_support(provider, mode)
+    ok, why = provider_support(provider, mode, bot_id)
     if not ok:
         raise PolicyError(why)
     request_id = uuid.uuid4().hex
@@ -1392,9 +1949,10 @@ _migrated_for: set = set()
 
 def ensure_migrated() -> None:
     """Run the one-time migration the first time a policy is read in this process."""
-    if STATE_FILE in _migrated_for:
+    path = state_file()
+    if path in _migrated_for:
         return
-    _migrated_for.add(STATE_FILE)
+    _migrated_for.add(path)
     try:
         stamp_migration_grants()
     except Exception:

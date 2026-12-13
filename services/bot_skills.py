@@ -51,28 +51,36 @@ def ident(value):
     return value
 
 
+def _linked(part):
+    """A symlink or any Windows reparse point (stricter than core.links.is_link: placeholders count too)."""
+    try:
+        info = os.lstat(part)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
 def checked(path):
-    """Reject symlinks and every Windows reparse point, including junction parents."""
+    """Reject symlinks and every Windows reparse point from the data folder down, including junction parents.
+    Links above the data folder (macOS /var -> /private/var) are the system's, not the skill tree's."""
+    from core.links import link_within
     path = Path(path).absolute()
     root = Path(DATA_DIR).absolute()
     if not path.is_relative_to(root):
         raise SkillError("Skill path is outside app data.", 403)
-    for part in [path, *path.parents]:
-        try:
-            info = part.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise SkillError("Skill paths cannot contain links.", 403)
+    if link_within(root, path, _linked):
+        raise SkillError("Skill paths cannot contain links.", 403)
     return path
 
 
 def state_path(bot_id, filename="skills.json"):
-    return checked(Path(DATA_DIR) / "bot-skill-state" / ident(bot_id) / filename)
+    from core import accounts
+    return checked(Path(accounts.path("bot-skill-state")) / ident(bot_id) / filename)
 
 
 def workspace(bot_id, skill_name):
-    return checked(Path(DATA_DIR) / "bot-workspaces" / ident(bot_id) / "skills" / name(skill_name))
+    from core import accounts
+    return checked(Path(accounts.path("bot-workspaces")) / ident(bot_id) / "skills" / name(skill_name))
 
 
 def read_json(path, default):
@@ -410,9 +418,12 @@ def undo(scope, request_id):
     return bot_skill_learning.undo(scope, request_id)
 
 
-def observe_tool_step(scope, thread_id, steps=1):
+BACKGROUND_THREAD = "background"   # the one review thread of a bot's unattended runs
+
+
+def observe_tool_step(scope, thread_id, steps=1, transcript=None):
     from services import bot_skill_review
-    return bot_skill_review.observe_tool_step(scope, thread_id, steps)
+    return bot_skill_review.observe_tool_step(scope, thread_id, steps, transcript=transcript)
 
 
 def share(scope, skill_name, **options):

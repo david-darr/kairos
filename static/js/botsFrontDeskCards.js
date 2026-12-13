@@ -1,10 +1,11 @@
 import { h, loadBotsCss } from './botsUi.js';
 import { safeHttps, swipeMove, entranceDelay } from './botsFrontDeskModel.js';
+import { cleanName, NAME_MAX } from './kipLooksModel.js';
 
 const enc = encodeURIComponent;
 const sharedApi = async (...args) => (await import('./api.js')).api(...args);
 const text = (tag, value, className = '') => h(tag, { text: String(value ?? ''), class: className });
-const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching']);
+const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching', 'onboarding', 'proactive']);
 const STATUS = { working: 'Working', needs_input: 'Needs input', ready_for_review: 'Ready for review', failed: 'Failed', resolved: 'Resolved' };
 
 // Returns a DOM row or null. The transcript owns row.dispose() and row.release().
@@ -51,14 +52,24 @@ export function renderFrontDeskCard(message, ctx = {}) {
   const changed = () => { ctx.onWorkChanged?.(); document.dispatchEvent(new CustomEvent('kairos:frontdesk-work')); };
 
   if (kind === 'brief') {
-    row.append(text('p', data.date_label, 'fd-caption'), text('h2', data.greeting || 'Your brief'));
-    if (data.morning_line) row.append(text('p', data.morning_line));
+    // Kip's companion page (ctx.companion, 2026-12-04): the brief is something Kip says, not a stack of status cards. One bubble: the
+    // greeting, then only what there is to say (sections with nothing in them are left out), each thing with its reason and its actions.
+    // Routine runs are not chat: they are one quiet line that leads to Details > Recent activity (ctx.openActivity).
+    const talk = !!ctx.companion;
+    if (talk) row.classList.add('fd-talk');
+    else row.append(text('p', data.date_label, 'fd-caption'), text('h2', data.greeting || 'Your brief'));
+    if (talk) row.append(text('p', [data.greeting, data.morning_line].filter(Boolean).join(' ') || 'Here is where things stand.', 'fd-talk-lead'));
+    else if (data.morning_line) row.append(text('p', data.morning_line));
     const empty = { needs: 'Nothing needs you right now.', day: 'No more meetings today.', mail: 'No important emails.', routines: 'No routine updates.', ideas: 'No new ideas.' };
     const order = ['needs', 'day', 'mail', 'routines', 'ideas'];
     const sections = [...(Array.isArray(data.sections) ? data.sections : [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    let shown = 0, routineRuns = 0;
+    const nothing = () => { if (talk && !row.querySelector('.fd-brief-row') && !row.querySelector('.fd-talk-none')) row.insertBefore(text('p', 'Nothing needs you right now.', 'fd-caption fd-talk-none'), row.querySelector('.fd-talk-quiet') || error); };
     for (const section of sections) {
-      const group = h('section', { class: 'fd-brief-section', 'data-section': section.id }, [text('h3', section.label || section.id)]);
       const rows = Array.isArray(section.rows) ? section.rows.slice(0, 6) : [];
+      if (talk && section.id === 'routines') { routineRuns = rows.length + Math.max(0, Math.floor(Number(section.more) || 0)); continue; }
+      if (talk && !rows.length) continue;
+      const group = h('section', { class: 'fd-brief-section', 'data-section': section.id }, [text('h3', section.label || section.id)]);
       if (!rows.length) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption'));
       for (const item of rows) {
         const line = h('div', { class: 'fd-brief-row' }, [text('p', item.text), ...(item.note ? [text('p', item.note, 'fd-caption')] : [])]);
@@ -71,19 +82,31 @@ export function renderFrontDeskCard(message, ctx = {}) {
           else if (action.kind === 'dismiss' || action.kind === 'draft') control = button(label, async () => {
             const result = await call(`/api/front-desk/brief/rows/${enc(item.id)}/${action.kind}`, {});
             if (disposed) return;
-            if (action.kind === 'dismiss') { line.remove(); if (!group.querySelector('.fd-brief-row')) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption')); }
+            if (action.kind === 'dismiss') {
+              line.remove();
+              if (talk) { if (!group.querySelector('.fd-brief-row')) group.remove(); nothing(); }
+              else if (!group.querySelector('.fd-brief-row')) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption'));
+            }
             else { controls.replaceChildren(text('span', 'Started', 'fd-answer')); if (result?.thread_id || result?.open_thread_id) openThread(result.thread_id || result.open_thread_id); }
             changed();
-          });
+          }, talk && action.kind === 'draft');
           else if (action.kind === 'start' && action.arg) control = button(label, async () => { await call(`/api/front-desk/suggestions/${enc(action.arg)}/start`, {}); if (!disposed) controls.replaceChildren(text('span', 'Started', 'fd-answer')); changed(); }, true);
           if (control) controls.append(control);
         }
-        line.append(controls); group.append(line);
+        if (controls.childElementCount || !talk) line.append(controls);
+        group.append(line);
       }
       if (Number(section.more) > 0) group.append(text('p', `${Math.floor(section.more)} more`, 'fd-caption'));
-      row.append(group);
+      row.append(group); shown++;
     }
-    if (!sections.length) row.append(text('p', 'Nothing new needs you right now.', 'fd-caption'));
+    if (talk) {
+      if (routineRuns) {
+        const quiet = h('p', { class: 'fd-caption fd-talk-quiet' }, [document.createTextNode(`${routineRuns} routine ${routineRuns === 1 ? 'run' : 'runs'} finished. `),
+          ctx.openActivity ? h('button', { type: 'button', class: 'fd-talk-link', text: 'See recent activity', onclick: () => ctx.openActivity() }) : null]);
+        row.append(quiet);
+      }
+      if (!shown) nothing();
+    } else if (!sections.length) row.append(text('p', 'Nothing new needs you right now.', 'fd-caption'));
   } else if (kind === 'prep' || kind === 'reminder') {
     title(kind === 'prep' ? `Prep: ${data.title || 'Meeting'}` : data.title || 'Meeting soon');
     row.append(text('p', [data.when_label, data.location].filter(Boolean).join(' · '), 'fd-caption'));
@@ -192,6 +215,73 @@ export function renderFrontDeskCard(message, ctx = {}) {
         await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
       }
     })));
+  } else if (kind === 'onboarding') {
+    // Kip's scripted first run (K6): a greeting, the name, the look, a closing line. No model call: each button asks the server to move the
+    // setup on (POST /api/front-desk/onboarding), and the server answers the card itself, so it shows its answer after a reload too.
+    const step = data.step, answered = ['done', 'dismissed'].includes(message.fd_status);
+    row.dataset.step = step; row.dataset.status = message.fd_status || 'open';
+    title(data.title || 'Setting up'); row.append(text('p', data.text));
+    const act = body => call('/api/front-desk/onboarding', body).then(result => { document.dispatchEvent(new CustomEvent('kairos:kip-changed')); return result; }).catch(problem => { throw new Error(String(problem?.message || '').replace(/^\d+:\s*/, '') || 'Could not finish. Try again.'); });
+    const settle = line => { row.dataset.answered = 'true'; controls?.replaceChildren(text('span', line, 'fd-answer')); changed(); };
+    let controls = null;
+    if (answered) { row.dataset.answered = 'true'; if (data.answer) row.append(text('p', data.answer, 'fd-answer')); }
+    else if (step === 'greeting') controls = actions([button("Let's go", async () => { await act({ action: 'begin' }); if (!disposed) settle("Let's go"); }, true),
+      button('Skip setup', async () => { await act({ action: 'skip_all' }); if (!disposed) settle('Skipped'); })]);
+    else if (step === 'name') {
+      const field = h('input', { type: 'text', class: 'fd-input', maxlength: String(NAME_MAX), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name', placeholder: data.current_name || 'Kip' });
+      const give = async () => {
+        const cleaned = cleanName(field.value);
+        if (cleaned.error) throw new Error(cleaned.error);
+        await act({ action: 'name', name: cleaned.name }); if (!disposed) settle(`Named: ${cleaned.name}`);
+      };
+      field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); perform(give); } });
+      row.append(field);
+      controls = actions([button('Save name', give, true),
+        button(`Keep ${data.current_name || 'Kip'}`, async () => { await act({ action: 'keep' }); if (!disposed) settle(`Kept: ${data.current_name || 'Kip'}`); }),
+        button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+    } else if (step === 'look') controls = actions([
+      // Choose opens the picker in Kip's panel; the card is answered by what is saved there, not by this button.
+      button('Choose a look', async () => { document.dispatchEvent(new CustomEvent('kairos:kip-open-look')); }, true),
+      button('Keep this look', async () => { await act({ action: 'keep' }); if (!disposed) settle('Kept this look'); }),
+      button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+    else if (step === 'access') controls = actions([
+      // The access sheet (K7) asks, per provider, for only the boxes ticked; nothing is granted by this card. The card is answered once
+      // the sheet closes with an account connected; closing it with none leaves the card open, and Skip is always here.
+      button('Choose what I can see', () => import('./kipAccess.js').then(({ openKipAccess }) => new Promise(resolve => {
+        openKipAccess({ name: ctx.agent?.name || data.current_name || 'Kip', opener: document.activeElement,
+          request: (path, options = {}) => api(path, { cache: 'no-store', toast: false, ...options }), navigate: (tab, options = {}) => navigate({ tab, ...options }),
+          onClose: connected => { resolve(); if (connected && !disposed) act({ action: 'done' }).then(() => { if (!disposed) settle('Connected'); }).catch(problem => { if (!disposed) { error.textContent = problem.message; error.hidden = false; } }); } });
+      })), true),
+      button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+  } else if (kind === 'proactive') {
+    // Kip's morning note and nudges (K9): at most three suggestions, each with what Kip could do, why it raised it and where it came from.
+    // The buttons ask the server (it resolves the opaque note and item ids itself); the answer is the whole card again, which replaces this one.
+    // Every word of an item is plain text. A started, snoozed or dismissed item shows one quiet line instead of buttons.
+    const key = message.fd_key || message.id || '';
+    const QUIET = { started: 'Started. I will take it from here.', snoozed: 'Not now. I will leave it for today.', dismissed: 'Got it. I will not suggest this again.' };
+    const SOURCES = { mail: 'Mail', calendar: 'Calendar', file: 'Files', files: 'Files', contact: 'Contacts', contacts: 'Contacts' };
+    const KICKERS = { morning: 'Your morning note', nudge: 'A heads-up', held: 'While you were away' };
+    row.dataset.noteKind = data.note_kind || 'morning';
+    const head = text('p', KICKERS[data.note_kind] || 'A note from me', 'fd-caption'), heading = text('h3', data.title || 'Ways I could help'), list = h('div', { class: 'fd-proactive-items' });
+    row.append(head, heading, list);
+    const paint = card => {
+      const items = (Array.isArray(card?.items) ? card.items : []).slice(0, 3);
+      list.replaceChildren(...items.map(item => {
+        const node = h('section', { class: 'fd-proactive-item', 'data-status': item.status || 'open', 'data-item': String(item.id || '') });
+        const source = item.source && (item.source.title || item.source.kind) ? `${SOURCES[item.source.kind] || String(item.source.kind || 'Source')}: ${item.source.title || ''}`.trim() : '';
+        node.append(text('p', item.what, 'fd-item-what'), text('p', `Why I raised it: ${item.why || ''}`, 'fd-caption fd-item-why'), ...(source ? [text('p', source, 'fd-caption fd-item-source')] : []));
+        const offered = (Array.isArray(item.actions) ? item.actions : []).filter(a => ['do-it', 'not-now', 'dont-suggest'].includes(a?.id)).slice(0, 3);
+        if (!offered.length || QUIET[item.status]) node.append(text('p', QUIET[item.status] || '', 'fd-answer fd-item-quiet'));
+        else node.append(h('div', { class: 'fd-card-actions' }, offered.map(a => button(String(a.label || a.id).slice(0, 40), async () => {
+          const result = await call(`/api/front-desk/daily/notes/${enc(key)}/items/${enc(item.id)}/${enc(a.id)}`, {});
+          if (disposed) return;
+          if (result?.card) paint(result.card);
+          changed();
+        }, a.id === 'do-it'))));
+        return node;
+      }));
+    };
+    paint(data);
   } else if (kind === 'reach') {
     title('What I can reach');
     const connected = data.connected || data;
@@ -199,7 +289,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
       const value = connected[key], ready = Array.isArray(value) ? value.length > 0 : !!value;
       row.append(text('p', `${label}: ${ready ? 'Connected' : 'Not connected'}`, 'fd-caption'));
     }
-    actions([button('Connections', () => navigate({ tab: 'settings', section: 'integrations' }))]);
+    actions([button('Connections', () => navigate({ tab: 'settings', section: 'connections' }))]);
   }
   row.append(error);
   const delay = entranceDelay(ctx.index || 0, ctx.count || 1, { history: ctx.history !== false, firstDay: !!ctx.firstDay });

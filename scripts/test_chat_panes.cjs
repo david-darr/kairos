@@ -45,8 +45,8 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   const window = { innerWidth: 1440, addEventListener: (type, fn) => events.set(type, fn), removeEventListener: type => events.delete(type) };
   const document = { dispatchEvent() {}, addEventListener: (type, fn) => documentEvents.set(type, fn), removeEventListener: type => documentEvents.delete(type) };
   const stackCode = fs.readFileSync(path.join(__dirname, '../static/js/chatPaneStack.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/\bexport /g, '');
-  const stack = new Function('el', 'createPaneState', 'holdReadingPositions', 'window', 'document', 'localStorage', 'CustomEvent', stackCode + '\nreturn { mountStackedPane, paneIsOpen, setPaneUser, paneStorageKey, desktopPanes };')(
-    (tag, attrs) => new Element(attrs), createPaneState, () => {}, window, document, storage, class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } });
+  const stack = new Function('el', 'createPaneState', 'holdReadingPositions', 'openerNow', 'restoreFocus', 'window', 'document', 'localStorage', 'CustomEvent', stackCode + '\nreturn { mountStackedPane, paneIsOpen, setPaneUser, paneStorageKey, desktopPanes };')(
+    (tag, attrs) => new Element(attrs), createPaneState, () => {}, () => null, () => false, window, document, storage, class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } });
   stack.setPaneUser('a'); assert.equal(stack.paneStorageKey('width'), 'width:a');
   const host = new Element();
   let roots = 0, releases = 0, maximized = false;
@@ -82,6 +82,9 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   const id = 'abcdef012345';
   assert.deepEqual(parseChatWindow(`?window=chat&session=${id}`), { sessionId: id });
   for (const query of ['', '?window=chat', '?window=other&session=' + id, '?window=chat&session=https://example.com', '?window=chat&session=../escape']) assert.equal(parseChatWindow(query), null);
+  // The chat's own address (routes plan, 2026-12-09): /chats/<id>?window=chat; only that shape, never another path.
+  assert.deepEqual(parseChatWindow('?window=chat', `/chats/${id}`), { sessionId: id });
+  for (const [query, at] of [['', `/chats/${id}`], ['?window=other', `/chats/${id}`], ['?window=chat', '/chats/nope'], ['?window=chat', `/chats/${id}/x`], ['?window=chat', `/calendar`], [`?window=chat&session=${id}`, '/calendar']]) assert.equal(parseChatWindow(query, at), null);
   for (const value of [null, {}, 12, '../file', 'https://example.com', 'abcdef012345/extra', 'a'.repeat(10000)]) assert.equal(validSessionId(value), false);
   let handler, created = [], writes = [], browserCloses = 0;
   class Window {
@@ -103,11 +106,20 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   const win = created[0];
   assert(windows.browserFor({ sender: win.webContents, senderFrame: win.webContents.mainFrame }));
   assert.equal(windows.browserFor({ sender: win.webContents, senderFrame: {} }), null);
-  assert.deepEqual(win.options.webPreferences, { contextIsolation: true, nodeIntegration: false, preload: '/app/preload.js' });
-  assert.equal(win.url, `http://127.0.0.1:7777/?window=chat&session=${id}`);
+  // webviewTag (Makes fix pass 2, 2026-11-30): only for the Makes pane's app guests, whose partition and preferences the main
+  // process forces (electron/makesFrameGuard.js attachCheck).
+  assert.deepEqual(win.options.webPreferences, { contextIsolation: true, nodeIntegration: false, preload: '/app/preload.js', webviewTag: true });
+  assert.equal(win.url, `http://127.0.0.1:7777/chats/${id}?window=chat`);
   assert.equal(win.openHandler({ url: 'https://evil.example' }).action, 'deny');
   assert.deepEqual(win.sent.at(-1), ['browser:open-request', 'https://evil.example']);
   let prevented = false; win.events['will-navigate']({ preventDefault() { prevented = true; } }, 'https://evil.example'); assert(prevented);
+  // Its guard: this chat's own address and the start page (an account switch), on the backend only.
+  for (const [to, allowed] of [[`http://127.0.0.1:7777/chats/${id}?window=chat`, true], ['http://127.0.0.1:7777/', true],
+    ['http://127.0.0.1:7777/chats/000000000000?window=chat', false], ['http://127.0.0.1:7777/calendar', false],
+    [`http://evil.example/chats/${id}`, false], [`http://user:pw@127.0.0.1:7777/chats/${id}`, false], ['not a url', false]]) {
+    let stopped = false; win.events['will-navigate']({ preventDefault() { stopped = true; } }, to);
+    assert.equal(stopped, !allowed, to);
+  }
   await handler({ sender }, id); assert.equal(created.length, 1); assert(win.focused);
   assert.equal((await handler({ sender: win.webContents, senderFrame: {} }, id)).ok, false);
   assert.equal((await handler({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, id)).ok, true);
@@ -117,11 +129,15 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   class NativeView {
     constructor(options) { this.options = options; let destroyed = false, url = ''; this.webContents = { isDestroyed: () => destroyed,
       close: () => destroyed = true, loadURL: value => url = value, getURL: () => url, getTitle: () => '', isLoading: () => false,
-      on() {}, setWindowOpenHandler() {} }; }
+      on() {}, once() {}, setWindowOpenHandler() {} }; }
     setBackgroundColor() {} setVisible() {}
   }
   const electron = { WebContentsView: NativeView, session: { fromPartition: () => ({ setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, on() {} }) }, shell: {} };
-  new Function('require', 'module', fs.readFileSync(path.join(__dirname, '../electron/browser.js'), 'utf8'))(name => { assert.equal(name, 'electron'); return electron; }, browserModule);
+  new Function('require', 'module', fs.readFileSync(path.join(__dirname, '../electron/browser.js'), 'utf8'))(name => {
+    // browser.js's own helpers (the address gate, sign-in pop-ups) are real; Electron is the stand-in.
+    if (name === './browser-gate' || name === './browser-popups') return require(path.join(__dirname, '../electron', name));
+    assert.equal(name, 'electron'); return electron;
+  }, browserModule);
   const mainBrowser = browserModule.exports, chatBrowser = mainBrowser.createBrowser();
   const nativeHost = () => ({ isDestroyed: () => false, webContents: { send() {} }, contentView: { addChildView() {}, removeChildView() {} } });
   mainBrowser.attach(nativeHost()); chatBrowser.attach(nativeHost());

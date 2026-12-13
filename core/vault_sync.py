@@ -36,8 +36,8 @@ Safety properties, because this touches a user's real memory:
     from and was read properly: a missing, empty, unreadable or different
     folder never deletes anything (2026-11-06: a profile pointed at an empty
     folder, which the app seeds with a blank Active Priorities.md, lost 90
-    notes this way; v2.2.0 and v2.2.1 have the same hole). Such notes are only
-    marked `vault_source.unsynced` and come back to normal when their vault does.
+    notes this way; v2.2.0 has the same hole). Such notes are only marked
+    `vault_source.unsynced` and come back to normal when their vault does.
 """
 import logging
 import os
@@ -282,9 +282,13 @@ def _note_key(note: dict) -> tuple:
 
 
 def sync_on_startup() -> None:
-    """Called once from app.py's lifespan. Never raises: a malformed or
-    unreadable vault must not stop the app from booting."""
-    try:
-        sync_from_vault()
-    except Exception:
-        logger.exception("vault_sync: startup sync failed")
+    """Called once from app.py's lifespan, for every account: each one's own
+    vault into its own notes. Never raises: a malformed or unreadable vault
+    must not stop the app from booting."""
+    from core import accounts
+    for account_id in accounts.all_accounts():
+        try:
+            with accounts.as_account(account_id):
+                sync_from_vault()
+        except Exception:
+            logger.exception("vault_sync: startup sync failed for account %s", account_id)

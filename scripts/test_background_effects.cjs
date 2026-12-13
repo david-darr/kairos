@@ -18,13 +18,16 @@ class Events {
 class Element extends Events {
   constructor(tag = 'div') {
     super();
-    this.tag = tag; this.width = 1; this.height = 1; this.clientWidth = 180; this.clientHeight = 100;
-    this.dataset = {}; this.style = { setProperty() {}, removeProperty() {} }; this.isConnected = true; this.children = []; this.visible = true;
+    this.tag = tag; this.width = 1; this.height = 1; this.clientHeight = 100; this._w = 180;
+    this.dataset = {}; this.reads = 0; this.style = { setProperty() {}, removeProperty() {} }; this.isConnected = true; this.children = []; this.visible = true;
     const classes = new Set();
     this.classList = { add: (...names) => names.forEach(name => classes.add(name)),
       remove: (...names) => names.forEach(name => classes.delete(name)), contains: name => classes.has(name),
       toggle(name, force) { const on = force ?? !classes.has(name); if (on) classes.add(name); else classes.delete(name); return on; } };
   }
+  get clientWidth() { this.reads++; return this._w; }
+  set clientWidth(value) { this._w = value; }
+  contains(node) { return node === this || this.children.includes(node); }
   setAttribute() {}
   checkVisibility() { return this.visible; }
   prepend(child) { child.parent = this; this.children.unshift(child); }
@@ -114,16 +117,31 @@ class Element extends Events {
   reduce.matches = false; reduce.emit('change'); assert.equal(rafs.size, 1);
   appearance.effectOptions.ascii.motion = false; document.emit('kairos:appearance'); await flush(); assert.equal(rafs.size, 0);
   appearance.effectOptions.ascii.motion = true; document.emit('kairos:appearance'); await flush(); assert.equal(rafs.size, 1);
-  host.visible = false; mutationObservers.at(-1).cb([]); assert.equal(rafs.size, 0);
-  host.visible = true; mutationObservers.at(-1).cb([]); assert.equal(rafs.size, 1);
+  // A page change reaches an owner only through its own ancestors, once a frame, with no layout read in the callback.
+  const mutate = records => { mutationObservers.at(-1).cb(records); step(performance.now()); };
+  const hostChange = [{ type: 'attributes', target: { contains: node => node === host } }];
+  const elsewhere = Array.from({ length: 500 }, () => ({ type: 'childList', addedNodes: [{ contains: () => false }] })).concat(
+    [{ type: 'attributes', target: { contains: () => false } }]);
+  const readsBefore = host.reads; mutationObservers.at(-1).cb(elsewhere);
+  assert.equal(host.reads, readsBefore, 'Unrelated page changes read no size');
+  assert.equal(rafs.size, 1, 'Unrelated page changes wake nothing');
+  mutate(elsewhere); assert.equal(host.reads, readsBefore + 1, 'Only the frame loop reads the host (one read per frame)');
+  host.visible = false; mutationObservers.at(-1).cb(hostChange);
+  assert.equal(host.reads, readsBefore + 1, 'A change to the host waits for the frame before reading anything');
+  step(performance.now()); assert.equal(rafs.size, 0);
+  host.visible = true; mutate(hostChange); let mark = host.reads; mutate(hostChange); const single = host.reads - mark; assert.equal(rafs.size, 1);
+  mark = host.reads; mutate([...hostChange, ...hostChange, ...hostChange]);
+  assert.equal(host.reads - mark, single, 'Three changes in one batch cost the same as one');
   intersectionObservers.at(-1).cb([{ isIntersecting: false }]); assert.equal(rafs.size, 0);
   intersectionObservers.at(-1).cb([{ isIntersecting: true }]); assert.equal(rafs.size, 1);
-  host.isConnected = false; mutationObservers.at(-1).cb([]); assert.equal(rafs.size, 0); assert.equal(host.children.length, 0);
+  host.isConnected = false; mutate([]); assert.equal(rafs.size, 0); assert.equal(host.children.length, 0);
   dispose();
   for (const effect of PICTURE_EFFECTS) {
     appearance.backgroundEffect = effect;
     const surface = new Element(); surface.clientWidth = 4000; surface.clientHeight = 2400;
     dispose = engine.namespace.mountBackgroundEffect(surface, '/picture'); await flush();
+    // The dithered scene is drawn a few milliseconds a frame: let the frames come.
+    for (let i = 0; i < 400 && !surface.children[0].dataset.effect; i++) { step(performance.now()); await flush(); }
     assert.equal(surface.children[0].dataset.effect, effect, `${effect} renders`);
     if (['ascii', 'numbers', 'binary', 'halftone'].includes(effect)) assert.ok(Number(surface.children[0].dataset.cells) <= 20000);
     dispose(); assert.equal(rafs.size, 0);
@@ -191,7 +209,15 @@ class Element extends Events {
   }
   await api.resetAppearance();
   assert.ok(document.documentElement.classList.contains('kairos-redesign'));
-  assert.equal(api.getAppearance().mode, 'default');
+  assert.equal(api.getAppearance().mode, 'night', 'Reset returns to Night, the default since 2026-11-16');
+  // Night is the default only for a look never chosen: an account that saved Parchment keeps it.
+  saved.set('jarvis:appearance:v1:parchment', JSON.stringify({ mode: 'default', color: '#f3eadb' }));
+  await api.initAppearance('parchment');
+  assert.equal(api.getAppearance().mode, 'default', 'A saved Parchment stays Parchment');
+  assert.equal(document.documentElement.dataset.appearance, 'default');
+  await api.initAppearance('fresh');
+  assert.equal(api.getAppearance().mode, 'night', 'A new account starts in Night');
+  assert.equal(document.documentElement.dataset.appearance, 'night');
   assert.equal(api.getAppearance().mascot, true);
   await api.initAppearance('one');
   api.updateAppearance({ backgroundEffect: 'binary', animatedPiece: 'snowfall',
@@ -224,7 +250,7 @@ class Element extends Events {
   assert.ok(api.getAppearance().artBase !== '#15171d' && base[2] > base[0], 'The base comes from the piece: a deep blue for the night sky');
   api.updateAppearance({ artBase: 'red', artAccent: 'javascript:', artPanels: 7 });
   assert.deepEqual([api.getAppearance().artBase, api.getAppearance().artAccent, api.getAppearance().artPanels], ['#15171d', '', 1], 'Bad colours fall back to the default base');
-  await api.resetAppearance(); assert.equal(api.getAppearance().mode, 'default');
+  await api.resetAppearance(); assert.equal(api.getAppearance().mode, 'night');
   console.log('Passed: per-user persistence, welcome snapshot, reset, malformed preferences, Animated migration and art colours.');
   console.log('Passed: normalization, exact legacy dither operations, five renderers, 20k cell cap, the full art catalogue and its frames, one loop, hidden/offscreen/reduced-motion/detached cleanup.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -66,16 +66,15 @@ function sampler(w, h) {
   const c = document.createElement("canvas"); c.width = w; c.height = h; return c;
 }
 
-// Draws `img` into `canvas` as halftone at W x H device pixels. Returns how
-// long it took, in milliseconds.
-export function drawDither(canvas, img, W, H, opts = {}) {
+// Sets `canvas` up for a halftone of `img` at W x H device pixels and returns the rows of it still to draw: rows(from, to)
+// draws the dot rows [from, to) of `rows.count`. The dots of a row do not depend on any other row.
+function ditherRows(canvas, img, W, H, opts = {}) {
   const cell = opts.cell || 4, levels = opts.levels || 10, dotRadius = opts.dotRadius || 0.4;
   const gapShade = opts.gapShade || 0.86, fade = opts.fade || null;
   const fadeColor = opts.palette?.base || opts.fadeColor || [243, 234, 219];  // --k-parchment
   // opts.palette { ink, base }: two-tone, each cell's brightness mapped from
   // the theme's ink (dark parts) to its base (light parts).
   const palette = opts.palette || null;
-  const started = performance.now();
   const ctx = canvas.getContext("2d");
   canvas.width = W; canvas.height = H;
   const c = ditherCell(cell);
@@ -91,36 +90,70 @@ export function drawDither(canvas, img, W, H, opts = {}) {
   const r = dotRadius * c;
   ctx.fillStyle = `rgb(${fadeColor})`;
   ctx.fillRect(0, 0, W, H);
-  for (let y = 0; y < gh; y++) {
-    const f = fade ? Math.min(1, Math.max(0, (y / gh - fade[0]) / (fade[1] - fade[0]))) : 0;
-    for (let x = 0; x < gw; x++) {
-      const t = BAYER4[(y % 4) * 4 + (x % 4)];
-      if (f > t) continue;  // dissolved into the page colour, already painted
-      const i = (y * gw + x) * 4;
-      let R = px[i] / 255, G = px[i + 1] / 255, B = px[i + 2] / 255;
-      const L = 0.299 * R + 0.587 * G + 0.114 * B;
-      const Lq = Math.floor(L * (levels - 1) + t) / (levels - 1);
-      if (palette) {
-        const tone = palette.ink.map((v, n) => v + (palette.base[n] - v) * Lq);
-        ctx.fillStyle = `rgb(${tone.map((v, n) => v + (palette.ink[n] - v) * 0.12)})`;
+  const rows = (from, to) => {
+    for (let y = from; y < to; y++) {
+      const f = fade ? Math.min(1, Math.max(0, (y / gh - fade[0]) / (fade[1] - fade[0]))) : 0;
+      for (let x = 0; x < gw; x++) {
+        const t = BAYER4[(y % 4) * 4 + (x % 4)];
+        if (f > t) continue;  // dissolved into the page colour, already painted
+        const i = (y * gw + x) * 4;
+        let R = px[i] / 255, G = px[i + 1] / 255, B = px[i + 2] / 255;
+        const L = 0.299 * R + 0.587 * G + 0.114 * B;
+        const Lq = Math.floor(L * (levels - 1) + t) / (levels - 1);
+        if (palette) {
+          const tone = palette.ink.map((v, n) => v + (palette.base[n] - v) * Lq);
+          ctx.fillStyle = `rgb(${tone.map((v, n) => v + (palette.ink[n] - v) * 0.12)})`;
+          ctx.fillRect(x * c, y * c, c, c);
+          ctx.fillStyle = `rgb(${tone})`;
+          ctx.beginPath();
+          ctx.arc(x * c + c / 2, y * c + c / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+        const k = (Lq + 0.02) / (L + 0.02);
+        R = Math.min(1, R * k); G = Math.min(1, G * k); B = Math.min(1, B * k);
+        ctx.fillStyle = `rgb(${R * gapShade * 255},${G * gapShade * 255},${B * gapShade * 255})`;
         ctx.fillRect(x * c, y * c, c, c);
-        ctx.fillStyle = `rgb(${tone})`;
+        ctx.fillStyle = `rgb(${Math.min(255, (R * 1.04 + 0.01) * 255)},${Math.min(255, (G * 1.04 + 0.01) * 255)},${Math.min(255, (B * 1.04 + 0.01) * 255)})`;
         ctx.beginPath();
         ctx.arc(x * c + c / 2, y * c + c / 2, r, 0, Math.PI * 2);
         ctx.fill();
-        continue;
       }
-      const k = (Lq + 0.02) / (L + 0.02);
-      R = Math.min(1, R * k); G = Math.min(1, G * k); B = Math.min(1, B * k);
-      ctx.fillStyle = `rgb(${R * gapShade * 255},${G * gapShade * 255},${B * gapShade * 255})`;
-      ctx.fillRect(x * c, y * c, c, c);
-      ctx.fillStyle = `rgb(${Math.min(255, (R * 1.04 + 0.01) * 255)},${Math.min(255, (G * 1.04 + 0.01) * 255)},${Math.min(255, (B * 1.04 + 0.01) * 255)})`;
-      ctx.beginPath();
-      ctx.arc(x * c + c / 2, y * c + c / 2, r, 0, Math.PI * 2);
-      ctx.fill();
+    }
+  };
+  rows.count = gh;
+  return rows;
+}
+
+// Draws `img` into `canvas` as halftone at W x H device pixels. Returns how
+// long it took, in milliseconds.
+export function drawDither(canvas, img, W, H, opts = {}) {
+  const started = performance.now();
+  const rows = ditherRows(canvas, img, W, H, opts);
+  rows(0, rows.count);
+  return performance.now() - started;
+}
+
+// The same picture, dot for dot, drawn a few milliseconds per frame so the page keeps its frames while a large scene is
+// made (a full-window scene is 100-200 ms in one go). `canvas` is complete only when this resolves, so draw into one that
+// is not on show. Rejects when `cancelled()` turns true (the window was hidden); a frame that never comes (a hidden window)
+// is covered by a timer. Resolves with the time spent drawing, in milliseconds.
+export const DITHER_SLICE_MS = 8;
+export async function drawDitherSliced(canvas, img, W, H, opts = {}, cancelled = () => document.hidden) {
+  let spent = 0, t = performance.now();
+  const rows = ditherRows(canvas, img, W, H, opts);
+  const band = 4;  // rows between clock reads
+  for (let y = 0; y < rows.count;) {
+    const stop = y + band;
+    rows(y, Math.min(rows.count, stop)); y = Math.min(rows.count, stop);
+    if (y < rows.count && performance.now() - t >= DITHER_SLICE_MS) {
+      spent += performance.now() - t;
+      await new Promise((resolve) => { const timer = setTimeout(resolve, 100); requestAnimationFrame(() => { clearTimeout(timer); resolve(); }); });
+      if (cancelled()) throw new Error("Drawing stopped");
+      t = performance.now();
     }
   }
-  return performance.now() - started;
+  return spent + performance.now() - t;
 }
 
 export function mountDither(el, src, opts = {}) {

@@ -16,7 +16,7 @@ module.exports = async ({ js, waitFor, navigate, win, demoState, base, writes })
     demoState.botsLive = true;
     delete demoState.botsRoutines;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const start = writes.length;
 
     // Preview: a sentence and three times; a six-field cron names the field to fix.

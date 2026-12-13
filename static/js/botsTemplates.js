@@ -1,11 +1,12 @@
 import { api, el, openPanelDialog, clearSharedReads } from './api.js';
 import { Button, loadBotsCss } from './botsUi.js';
-import { fileProblem, failure } from './botsPackageModel.js';
+import { fileProblem, failure, plural } from './botsPackageModel.js';
 import { renderPreview } from './botsPackagePreview.js';
 
 const BASE = '/api/bot-lifecycle';
-export async function request(path, body, signal) {
-  try { return await api(BASE + path, { method: 'POST', body: JSON.stringify(body), signal, toast: false }); }
+export async function request(path, body, signal, headers = {}) {
+  try { return await api(BASE + path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal, toast: false }); }
   catch (error) { throw new Error(failure(error)); }
 }
 export async function uploadFile(path, file, signal, password) {
@@ -17,8 +18,9 @@ export async function uploadFile(path, file, signal, password) {
   if (!response.ok) throw new Error(failure(result));
   return result;
 }
-export async function download(path, body, signal, filename) {
-  const response = await api(BASE + path, { method: 'POST', body: JSON.stringify(body), signal, toast: false });
+export async function download(path, body, signal, filename, headers = {}) {
+  const response = await api(BASE + path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal, toast: false });
   const blob = await response.blob();
   if (signal.aborted) return;
   const url = URL.createObjectURL(blob), a = el('a', { href: url, download: filename });
@@ -26,7 +28,7 @@ export async function download(path, body, signal, filename) {
 }
 
 export function mount(host, ctx = {}) {
-  loadBotsCss('/static/css/bots-lifecycle.css');
+  loadBotsCss('/static/css/bots-lifecycle.css'); loadBotsCss('/static/css/bots-report.css');
   const control = new AbortController(); let view = new AbortController(), destroyed = false, tab = ctx.tab || 'explore';
   const shell = el('div', { class: 'bots-lifecycle', 'data-section': 'templates' }), tabs = el('div', { class: 'bots-lifecycle-tabs', role: 'tablist', 'aria-label': 'Templates' });
   const content = el('div', { class: 'bots-lifecycle-content', role: 'tabpanel' });
@@ -46,7 +48,7 @@ export function mount(host, ctx = {}) {
     if (destroyed) return;
     view.abort(); view = new AbortController(); const signal = view.signal;
     buttons.forEach(b => { const active = b.dataset.tab === tab; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; });
-    content.replaceChildren(el('p', { text: 'Loading...' }));
+    content.replaceChildren(el('p', { text: 'Loading…' }));
     const showError = error => { if (!signal.aborted) content.replaceChildren(el('p', { role: 'alert', text: failure(error) }), Button({ label: 'Retry', onClick: refresh })); };
     const act = async (button, fn, status) => { button.disabled = true; try { await fn(); } catch (error) { if (!signal.aborted) status.textContent = failure(error); } finally { if (!signal.aborted) button.disabled = false; } };
     const showImport = result => {
@@ -55,7 +57,7 @@ export function mount(host, ctx = {}) {
       const add = Button({ label: 'Add', variant: 'primary', onClick: () => act(add, async () => {
         const result2 = await request('/packages/import', { token: result.token, selection: preview.selection() }, signal);
         if (signal.aborted) return;
-        status.textContent = `Added ${result2.created.length} bots. ${(result2.warnings || []).join(' ')}`;
+        status.textContent = `Added ${plural(result2.created.length, 'bot')}. ${(result2.warnings || []).join(' ')}`;
         add.remove(); document.dispatchEvent(new CustomEvent('jarvis:agents-changed'));
       }, status) });
       preview = renderPreview(result.preview); content.replaceChildren(preview.node, status, add);
@@ -64,6 +66,7 @@ export function mount(host, ctx = {}) {
       if (tab === 'explore') {
         const data = await api(BASE + '/templates', { signal }); if (signal.aborted) return;
         content.replaceChildren(el('h2', { text: 'A team for your work' }));
+        let autoPreview = null; // openTemplates({ preview: 'Name' }) opens straight to that team's preview, once.
         for (const team of data.teams || []) {
           const status = el('p', { role: 'status' });
           const load = Button({ label: `Preview ${team.name}`, onClick: () => act(load, async () => {
@@ -71,6 +74,7 @@ export function mount(host, ctx = {}) {
             showImport(await uploadFile('/packages/inspect', file, signal));
           }, status) });
           content.append(el('section', { class: 'bots-lifecycle-card' }, [el('h3', { text: team.name }), el('p', { text: team.description }), load, status]));
+          if (ctx.preview && team.name === ctx.preview) autoPreview = load;
         }
         const ready = Array.isArray(data.ready) ? data.ready : data.ready?.bots || [];
         for (const persona of ready) content.append(Button({ label: persona.name, onClick: async () => {
@@ -78,6 +82,7 @@ export function mount(host, ctx = {}) {
           catch (e) { showError(e); }
         } }));
         if (!(data.teams || []).length && !ready.length) content.append(el('p', { text: 'No templates yet. Import a package to begin.' }));
+        if (autoPreview) { ctx.preview = null; autoPreview.click(); }
       } else if (tab === 'import') {
         const input = el('input', { type: 'file', accept: '.json,.md', 'aria-label': 'Package file' });
         const status = el('p', { role: 'status' });
@@ -122,9 +127,10 @@ export function mount(host, ctx = {}) {
   refresh(); return { destroy, refresh, flush: async () => {} };
 }
 
-export async function openTemplates({ tab = 'explore' } = {}) {
+export async function openTemplates({ tab = 'explore', preview = null } = {}) {
   await Promise.all([loadBotsCss('/static/css/bots.css'), loadBotsCss('/static/css/bots-lifecycle.css')]);
-  const body = el('div', { 'data-bots-surface': '' }); let mounted;
+  // The Bots look is scoped to [data-app-mode="bots"]. Opened from Studio the page is not in Bots mode, so the dialog carries the scope itself.
+  const body = el('div', { 'data-app-mode': 'bots' }); let mounted;
   const dialog = openPanelDialog({ title: 'Templates', body, className: 'bots-lifecycle-dialog', onClose: () => mounted?.destroy() });
-  mounted = mount(body, { tab }); return { ...dialog, destroy: () => dialog.close() };
+  mounted = mount(body, { tab, preview }); return { ...dialog, destroy: () => dialog.close() };
 }

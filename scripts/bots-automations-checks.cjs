@@ -10,6 +10,7 @@
 // until that lands app.js would treat an unknown tab as Kairos mode. Navigation requests (open a run, reconnect, Logs) are
 // caught on window in the capture phase, so the check reads where the app WOULD go without leaving the page.
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, base, overflow }) => {
@@ -41,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const stamp = Date.now() % 100000;
     for (const name of [`Auto Alpha ${stamp}`, `Auto Beta ${stamp}`]) {
       const result = await call('/api/agents', 'POST', { name });
@@ -53,7 +54,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("localStorage.removeItem('kairos:bots-automations-view'); true");
 
     // Bots mode, then the page mounted into the view.
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js(`(() => {
       window.__autoNavs = [];
@@ -476,8 +477,15 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // A cron block opens its editor instead of moving.
     await ensure('.bots-cal-event[data-routine-id="r3"][data-draggable]');
     mark = writes.length;
-    await drag('.bots-cal-event[data-routine-id="r3"][data-draggable]', { dy: 64 });
-    await waitSel('.bots-ed-dialog input[name="cron"]');
+    const dragged = await drag('.bots-cal-event[data-routine-id="r3"][data-draggable]', { dy: 64 });
+    // 2026-12-02: this timed out once in a loaded full run and never alone (8 of 8); say what was on screen if it does again.
+    try { await waitSel('.bots-ed-dialog input[name="cron"]'); }
+    catch (error) {
+      throw new Error(error.message + ' ' + JSON.stringify({ dragged, writes: writes.slice(mark).map(w => w.method + ' ' + w.path), state: await js(`({
+        dialogs: [...document.querySelectorAll('dialog[open], .bots-ed-dialog, .bots-choose-dialog, .modal-panel')].map(n => n.className),
+        r3: [...document.querySelectorAll('.bots-cal-event[data-routine-id="r3"]')].map(n => [n.dataset.kind, n.hasAttribute('data-draggable'), n.style.top, n.parentElement?.dataset?.day]),
+        toast: document.querySelector('.toast, .bots-toast')?.textContent || '', title: document.querySelector('.bots-cal-bar h2, .bots-cal-title')?.textContent || '' })`) }));
+    }
     assert.equal(writes.slice(mark).some(w => w.method === 'PATCH'), false, 'dragging cron moved nothing');
     await js("document.querySelector('.bots-ed-dialog .modal-close-btn').click()");
     await gone('.bots-ed-dialog');

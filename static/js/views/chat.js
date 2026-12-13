@@ -1,26 +1,38 @@
 import { keepReadingPosition } from '../chatScrollAnchor.js';
 import { mountBackgroundTasks } from '../backgroundTasks.js';
 import { mountChatPaneToolbar } from '../chatPaneToolbar.js';
+import { mountSessionRail } from '../chatSessionRail.js';
+import { mountChatSidePanel } from '../chatSidePanel.js';
+import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
+import { deleteFamilyChoice } from '../chatFamilyDelete.js';
+import { chatTrashToggle, chatTrashChanged, deletedLine } from '../chatTrash.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
-import { creativeSelectionButton } from '../creativeConnections.js';
+import { openConnectorsPopup, closeConnectorsPopup } from '../chatConnectorsPopup.js';
+import { savedConnectorChips } from '../chatConnectorChips.js';
+import { liveWorkStrip, savedWorkStrip } from '../chatWorkStrip.js';
+import { splitSaved } from '../chatWorkModel.js';
 import { api, apiRecent, el, toast, confirmDialog, modelMark, openPanelDialog } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
 import { ICONS } from "../icons.js";
 import { ICON as KAIROS_MARK } from '../brand.js';
 import { runSlashCommand, mountSlashSuggestions } from "../slashCommands.js";
 import { isComposingKey, shouldSendOnEnter } from '../composerKeyboard.js';
-import { registerMobileDrawer, isMainDrawerZone } from '../mobileDrawers.js';
+import { registerMobileDrawer } from '../mobileDrawers.js';
 import * as chatStream from "../chatStream.js";
-import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifactContext, showArtifactPane, openDesignTab } from "../chatContent.js";
-import { openBrowser, closeBrowser, suppressBrowser, releaseBrowser } from "../browserPane.js";
+import { noteRoute } from "../router.js";
+import { deferBody, worthDeferring, drawDeferredBodies } from "../chatLazyBodies.js";
+import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifactContext, showArtifactPane, openDesignTab, openArtifact } from "../chatContent.js";
+import { openBrowser, closeBrowser } from "../browserPane.js";
 import { openChatFiles, closeChatFiles, refreshChatFiles } from "../chatFilesPane.js";
 import { openChatComputer, closeChatComputer, updateChatComputer } from "../chatComputerPane.js";
+import { openChatWorkspace, closeChatWorkspace, hasWorkspace, workspaceTotals } from "../chatWorkspacePane.js";
 import { mountComputerHistory, computerDetail } from '../runTimeline.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from "../voiceInput.js";
 import { createOpenMic } from "../openMic.js";
+import { createRealtimeOpenMic } from "../openMicRealtime.js";
 import { createChatActivity } from '../chatActivity.js';
-import { showPermissionPrompt, dismissPermissionPrompt } from '../permissionPrompt.js';
+import { showPermissionPrompt, dismissPermissionPrompt, visiblePermission } from '../permissionPrompt.js';
 import { mountSideChat, openSideChat, closeSideChat, mainOpened, sideChatSessionId, canSplit, SESSION_MIME } from '../sideChat.js';
 import { mountChatFind } from '../chatFind.js';
 import { openWebCapture } from '../screenCapture.js';
@@ -30,12 +42,22 @@ import { mountChatBackdrop } from '../chatBackdrop.js';
 import { renderAgentHandoff, watchAgentHandoffs } from '../agentHandoff.js';
 import { paneIsOpen } from '../chatPaneStack.js';
 import { fitMenu } from '../menuFit.js';
+import { menuKeys, menuRows, menuRow, openerNow, iconButton, restoreFocus } from '../popupKit.js';
+import { renderUsage } from '../usageMeter.js';
+import { adviceNote, rankAlternatives, switchCostText, switchSuggestion } from '../modelAdvice.js';
 import { mountRedesignChat } from '../redesignChat.js';
 import { mountMobileComposer } from '../mobileComposer.js';
+import { createComposerBar, paintSend, BAR_ICONS } from '../chatComposerBar.js';
+import { mountTopBlur } from '../topBlur.js';
 import { mountMobileModelSheet, appendEndpointCatalogs } from '../mobileModelSheet.js';
 import { mountMobileChat, clearMobileDraft, isPhoneShell } from '../mobileShell.js';
 import { createMascot } from '../mascot.js';
 import { openChatHistory, closeChatHistory } from '../chatHistoryPopout.js';
+import { attachmentMedia } from '../mediaInline.js';
+import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
+import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
+import { motionMs, motionCurve } from '../motionTokens.js';
+import { mountUsageRing, contextReading, MODEL_EVENT, REPLY_EVENT, CONTEXT_EVENT } from '../chatUsageRing.js';
 
 // Composer rebuilt to match Odysseus's actual chat-input-bar structure
 // (David's ask 2026-08-31, cross-checked against the real repo at
@@ -55,11 +77,10 @@ const ICON_CAPTURE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none
 const ICON_DOC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
 const ICON_WORKSPACE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_PROMPT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 2 4 4"/><path d="m17 7 3-3"/><path d="M19 9 8.7 19.3c-1 1-2.5 1-3.4 0l-.6-.6c-1-1-1-2.5 0-3.4L15 5"/><path d="m9 11 4 4"/></svg>';
-const ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
-const ICON_MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
-const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M4 4l16 16" opacity="0"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>';
-const ICON_SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+const ICON_PLUS = BAR_ICONS.plus;
+const ICON_MIC = BAR_ICONS.mic;
+// 2026-11-30: a waveform, so Open Mic (a live conversation) no longer looks like Dictate (the microphone) beside it in the prompt.
+const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
 const ICON_X = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
 const ICON_CHEVRON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 const ICON_COPY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -89,12 +110,18 @@ const ICON_GEAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 // loaded from history appear at once.
 function entering(card) { card.classList.add('msg-enter'); return card; }
 
-function messageCard(role, text, ts, status = 'complete', imageSources = [], failure = null) {
+function messageCard(role, text, ts, status = 'complete', imageSources = [], failure = null, { defer = false } = {}) {
   const agent = failure && renderAgentHandoff(failure, activeSessionId);
   if (agent) { agent.dataset.ts = String(ts || Date.now() / 1000); return agent; }
   const time = new Date((ts || Date.now() / 1000) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const body = el("div", { class: "msg-body" });
-  renderMessageBody(body, text, activeSessionId, role === 'assistant');
+  const shown = role === 'assistant' && failure?.work ? splitSaved(text, failure.work).answer : text;   // the notes sit in the work strip
+  if (defer && role === 'assistant' && worthDeferring(shown)) {
+    // An old reply in a long chat: its text now, its Markdown a moment later (chatLazyBodies.js).
+    const sessionId = activeSessionId;
+    body._rawText = shown; body.classList.add('chat-prose'); body.textContent = shown;
+    deferBody(body, () => renderMessageBody(body, shown, sessionId, true));
+  } else renderMessageBody(body, shown, activeSessionId, role === 'assistant');
   const copyBtn = el("button", { type: "button", class: "msg-action-btn", title: "Copy" });
   copyBtn.insertAdjacentHTML("beforeend", ICON_COPY);
   copyBtn.addEventListener("click", async () => {
@@ -106,6 +133,9 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
 
   const card = el("div", { class: `msg ${role}` }, [body, actions]);
   if (failure?.background_followup) card.insertBefore(el('div', { class: 'bg-followup-caption', text: 'After background work' }), body);
+  // A nested chat's brief or report (chatFamilyTree.js): says which chat sent it, not the person.
+  const family = role === 'user' && familyCaption(failure, id => openSessionById(id));
+  if (family) { card.classList.add('msg-family', family.classList.contains('is-report') ? 'msg-child-report' : 'msg-parent-brief'); card.insertBefore(family, body); }
   if (role === 'assistant') {
     const mark = el('span', { class: 'chat-author-mark', 'aria-hidden': 'true' });
     mark.innerHTML = KAIROS_MARK;
@@ -113,14 +143,9 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
     card.prepend(el('div', { class: 'chat-author' }, [mark, phoneKip, el('span', { text: 'Kairos' }), el('span', { class: 'rd-chat-author-time', text: ` · ${time}` })]));
   }
   if (role === 'user' && failure?.references?.length) card.insertBefore(renderReferenceChips(failure.references), actions);
-  if (role === "user" && imageSources.length) {
-    const images = el("div", { class: "msg-images" });
-    for (const source of imageSources) {
-      const img = el("img", { src: source, alt: "Attached image", loading: "lazy" });
-      img.addEventListener("click", () => showImagePreview(source, "Attached image"));
-      images.append(img);
-    }
-    card.insertBefore(images, actions);
+  if (role === "user") {
+    const media = attachmentMedia(attachmentItems(activeSessionId, imageSources, failure));
+    if (media) card.insertBefore(media, actions);
   }
   if (status === 'interrupted') card.append(el('div', { class: 'msg-interrupted', text: 'Response interrupted · Partial reply saved' }));
   if (status === 'failed') {
@@ -138,17 +163,43 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
   return card;
 }
 
+// A file card under a reply opens that file in the workspace pane; with no workspace listening it opens Chat files.
+function openWorkFile(sessionId, path, view = null) {
+  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path, view }, cancelable: true }))) openChatFiles(sessionId);
+}
+
+// Your attachments in the bubble (the media viewer, 2026-11-07): pictures in
+// the order sent, then other files. A saved attachment carries its chat-file
+// link, so the viewer can show its details and offer it to the Documents pane;
+// older messages have only their pictures.
+function attachmentItems(sessionId, imageSources, message) {
+  const saved = Array.isArray(message?.attachments) ? message.attachments : [];
+  const imageIds = Array.isArray(message?.image_attachment_ids) ? message.image_attachment_ids : [];
+  const linked = att => typeof att?.url === 'string' && /^\/chat-files\/[a-f0-9]{24}$/.test(att.url) && sessionId;
+  const items = imageSources.map((src, index) => {
+    const att = saved.find(entry => entry.id === imageIds[index]);
+    return { kind: 'image', name: att?.filename || 'Attached image', src, url: linked(att) ? att.url : '', sessionId: linked(att) ? sessionId : '' };
+  });
+  for (const att of saved) {
+    if (imageIds.includes(att.id) || !linked(att)) continue;
+    const kind = mediaKind(att.filename);
+    items.push({ kind, name: att.filename || 'Attachment', url: att.url, sessionId, src: isInlineMedia(kind) ? contentURL(sessionId, att.url) : '' });
+  }
+  return items;
+}
+
 // Edit and regenerate (David's ask 2026-09-25, after Hermes). Both cut the
 // chat back on the server (POST /api/sessions/{id}/rewind) and send again:
 // Regenerate re-sends the last question, Edit puts a question back in the box
 // with everything after it removed. The model then gets the trimmed chat
 // replayed as text, which costs one full cache miss and, for Claude and
 // Codex, keeps earlier tool calls only as what the replies said about them.
-// Only messages after the latest compaction can be cut back to. Forking
-// keeps the source intact and can begin at any saved message.
+// Any message can be cut back to, a compacted one too (2026-11-07: compaction
+// is invisible, so it must not take Edit away; the server drops a fold the cut
+// reaches into). Forking keeps the source intact and can begin at any saved
+// message.
 function addRewindActions(messages, session) {
   const history = session.messages || [];
-  const floor = (session.compactions || []).at(-1)?.through_index || 0;
   const cards = [...messages.querySelectorAll(':scope > .msg')];
   if (cards.length !== history.length) return; // not a plain rendering of this history
   const lastAssistant = history.map((m) => m.role).lastIndexOf('assistant');
@@ -156,22 +207,36 @@ function addRewindActions(messages, session) {
     if (msg.role === 'assistant' && msg.run_id && !cards[index].querySelector('.chat-computer-step')) {
       mountComputerHistory(cards[index], session.id, msg.run_id);
     }
+    const strip = msg.role === 'assistant' && msg.work?.steps?.length && !cards[index].querySelector('.work-strip')
+      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: (path, view) => openWorkFile(session.id, path, view) });
+    if (strip) {
+      const body = cards[index].querySelector('.msg-body');
+      cards[index].querySelector('.msg-connectors')?.remove();
+      cards[index].classList.add('has-work-strip');
+      cards[index].insertBefore(strip.node, body);
+      if (strip.files) body.after(strip.files);
+    } else if (msg.role === 'assistant' && !msg.work?.steps?.length && msg.connectors?.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) {
+      cards[index].querySelector('.msg-connectors')?.remove();
+      const body = cards[index].querySelector('.msg-body');
+      if (body) cards[index].insertBefore(savedConnectorChips(msg.connectors, { runId: msg.run_id }), body);
+    }
     const row = cards[index].querySelector('.msg-actions');
     if (!row) return;
     row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-fork',
       title: 'Fork chat from this message', text: 'Fork',
       onclick: () => forkFrom(session, index) }));
-    if (index < floor) return;
+    if (msg.display_only) return;
     if (msg.role === 'user' && msg.content) {
       row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-edit', title: 'Edit and resend', text: 'Edit',
         onclick: () => rewindTo(session, index, msg, { edit: true }) }));
     }
-    if (index === lastAssistant && index > floor && history[index - 1]?.role === 'user') {
+    if (index === lastAssistant && index > 0 && history[index - 1]?.role === 'user') {
       if (msg.status === 'failed' && ['model_error', 'rate_limited'].includes(msg.failure_kind)) {
         row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-fallback',
           title: 'Choose another model after this failure',
           text: msg.content || msg.failure_had_tools ? 'Switch model' : 'Try another model',
           onclick: () => offerFallback(session, index, cards[index]) }));
+        suggestSwitch(session, index, cards[index]);
       }
       row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-regenerate', title: 'Regenerate this reply', text: 'Regenerate',
         onclick: () => rewindTo(session, index - 1, history[index - 1], { edit: false }) }));
@@ -185,7 +250,7 @@ async function refreshRewindActions(sessionId, messages) {
   let session;
   try { session = await api(`/api/sessions/${sessionId}`); } catch { return; }
   if (sessionId !== activeSessionId || !messages.isConnected) return;
-  messages.querySelectorAll('.msg-edit, .msg-regenerate, .msg-fork, .msg-fallback, .chat-fallback-panel')
+  messages.querySelectorAll('.msg-edit, .msg-regenerate, .msg-fork, .msg-fallback, .chat-fallback-panel, .chat-switch-suggestion')
     .forEach((node) => node.remove());
   addRewindActions(messages, session);
   activeTimeline?.update(session);
@@ -211,6 +276,37 @@ async function forkFrom(session, index) {
   }
 }
 
+// Each connection's recent speed and reliability (unit 3), read at most once a minute, for advice only.
+// `fresh` skips the cache: a failed reply is itself a new run, so figures cached before it was seen
+// (the model picker fills the cache when a chat opens) cannot count it (2026-11-09).
+let statsCache = { at: 0, value: null };
+async function recentModelStats({ fresh = false } = {}) {
+  if (!fresh && statsCache.value && Date.now() - statsCache.at < 60000) return statsCache.value;
+  try { statsCache = { at: Date.now(), value: (await api('/api/models/stats'))?.endpoints || {} }; }
+  catch { return statsCache.value || {}; }
+  return statsCache.value;
+}
+// Failed replies already read against fresh stats in this page, so a re-render reuses the cache.
+const statsReadForFailure = new Set();
+
+// A model that keeps failing: say so under its failed reply, with what a switch costs. Advice only; the
+// person chooses (unit 7).
+async function suggestSwitch(session, index, card) {
+  const failed = session.messages[index];
+  const failureKey = `${session.id}:${index}:${failed.ts ?? ''}`;
+  const fresh = !statsReadForFailure.has(failureKey);
+  statsReadForFailure.add(failureKey);
+  const stats = await recentModelStats({ fresh });
+  if (!card.isConnected || session.id !== activeSessionId || card.querySelector('.chat-switch-suggestion')) return;
+  const text = switchSuggestion(stats[failed.failure_model_endpoint_id], failed.failure_model_name,
+    session.context_state?.used_tokens);
+  if (!text) return;
+  card.append(el('div', { class: 'chat-switch-suggestion', role: 'note' }, [
+    el('span', { text }),
+    el('button', { type: 'button', class: 'btn quiet', text: 'Choose another model', onclick: () => offerFallback(session, index, card) }),
+  ]));
+}
+
 async function offerFallback(session, failedIndex, card) {
   if (!composerRefs || session.id !== activeSessionId) return;
   if (chatStream.getInFlight(session.id)?.status === 'processing') {
@@ -233,8 +329,8 @@ async function offerFallback(session, failedIndex, card) {
   const choices = el('div', { class: 'chat-fallback-choices' });
   panel.append(choices);
   card.append(panel);
-  let endpoints;
-  try { endpoints = await apiRecent('/api/models/choices'); }
+  let endpoints, stats;
+  try { [endpoints, stats] = await Promise.all([apiRecent('/api/models/choices'), recentModelStats()]); }
   catch (error) { choices.textContent = `Couldn't load models: ${error.message}`; return; }
   if (!panel.isConnected || session.id !== activeSessionId) return;
   const source = endpoints.find(endpoint => endpoint.id === failed.failure_model_endpoint_id);
@@ -244,13 +340,17 @@ async function offerFallback(session, failedIndex, card) {
   alternatives.sort((a, b) => Number(a.kind === source?.kind) - Number(b.kind === source?.kind));
   if (!alternatives.length) {
     choices.append(el('span', { class: 'meta', text: needsImages
-      ? 'No other image-capable model is configured. Add one in Settings > Models.'
-      : 'No other model is configured. Add one in Settings > Models.' }));
+      ? 'No other image-capable model is configured. Add one in Settings > Models and voice > Models and connections.'
+      : 'No other model is configured. Add one in Settings > Models and voice > Models and connections.' }));
     return;
   }
-  for (const endpoint of alternatives) {
-    const button = el('button', { type: 'button', class: 'btn quiet',
-      text: `${endpoint.name} · ${endpoint.model || 'CLI default'}` });
+  // Best first by recent success and speed (unit 7); the person still chooses.
+  panel.insertBefore(el('p', { class: 'chat-fallback-cost', text: switchCostText(session.context_state?.used_tokens) }), choices);
+  for (const { endpoint, note } of rankAlternatives(alternatives, stats)) {
+    const button = el('button', { type: 'button', class: 'btn quiet chat-fallback-choice', 'data-endpoint-id': endpoint.id }, [
+      el('span', { text: `${endpoint.name} · ${endpoint.model || 'CLI default'}` }),
+      el('small', { class: 'chat-fallback-note', text: note }),
+    ]);
     button.addEventListener('click', async () => {
       if (session.id !== activeSessionId || chatStream.getInFlight(session.id)?.status === 'processing') return;
       let latest;
@@ -375,9 +475,158 @@ function syncPermissionPill(mode) {
   pill.setAttribute('aria-label', `Permissions: ${PERMISSION_NAMES[mode] || PERMISSION_NAMES.base}`);
   for (const item of document.querySelectorAll('#chat-permission-menu [data-mode]')) item.setAttribute('aria-checked', String(item.dataset.mode === mode));
 }
+
+// The header's controls worked in plain words (services/chat_text_controls.py, 2026-11-30): "switch to supervised",
+// "use Opus", "yes" to the approval card on screen. The server makes the change through the header's own code and
+// the chat shows one short line for it; the header here then follows. Words never raise the permission (security
+// review H4): "set permission mode to auto" gets a line with Switch to Full access, which goes through the
+// permission control itself, and then offers Undo the same way.
+let headerModeSave = null;   // the permission control's save in flight (its change handler sets it)
+const savedMode = () => document.getElementById('chat-permission-mode')?.dataset.saved || 'base';
+async function setModeLikeHeader(sessionId, mode) {
+  const select = document.getElementById('chat-permission-mode');
+  if (!select || sessionId !== activeSessionId || select.disabled) return false;
+  select.value = mode;
+  select.dispatchEvent(new Event('change'));
+  await headerModeSave;
+  return sessionId === activeSessionId && savedMode() === mode;
+}
+function undoButton(sessionId, raised, previous) {
+  const undo = el('button', { type: 'button', class: 'btn quiet msg-text-control-undo', text: 'Undo',
+    'aria-label': `Undo: set permission back to ${PERMISSION_NAMES[previous] || PERMISSION_NAMES.base}` });
+  undo.addEventListener('click', async () => {
+    if (undo.disabled) return;
+    // Checked before saying anything (review L7): only a mode that is still the raised one is undone.
+    if (sessionId !== activeSessionId || savedMode() !== raised) { undo.disabled = true; undo.textContent = 'Nothing to undo'; return; }
+    undo.disabled = true;
+    if (await setModeLikeHeader(sessionId, previous)) undo.textContent = 'Undone';
+    else { undo.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); }
+  });
+  return undo;
+}
+const ICON_SHIELD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
+const ICON_MODEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
+// A "Switch to Full access" offer is short-lived (re-review R-L1): it is drawn only when its line arrives live
+// (`offer`), never from history, so a reload or a reopened chat never shows it again; it stays live for the
+// server's `confirm_seconds` (ten minutes) and only while the mode is still the line's `previous`.
+const CONFIRM_DEFAULT_SECONDS = 600;
+function offerEnded(button, words = 'Offer ended. Use the permission control.') {
+  if (!button.isConnected) return;
+  button.replaceWith(el('span', { class: 'msg-text-control-ended', text: words }));
+}
+function textControlLine(card, control, sessionId, { live = true, offer = false } = {}) {
+  card.classList.add('msg-text-control');
+  card.removeAttribute('data-live-turn');
+  card.removeAttribute('aria-busy');
+  const text = el('span', { class: 'msg-text-control-text', text: control.line || '' });
+  const line = el('div', { class: 'msg-text-control-line', role: 'status' }, [text]);
+  line.insertAdjacentHTML('afterbegin', control.kind === 'model' ? ICON_MODEL : ICON_SHIELD);
+  const previous = control.previous === 'auto' ? 'auto' : 'base';
+  if (live && offer && control.kind === 'permission' && control.confirm === 'auto' && savedMode() === previous) {
+    // The confirm step for raising (review H4): a button, never the words alone.
+    const confirm = el('button', { type: 'button', class: 'btn quiet msg-text-control-confirm', text: 'Switch to Full access',
+      'aria-label': 'Confirm: switch this chat to Full access' });
+    const seconds = Number(control.confirm_seconds) > 0 ? Number(control.confirm_seconds) : CONFIRM_DEFAULT_SECONDS;
+    const until = Date.now() + seconds * 1000;
+    const expiry = setTimeout(() => offerEnded(confirm), seconds * 1000);
+    confirm.addEventListener('click', async () => {
+      if (confirm.disabled) return;
+      if (Date.now() >= until) { clearTimeout(expiry); offerEnded(confirm); return; }
+      if (sessionId !== activeSessionId || savedMode() !== previous) {
+        clearTimeout(expiry); offerEnded(confirm, 'Already changed. Use the permission control.'); return;
+      }
+      confirm.disabled = true;
+      if (!await setModeLikeHeader(sessionId, 'auto')) {
+        confirm.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); return;
+      }
+      clearTimeout(expiry);
+      text.textContent = 'Permission set to Full access (Auto): tools in this chat now run without asking.';
+      confirm.replaceWith(undoButton(sessionId, 'auto', previous));
+    });
+    line.append(confirm);
+  } else if (control.kind === 'permission' && control.confirm === 'auto') {
+    line.append(el('span', { class: 'msg-text-control-ended', text: 'Offer ended. Use the permission control.' }));
+  } else if (live && control.kind === 'permission' && control.raised && control.changed && savedMode() === control.mode) {
+    line.append(undoButton(sessionId, control.mode, previous));  // a line saved before the confirm step existed
+  }
+  card.replaceChildren(line);
+  return card;
+}
+function followTextControl(control, sessionId) {
+  if (sessionId !== activeSessionId || !control) return;
+  if (control.kind === 'permission') syncPermissionMode(control.mode);
+  else if (control.kind === 'model' && control.changed) {
+    refreshModelPicker(control.model_endpoint_id, control.model_override ?? null, control.effort ?? null).catch(() => {});
+  }
+}
+// "yes" or "no" to the approval card on screen: the send names that card (approval_id), and the server answers it
+// only while it is the one waiting, with the same choice as Allow once or Reject (security review H2). Anything
+// else answers nothing. Returns {done, line}: done when the card was answered.
+async function answerApprovalInWords(sessionId, text, approvalId) {
+  let result;
+  try {
+    result = await api('/api/chat/live', { method: 'POST', toast: false, body: JSON.stringify({
+      session_id: sessionId, message: text, approval_id: approvalId, origin: 'typed' }) });
+  } catch (error) {
+    return { done: false, line: String(error.message || error).replace(/^\d+: /, '') };
+  }
+  // The turn ended before the words arrived and they were not a yes or no: the server took them as an ordinary
+  // message (re-review R-L2), or applied them as a header command (permission or model, re-review 2 R2-L3). Either
+  // way it started a turn, and the chat shows it from the live stream, the command with its own line.
+  if (result?.turn_id) return { done: true, line: '' };
+  const control = result?.text_control || {};
+  return { done: control.outcome === 'allow' || control.outcome === 'deny', line: control.line || 'Nothing was run.' };
+}
+// The approval card belongs to its chat (review M3): it is hidden, never refused, when the person leaves the chat,
+// and shows again when they come back (the chat's reply reattaches and paints it).
+function hideChatApproval() {
+  if (shownPermission) dismissPermissionPrompt(shownPermission);
+  shownPermission = null; shownPermissionSession = null;
+}
+// A typed answer belongs to the card that was on screen when the person began writing it (re-review R-H1): a
+// "continue" begun before a card appeared, or a "yes" written for card A after card B replaced it, must never
+// answer the card that happens to be showing at Enter. When the composer goes from empty to non-empty, the draft
+// records the card visible in this chat then (or none). Enter answers only if that same card still shows; any other
+// draft is held in the box while a card waits, neither answered nor sent. A failed send keeps its binding.
+// `draftCard`: undefined, no draft; null, begun with no card (or text that came in without being typed); an id.
+// Text put in the box by code (a queue Edit, history recall, the mic: any `input` event that is synthetic or that no
+// real `beforeinput` announced) was not typed under the card: the draft it leaves is unbound and can never answer a
+// card (re-review 2 R2-M1), until the person empties the box or replaces all of it by typing. A keystroke or paste
+// that replaces the whole draft (select all, then type) begins a fresh one, which may bind to the card on screen
+// (R2-L2), so "type your answer again" holds.
+// -- draft binding (scripts/test_composer_draft.cjs runs this block) --
+const DRAFT_SETTLE_MS = 1000;   // a card must have been on screen this long to bind a draft begun under it
+const HOLD_LINE = 'A request is waiting. Answer it with the buttons, or type your answer again.';
+let draftCard, draftSeen = '', draftBefore = null, draftReplacesAll = false;
+function cardForDraft() {
+  const shown = visiblePermission();
+  return shown && shown.sessionId === activeSessionId && Date.now() - shown.shownAt >= DRAFT_SETTLE_MS ? shown.id : null;
+}
+function noteDraft(value, typed = false) {
+  const before = draftBefore ?? draftSeen;
+  // Typed over: all of the old text was selected and none of it is left (a drop or an IME composition that
+  // reports a stale full selection must not carry the old draft into a fresh, bound one).
+  const fresh = !before.trim() || (typed && draftReplacesAll && !value.includes(before));
+  draftBefore = null; draftReplacesAll = false;
+  if (!value.trim()) draftCard = undefined;
+  else if (!typed) draftCard = null;   // code changed the box: whatever it holds now was not typed under the card
+  else if (fresh) draftCard = cardForDraft();
+  else if (draftCard === undefined) draftCard = null;
+  draftSeen = value;
+}
+function resetDraft(value = '') { draftCard = value.trim() ? null : undefined; draftSeen = value; draftBefore = null; draftReplacesAll = false; }
+// The composer's `beforeinput`: the text just before a real keystroke, paste, drop or dictation, and whether it
+// replaces all of it.
+function draftBeforeInput(input, event) {
+  draftBefore = input.value;
+  draftReplacesAll = !!input.value.trim() && /^insert/.test(event.inputType || '')
+    && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+}
+// The composer's `input`: typed only when the browser made it (isTrusted) and a `beforeinput` announced it.
+function draftInput(input, event) { noteDraft(input.value, !!event?.isTrusted && draftBefore !== null); }
+// -- end draft binding --
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
-let activeImagePreview = null;
 let activeWebCapture = null;
 let activeCommandActions = null;
 let chatReferences = null;
@@ -390,7 +639,11 @@ function clearStagedAttachments() {
 // chatStream.js's docstring) — without this, leaving Chat mid-reattachment
 // would keep a listener alive pointing at DOM this view already discarded.
 let activeUnsubscribers = [];
+// The newest messages of a chat are drawn at once; older replies are drawn as Markdown a moment later (chatLazyBodies.js).
+const EAGER_MESSAGES = 30;
+let stopLazyBodies = () => {};
 let shownPermission = null;
+let shownPermissionSession = null;
 
 // Message queue (Hermes-style, 2026-09-25): Enter while a reply is still
 // running queues the message instead of doing nothing. The next one sends
@@ -474,32 +727,64 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const initial = chatStream.getInFlight(sessionId);
   const activity = createChatActivity();
   replyCard.insertBefore(activity.node, replyBody);
+  // The turn's steps in one collapsed strip, with the model's notes folded in and a card for each file it wrote (chatWorkStrip.js).
+  const workStrip = liveWorkStrip({ onOpenFile: (path, view) => openWorkFile(sessionId, path, view) });
+  replyCard.insertBefore(workStrip.node, replyBody); replyBody.after(workStrip.files);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
   // remove the only way to end the turn this function is rendering.
   if (sendBtn) syncChatBusy(true);
 
+  let drewText = false;
   const paint = (entry) => {
     activity.update(entry);
+    const shown = workStrip.update(entry);   // what the body shows: the answer, the notes being in the strip
+    replyCard.classList.toggle('has-work-strip', shown.has);
+    if (entry.status === 'done') replyCard.dataset.done = '1';
     // A tool asked for something it has not been granted. Show it here, in
     // the chat that asked, while the reply is still being produced.
-    if (entry.permission && entry.permission.id !== shownPermission) {
+    // Only on its own chat's screen (review M3); the card names the chat it belongs to.
+    if (entry.permission && entry.permission.id !== shownPermission && sessionId === activeSessionId) {
       const request = entry.permission;
-      shownPermission = request.id;
-      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question' ? { dock: composerRefs?.questionHost } : {});
-    } else if (!entry.permission && shownPermission) {
+      shownPermission = request.id; shownPermissionSession = sessionId;
+      const title = document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.dataset.title || entry.sessionTitle || 'this chat';
+      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question'
+        ? { dock: composerRefs?.questionHost }
+        : { modeless: true, sessionId, context: `Chat: ${title}`, focus: composerRefs?.input,
+            typed: words => answerApprovalInWords(sessionId, words, request.id) });
+    } else if (!entry.permission && shownPermission && shownPermissionSession === sessionId) {
       dismissPermissionPrompt(shownPermission);
-      shownPermission = null;
+      shownPermission = null; shownPermissionSession = null;
     }
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     const current = sessionId === activeSessionId && replyCard.isConnected;
     if (current) syncChatBusy(entry.status === 'processing');
     replyCard.setAttribute('aria-busy', String(entry.status === 'processing'));
-    if (entry.text) {
-      renderMessageBody(replyBody, entry.text, sessionId, true, { live: entry.status === 'processing' });
-      if (entry.status === "processing") replyBody.appendChild(cursor);
+    // An approval answered in words while this reply runs: its line, for every open window (2026-11-30).
+    if (entry.textControlNote && replyCard.dataset.controlNote !== entry.textControlNote) {
+      replyCard.dataset.controlNote = entry.textControlNote;
+      replyCard.querySelector('.msg-text-control-note')?.remove();
+      const note = el('div', { class: 'msg-text-control-note', role: 'status', text: entry.textControlNote });
+      note.insertAdjacentHTML('afterbegin', ICON_SHIELD);
+      replyCard.insertBefore(note, replyBody);
     }
-    if (entry.status === "done") {
+    if (entry.text && !entry.textControl) {
+      renderMessageBody(replyBody, shown.answer, sessionId, true, { live: entry.status === 'processing' });
+      if (entry.status === "processing") replyBody.appendChild(cursor);
+      drewText = true;
+    } else if (!entry.text && drewText && entry.status === 'processing') {
+      // What was typed so far turned out to be narration (an `interim` packet, chatStream.js): it leaves the reply
+      // for its quiet line in the work strip, and the reply waits for the answer.
+      replyBody.replaceChildren(cursor);
+      drewText = false;
+    }
+    if (entry.status === "done" && entry.textControl) {
+      // A header change typed in words: no reply, one line, and the header follows.
+      // The header follows first, so the line knows whether the raised mode is still the saved one (its Undo).
+      followTextControl(entry.textControl, sessionId);
+      textControlLine(replyCard, { ...entry.textControl, line: entry.text || entry.textControl.line }, sessionId, { live: current, offer: current });
+      unsubscribe();
+    } else if (entry.status === "done") {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
       if (entry.handoffs) replyCard.remove();
@@ -518,14 +803,14 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       // The backend already saved whatever had streamed, so the text on
       // screen is the text that was kept.
       cursor.remove();
-      renderMessageBody(replyBody, entry.text, sessionId);
+      renderMessageBody(replyBody, shown.answer, sessionId);
       if (!entry.text) replyBody.textContent = 'Stopped before a response started.';
       replyCard.append(el('div', { class: 'msg-stopped', role: 'status', text: 'Stopped · partial reply saved' }));
       unsubscribe();
     } else if (entry.status === "failed") {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
-      renderMessageBody(replyBody, entry.text, sessionId);
+      renderMessageBody(replyBody, shown.answer, sessionId);
       replyCard.append(el('div', { class: 'msg-interrupted', role: 'status',
         text: `${entry.error || 'The selected model failed.'}${entry.text ? ' The partial reply was saved.' : ''}` }));
       replyCard.classList.add("msg-failed");
@@ -547,6 +832,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
         if (sessionsList) refreshSessions(sessionsList, messages);
         // The turn that just finished is what produced the new reading.
         refreshContextMeter(sessionId);
+        document.dispatchEvent(new Event(REPLY_EVENT));  // and moved the usage ring's quotas
         // A finished reply sends the next queued message; a stopped or
         // failed one pauses the queue until Resume.
         refreshRewindActions(sessionId, messages);
@@ -569,6 +855,10 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   return unsubscribe;
 }
 
+// The composer's own slide (syncChatLayout), the only animation this file starts on it. Cancelling it by reference, not
+// with dock.getAnimations(), which makes the browser work out the whole page's styles first: 5 to 10 ms in the middle of
+// a tab switch (2026-12-11, round 5).
+let dockSlide = null;
 // Keep one live composer: moving it never replaces its input or attachments.
 function syncChatLayout(messages, title) {
   const main = messages.closest('#chat-main');
@@ -576,16 +866,25 @@ function syncChatLayout(messages, title) {
   const dock = main.querySelector('.chat-composer-dock');
   const empty = !messages.childElementCount;
   if (main.classList.contains('is-empty') !== empty) {
-    dock.getAnimations().forEach(animation => animation.cancel());
+    // Leaving the start screen: the cards and the greeting drop away (homeCards.js), before the layout changes.
+    // `detail.animated` comes back true when the New chat cards drop away (homeCards.js leave()).
+    const left = { animated: false };
+    if (!empty) main.dispatchEvent(new CustomEvent('kairos:chat-leave', { detail: left }));
+    dockSlide?.cancel(); dockSlide = null;
     const before = dock.getBoundingClientRect();
     main.classList.toggle('is-empty', empty);
     activeBackdrop?.show(empty ? 'figure' : 'sky', { animate: !backdropInstant });
     const after = dock.getBoundingClientRect();
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      dock.animate([
+      // Leaving the New chat screen with its cards, the composer settles on the app's sheet spring (redesign-motion.css),
+      // like everything that lands. Any other change (opening a chat) keeps the short ease: a longer slide would keep the
+      // page's scroll area changing under the chat's pane layout.
+      const spring = left.animated ? motionCurve('--rd-spring-sheet', '') : '', length = spring ? motionMs('--rd-dur-spring-sheet', 640) : 0;
+      // 2026-11-23 motion exception: the short 380 ms slide keeps its length (the shared sheet token is 320, 60 ms away); and its own curve (.22,1,.36,1).
+      dockSlide = dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
-      ], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
+      ], { duration: length > 0 ? length : 380, easing: spring || 'cubic-bezier(.22,1,.36,1)' });
     }
   }
   if (title !== undefined) {
@@ -612,8 +911,9 @@ async function paintPromptProject(projectId) {
 }
 
 export async function render(container, tabId, options = {}) {
-  closeDocumentsMenu?.();
+  closeDocumentsMenu?.(); closeConnectorsPopup();
   closeChatFiles();
+  closeChatWorkspace();
   closeChatComputer();
   container.innerHTML = "";
   container.classList.add("chat-layout");
@@ -654,7 +954,7 @@ export async function render(container, tabId, options = {}) {
     el("span", { id: "project-picker-label", text: "All Chats" }),
   ]);
   projectPickerBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
-  const projectPickerMenu = el("div", { class: "overflow-menu below hidden", id: "project-picker-menu" });
+  const projectPickerMenu = el("div", { class: "overflow-menu rd-menu below hidden", id: "project-picker-menu" });
   projectPickerBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     toggleMenu(projectPickerMenu);
@@ -670,7 +970,13 @@ export async function render(container, tabId, options = {}) {
   const newBtn = el("button", { type: "button", class: "btn chat-new-btn", text: "New chat", onclick: startNewChat });
   newBtn.insertAdjacentHTML('afterbegin', ICON_PLUS);
   const sessionsList = el("div", { id: "sessions-list" });
-  sessionsPanel.append(projectPickerWrap, newBtn, sessionsList);
+  // Recently deleted (chatTrash.js): a button under New chat, there only when something was deleted, that swaps the list for the deleted chats.
+  const sessionsTrashHost = el("div", { id: "sessions-trash" });
+  const sessionsTrash = chatTrashToggle({ host: sessionsTrashHost, covers: [projectPickerWrap, newBtn, sessionsList], className: 'chat-sessions-trash-toggle',
+    onChanged: () => refreshSessions(sessionsList, messages),
+    onToggle: open => { const heading = sessionsPanel.querySelector('.mobile-drawer-heading h2'); if (heading) heading.textContent = open ? 'Recently deleted' : 'Conversations'; } });
+  sessionsPanel.append(projectPickerWrap, newBtn, el("div", { class: "chat-sessions-foot" }, [sessionsTrash.button]), sessionsList, sessionsTrashHost);
+  mountSubscriptions.push(() => sessionsTrash.dispose());
 
   // History has its own preference, independent of the global icon rail.
   const sessionsBackdrop = el("div", { class: "chat-sessions-backdrop hidden" });
@@ -736,11 +1042,12 @@ export async function render(container, tabId, options = {}) {
   ]);
   historyHeading.append(historyCloseBtn);
   sessionsPanel.insertBefore(historyHeading, projectPickerWrap);
-  mobileHeader.title = 'Swipe right across this header or the right half of the conversation to open chat history';
+  // No swipe opens the old Conversations panel (2026-11-06, David): on a phone a
+  // swipe right goes back, then opens the app's sidebar, whose Chats lists the
+  // chats. Once open by its button, a swipe left still closes it.
   const releaseDrawer = registerMobileDrawer({ panel: sessionsPanel, backdrop: sessionsBackdrop,
     isOpen: () => sessionsPanel.classList.contains('open'),
-    canOpen: (target, touch) => touch.clientX >= 16 && (mobileHeader.contains(target) ||
-      (!isMainDrawerZone(touch) && !!target.closest('#chat-messages'))),
+    canOpen: () => false,
     open: openSessionsDrawer, close: () => closeSessionsDrawer(true),
   });
   sessionsBackdrop.addEventListener('click', () => closeSessionsDrawer(true));
@@ -770,7 +1077,10 @@ export async function render(container, tabId, options = {}) {
   const attachStrip = el("div", { id: "attach-strip", class: "attach-strip" });
 
   // -- composer: top row (textarea + model picker) --------------------
-  const input = el("textarea", { id: "chat-input", rows: "1", placeholder: "Ask, build, or describe a change…", "aria-label": "Message Kairos" });
+  // The bar itself (its elements, ids and classes) is chatComposerBar.js, shared with Kip's conversation; everything it does is wired here.
+  const promptBar = createComposerBar({ placeholder: "Ask, build, or describe a change…", label: "Message Kairos", menuId: 'overflow-menu' });
+  const input = promptBar.input;
+  resetDraft();  // a new composer starts with no draft (re-review R-H1)
   // One model control (David, 2026-10-14: "a little off visually and UX"). It
   // used to be two buttons stacked in one pill, connection above and version
   // below, each opening its own menu, with nothing telling them apart. Now one
@@ -782,7 +1092,7 @@ export async function render(container, tabId, options = {}) {
     el("span", { id: "model-picker-label", text: "Set up a model" }),
   ]);
   modelBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
-  const modelMenu = el("div", { class: "model-picker-menu model-picker-unified hidden", id: "model-picker-menu", role: 'dialog', 'aria-label': 'Model for this chat' });
+  const modelMenu = el("div", { class: "model-picker-menu model-picker-unified rd-menu hidden", id: "model-picker-menu", role: 'dialog', 'aria-label': 'Model for this chat' });
   const modelWrap = el("div", { class: "model-picker-wrap" }, [modelBtn, modelMenu]);
   const openModelMenu = (focusFirst = false) => {
     if (mobileModelSheet.open()) return;
@@ -799,32 +1109,24 @@ export async function render(container, tabId, options = {}) {
   // Choosing a connection keeps the menu open so its versions can be picked
   // next; a click inside must not reach the document handler that closes menus.
   modelMenu.addEventListener('click', e => e.stopPropagation());
-  modelMenu.addEventListener('keydown', e => {
-    const items = [...modelMenu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary')]
-      .filter(node => !node.disabled && node.getClientRects().length);
-    const at = items.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); closeMenu(modelMenu); modelBtn.focus(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (document.activeElement?.id === 'chat-model-id') return;  // typing a custom ID
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      items[(at + step + items.length) % items.length]?.focus();
-    } else if (e.key === 'Home' || e.key === 'End') {
-      if (document.activeElement?.tagName === 'INPUT') return;
-      e.preventDefault(); (e.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
-    }
-  });
+  // Arrows, Home, End, Escape and Tab: the popup family's keyboard (popupKit.js). The model menu's stops are its rows, the reasoning
+  // buttons, the search box and the "More options" summary; typing a custom model ID keeps its arrow keys.
+  menuKeys(modelMenu, { close: () => closeMenu(modelMenu), opener: () => modelMenu._opener?.isConnected ? modelMenu._opener : modelBtn, typing: '#chat-model-id, textarea',
+    rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary, #chat-model-id, .model-version-form [type="submit"]')].filter(node => !node.disabled && node.getClientRects().length) });
 
-  const inputTop = el("div", { class: "chat-input-top" }, [input]);
+  const inputTop = promptBar.top;
   chatReferences = mountChatReferences(input, inputTop, () => activeSessionId);
   let slashAdmin = false;
   const slashSuggestions = mountSlashSuggestions(input, inputTop, { isAdmin: () => slashAdmin });
 
   // -- composer: bottom row (overflow "+" menu, workspace pill, send) --
-  const overflowBtn = el("button", { type: "button", class: "input-icon-btn", id: "overflow-plus-btn", title: "More", 'aria-label': 'Composer options', 'aria-controls': 'overflow-menu', 'aria-expanded': 'false' });
-  overflowBtn.insertAdjacentHTML("beforeend", ICON_PLUS);
-  const overflowMenu = el("div", { class: "overflow-menu hidden", id: "overflow-menu" });
+  const overflowBtn = promptBar.plus;
+  const overflowMenu = el("div", { class: "overflow-menu rd-menu hidden", id: "overflow-menu" });
   overflowBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(overflowMenu); });
+  // Every composer menu: Arrow keys step through its rows, Escape closes it and gives focus back to the button that opened it.
+  const keyed = (menu, fallback) => menuKeys(menu, { close: () => closeMenu(menu), opener: () => menu._opener?.isConnected ? menu._opener : fallback });
+  const arrowOpens = (button, menu) => button.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !button.disabled && menu.classList.contains('hidden')) { e.preventDefault(); toggleMenu(menu); } });
+  keyed(overflowMenu, overflowBtn); arrowOpens(overflowBtn, overflowMenu);
 
   const fileInput = el("input", { type: "file", multiple: true, style: "display:none;" });
   fileInput.addEventListener("change", () => handleFilePicked(fileInput, attachStrip));
@@ -837,10 +1139,12 @@ export async function render(container, tabId, options = {}) {
   const captureItem = menuItem(ICON_CAPTURE, "Capture screen", () => { closeMenu(overflowMenu); captureScreenshot(attachStrip); });
   captureItem.title = "Capture screen";
   captureItem.setAttribute("aria-label", "Capture from this device");
-  const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(docItem); });
+  const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
-  const integrationsItem = menuItem(ICON_PLUG, "Integrations", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
+  const openConnectorSettings = () => import("./settings.js").then((m) => m.openSettingsWindow("connections"));
+  const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); closeDocumentsMenu?.(); openConnectorsPopup({ anchor: overflowBtn,
+    sessionId: () => activeSessionId, onManage: openConnectorSettings }); });
   // Side browser (David's ask 2026-09-15) — an explicit user action, which
   // is the only way the pane ever opens. The other entry point is activating
   // a link in a reply (see app.js's onOpenRequest). Nothing opens it
@@ -874,37 +1178,43 @@ export async function render(container, tabId, options = {}) {
     el('summary', { text: 'More tools' }),
     captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, designItem, compactBtn,
   ]);
-  const overflowWrap = el("div", { class: "overflow-wrapper" }, [overflowBtn, overflowMenu, fileInput, cameraInput]);
+  const overflowWrap = promptBar.plusWrap;
+  overflowWrap.append(overflowMenu, fileInput, cameraInput);
 
   const workspacePill = el("div", { id: "workspace-pill-slot" });
   const filesBtn = el("button", { type: "button", class: "input-icon-btn chat-files-toggle",
     title: "Files in this chat", "aria-label": "Files in this chat",
     onclick: () => activeSessionId ? openChatFiles(activeSessionId) : toast("Open a chat to see its files", "error") });
-  const documentsBtn = el("button", { type: "button", class: "btn quiet chat-documents-toggle", text: "Documents", "aria-label": "Documents", onclick: () => showArtifactPane(documentsBtn) });
+  const documentsBtn = el("button", { type: "button", class: "btn quiet chat-documents-toggle", text: "Makes", "aria-label": "Makes", onclick: () => showArtifactPane(documentsBtn) });
   filesBtn.insertAdjacentHTML("beforeend", ICON_DOC);
   mobileHeader.append(filesBtn);
   mobileHeader.append(documentsBtn);
   const phoneToolsBtn = el('button', { type: 'button', class: 'input-icon-btn',
     'aria-label': 'Chat tools', 'aria-expanded': 'false' });
   phoneToolsBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
-  const phoneToolsMenu = el('div', { class: 'overflow-menu below hidden' });
+  const phoneToolsMenu = el('div', { class: 'overflow-menu rd-menu below hidden', role: 'menu', 'aria-label': 'Chat tools' });
   const phoneSummary = menuItem(ICONS.chats, 'Chat summary', () => {
     closeMenu(phoneToolsMenu); main.querySelector('.chat-summary-trigger')?.click();
   });
   const phoneModel = menuItem(ICONS.settings, 'Model and reasoning', () => {
     closeMenu(phoneToolsMenu); openModelMenu(true);
   });
+  // Only a chat with a reason for a workspace offers it (it works in a folder, or it made or changed files).
+  const phoneWorkspace = menuItem(ICON_DOC, 'Workspace', () => { closeMenu(phoneToolsMenu); phoneToolsBtn.focus(); if (activeSessionId) openChatWorkspace(activeSessionId); });
   phoneToolsMenu.append(
     menuItem(ICON_PLUS, 'New chat', () => { closeMenu(phoneToolsMenu); startNewChat(); }),
     phoneModel,
     menuItem(ICON_DOC, 'Files in this chat', () => { closeMenu(phoneToolsMenu); filesBtn.click(); }),
+    phoneWorkspace,
     menuItem(ICON_DOC, 'Generated documents', () => { closeMenu(phoneToolsMenu); showArtifactPane(phoneToolsBtn); }),
     phoneSummary,
   );
+  keyed(phoneToolsMenu, phoneToolsBtn); arrowOpens(phoneToolsBtn, phoneToolsMenu);
   phoneToolsBtn.addEventListener('click', event => {
     event.stopPropagation();
     phoneModel.disabled = modelBtn.disabled;
     phoneSummary.hidden = !main.querySelector('.chat-summary-trigger:not([hidden])');
+    phoneWorkspace.hidden = !hasWorkspace(activeSessionId);
     toggleMenu(phoneToolsMenu);
     phoneToolsBtn.setAttribute('aria-expanded', String(!phoneToolsMenu.classList.contains('hidden')));
   });
@@ -971,24 +1281,30 @@ export async function render(container, tabId, options = {}) {
   const permissionControl = el('label', { class: 'chat-permission-control', 'data-mode': 'base' }, [
     el('span', { text: 'Mode' }), permissionMode,
   ]);
+  // A menu row like its neighbours: the same shield the desktop pill uses.
+  permissionControl.insertAdjacentHTML('afterbegin', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>');
   // Desktop: a pill in the prompt with its own menu, driving the select above.
   const permissionPill = el('button', { type: 'button', id: 'chat-permission-pill', class: 'chat-permission-pill', 'data-mode': 'base',
     'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'chat-permission-menu', 'aria-label': 'Permissions: Supervised' }, [
     el('span', { class: 'chat-permission-pill-name', text: PERMISSION_NAMES.base })]);
   permissionPill.insertAdjacentHTML('afterbegin', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>');
   permissionPill.insertAdjacentHTML('beforeend', ICON_CHEVRON);
-  const permissionMenu = el('div', { id: 'chat-permission-menu', class: 'overflow-menu chat-permission-menu hidden', role: 'menu', 'aria-label': 'Permissions' });
+  const permissionMenu = el('div', { id: 'chat-permission-menu', class: 'overflow-menu rd-menu chat-permission-menu hidden', role: 'menu', 'aria-label': 'Permissions' });
+  const SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
   for (const [mode, detail] of [['base', 'Uses your current permissions and asks when a tool needs one.'],
     ['auto', 'Approves chat tool requests. Codex and Antigravity also leave their workspace sandbox. Admin only.']]) {
-    permissionMenu.append(el('button', { type: 'button', role: 'menuitemradio', class: 'overflow-menu-item chat-permission-choice', 'data-mode': mode,
-      'aria-checked': String(mode === 'base'), disabled: mode === 'auto',
+    const row = menuRow({ role: 'menuitemradio', className: 'chat-permission-choice', icon: SHIELD, label: PERMISSION_NAMES[mode], hint: detail,
+      checked: mode === 'base', disabled: mode === 'auto',
       onclick: () => {
         closeMenu(permissionMenu); permissionPill.focus();
         if (permissionMode.disabled) return;  // a save is still in flight
         // The pill is disabled while it saves, which drops focus; it comes back when the save ends.
         if (permissionMode.value !== mode) { refocusPill = true; permissionMode.value = mode; permissionMode.dispatchEvent(new Event('change')); }
-      } }, [el('strong', { text: PERMISSION_NAMES[mode] }), el('small', { text: detail })]));
+      } });
+    row.dataset.mode = mode;
+    permissionMenu.append(row);
   }
+  keyed(permissionMenu, permissionPill); arrowOpens(permissionPill, permissionMenu);
   permissionPill.addEventListener('click', event => { event.stopPropagation(); toggleMenu(permissionMenu); });
   permissionMenu.addEventListener('click', event => event.stopPropagation());
   const permissionWrap = el('div', { class: 'overflow-wrapper chat-permission-wrap' }, [permissionPill, permissionMenu]);
@@ -997,9 +1313,11 @@ export async function render(container, tabId, options = {}) {
     autoModeOption.disabled = !status.is_admin;
     permissionMenu.querySelector('[data-mode="auto"]').disabled = !status.is_admin;
     slashAdmin = !!status.is_admin;
+    accountIsAdmin = slashAdmin;
     if (input.isConnected) slashSuggestions.update();
   }).catch(() => {});
-  permissionMode.addEventListener('change', async () => {
+  permissionMode.addEventListener('change', () => { headerModeSave = savePermissionMode(); });
+  async function savePermissionMode() {
     const requested = permissionMode.value;
     const previous = permissionMode.dataset.saved || 'base';
     let target = activeSessionId;
@@ -1016,27 +1334,32 @@ export async function render(container, tabId, options = {}) {
       if (refocusPill && (!document.activeElement || document.activeElement === document.body)) permissionPill.focus();
       refocusPill = false;
     }
-  });
-  // Context meter (David's ask 2026-09-15) — how full THIS chat's context
-  // currently is, which is a different question from the Home tab's
-  // cumulative token spend. Hidden until a turn actually reports usable
-  // usage, so it never occupies the composer with a placeholder.
-  const contextPill = el("button", { type: 'button', id: "context-pill", class: "context-pill", hidden: true,
-    'aria-label': 'Conversation capacity', onclick: () => toast(contextPill.title) });
+  }
+  // Context meter (David's ask 2026-09-15): how full THIS chat's context is. Since 2026-12-04 it has no pill of its own: the
+  // reading is one line in the Model usage popover (chatUsageRing.js), and Chat details has the full breakdown.
+  // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
+  // From 70% a small Context chip beside it says the chat is getting full, and opens the Session rail at Context (R2).
+  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor), onContext: () => sessionRail.showContext() });
 
-  const sendBtn = el("button", { class: "btn", id: "chat-send", title: "Send" });
-  sendBtn.insertAdjacentHTML("beforeend", ICON_SEND);
+  const sendBtn = promptBar.send;
 
-  const inputLeft = el("div", { class: "chat-input-left" }, [overflowWrap, computerWatch, permissionControl, workspacePill, contextPill]);
+  const inputLeft = promptBar.left;
   // Dictation (David's ask 2026-09-15). Hidden outright when the browser
   // cannot record, rather than offered and then failing on click.
-  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
-  micBtn.insertAdjacentHTML("beforeend", ICON_MIC);
+  const micBtn = promptBar.mic;
   micBtn.hidden = !isRecordingSupported();
   const disposeMic = wireMic(micBtn, input);
-  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
+  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn rd-press", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
   openMicBtn.insertAdjacentHTML("beforeend", ICON_OPENMIC);
   openMicBtn.hidden = !isRecordingSupported();
+  // Open Mic is a switch, so its state is told to a screen reader too; chat.js flips the "active" class when it starts and ends.
+  openMicBtn.setAttribute("aria-pressed", "false");
+  // The name says what a press does next, as Forge's and Bots' Dictate do, and aria-pressed is the state.
+  new MutationObserver(() => {
+    const live = openMicBtn.classList.contains("active");
+    openMicBtn.setAttribute("aria-pressed", String(live));
+    openMicBtn.setAttribute("aria-label", live ? "Stop the Open Mic conversation" : "Start an Open Mic conversation");
+  }).observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
   openMicBtn.addEventListener("click", () => {
     if (!isOpenMicActive()) options.onBeforeSend?.();
     setOpenMic(!isOpenMicActive(), openMicBtn);
@@ -1051,22 +1374,17 @@ export async function render(container, tabId, options = {}) {
   phoneDictation.classList.add('rd-chat-dictation-action'); phoneDictation.hidden = micBtn.hidden;
   composerOptions.append(phoneDictation);
   openMicBtn.append(el('span', { text: 'Open Mic' }));
-  const composerDivider = el('div', { class: 'overflow-menu-divider' });
-  // Desktop's + menu (desktop redesign): grouped, with dictation in it because
-  // the desktop prompt has no mic button of its own.
-  const menuHeading = text => el('div', { class: 'overflow-menu-heading', text });
+  const composerDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
+  // Desktop's + menu (desktop redesign): grouped. 2026-11-30: Dictate and Open Mic are no longer rows in it; on desktop they are
+  // the two round buttons beside Send (David's ask), so the same controls are never offered twice in one prompt.
+  const menuHeading = text => el('div', { class: 'overflow-menu-heading rd-menu-label', text });
   const addHeading = menuHeading('Add'), tabsHeading = menuHeading('From your tabs'), useHeading = menuHeading('Let Kairos use');
   const agentItem = menuItem(ICONS.agents || ICON_PROMPT, 'Mention an agent', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'agent' }); });
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
-  const desktopDictation = menuItem(ICON_MIC, 'Dictate', () => { closeMenu(overflowMenu); micBtn.click(); });
-  desktopDictation.hidden = micBtn.hidden;
-  const toolsDivider = el('div', { class: 'overflow-menu-divider' });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
-  mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
-  const inputRight = el("div", { class: "chat-input-right" }, [micBtn, sendBtn]);
-  const inputBottom = el("div", { class: "chat-input-bottom" }, [inputLeft, inputRight]);
+  const inputRight = promptBar.right;
 
-  const composer = el("div", { class: "glass chat-input-bar border-beam" }, [inputTop, inputBottom]);
+  const composer = promptBar.bar;
   const menuStateObserver = new MutationObserver(() => {
     for (const [button, menu] of [[modelBtn, modelMenu], [overflowBtn, overflowMenu], [permissionPill, permissionMenu]]) {
       button.setAttribute('aria-expanded', String(!menu.classList.contains('hidden')));
@@ -1080,8 +1398,17 @@ export async function render(container, tabId, options = {}) {
     busy: () => sendBtn.dataset.mode === 'stop', recording: () => micBtn.classList.contains('recording') || isOpenMicActive() });
   const bgHost = el('div', { class: 'bg-tasks', hidden: true });
   const backgroundTasks = activeBackgroundTasks = mountBackgroundTasks({ host: bgHost, messages, getSessionId: () => activeSessionId, onOpenComputer: () => { syncComputer().then(showComputer); } });
+  // The chat's ONE right-side panel (chatSidePanel.js): the Session view and the workspace are both shown in it.
+  const sidePanel = mountChatSidePanel({ host: container, main });
   const disposePaneToolbar = mountChatPaneToolbar({ header: mobileHeader, host: container, getSessionId: () => activeSessionId,
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
+  // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
+  const sessionRail = mountSessionRail({ header: mobileHeader, side: sidePanel, getSessionId: () => activeSessionId,
+    open: id => openSession(id, sessionsList, messages), tasks: backgroundTasks,
+    openConnectors: () => openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }),
+    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals, compact: button => runCompact(button),
+    openWorkspace: view => { if (activeSessionId) openChatWorkspace(activeSessionId, { view }); } });
+  const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);
   const questionHost = el('div', { class: 'chat-question-host', hidden: true, 'aria-live': 'polite' });
@@ -1099,6 +1426,12 @@ export async function render(container, tabId, options = {}) {
   composerOptions.append(permissionNotice);
   const inputHelp = el('details', { class: 'composer-input-help' }, [el('summary', { text: 'Input help' }), composerHint]);
   const dock = el('div', { class: 'chat-composer-dock' }, [bgHost, questionHost, queueHost, attachStrip, composer]);
+  // .has-attachments while files or references are staged: Send turns gold (redesign-chat.css; a class, not :has(), 2026-12-11).
+  const stagedRows = [attachStrip, inputTop.querySelector(':scope > .chat-reference-chips')].filter(Boolean);
+  const syncStaged = () => dock.classList.toggle('has-attachments', stagedRows.some(row => row.firstChild));
+  const stagedWatch = new MutationObserver(syncStaged);
+  for (const row of stagedRows) stagedWatch.observe(row, { childList: true });
+  syncStaged();
   const phoneComposer = matchMedia('(max-width: 768px)');
   const projectChip = el('span', { class: 'chat-prompt-chip chat-prompt-project', title: 'Project' }, [el('span', { class: 'chat-prompt-project-name', text: 'No project' })]);
   projectChip.insertAdjacentHTML('afterbegin', ICON_FOLDER);
@@ -1112,27 +1445,32 @@ export async function render(container, tabId, options = {}) {
     if (phoneComposer.matches) {
       permissionWrap.remove(); permissionControl.hidden = false;
       composerOptions.replaceChildren(permissionControl, openMicBtn, phoneDictation, permissionNotice);
+      // Dictate sits where it always did on a phone; Open Mic is the row in More just above.
+      if (micBtn.parentNode !== inputRight) inputRight.insertBefore(micBtn, sendBtn);
       // Phones keep the workspace in the composer and the meter in the header.
       promptContext.remove(); promptFoot.remove();
       inputLeft.append(workspacePill);
-      mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
+      mobileHeader.insertBefore(usageRing.button, mobileHeader.querySelector(':scope > .chat-phone-tools'));
       inputHelp.append(composerHint);
       extraTools.append(captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, compactBtn, computerWatch, inputHelp);
       overflowMenu.replaceChildren(attachItem, cameraItem, skillItem, composerDivider, composerOptions, extraTools);
     } else {
       overflowMenu.replaceChildren(addHeading, attachItem, captureItem, agentItem, skillItem,
         tabsHeading, noteItem, docItem, useHeading, browseItem, computerBtn,
-        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn, toolsDivider, desktopDictation, openMicBtn);
+        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn);
       // The select stays the saved value; the pill is what shows.
       composerOptions.replaceChildren(permissionControl); permissionControl.hidden = true;
+      // Desktop: Dictate, Open Mic, then Send, as round buttons in that order (2026-11-30). They are the same elements the phone
+      // uses, so their handlers, state and permission prompts come along when the window is resized.
+      inputRight.insertBefore(openMicBtn, sendBtn); inputRight.insertBefore(micBtn, openMicBtn);
       permissionWrap.append(composerOptions); permissionMenu.append(permissionNotice);
       inputLeft.insertBefore(permissionWrap, workspacePill);
       inputLeft.append(computerWatch);
       // Desktop prompt card (desktop redesign, 2026-10-28): where the chat runs sits on a tab above
-      // the card, and the hint and the context meter sit under it.
+      // the card, and the hint and the Model usage button sit under it.
       promptContext.append(workspacePill);
       dock.insertBefore(promptContext, composer);
-      promptFoot.replaceChildren(composerHint, contextPill);
+      promptFoot.replaceChildren(composerHint, usageRing.button);
       dock.append(promptFoot);
     }
   };
@@ -1142,19 +1480,62 @@ export async function render(container, tabId, options = {}) {
   main.append(messages, dock);
   const timeline = mountChatTimeline(main, messages, () => activeSessionId);
   activeTimeline = timeline;
-  const dockObserver = new ResizeObserver(() => main.style.setProperty('--composer-height', `${dock.offsetHeight}px`));
+  // The composer's height is the space the transcript keeps below its last message. Like the header's below: written in
+  // the next frame and only when it changed, never inside the observer's own delivery (it resizes the transcript, which
+  // other observers watch; written inline it made chat-smoke's "ResizeObserver loop" when the Makes pane opened a PDF).
+  // The height comes from the observer's own report (round 5): reading offsetHeight in the frame made the browser lay
+  // the page out again in the middle of a chat opening.
+  // The composer's height is written on the two parts that read it, "Latest" and the timeline rail (chat.css), not on
+  // #chat-main: there every message took it on, and the first reading of each chat page made the browser work the whole
+  // chat out again (380 elements, 10 ms) in the middle of a switch (2026-12-11).
+  let dockFrame = 0, dockShown = '', dockSize = 0;
+  const dockObserver = new ResizeObserver(entries => {
+    dockSize = Math.round(entries.at(-1).borderBoxSize?.[0]?.blockSize ?? dock.offsetHeight);
+    if (dockFrame) return;
+    dockFrame = requestAnimationFrame(() => {
+      dockFrame = 0;
+      const height = `${dockSize}px`;
+      if (height === dockShown) return;
+      dockShown = height;
+      for (const node of main.querySelectorAll(':scope > :is(.chat-jump, .chat-timeline)')) node.style.setProperty('--composer-height', height);
+    });
+  });
   dockObserver.observe(dock);
+  // The header floats over the transcript (redesign-chat.css): its height is the space the transcript keeps above its first
+  // message and below which its scroll bar starts. Written in the next frame and only when it changed, never inside the
+  // observer's own delivery, so the layout it moves can never make a ResizeObserver loop.
+  // The header's height is inherited by everything in the chat too. A new page starts with the last page's, which nearly
+  // always still holds, so its first reading writes nothing (2026-12-11).
+  let headFrame = 0, headShown = shownHeights.head, headSize = 0;
+  if (headShown) main.style.setProperty('--chat-head-h', headShown);
+  const headObserver = new ResizeObserver(entries => {
+    headSize = Math.round(entries.at(-1).borderBoxSize?.[0]?.blockSize ?? mobileHeader.offsetHeight);
+    if (headFrame) return;
+    headFrame = requestAnimationFrame(() => {
+      headFrame = 0;
+      const height = `${headSize}px`;
+      if (height === headShown) return;
+      headShown = shownHeights.head = height;
+      main.style.setProperty('--chat-head-h', height);
+    });
+  });
+  headObserver.observe(mobileHeader);
   const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
   main.append(jump);
   messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
+  // Messages run to the top and dissolve under the header (David, 2026-12-01): the shared top blur (topBlur.js, top-blur.css),
+  // one blur layer behind the header and one mask on the transcript. A chat read from its top shows its first message whole.
+  const topBlur = mountTopBlur({ scroller: messages, host: main, layerHost: mobileHeader });
   sendBtn.setAttribute("aria-label", "Send message");
   const syncBeam = () => { composer.dataset.active = String(!document.hidden); };
   document.addEventListener("visibilitychange", syncBeam);
   syncBeam();
 
   container.append(sessionsPanel, sessionsBackdrop, main);
+  sidePanel.sync();   // the chat column is in the page now: a panel already showing (a new chat's Session view) takes its place to the right of it
   const disposeAnchor = keepReadingPosition(messages);
-  const redesignChat = mountRedesignChat(container);  // redesignChat.js; inert with the preview off
+  // Opening a saved chat: the New chat cards wait until it has landed, so they never load for a screen that is not shown.
+  const redesignChat = mountRedesignChat(container, { deferCards: !!options.sessionId });  // redesignChat.js; inert with the preview off
   // A second chat beside this one (static/js/sideChat.js).
   const disposeSideChat = mountSideChat(container, {
     mainSessionId: () => activeSessionId,
@@ -1165,15 +1546,17 @@ export async function render(container, tabId, options = {}) {
   sessionsList.addEventListener("click", () => closeSessionsDrawer(true));
 
   function startNewChat() {
-    activeImagePreview?.();
+    closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();
+    closeChatWorkspace();
     closeChatComputer();
     computerInfo = null;
     computerBtn.hidden = true;
     computerWatch.hidden = true;
     activeUnsubscribers.forEach(unsub => unsub());
     activeUnsubscribers.length = 0;
+    hideChatApproval();
     activeSessionId = null;
     setArtifactContext(null);
     syncPermissionMode();
@@ -1182,6 +1565,7 @@ export async function render(container, tabId, options = {}) {
     chatReferences?.clear();
     renderAttachStrip(attachStrip);
     input.value = '';
+    resetDraft();
     input.style.height = 'auto';
     jump.hidden = true;
     timeline.reset();
@@ -1189,6 +1573,7 @@ export async function render(container, tabId, options = {}) {
     closeSessionsDrawer();
     refreshSessions(sessionsList, messages).catch(error => toast(error.message, 'error'));
     input.focus();
+    noteRoute(document.documentElement.dataset.view === 'home' ? 'home' : 'chat', activeProjectFilter ? { projectId: activeProjectFilter } : {});
   }
 
   sendBtn.addEventListener("click", () => {
@@ -1201,10 +1586,21 @@ export async function render(container, tabId, options = {}) {
   // through this chat's own messages; Down steps forward and finally
   // restores what was being typed. Typing anything ends the recall.
   let historyIndex = -1, historyDraft = "";
-  const setComposer = (text) => {
-    input.value = text;
+  // The box grows with CSS (field-sizing, static/css/style.css). Measuring it here set its
+  // height and read it back on every key, which laid out the whole chat each time: 3.4 s
+  // per key in a 134-message chat (2026-11-05, Chat Speed (2.3.0)). Only a browser without
+  // field-sizing (the website demo in some browsers) still measures.
+  const measureComposer = !globalThis.CSS?.supports?.('field-sizing', 'content');
+  const fitComposer = () => {
+    if (!measureComposer) return;
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 200) + "px";
+  };
+  const setComposer = (text) => {
+    draftBefore = input.value;
+    input.value = text;
+    noteDraft(text);  // a recalled message was not typed under a card: it never binds to one (re-review 2 R2-M1)
+    fitComposer();
     input.setSelectionRange(text.length, text.length);
   };
   input.addEventListener("keydown", (e) => {
@@ -1230,18 +1626,13 @@ export async function render(container, tabId, options = {}) {
       setComposer(historyIndex === -1 ? historyDraft : past[historyIndex]);
     }
   });
-  input.addEventListener("input", () => {
+  // The text just before a real keystroke, paste or drop: it tells a draft that begins in an emptied box from one
+  // that goes on, even when code emptied the box without saying so (re-review R-H1).
+  input.addEventListener("beforeinput", event => draftBeforeInput(input, event));
+  input.addEventListener("input", event => {
     historyIndex = -1;
-    // Writing height:auto then reading scrollHeight forces a synchronous reflow
-    // of the whole transcript on every keystroke (about 75 ms with 200 messages
-    // in 2.2.0). Only touch the height when it has to change: grow when the text
-    // overflows, and do the full reset only while the box is taller than one line.
-    if (input.scrollHeight > input.clientHeight) {
-      input.style.height = Math.min(input.scrollHeight, 200) + "px";
-    } else if (input.offsetHeight > (parseFloat(getComputedStyle(input).minHeight) || 0) + 1) {
-      input.style.height = "auto";
-      input.style.height = Math.min(input.scrollHeight, 200) + "px";
-    }
+    draftInput(input, event);
+    fitComposer();
   });
   input.addEventListener("paste", async event => {
     const images = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith("image/"));
@@ -1259,7 +1650,12 @@ export async function render(container, tabId, options = {}) {
   };
   const escapeMenus = (event) => {
     if (event.defaultPrevented || document.activeElement?.closest('dialog[open], [aria-modal="true"]')) return;
-    if (event.key === "Escape") { dismissMenus(); closeSessionsDrawer(true); }
+    if (event.key === "Escape") {
+      // A menu closed with Escape hands focus back to the button that opened it, even when the rows lost focus while it was open.
+      const open = [overflowMenu, modelMenu, projectPickerMenu, phoneToolsMenu, permissionMenu].find(menu => !menu.classList.contains('hidden'));
+      dismissMenus(); closeSessionsDrawer(true);
+      if (open?._opener) restoreFocus(open._opener, open);
+    }
     if (event.key === 'Tab' && !desktopChat.matches && sessionsPanel.classList.contains('open')) {
       const controls = [...sessionsPanel.querySelectorAll('button, input, [tabindex="0"]')].filter(node => node.getClientRects().length && !node.disabled);
       const first = controls[0], last = controls.at(-1);
@@ -1312,7 +1708,10 @@ export async function render(container, tabId, options = {}) {
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
-    disposePaneToolbar();
+    disposePaneToolbar(); usageRing.dispose();
+    // Park the open document before the side panel goes: the panel holds the pane, and removing it first would detach (and reload) an HTML frame.
+    hideArtifact({ navigation: true });
+    sessionRail.dispose(); closeChatWorkspace(); sidePanel.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
     document.removeEventListener('kairos:models-changed', onModelsChanged);
@@ -1341,38 +1740,57 @@ export async function render(container, tabId, options = {}) {
     toolsObserver.disconnect();
     menuStateObserver.disconnect();
     dockObserver.disconnect();
-    dock.getAnimations().forEach(animation => animation.cancel());
+    cancelAnimationFrame(dockFrame);
+    headObserver.disconnect();
+    cancelAnimationFrame(headFrame);
+    dockSlide?.cancel(); dockSlide = null;
     closeSessionMenu();
-    closeDocumentsMenu?.();
-    hideArtifact({ navigation: true });
-    activeImagePreview?.();
+    closeDocumentsMenu?.(); closeConnectorsPopup();
+    closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();
+    closeChatWorkspace();
     closeChatComputer();
     clearInterval(computerTimer);
     detachComputer();
     closeBrowser();
     // A live microphone must never outlive the view that owns it.
     if (openMic) { openMic.stop(); openMic = null; }
-    disposeAnchor();
+    disposeAnchor(); topBlur.dispose();
     mountSubscriptions.forEach((unsub) => unsub());
     turnSubscriptions.forEach((unsub) => unsub());
     if (activeUnsubscribers === turnSubscriptions) activeUnsubscribers = [];
+    hideChatApproval();  // the chat's approval card leaves with the chat (review M3); it is not refused
   };
   options.registerCleanup?.(cleanup);
 
-  await refreshSessions(sessionsList, messages);
+  // A view opened on a conversation goes straight to it: the New chat screen's welcome and default model menu (built for no
+  // chat, and built again for this one a moment later) are skipped, and only drawn if the conversation does not open.
+  holdNewChatScreen = !!options.sessionId;
+  try {
+    await refreshSessions(sessionsList, messages);
+    if (disposed || !container.isConnected) return cleanup;
+    await refreshProjectPicker(sessionsList, messages);
+    if (disposed || !container.isConnected) return cleanup;
+    if (options.sessionId) await openSession(options.sessionId, sessionsList, messages);
+  } finally { holdNewChatScreen = false; }
   if (disposed || !container.isConnected) return cleanup;
-  await refreshProjectPicker(sessionsList, messages);
-  if (disposed || !container.isConnected) return cleanup;
-  if (options.sessionId) await openSession(options.sessionId, sessionsList, messages);
-  if (disposed || !container.isConnected) return cleanup;
-  await mountArtifactPane(container);
+  if (options.sessionId && !activeSessionId) {
+    renderWelcome(messages);
+    await refreshModelPicker(null);
+    if (disposed || !container.isConnected) return cleanup;
+    if (!activeSessionId) syncWorkspacePill(null);
+  }
+  // Home is a fresh New chat: a document pane left open in a conversation does not follow the person onto it.
+  if (!options.home) await mountArtifactPane(container);
   if (disposed || !container.isConnected) return cleanup;
   // A design opened beside its chat (Design canvas: Design view, design chats).
   if (options.openDesign && options.sessionId) openDesignTab(options.sessionId, options.openDesign).catch(() => {});
+  // A make opened beside its chat from Library > Makes ("Open its chat", a remix's new chat; Makes unit D).
+  if (/^[a-f0-9]{12}$/.test(options.openMake || '') && options.sessionId) openArtifact(options.sessionId, `/makes/${options.openMake}`, 'Make', null).catch(() => {});
   // Landed: from here on, gaining or losing messages dissolves the background.
   backdropInstant = false;
+  main.dispatchEvent(new Event('kairos:chat-landed'));  // redesignChatParts.js mounts deferred New chat cards
   backdrop.ready.then(() => options.transitionReady?.());
 
   if (options.mobileDraft !== undefined) {
@@ -1433,7 +1851,7 @@ export async function render(container, tabId, options = {}) {
 }
 
 function menuItem(iconSvg, label, onclick) {
-  const btn = el("button", { type: "button", class: "overflow-menu-item", onclick });
+  const btn = el("button", { type: "button", class: "overflow-menu-item rd-menu-row", onclick });
   btn.insertAdjacentHTML("afterbegin", iconSvg);
   btn.appendChild(el("span", { text: label }));
   return btn;
@@ -1443,6 +1861,8 @@ function toggleMenu(menu, headerAnchor = null) {
   const wasHidden = menu.classList.contains("hidden");
   document.querySelectorAll(".overflow-menu, .model-picker-menu").forEach((m) => m.classList.add("hidden"));
   if (!wasHidden) return;
+  // Remember what opened it: Escape and choosing a row send focus back there (popupKit.js).
+  menu._opener = openerNow();
   // Centered composers need menus to choose the side with room, especially
   // on a short phone viewport. Clamp horizontally without clipping controls.
   menu.style.transform = '';
@@ -1451,14 +1871,36 @@ function toggleMenu(menu, headerAnchor = null) {
     // The version button is visually hidden on phones. Anchor both menus to
     // the visible model pill, using viewport coordinates for fixed menus.
     fitMenu(menu, headerAnchor.closest('.chat-header-model') || headerAnchor, { prefer: 'below', fixed: true, gap: 8 });
+    focusFirstRow(menu);
     return;
   }
   // Composer menus open clear of the whole prompt card, never over the text being typed.
   // 2.2.1: on phones the + menu also clears the whole composer (its last row was hidden under it) and may be taller.
   const phoneMenu = !matchMedia('(min-width: 769px)').matches && menu.id === 'overflow-menu';
   fitMenu(menu, menu.parentElement, { prefer: menu.classList.contains('below') ? 'below' : 'above', gap: 8, cap: phoneMenu ? 460 : 320, keepSide: true, clear: (phoneMenu || matchMedia('(min-width: 769px)').matches) ? menu.closest('.chat-input-bar') : null });
+  focusFirstRow(menu);
 }
-function closeMenu(menu) { menu.classList.add("hidden"); }
+// A menu opened from the keyboard or the mouse puts focus on its first row (the checked one for a model), so the arrow keys work at once.
+function focusFirstRow(menu) {
+  const put = () => {
+    if (menu.classList.contains('hidden')) return;
+    const rows = menuRows(menu);
+    (rows.find(row => row.matches('[aria-checked="true"], .active')) || rows[0])?.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(put);
+  // The model card rebuilds and moves its rows as its catalogs arrive, and a moved row loses focus: look again while it settles.
+  for (const wait of [150, 400, 900]) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) put(); }, wait);
+}
+// Closing a menu while focus is inside it hands focus back to the button that opened it (a row was chosen).
+function closeMenu(menu) {
+  const inside = menu.contains(document.activeElement);
+  menu.classList.add("hidden");
+  if (inside && menu._opener?.isConnected) {
+    menu._opener.focus({ preventScroll: true });
+    // A menu that finishes fading out must not drop focus on its way: look again once it has gone.
+    setTimeout(() => restoreFocus(menu._opener), motionMs('--rd-dur-menu', 160) + 40);
+  }
+}
 
 // -- attach files ---------------------------------------------------------
 async function handleFilePicked(fileInput, attachStrip) {
@@ -1526,28 +1968,6 @@ function imageDataUrl(file) {
   });
 }
 
-function showImagePreview(source, label) {
-  activeImagePreview?.();
-  suppressBrowser();
-  const backdrop = el("div", { class: "chat-image-preview", role: "dialog", "aria-label": `Preview ${label}` });
-  const full = el("img", { src: source, alt: label });
-  const close = el("button", { type: "button", class: "btn", text: "Close" });
-  const onKey = event => { if (event.key === "Escape") dismiss(); };
-  const dismiss = () => {
-    document.removeEventListener("keydown", onKey);
-    backdrop.remove();
-    releaseBrowser();
-    if (activeImagePreview === dismiss) activeImagePreview = null;
-  };
-  activeImagePreview = dismiss;
-  close.onclick = dismiss;
-  backdrop.onclick = event => { if (event.target === backdrop) dismiss(); };
-  backdrop.append(full, close);
-  document.body.append(backdrop);
-  document.addEventListener("keydown", onKey);
-  close.focus();
-}
-
 function renderAttachStrip(attachStrip) {
   attachStrip.innerHTML = "";
   for (const a of stagedAttachments) {
@@ -1556,7 +1976,7 @@ function renderAttachStrip(attachStrip) {
       const preview = el("button", { type: "button", class: "attach-chip-preview-button",
         title: "Preview image", "aria-label": `Preview ${a.filename}` });
       preview.append(el("img", { src: a.preview, alt: "", class: "attach-chip-preview" }));
-      preview.addEventListener("click", () => showImagePreview(a.preview, a.filename));
+      preview.addEventListener("click", () => openMediaViewer([{ kind: "image", name: a.filename, src: a.preview }], 0, { opener: preview }));
       chip.prepend(preview);
     }
     const removeBtn = el("button", { type: "button", title: "Remove" });
@@ -1572,28 +1992,27 @@ function renderAttachStrip(attachStrip) {
 }
 
 // -- documents (backed by the Library tab, Phase 7) ------------------------
+// A popup of the family (popupKit.js): a header (title and close), a search box, then one row per document. `anchor` is the button
+// the popup belongs to (the + button), where focus goes back when it closes.
 let closeDocumentsMenu = null;
 async function openDocumentsMenu(anchor) {
-  closeDocumentsMenu?.();
+  closeDocumentsMenu?.(); closeConnectorsPopup();
   const docs = await api("/api/documents");
   const host = anchor.closest(".overflow-wrapper");
   if (!host?.isConnected) return;
-  const menu = el("div", { class: "overflow-menu documents-popover", role: "dialog", "aria-label": "Library documents" });
+  const menu = el("div", { class: "overflow-menu documents-popover rd-menu", role: "dialog", "aria-label": "Library documents" });
   const rows = el("div", { class: "documents-menu-rows" });
-  const search = el("input", { type: "search", class: "documents-menu-search", placeholder: "Find a document…", "aria-label": "Find a document" });
-  const count = el("span", { class: "library-count", text: String(docs.length) });
-  const group = el("details", { class: "documents-menu-group", open: true }, [
-    el("summary", { class: "documents-menu-summary" }, [
-      el("span", { text: "Documents" }), count,
-      el("span", { class: "library-chevron", "aria-hidden": "true", text: "›" }),
-    ]),
-    rows,
-  ]);
+  const search = el("input", { type: "search", class: "documents-menu-search rd-menu-search", placeholder: "Find a document…", "aria-label": "Find a document" });
+  let closing = false;
   const close = () => {
-    menu.remove();
+    if (closing) return;
+    closing = true;
     document.removeEventListener("click", outside);
     document.removeEventListener("keydown", onKey);
     if (closeDocumentsMenu === close) closeDocumentsMenu = null;
+    // It fades out on the menu token before it leaves the page, like the menus that only hide.
+    menu.classList.add("hidden");
+    setTimeout(() => menu.remove(), motionMs('--rd-dur-menu', 160));
   };
   const outside = (event) => { if (!menu.contains(event.target)) close(); };
   const onKey = (event) => { if (event.key === "Escape") { event.preventDefault(); close(); anchor.focus(); } };
@@ -1601,16 +2020,12 @@ async function openDocumentsMenu(anchor) {
     rows.replaceChildren();
     const wanted = search.value.trim().toLowerCase();
     const matches = docs.filter(d => d.title.toLowerCase().includes(wanted));
-    count.textContent = String(matches.length);
-    if (wanted) group.open = true;
     if (!matches.length) {
-      rows.append(el("div", { class: "documents-menu-empty", text: wanted ? "No documents match this search." : "No documents yet. Create one in Library." }));
+      rows.append(el("div", { class: "documents-menu-empty rd-menu-empty", text: wanted ? "No documents match this search." : "No documents yet. Create one in Library." }));
       return;
     }
     for (const d of matches) {
-      const icon = el("span", { class: "documents-menu-icon", "aria-hidden": "true" });
-      icon.innerHTML = ICON_DOC;
-      rows.append(el("button", { type: "button", class: "documents-menu-row", title: d.title, onclick: async () => {
+      const row = menuRow({ icon: ICON_DOC, label: d.title, hint: "Insert into message", end: "chevron", className: "documents-menu-row", onclick: async () => {
         const full = await api(`/api/documents/${d.id}`);
         const input = document.getElementById("chat-input");
         if (!input) { close(); return; }
@@ -1618,23 +2033,23 @@ async function openDocumentsMenu(anchor) {
         input.dispatchEvent(new Event("input"));
         input.focus();
         close();
-      } }, [
-        icon,
-        el("span", { class: "documents-menu-copy" }, [el("strong", { text: d.title }), el("small", { text: "Insert into message" })]),
-        el("span", { class: "library-row-arrow", "aria-hidden": "true", text: "→" }),
-      ]));
+      } });
+      row.title = d.title;
+      rows.append(row);
     }
   };
   search.addEventListener("input", renderRows);
+  const closeButton = iconButton({ label: "Close documents", icon: "close", onclick: () => { close(); anchor.focus(); } });
   menu.append(
-    el("div", { class: "documents-menu-heading" }, [
-      el("strong", { text: "Library documents" }),
-      el("span", { text: "Add saved text to this message" }),
+    el("div", { class: "rd-menu-head" }, [
+      el("div", { class: "rd-menu-head-text" }, [el("strong", { text: "Library documents" }), el("small", { text: "Add saved text to this message" })]),
+      closeButton,
     ]),
     search,
-    group,
+    rows,
   );
   menu.addEventListener("click", event => event.stopPropagation());
+  menuKeys(menu, { close, opener: anchor });
   host.append(menu);
   const rect = host.getBoundingClientRect();
   const above = rect.top - 12;
@@ -1644,57 +2059,23 @@ async function openDocumentsMenu(anchor) {
   menu.style.bottom = opensBelow ? "auto" : "calc(100% + 8px)";
   menu.style.maxHeight = `${Math.max(140, Math.min(380, opensBelow ? below : above))}px`;
   menu.style.maxWidth = "calc(100vw - 24px)";
+  menu.dataset.opens = opensBelow ? "below" : "above";
   const bounds = menu.getBoundingClientRect();
   menu.style.transform = `translateX(${bounds.left < 12 ? 12 - bounds.left : Math.min(0, innerWidth - 12 - bounds.right)}px)`;
   closeDocumentsMenu = close;
   renderRows();
+  search.focus({ preventScroll: true });
   setTimeout(() => {
-    if (!menu.isConnected) return;
+    if (closing || !menu.isConnected) return;
     document.addEventListener("click", outside);
     document.addEventListener("keydown", onKey);
   }, 0);
 }
 
 // -- workspace (real folder confinement — core/workspace.py) --------------
-let workspaceModal = null;
+// A dialog of the app's one family (api.js openPanelDialog): title and close, focus kept inside, Escape and a tap outside close it,
+// and focus goes back to the button that opened it. Gold is the one primary action.
 let workspaceCurPath = "";
-
-function getWorkspaceModal() {
-  if (workspaceModal) return workspaceModal;
-  const pathInput = el("input", { class: "workspace-path-input", placeholder: "Type or paste a folder path, then press Enter" });
-  const body = el("div", { class: "workspace-body" });
-  const useBtn = el("button", { class: "btn", text: "Use this folder" });
-  const cancelBtn = el("button", { class: "btn", text: "Cancel" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Select workspace" }, [closeBtn]),
-    el("div", { class: "muted", text: "File tools are confined to this folder for this chat. Shell commands start here but are not sandboxed and can reach outside it." }),
-    pathInput,
-    body,
-    el("div", { class: "modal-footer" }, [cancelBtn, useBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeWorkspaceModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-
-  closeBtn.addEventListener("click", closeWorkspaceModal);
-  cancelBtn.addEventListener("click", closeWorkspaceModal);
-  pathInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); navigateWorkspace(pathInput.value.trim(), body, pathInput, useBtn); }
-  });
-  useBtn.addEventListener("click", async () => {
-    if (!activeSessionId) return;
-    const res = await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: workspaceCurPath }) });
-    closeWorkspaceModal();
-    syncWorkspacePill(res.workspace_dir);
-  });
-
-  workspaceModal = { backdrop, body, pathInput, useBtn };
-  return workspaceModal;
-}
 
 async function navigateWorkspace(path, body, pathInput, useBtn) {
   const data = await api(`/api/workspace/browse?path=${encodeURIComponent(path || "")}`);
@@ -1717,94 +2098,33 @@ async function navigateWorkspace(path, body, pathInput, useBtn) {
   useBtn.title = data.selectable === false ? "This folder cannot be used as a workspace" : "";
 }
 
-async function openWorkspaceModal() {
-  const modal = getWorkspaceModal();
-  modal.backdrop.classList.remove("hidden");
-  const session = activeSessionId ? await api(`/api/sessions/${activeSessionId}`) : null;
-  await navigateWorkspace((session && session.workspace_dir) || "", modal.body, modal.pathInput, modal.useBtn);
-}
-
-function closeWorkspaceModal() {
-  if (workspaceModal) workspaceModal.backdrop.classList.add("hidden");
-}
-
-// -- integrations / connectors (David's ask 2026-08-31, matching Claude's
-// own per-conversation connector toggle — Settings > Integrations owns
-// adding/removing MCP Tool Servers; this is just which of the already-
-// registered ones this specific chat can reference). ---------------------
-let integrationsModal = null;
-
-function getIntegrationsModal() {
-  if (integrationsModal) return integrationsModal;
+async function openWorkspaceModal(opener = document.activeElement) {
+  const pathInput = el("input", { class: "workspace-path-input", placeholder: "Type or paste a folder path, then press Enter", "aria-label": "Folder path" });
   const body = el("div", { class: "workspace-body" });
-  const saveBtn = el("button", { class: "btn", text: "Save" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Integrations" }, [closeBtn]),
-    el("div", { class: "muted", text: "Which connected integrations this chat can reference. Add or remove integrations themselves in Settings." }),
-    body,
-    el("div", { class: "modal-footer" }, [saveBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeIntegrationsModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-  closeBtn.addEventListener("click", closeIntegrationsModal);
-
-  integrationsModal = { backdrop, body, saveBtn };
-  return integrationsModal;
+  const useBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Use this folder" });
+  const cancelBtn = el("button", { type: "button", class: "btn", text: "Cancel" });
+  const dialog = openPanelDialog({ title: "Select workspace", opener, className: "workspace-panel", initialFocus: pathInput,
+    body: el("div", { class: "workspace-modal" }, [
+      el("div", { class: "muted", text: "File tools are confined to this folder for this chat. Shell commands start here but are not sandboxed and can reach outside it." }),
+      pathInput, body]),
+    footer: el("div", {}, [cancelBtn, useBtn]) });
+  cancelBtn.addEventListener("click", () => dialog.close());
+  pathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); navigateWorkspace(pathInput.value.trim(), body, pathInput, useBtn); }
+  });
+  useBtn.addEventListener("click", async () => {
+    if (!activeSessionId) return;
+    const res = await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: workspaceCurPath }) });
+    dialog.close();
+    syncWorkspacePill(res.workspace_dir);
+  });
+  const session = activeSessionId ? await api(`/api/sessions/${activeSessionId}`) : null;
+  if (!dialog.panel.isConnected) return;
+  await navigateWorkspace((session && session.workspace_dir) || "", body, pathInput, useBtn);
 }
 
-async function openIntegrationsModal() {
-  const modal = getIntegrationsModal();
-  modal.backdrop.classList.remove("hidden");
-  modal.body.innerHTML = "";
-
-  const [allIntegrations, session] = await Promise.all([
-    api("/api/integrations").catch(() => []),
-    activeSessionId ? api(`/api/sessions/${activeSessionId}`) : null,
-  ]);
-  modal.body.append(creativeSelectionButton(() => ({ sessionId: activeSessionId }), modal.body));
-  const mcpIntegrations = allIntegrations.filter((i) => i.kind === "mcp_server");
-  const enabledIds = session ? (session.enabled_integration_ids ?? null) : null; // null = ordinary servers, not REA
-
-  if (mcpIntegrations.length === 0) {
-    modal.body.appendChild(el("div", { class: "workspace-empty", text: "No MCP Tool Server integrations added yet — add one in Settings > Integrations." }));
-    modal.saveBtn.style.display = "none";
-    return;
-  }
-  modal.saveBtn.style.display = "";
-
-  const checks = {};
-  for (const integ of mcpIntegrations) {
-    const cb = el("input", { type: "checkbox" });
-    cb.checked = enabledIds === null ? !integ.rea_managed : enabledIds.includes(integ.id);
-    checks[integ.id] = cb;
-    modal.body.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [
-      cb,
-      el("span", { text: integ.name }),
-    ]));
-  }
-
-  modal.saveBtn.onclick = async () => {
-    if (!activeSessionId) { closeIntegrationsModal(); return; }
-    const checkedIds = Object.entries(checks).filter(([, cb]) => cb.checked).map(([id]) => id);
-    // A selected REA must stay explicit; null means only ordinary servers.
-    const allChecked = checkedIds.length === mcpIntegrations.length &&
-      !mcpIntegrations.some((item) => item.rea_managed);
-    await api(`/api/sessions/${activeSessionId}/integrations`, {
-      method: "POST",
-      body: JSON.stringify({ enabled_integration_ids: allChecked ? null : checkedIds }),
-    });
-    closeIntegrationsModal();
-  };
-}
-
-function closeIntegrationsModal() {
-  if (integrationsModal) integrationsModal.backdrop.classList.add("hidden");
-}
+// -- connectors: + > Connectors is chatConnectorsPopup.js (which of the connected ones, and which of their accounts, this
+// chat can use; Settings > Connectors owns adding them and each tool's Allowed / Ask / Off). --------------------------
 
 function syncWorkspacePill(path) {
   const slot = document.getElementById("workspace-pill-slot");
@@ -1837,6 +2157,7 @@ function wireMic(micBtn, input) {
     micBtn.style.removeProperty('--mic-level');
     micBtn.title = 'Dictate';
     micBtn.setAttribute('aria-label', 'Dictate a message');
+    micBtn.setAttribute('aria-pressed', 'false');
     micBtn.disabled = false;
   };
 
@@ -1850,6 +2171,7 @@ function wireMic(micBtn, input) {
       recorder = null;
       micBtn.classList.remove('recording');
       micBtn.classList.add('busy');
+      micBtn.setAttribute('aria-pressed', 'false');
       micBtn.disabled = true;
       micBtn.title = 'Transcribing…';
       try {
@@ -1883,7 +2205,7 @@ function wireMic(micBtn, input) {
       return;
     }
     if (!status.active_model) {
-      toast('No speech model downloaded yet. Add one in Settings > Speech.', 'error');
+      toast('No speech model downloaded yet. Add one in Settings > Models and voice > Speech and voice.', 'error');
       return;
     }
     const active = createRecorder({ onLevel: level => micBtn.style.setProperty('--mic-level', level.toFixed(2)) });
@@ -1902,6 +2224,7 @@ function wireMic(micBtn, input) {
     micBtn.classList.add('recording');
     micBtn.title = 'Stop and transcribe';
     micBtn.setAttribute('aria-label', 'Stop recording and transcribe');
+    micBtn.setAttribute('aria-pressed', 'true');
   });
   return () => { disposed = true; cancel(); micBtn.removeEventListener('kairos:cancel-dictation', cancel); };
 }
@@ -1931,7 +2254,8 @@ function sendVoiceTurn(text, { onChunk, onDone }) {
 
     const sessionItem = document.querySelector(`.session-item[data-session-id="${activeSessionId}"]`);
     try {
-      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, []);
+      // Spoken words (Open Mic): they can lower the mode or change the model, never raise it or approve (review M2).
+      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, [], [], { origin: 'voice' });
     } catch (error) { reject(error); return; }
     activeUnsubscribers.push(attachToInFlight(activeSessionId, messages, replyCard, replyBody, document.getElementById('chat-send')));
 
@@ -1955,10 +2279,20 @@ function sendVoiceTurn(text, { onChunk, onDone }) {
 
 async function setOpenMic(active, button) {
   if (active) {
+    // A bot set to Realtime holds Open Mic as a realtime call on this chat (speech-to-speech, your own key).
+    const realtimeMic = activeSessionId ? await createRealtimeOpenMic(activeSessionId, {
+      onState: state => { button.dataset.micState = state; button.title = `Open Mic: ${state}`; },
+      onError: message => toast(message, 'error') }) : null;
+    if (realtimeMic) {
+      openMic = realtimeMic;
+      button.classList.add('active');
+      document.getElementById('chat-main')?.classList.add('open-mic');
+      if (await openMic.start()) return;
+    } else {
     const status = await getSpeechStatus();
     if (!status?.engine_available || !status?.active_model) {
       toast(status?.engine_available
-        ? 'No speech model downloaded yet. Add one in Settings > Speech.'
+        ? 'No speech model downloaded yet. Add one in Settings > Models and voice > Speech and voice.'
         : 'Speech recognition is not available in this build.', 'error');
       return;
     }
@@ -1982,6 +2316,8 @@ async function setOpenMic(active, button) {
       sessionId: activeSessionId,
       sendMessage: (text, handlers) => sendVoiceTurn(text, handlers),
       stopTurn: (id) => chatStream.stopTurn(id),
+      // What the user actually heard of a reply they talked over: the model's next reply continues from there.
+      noteHeard: (id, heard) => api(`/api/sessions/${id}/open-mic/heard`, { method: 'POST', toast: false, body: JSON.stringify({ heard }) }).catch(() => {}),
       onState: state => {
         button.dataset.micState = state;
         button.title = `Open Mic: ${state}`;
@@ -1992,6 +2328,7 @@ async function setOpenMic(active, button) {
     document.getElementById('chat-main')?.classList.add('open-mic');
     // A denied or missing microphone makes start() report false: fall through to the normal end path.
     if (await openMic.start()) return;
+    }
   }
 
   const controller = openMic;
@@ -2001,6 +2338,7 @@ async function setOpenMic(active, button) {
   button.removeAttribute('data-mic-state');
   button.title = 'Open Mic';
   document.getElementById('chat-main')?.classList.remove('open-mic');
+  if (controller?.realtime) { toast('The call summary will be saved in this chat.', 'success'); return; }
   const sessionId = activeSessionId;
   if (!sessionId) return;
   toast('Ending Open Mic and summarising…', 'success');
@@ -2025,6 +2363,29 @@ async function setOpenMic(active, button) {
 // Models; an empty list means truly nothing's configured yet.
 const NO_MODEL_LABEL = "Set up a model";
 
+// With no model connected, Home and Chat ask once per run in a popup (David, 2026-12-10: it was a card
+// pinned to the top of the page). "Not now" leaves it to the model menu's own "Set up a model". Asked is kept for this
+// window's session (a reload does not ask again).
+const MODEL_SETUP_ASKED = "kairos:model-setup-asked";
+function promptModelSetup() {
+  let asked = false;
+  try { asked = sessionStorage.getItem(MODEL_SETUP_ASKED) === "1"; } catch { /* storage off: ask */ }
+  const main = document.getElementById("chat-main");
+  const onboarding = document.getElementById("onboarding-overlay");
+  // Wait for a visible chat with nothing else open: the first-run guide, Settings or another dialog.
+  if (asked || !main?.getClientRects().length || (onboarding && !onboarding.classList.contains("hidden"))
+    || document.documentElement.classList.contains("panel-dialog-open") || document.querySelector(".modal-backdrop:not(.hidden) .settings-window")) return;
+  try { sessionStorage.setItem(MODEL_SETUP_ASKED, "1"); } catch { /* asks again next time */ }
+  const later = el("button", { type: "button", class: "btn", text: "Not now" });
+  const setup = el("button", { type: "button", class: "btn primary", text: "Set up a model" });
+  // The guide opens in the same group, so it takes this popup's place.
+  const dialog = openPanelDialog({ title: "Set up a model", group: "model-setup", className: "confirm-panel model-setup-prompt",
+    body: el("p", { class: "muted", text: "Connect a model so Kairos can answer you. We'll walk you through it." }),
+    footer: el("div", {}, [later, setup]), initialFocus: setup });
+  later.addEventListener("click", () => dialog.close(), { signal: dialog.signal });
+  setup.addEventListener("click", setupChatModel, { signal: dialog.signal });
+}
+
 function setupChatModel() {
   openModelSetup({ onConnected: async result => {
     const target = activeSessionId;
@@ -2042,67 +2403,87 @@ function setupChatModel() {
 // falls on its own after a compaction and is per-chat by construction (each
 // session stores its own; see core/session_manager.py's set_context_state).
 //
-// Everything here fails quiet: no reading, no meter. A number is only ever
-// rendered when the server sent a real measurement, and a percentage only
-// when a capacity is genuinely known — an estimated capacity says so in the
-// tooltip rather than passing itself off as measured.
-function formatTokens(n) {
-  if (!Number.isFinite(n)) return '';
-  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k`;
-  return String(n);
-}
-
-// Same "getting full" threshold the pill already turns amber at — the
-// button offers the fix for the state the meter is already warning about,
-// rather than a separately-tuned number.
+// Everything here fails quiet: no reading, no line. A number is only ever shown when the server sent a real
+// measurement, and a percentage only when a capacity is genuinely known (contextReading in chatUsageRing.js).
+// Same "getting full" threshold the reading turns amber at: the Compact button offers the fix for the state the
+// meter is already warning about, rather than a separately-tuned number.
 const COMPACT_SHOW_THRESHOLD = 70;
 
+let contextShownFor = null;
+function paintContext(sessionId, reading) {
+  contextShownFor = reading ? sessionId : null;
+  document.dispatchEvent(new CustomEvent(CONTEXT_EVENT, { detail: { reading } }));
+}
+
 async function refreshContextMeter(sessionId) {
-  const pill = document.getElementById('context-pill');
   const compactBtn = document.getElementById('chat-compact');
-  if (!pill) return;
-  if (!sessionId) { pill.hidden = true; if (compactBtn) compactBtn.hidden = true; return; }
+  if (!document.getElementById('chat-messages')) return;
+  if (closeUsageMeter && document.getElementById('usage-meter')?.dataset.sessionId !== sessionId) closeUsageMeter();
+  // Another chat's reading is never left standing while this one's is read.
+  if (contextShownFor !== sessionId) paintContext(null, null);
+  if (!sessionId) { if (compactBtn) compactBtn.hidden = true; return; }
   let state = null;
   try { state = await api(`/api/sessions/${sessionId}/context`); } catch { /* a missing reading is not an error worth surfacing */ }
-  // The chat may have been switched while that request was in flight — a
-  // stale reading must never be painted onto a different session's composer.
-  if (sessionId !== activeSessionId || !pill.isConnected) return;
-  if (!state || !state.available || !Number.isFinite(state.used_tokens)) {
-    pill.hidden = true;
-    if (compactBtn) compactBtn.hidden = true;
-    return;
-  }
-
-  const used = state.used_tokens;
-  const capacity = Number.isFinite(state.capacity_tokens) ? state.capacity_tokens : null;
-  const percent = Number.isFinite(state.percent) ? state.percent : null;
+  // The chat may have been switched while that request was in flight: a stale reading must never be shown for a
+  // different session.
+  if (sessionId !== activeSessionId || !document.getElementById('chat-messages')) return;
+  const measured = !!state && state.available && Number.isFinite(state.used_tokens);
+  const percent = measured && Number.isFinite(state.percent) ? state.percent : null;
   if (compactBtn) compactBtn.hidden = !(percent !== null && percent >= COMPACT_SHOW_THRESHOLD);
-  pill.replaceChildren();
-  if (percent !== null && capacity) {
-    // A ring that fills with the conversation: 2*pi*7 is the circumference.
-    const ring = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    ring.setAttribute('viewBox', '0 0 18 18');
-    ring.setAttribute('class', 'context-ring');
-    ring.setAttribute('aria-hidden', 'true');
-    ring.innerHTML = `<circle cx="9" cy="9" r="7" class="context-ring-track"/><circle cx="9" cy="9" r="7" class="context-ring-fill" pathLength="100" stroke-dasharray="${Math.min(percent, 100)} 100" transform="rotate(-90 9 9)"/>`;
-    // Purely visual thresholds for "getting full" — they change the colour,
-    // never the reported number.
-    pill.dataset.level = percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok';
-    pill.append(ring, el('span', { class: 'context-text', text: `${percent}%` }));
-    const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
-    pill.title = `Context: ${used.toLocaleString()} of about ${capacity.toLocaleString()} tokens (${basis}).`
-      + `\nThis is the current conversation size, not total usage. It drops when the conversation is compacted.`;
-  } else {
-    // Real measurement, unknown ceiling: show the honest absolute number
-    // rather than inventing a denominator to make a percentage out of.
-    delete pill.dataset.level;
-    pill.append(el('span', { class: 'context-text', text: `${formatTokens(used)} ctx` }));
-    pill.title = `Context: ${used.toLocaleString()} tokens in this conversation.`
-      + `\nNo context capacity is published for this model, so no percentage is shown.`;
+  let hasRuns = false;
+  if (!measured) {
+    // No context reading, but the chat may still have recorded runs (a provider that reports no prompt size, a
+    // reading cleared by a model switch): the popover then says "n/a" and Chat details shows the stored figures.
+    let usage = null;
+    try { usage = await api(`/api/sessions/${sessionId}/usage`); } catch { /* no usage is not an error worth surfacing */ }
+    if (sessionId !== activeSessionId || !document.getElementById('chat-messages')) return;
+    hasRuns = !!usage?.runs;
   }
-  pill.setAttribute('aria-label', pill.title);
-  pill.hidden = false;
+  paintContext(sessionId, contextReading(state, hasRuns));
+}
+
+// The usage meter (Session Usage and Model Tracking, unit 1): the Model usage popover's Chat details, with this chat's recorded
+// figures and a Compact button. Read fresh on every open; a stale reading is never painted onto another chat.
+let closeUsageMeter = null;
+async function toggleUsageMeter(pill) {
+  if (closeUsageMeter) { closeUsageMeter(); return; }
+  const sessionId = activeSessionId;
+  if (!sessionId) return;
+  const menu = el('div', { class: 'overflow-menu usage-meter-popover rd-menu', id: 'usage-meter', role: 'dialog', 'aria-label': 'Chat details',
+    'data-session-id': sessionId });
+  const close = () => {
+    menu.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', onKey);
+    pill.setAttribute('aria-expanded', 'false');
+    if (closeUsageMeter === close) closeUsageMeter = null;
+  };
+  const outside = (event) => { if (!menu.contains(event.target) && !pill.contains(event.target)) close(); };
+  const onKey = (event) => { if (event.key === 'Escape') { event.preventDefault(); close(); pill.focus(); } };
+  closeUsageMeter = close;
+  pill.setAttribute('aria-expanded', 'true');
+  menu.append(el('p', { class: 'usage-meter-empty', text: "Reading this chat's usage…" }));
+  document.body.append(menu);
+  // A phone gets a full sheet (Hermes mobile's Session Details); a wider window a popover by the pill.
+  const place = () => matchMedia('(max-width: 768px)').matches ? menu.classList.add('is-sheet')
+    : fitMenu(menu, pill, { prefer: 'above', fixed: true, cap: 560 });
+  place();
+  document.addEventListener('pointerdown', outside, true);
+  document.addEventListener('keydown', onKey);
+  let usage = null;
+  // Always a fresh read: opening the meter again within a second must not reuse the last answer.
+  try { usage = await api(`/api/sessions/${sessionId}/usage`, { cache: 'no-store' }); } catch { /* shown as unreadable below */ }
+  if (closeUsageMeter !== close || sessionId !== activeSessionId) { if (closeUsageMeter === close) close(); return; }
+  const compact = el('button', { type: 'button', class: 'btn btn-secondary usage-meter-compact', onclick: () => {
+    close();
+    const target = document.getElementById('chat-compact');
+    runCompact(target || compact);
+  } }, [el('span', { text: 'Compact this chat' })]);
+  compact.title = 'Summarise older turns so later messages send less. Nothing is deleted.';
+  const closeButton = iconButton({ label: 'Close chat details', icon: 'close', className: 'usage-meter-close', onclick: () => { close(); pill.focus(); } });
+  menu.replaceChildren(el('header', { class: 'usage-meter-header rd-menu-head' }, [el('h2', { text: 'Chat details' }), closeButton]),
+    renderUsage(usage, { compact }));
+  place();
 }
 
 // Summarizes older turns so future messages send less context, WITHOUT
@@ -2152,11 +2533,7 @@ function syncChatBusy(busy) {
   const send = document.getElementById('chat-send');
   if (send) {
     send.disabled = false;
-    send.dataset.mode = busy ? 'stop' : 'send';
-    send.title = busy ? 'Stop' : 'Send';
-    send.setAttribute('aria-label', busy ? 'Stop response' : 'Send message');
-    send.replaceChildren();
-    send.insertAdjacentHTML('beforeend', busy ? ICON_STOP : ICON_SEND);
+    paintSend(send, busy);  // chatComposerBar.js: the icon is swapped only when the mode really changes
   }
   if (busy) document.querySelectorAll('.model-picker-menu').forEach(m => m.classList.add('hidden'));
 }
@@ -2173,26 +2550,35 @@ async function loadModelCatalog(endpoint) {
   return value || [];
 }
 
+// The sign-in a connection uses, unless its name already says it ("Claude Code (Work)").
+const signInLabel = ep => ep.sign_in && !String(ep.name || '').includes(ep.sign_in) ? ep.sign_in : '';
+
 let modelPickerGeneration = 0;
+// The header's height as last written on a chat page (renderChat's observer).
+const shownHeights = { head: '' };
 async function refreshModelPicker(currentEndpointId, modelOverride = null, modelEffort = null) {
   const generation = ++modelPickerGeneration;
   const label = document.getElementById("model-picker-label");
   const menu = document.getElementById("model-picker-menu");
   if (!label || !menu) return;
   const sessionId = activeSessionId;
+  document.dispatchEvent(new CustomEvent(MODEL_EVENT, { detail: { endpointId: currentEndpointId || null } }));  // the usage ring follows the model
   const endpoints = await apiRecent("/api/models/choices").catch(() => []);
   if (generation !== modelPickerGeneration || sessionId !== activeSessionId || !menu.isConnected) return;
   // Focus is restored after a rebuild, so choosing a connection with the
   // keyboard lands on its versions rather than dropping focus to the page.
   const hadFocus = menu.contains(document.activeElement);
+  // The same chat, model and connections as the menu was last built for in full: it stands as it is (2026-12-11). A chat
+  // opening asked for it two or three times, and each rebuild made the browser work out the whole menu again.
+  const builtKey = JSON.stringify([sessionId, currentEndpointId || null, modelOverride, modelEffort, endpoints]);
+  if (menu.builtKey === builtKey && menu.firstChild) {
+    syncChatBusy(chatStream.getInFlight(activeSessionId)?.status === 'processing');
+    return;
+  }
+  menu.builtKey = '';
   menu.dispatchEvent(new Event('kairos:model-menu-rebuilt'));
   menu.replaceChildren();
-  const main = document.getElementById("chat-main");
-  main?.querySelector(":scope > .model-setup-empty")?.remove();
-  if (!endpoints.length && main) main.prepend(el("div", { class: "model-setup-empty" }, [
-    el("h3", { text: "Set up a model" }), el("p", { text: "Connect a model so Kairos can answer you. We'll walk you through it." }),
-    el("button", { class: "btn", text: "Set up a model", onclick: setupChatModel }),
-  ]));
+  if (!endpoints.length) promptModelSetup();
 
   // -- connections
   menu.appendChild(el("div", { class: "model-picker-heading", text: endpoints.length ? "Connection" : "No models yet. Set up a model." }));
@@ -2223,14 +2609,31 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
         } catch (_) { /* api() displays the mutation error */ }
       },
     }, [el("span", { class: "model-connection-text" }, [
-      el("span", { class: "model-connection-name", text: ep.name }),
+      // Which Claude or ChatGPT sign-in, when the profile has more than one (Settings > Models and connections).
+      el("span", { class: "model-connection-name", text: [ep.name, signInLabel(ep)].filter(Boolean).join(" · ") }),
       el("span", { class: "model-connection-sub", text: ep.model || "Default model" }),
     ])]);
+    if (ep.sign_in) { item.dataset.signIn = ep.sign_in; item.title = [ep.name, signInLabel(ep)].filter(Boolean).join(" · "); }
     if (isCurrent) item.setAttribute('aria-current', 'true');
+    item.querySelector('.model-connection-text').append(el('span', { class: 'model-connection-note', hidden: true }));
     const itemMark = modelMark(ep.mark, optName);
     if (itemMark) item.prepend(itemMark);
     connectionList.appendChild(item);
   }
+  menu.classList.toggle('has-marks', !!connectionList.querySelector('.model-mark'));  // rows without a logo line up (style.css)
+
+  // A small speed and reliability note per connection (unit 7), filled in after the menu is built so the
+  // picker never waits on it.
+  recentModelStats().then(stats => {
+    if (generation !== modelPickerGeneration) return;
+    for (const item of connectionList.querySelectorAll('.model-connection-item')) {
+      const stat = stats[item.dataset.endpointId];
+      const note = item.querySelector('.model-connection-note');
+      if (!note || !stat?.runs) continue;
+      note.textContent = adviceNote(stat);
+      note.hidden = false;
+    }
+  });
 
   const ep = endpoints.find(e => e.id === currentEndpointId);
   const markSlot = document.getElementById("model-picker-mark");
@@ -2265,6 +2668,9 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
     if (hadFocus) (menu.querySelector('.model-picker-item.active') || menu.querySelector('.model-picker-item'))?.focus();
     menu.dispatchEvent(new Event('kairos:model-menu-updated'));
     syncChatBusy(chatStream.getInFlight(activeSessionId)?.status === 'processing');
+    // Built in full: the same chat, model and connections reuse it (this path used to leave the key unset, so every
+    // open of such a chat built the menu again).
+    if (generation === modelPickerGeneration) menu.builtKey = builtKey;
     return;
   }
 
@@ -2392,6 +2798,7 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
   menu.dispatchEvent(new Event('kairos:model-menu-updated'));
   if (hadFocus) (section.querySelector('.model-catalog-item.active') || section.querySelector('#chat-model-search, .model-catalog-item'))?.focus();
   syncChatBusy(chatStream.getInFlight(activeSessionId)?.status === 'processing');
+  if (generation === modelPickerGeneration) menu.builtKey = builtKey;
 }
 
 // -- projects (David's ask 2026-09-12, "similar to how Claude and ChatGPT
@@ -2417,6 +2824,7 @@ async function refreshProjectPicker(sessionsList, messages) {
     onclick: () => {
       closeMenu(menu);
       activeProjectFilter = null;
+      if (!activeSessionId) noteRoute('chat', {}, { replace: true });
       label.textContent = "All Chats";
       if (gearBtn) gearBtn.style.display = "none";
       refreshSessions(sessionsList, messages);
@@ -2429,13 +2837,14 @@ async function refreshProjectPicker(sessionsList, messages) {
     item.addEventListener("click", () => {
       closeMenu(menu);
       activeProjectFilter = project.id;
+      if (!activeSessionId) noteRoute('chat', { projectId: project.id }, { replace: true });
       label.textContent = project.name;
       if (gearBtn) gearBtn.style.display = "";
       refreshSessions(sessionsList, messages);
     });
     menu.appendChild(item);
   }
-  menu.appendChild(el("div", { class: "overflow-menu-divider" }));
+  menu.appendChild(el("div", { class: "overflow-menu-divider rd-menu-sep" }));
   menu.appendChild(menuItem(ICON_PLUS, "New Project", () => { closeMenu(menu); openProjectModal(null); }));
 
   sessionsList.chatFilters = [
@@ -2448,77 +2857,86 @@ async function refreshProjectPicker(sessionsList, messages) {
   if (gearBtn) gearBtn.style.display = active ? "" : "none";
 }
 
-// -- project settings modal (create/edit/delete + Library document picker,
-// matching getWorkspaceModal/getIntegrationsModal's shape above) ----------
-let projectModal = null;
-
-function getProjectModal() {
-  if (projectModal) return projectModal;
-  const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name" });
-  const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)" });
-  const docsBody = el("div", { class: "workspace-body" });
-  const deleteBtn = el("button", { class: "btn danger", text: "Delete Project" });
-  const saveBtn = el("button", { class: "btn", text: "Save" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Project" }, [closeBtn]),
-    nameInput,
-    instructionsInput,
-    el("div", { class: "muted", style: "margin-top:8px;", text: "Knowledge — Library documents every chat in this project can read on demand:" }),
-    docsBody,
-    el("div", { class: "modal-footer" }, [deleteBtn, saveBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeProjectModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-  closeBtn.addEventListener("click", closeProjectModal);
-
-  projectModal = { backdrop, nameInput, instructionsInput, docsBody, deleteBtn, saveBtn };
-  return projectModal;
-}
-
-function closeProjectModal() {
-  if (projectModal) projectModal.backdrop.classList.add("hidden");
-}
-
+// -- project settings dialog (create/edit/delete + Library document picker), the app's shared panel dialog like the two above ------------
 // The history popout's Projects (chatHistoryPopout.js): "Files and
 // instructions" and "+ New project" open this same panel. null creates one.
 export async function openProjectSettings(id) {
   openProjectModal(id ? await api(`/api/projects/${id}`) : null);
 }
 
+// Whether this account is an admin (from the chat view's status read): the project dialog's folder field.
+let accountIsAdmin = false;
+
 // project === null means "create" — everything else here handles both
 // modes with the same panel rather than a separate creation form.
-async function openProjectModal(project) {
-  const modal = getProjectModal();
-  modal.backdrop.classList.remove("hidden");
-  modal.nameInput.value = project ? project.name : "";
-  modal.instructionsInput.value = project ? project.instructions : "";
-  modal.deleteBtn.style.display = project ? "" : "none";
+async function openProjectModal(project, opener = document.activeElement) {
+  const wasNew = !project;
+  const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name", "aria-label": "Project name" });
+  const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)", "aria-label": "Project instructions" });
+  const docsBody = el("div", { class: "workspace-body" });
+  const deleteBtn = el("button", { type: "button", class: "btn danger", text: "Delete Project" });
+  const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
+  // The project's folder (PJ1, 2026-12-05; admins only, routes/project_routes.py): new chats in the project start
+  // pinned to it. The field shows the folder as the server keeps it; Clear sends null.
+  const folderInput = el("input", { class: "workspace-path-input project-folder-input", placeholder: "C:\Users\you\Projects\my-app", "aria-label": "Project folder", spellcheck: "false" });
+  const folderClear = el("button", { type: "button", class: "btn project-folder-clear", text: "Clear", "aria-label": "Clear the project folder" });
+  const folderError = el("p", { class: "project-folder-error", role: "alert", hidden: true });
+  const folderRow = el("div", { class: "project-folder", hidden: true }, [
+    el("label", { class: "muted", text: "Folder: new chats in this project start in it (optional)" }),
+    el("div", { class: "project-folder-row" }, [folderInput, folderClear]), folderError]);
+  let savedFolder = null;
+  const folderFailure = error => {
+    const code = Number(String(error?.message || "").split(":")[0]);
+    if (code === 400) return "Kairos can't use that folder. Check that it exists on this computer and is a folder you can open.";
+    if (code === 403) return "Only an admin of this Kairos can set a project folder.";
+    if (code === 404) return "This project no longer exists.";
+    return "The folder could not be saved. Try again.";
+  };
+  folderClear.onclick = () => { folderInput.value = ""; folderError.hidden = true; folderInput.focus(); };
+  const dialog = openPanelDialog({ title: "Project", opener, className: "workspace-panel", initialFocus: nameInput,
+    body: el("div", { class: "workspace-modal" }, [nameInput, instructionsInput, folderRow,
+      el("div", { class: "muted", text: "Knowledge — Library documents every chat in this project can read on demand:" }), docsBody]),
+    footer: el("div", {}, [deleteBtn, saveBtn]) });
+  nameInput.value = project ? project.name : "";
+  instructionsInput.value = project ? project.instructions : "";
+  deleteBtn.style.display = project ? "" : "none";
 
-  const [allDocs] = await Promise.all([api("/api/documents").catch(() => [])]);
-  modal.docsBody.innerHTML = "";
+  // Only an admin sees the folder: an existing project reads it (403 for anyone else), a new one asks the account.
+  const [allDocs, folder] = await Promise.all([api("/api/documents").catch(() => []),
+    project ? api(`/api/projects/${project.id}/folder`).catch(() => null) : Promise.resolve(accountIsAdmin ? { workspace_dir: null } : null)]);
+  if (!dialog.panel.isConnected) return;
+  if (folder) { savedFolder = folder.workspace_dir || null; folderInput.value = savedFolder || ""; folderRow.hidden = false; }
   const checks = {};
   if (allDocs.length === 0) {
-    modal.docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
+    docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
   }
   for (const doc of allDocs) {
     const cb = el("input", { type: "checkbox" });
     cb.checked = !!(project && project.document_ids.includes(doc.id));
     checks[doc.id] = cb;
-    modal.docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
+    docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
   }
 
-  modal.saveBtn.onclick = async () => {
-    const name = modal.nameInput.value.trim();
+  saveBtn.onclick = async () => {
+    const name = nameInput.value.trim();
     if (!name) { toast("Project name is required", "error"); return; }
-    const instructions = modal.instructionsInput.value.trim();
+    const instructions = instructionsInput.value.trim();
     const saved = project
       ? await api(`/api/projects/${project.id}`, { method: "PATCH", body: JSON.stringify({ name, instructions }) })
       : await api("/api/projects", { method: "POST", body: JSON.stringify({ name, instructions }) });
+    // The folder: saved only when it changed; a refused folder keeps the dialog open with a plain reason.
+    const wantFolder = folderInput.value.trim() || null;
+    if (!folderRow.hidden && wantFolder !== savedFolder) {
+      try {
+        const answer = await api(`/api/projects/${project?.id || saved.id}/folder`, { method: "PUT", body: JSON.stringify({ path: wantFolder }), toast: false });
+        savedFolder = answer.workspace_dir || null; folderInput.value = savedFolder || "";
+        folderError.hidden = true;
+      } catch (error) {
+        folderError.textContent = folderFailure(error); folderError.hidden = false; folderInput.focus();
+        if (!project) project = saved;   // the project exists now: a second Save edits it
+        return;
+      }
+    }
 
     // Reconcile document membership against whatever was checked — cheap
     // enough to just diff against the saved state rather than track dirty
@@ -2530,17 +2948,17 @@ async function openProjectModal(project) {
       ...hadIds.filter((id) => !wantedIds.includes(id)).map((id) => api(`/api/projects/${saved.id}/documents/${id}`, { method: "DELETE" })),
     ]);
 
-    closeProjectModal();
+    dialog.close();
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");
     if (sessionsList && messages) {
-      if (!project) { activeProjectFilter = saved.id; } // land inside the project you just created, matching Claude/ChatGPT
+      if (wasNew) { activeProjectFilter = saved.id; } // land inside the project you just created, matching Claude/ChatGPT
       await refreshProjectPicker(sessionsList, messages);
       await refreshSessions(sessionsList, messages);
     }
   };
 
-  modal.deleteBtn.onclick = async () => {
+  deleteBtn.onclick = async () => {
     if (!project) return;
     const ok = await confirmDialog({
       title: "Delete this project?",
@@ -2549,7 +2967,7 @@ async function openProjectModal(project) {
     });
     if (!ok) return;
     await api(`/api/projects/${project.id}`, { method: "DELETE" });
-    closeProjectModal();
+    dialog.close();
     activeProjectFilter = null;
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");
@@ -2560,6 +2978,8 @@ async function openProjectModal(project) {
   };
 }
 
+// True while a view opened on a conversation is still going to it: refreshSessions then leaves the New chat screen alone.
+let holdNewChatScreen = false;
 // `allowRecent`: reuse a list fetched in the last 5 s (opening a chat right after the view mounted).
 async function refreshSessions(sessionsList, messages, allowRecent = false) {
   const recent = allowRecent && sessionsList.chatSessions && Date.now() - (sessionsList.chatSessionsAt || 0) < 5000;
@@ -2574,6 +2994,20 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
   const sessions = activeProjectFilter === null ? allSessions : allSessions.filter((s) => s.project_id === activeProjectFilter);
   sessionsList.chatSessions = allSessions;
   sessionsList.chatProject = activeProjectFilter;
+  // The same chats, filter and folds as the list already shows: only the open chat's row changes (2026-12-11). A chat
+  // opening refreshed the list two or three times, and each rebuild (and the Conversations look's redraw of every row
+  // that followed it) made the browser work out up to 480 elements again in the middle of the switch.
+  const entries = familyOrder(sessions);
+  const listKey = JSON.stringify([activeProjectFilter, sessions, entries.map(entry => [entry.session.id, entry.level, !!entry.hidden, entry.childCount || 0, !!entry.hasNextSibling])]);
+  if (listKey === sessionsList.chatListKey && !sessionsList.querySelector?.('.session-rename-input')) {
+    for (const row of sessionsList.querySelectorAll?.('.session-item') || []) {
+      const open = row.dataset.sessionId === activeSessionId;
+      if (row.classList.contains('active') !== open) row.classList.toggle('active', open);
+    }
+    const open = sessions.find(session => session.id === activeSessionId);
+    if (open && messages.isConnected) syncChatLayout(messages, open.title);
+  } else {
+  sessionsList.chatListKey = '';
   sessionsList.innerHTML = "";
   // Deliberately no early return on an empty list: the "no active session"
   // block at the bottom is what populates the model picker, and returning here
@@ -2582,7 +3016,9 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
   if (sessions.length === 0) {
     sessionsList.appendChild(el("div", { class: "empty-state", text: activeProjectFilter === null ? "No chats yet" : "No chats in this project yet" }));
   }
-  for (const session of sessions) {
+  // A chat a chat started sits under it, foldable (chatFamilyTree.js).
+  for (const entry of entries) {
+    const session = entry.session;
     const item = el("button", {
       type: "button",
       class: "session-item" + (session.id === activeSessionId ? " active" : ""),
@@ -2608,14 +3044,19 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
     item.appendChild(document.createTextNode(session.title));
     if (session.forge) item.appendChild(el('small', { class: 'forge-chat-tag', text: 'Forge' }));
     item.title = session.title;
-    sessionsList.appendChild(item);
-    if (session.id === activeSessionId) syncChatLayout(messages, session.title);
+    if (entry.childCount) item.prepend(foldButton(entry, { inline: true }));
+    sessionsList.appendChild(placeRow(item, entry));
+    if (session.id === activeSessionId && messages.isConnected) syncChatLayout(messages, session.title);
+  }
+  sessionsList.chatListKey = listKey;
   }
   sessionsList.dispatchEvent(new Event('kairos:conversations'));
-  if (!activeSessionId) {
+  // Every write after a wait re-checks that no chat has opened meanwhile and this view is still the page's
+  // (2026-12-03): a chat opened during the model list's load used to lose its workspace pill to this late clear.
+  if (!activeSessionId && messages.isConnected && !holdNewChatScreen) {
     renderWelcome(messages);
     await refreshModelPicker(null);
-    syncWorkspacePill(null);
+    if (!activeSessionId && messages.isConnected) syncWorkspacePill(null);
   }
 }
 
@@ -2727,21 +3168,29 @@ function showSessionMenu(x, y, session, item, sessionsList, messages) {
 // Shared by history rows and the phone actions capsule. Keep confirmation,
 // stream ownership, side-chat cleanup and mutation feedback in one path.
 export async function deleteSession(session) {
-  const ok = await confirmDialog({
+  // A chat that started other chats asks what happens to them first (chatFamilyDelete.js); null is Cancel.
+  const family = await deleteFamilyChoice(session);
+  if (family === null) return false;
+  const ok = family ? true : await confirmDialog({
     title: "Delete this chat?",
-    message: `"${session.title}" and its full message history will be permanently deleted. This can't be undone.`,
+    message: `"${session.title}" moves to Recently deleted. You can restore it there for 30 days, then it is gone for good.`,
     confirmLabel: "Delete chat",
   });
   if (!ok) return false;
-  await api(`/api/sessions/${session.id}`, { method: "DELETE" });
+  const trashed = await api(`/api/sessions/${session.id}${family ? `?children=${family}` : ''}`, { method: "DELETE" });
   if (sideChatSessionId() === session.id) closeSideChat();
   if (activeSessionId === session.id) {
     activeSessionId = null; activeTimeline?.reset();
     const messages = document.getElementById('chat-messages');
     if (messages) messages.innerHTML = '';
+    // Its address no longer opens anything; only when this chat is the page on screen (a delete from the history
+    // popout on Calendar leaves Calendar's address alone).
+    if (messages?.isConnected && document.documentElement.dataset.view === 'chat') noteRoute('chat', {}, { replace: true });
   }
-  toast("Chat deleted", "success");
-  return true;
+  const line = deletedLine(session.title, trashed);
+  toast(line, "success");
+  chatTrashChanged();   // Recently deleted, in every chat list that shows it, now has something in it
+  return line;
 }
 
 export function startRename(item, session, sessionsList, messages, refresh = () => refreshSessions(sessionsList, messages)) {
@@ -2773,19 +3222,18 @@ export function startRename(item, session, sessionsList, messages, refresh = () 
 async function createSession({ preserveAttachments = false } = {}) {
   const draftFiles = preserveAttachments ? stagedAttachments : [];
   const draftReferences = preserveAttachments && isPhoneShell() ? chatReferences?.getSelected() || [] : [];
-  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify({}) });
+  // A chat created while a project is selected joins it automatically
+  // (David's ask 2026-09-12, matching Claude/ChatGPT's "new chat inside
+  // this project" behavior), at creation, so it starts in the project's
+  // folder when it has one (PJ1, 2026-12-05).
+  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify(activeProjectFilter ? { project_id: activeProjectFilter } : {}) });
   activeSessionId = session.id;
   setArtifactContext(session.id);
   renderQueue();
-  // A chat created while a project is selected joins it automatically
-  // (David's ask 2026-09-12, matching Claude/ChatGPT's "new chat inside
-  // this project" behavior) rather than landing unassigned and needing a
-  // separate move-to-project step every time.
-  if (activeProjectFilter) {
-    await api(`/api/sessions/${session.id}/project`, { method: "POST", body: JSON.stringify({ project_id: activeProjectFilter }) });
-  }
   const sessionsList = document.getElementById("sessions-list");
   const messages = document.getElementById("chat-messages");
+  // The chat exists either way; it is shown only if the Chat view is still on screen after the wait.
+  if (!sessionsList || !messages) return session;
   await refreshSessions(sessionsList, messages);
   if (preserveAttachments) stagedAttachments = [];
   await openSession(session.id, sessionsList, messages);
@@ -2799,9 +3247,10 @@ async function createSession({ preserveAttachments = false } = {}) {
 
 async function openSession(sessionId, sessionsList, messages) {
   activeTimeline?.reset();
-  activeImagePreview?.();
+  closeMediaViewer();
   activeWebCapture?.();
   closeChatFiles();
+  closeChatWorkspace();
   closeChatComputer();
   chatReferences?.clear();
   // Disposed on session switch, not carried across: the pane belongs to the
@@ -2811,6 +3260,7 @@ async function openSession(sessionId, sessionsList, messages) {
   closeBrowser();
   activeUnsubscribers.forEach(unsub => unsub());
   activeUnsubscribers.length = 0;
+  hideChatApproval();
   activeSessionId = sessionId;
   setArtifactContext(sessionId);
   mainOpened(sessionId);
@@ -2822,25 +3272,49 @@ async function openSession(sessionId, sessionsList, messages) {
   const attachStrip = document.getElementById("attach-strip");
   if (attachStrip) attachStrip.innerHTML = "";
   [...sessionsList.children].forEach((c) => c.classList.remove("active"));
-  const session = await api(`/api/sessions/${sessionId}`);
+  let session;
+  try { session = await api(`/api/sessions/${sessionId}`, { toast: false }); }
+  catch (error) {
+    // A chat that is gone, or is another account's (an old address, Back to a deleted chat): Chats, with a note.
+    if (!messages.isConnected || activeSessionId !== sessionId) return;
+    activeSessionId = null; setArtifactContext(null);
+    toast('That chat is gone or is not in this account.');
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'chat', navHistory: 'replace' } }));
+    return;
+  }
   if (!messages.isConnected || activeSessionId !== sessionId) return;
+  // Its own place for a Forge or bot chat; the address is replaced, not added to, so Back does not bounce here.
   if (session.forge) {
-    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'forgeSession', sessionId } }));
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'forgeSession', sessionId, navHistory: 'replace' } }));
     return;
   }
   // A bot's conversation (Kip's too) never opens here, whatever link reached it (David, 2026-11-03).
   if (session.bots_target) {
     activeSessionId = null; setArtifactContext(null);
-    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: session.bots_target }));
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { ...session.bots_target, navHistory: 'replace' } }));
     return;
   }
+  // The address is this chat's (router.js): a chat opened from the list, a new chat or a fork pushes it.
+  noteRoute('chat', { sessionId }, { title: session.title || '' });
   syncPermissionMode(session.permission_mode);
+  stopLazyBodies(); stopLazyBodies = () => {};
   messages.innerHTML = "";
   messages.dataset.sessionId = sessionId;
-  for (const msg of session.messages) {
+  // A header change typed in words is one line; only the newest such line can still undo (2026-11-30).
+  const lastControl = session.messages.map(msg => msg.kind).lastIndexOf('text_control');
+  session.messages.forEach((msg, index) => {
+    if (msg.kind === 'text_control' && msg.role === 'assistant') {
+      const card = el('div', { class: 'msg assistant' });
+      card.dataset.ts = String(msg.ts || Date.now() / 1000);
+      messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { live: index === lastControl }));
+      return;
+    }
     messages.appendChild(messageCard(msg.role, msg.content, msg.ts, msg.status,
-      (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg));
-  }
+      (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg,
+      { defer: index < session.messages.length - EAGER_MESSAGES }));
+  });
+  stopLazyBodies = drawDeferredBodies(messages);
+  activeUnsubscribers.push(stopLazyBodies);
   addRewindActions(messages, session);
   activeTimeline?.update(session);
   // Reattach to a turn still generating (David's ask 2026-09-12) — its
@@ -2861,7 +3335,8 @@ async function openSession(sessionId, sessionsList, messages) {
     activeUnsubscribers.push(attachToInFlight(sessionId, messages, replyCard, replyBody, null));
   }
   syncChatLayout(messages, session.title);
-  messages.closest('#chat-main').dataset.projectId = session.project_id || '';
+  const main = messages.closest('#chat-main');
+  if (main) main.dataset.projectId = session.project_id || '';
   paintPromptProject(session.project_id || null);
   messages.scrollTop = messages.scrollHeight;
   await refreshModelPicker(session.model_endpoint_id, session.model_override ?? null, session.model_effort ?? null);
@@ -2871,7 +3346,7 @@ async function openSession(sessionId, sessionsList, messages) {
   // page reload or a switch between chats — not only after a fresh turn.
   refreshContextMeter(sessionId);
   await refreshSessions(sessionsList, messages, true);
-  if (activeSessionId === sessionId) activeBackgroundTasks?.setSession(sessionId);
+  if (activeSessionId === sessionId && messages.isConnected) activeBackgroundTasks?.setSession(sessionId);
 }
 
 // Overlay's click-to-jump entry point (David's ask 2026-09-12) — app.js's
@@ -2921,6 +3396,20 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
   const text = [draft, referenceLabels].filter(Boolean).join('\n\n');
   if (chatStream.getInFlight(activeSessionId)?.status === 'processing') {
+    // This chat's approval card is on screen: "yes" or "no" answers that card, naming it; anything else runs
+    // nothing and stays in the box (2026-11-30, security review H2). Enter here never presses a card button.
+    // Only a draft begun while this same card showed may answer it (re-review R-H1); any other draft waits in the
+    // box, neither answered nor queued, and the person decides: the buttons, or typing the answer again.
+    const waiting = chatStream.getInFlight(activeSessionId).permission;
+    const shown = visiblePermission();
+    const cardNow = waiting && waiting.kind !== 'question' && shown && shown.sessionId === activeSessionId && shown.id === waiting.id ? shown.id : null;
+    if (cardNow && (text || stagedAttachments.length) && draftCard !== cardNow) { toast(HOLD_LINE, 'error'); return; }
+    if (cardNow && draft && !references.length && !stagedAttachments.length && !draft.startsWith('/')) {
+      const result = await answerApprovalInWords(activeSessionId, draft, cardNow);
+      if (result.done) { if (input.value.trim() === draft) { input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input')); } }
+      else toast(result.line, 'error');
+      return;
+    }
     // A reply is still running: queue it (see queuedBySession).
     if (!text) return;
     if (draft.startsWith('/')) { toast('Slash commands run once the reply finishes', 'error'); return; }
@@ -2928,6 +3417,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
     if (!queuedBySession.has(activeSessionId)) queuedBySession.set(activeSessionId, []);
     queuedBySession.get(activeSessionId).push({ text: draft, references });
     input.value = '';
+    resetDraft();
     chatReferences?.clear();
     input.style.height = 'auto';
     renderQueue();
@@ -2941,6 +3431,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       return;
     }
     input.value = "";
+    resetDraft();
     input.style.height = "auto";
     chatReferences?.hide();
     activeCommandActions?.hideSuggestions();
@@ -2953,7 +3444,8 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       sessionId: () => activeSessionId,
       createSession,
       refreshSessions: () => refreshSessions(sessionsList, messages),
-      onCurrentSessionDeleted: () => { activeSessionId = null; activeTimeline?.reset(); messages.innerHTML = ""; },
+      deleteChat: async id => deleteSession(await api(`/api/sessions/${encodeURIComponent(id)}`)),
+      onCurrentSessionDeleted: () => { activeSessionId = null; activeTimeline?.reset(); messages.innerHTML = ""; chatTrashChanged(); },
       onWorkspaceCleared: () => syncWorkspacePill(null),
     });
     messages.appendChild(entering(messageCard("assistant", output)));
@@ -2993,6 +3485,8 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
     }
   }
   let imageSources;
+  const sentAttachments = stagedAttachments.map(({ id, filename, url }) => ({ id, filename, url }));
+  const sentImageIds = stagedAttachments.filter(item => item.file).map(item => item.id);
   try {
     imageSources = await Promise.all(stagedAttachments.filter(item => item.file).map(item => imageDataUrl(item.file)));
   } catch (error) {
@@ -3003,10 +3497,11 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   renderAttachStrip(attachStrip);
 
   input.value = "";
+  resetDraft();
   chatReferences?.clear();
   input.style.height = "auto";
   messages.appendChild(entering(messageCard("user", text || (imageSources.length ? "" : "(attachment)"),
-    undefined, "complete", imageSources, { references })));
+    undefined, "complete", imageSources, { references, attachments: sentAttachments, image_attachment_ids: sentImageIds })));
   const replyCard = entering(messageCard("assistant", ""));
   replyCard.dataset.liveTurn = 'true';
   const replyBody = replyCard.querySelector(".msg-body");

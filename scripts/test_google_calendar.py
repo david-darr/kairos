@@ -102,8 +102,12 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             if not admin:
                 raise HTTPException(403, "admin privileges required")
             return "fixture"
+        def signed_in():
+            if not admin:
+                raise HTTPException(401, "authentication required")
+            return "fixture"
         app.dependency_overrides[require_admin] = identity
-        app.dependency_overrides[require_user] = lambda: "fixture"
+        app.dependency_overrides[require_user] = signed_in
         async with REAL_CLIENT(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             return await client.request(method, path, json=body)
 
@@ -179,6 +183,35 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(req.url.params["text"], "Lunch tomorrow")
             self.assertFalse(google._calendar_cache)
 
+    async def test_a_slow_write_answers_within_its_budget_and_says_it_may_have_been_made(self):
+        # Cloudflare plan U4: a Cloudflare address gives up after about 125 s, so a calendar write answers sooner.
+        self.assertLess(google.WRITE_BUDGET_SECONDS, 110)
+        body = {"action": "create", "calendar_id": CALENDAR["id"], "event": EVENT}
+        async def slow_token(*_args, **_kwargs):
+            await asyncio.sleep(5)
+            return "access"
+        with patch.object(google, "WRITE_BUDGET_SECONDS", 0.2), patch.object(google, "_token", slow_token):
+            started = asyncio.get_running_loop().time()
+            response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertLess(asyncio.get_running_loop().time() - started, 3)
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(response.json()["detail"], google.NOT_CONFIRMED)
+        # A Google answer that is slower than what is left of the budget stops the same way.
+        def slow_google(req):
+            if req.method == "POST":
+                raise httpx.ReadTimeout("slow", request=req)
+        self.response_override = slow_google
+        response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertEqual((response.status_code, response.json()["detail"]), (504, google.NOT_CONFIRMED))
+        self.response_override = None
+        # Outside a budget (reads, chat tools) nothing changes: a time-out is still "Google could not be reached".
+        self.response_override = lambda req: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=req))
+        with self.assertRaises(google.GoogleOffline):
+            await google.request("calendar", "POST", f"/calendars/{CALENDAR['id']}/events", body={})
+        self.response_override = None
+        response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertEqual(response.status_code, 200, "a quick write is unchanged")
+
     async def test_a_range_started_before_invalidation_cannot_refill_the_cache(self):
         def invalidate_during_read(req):
             if req.url.path.endswith("/events"):
@@ -250,6 +283,50 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
              self.assertLogs("routes.calendar_routes", level="WARNING"):
             self.assertEqual(await calendar_routes.list_events(START, END, "fixture"), [{"id": "local"}])
 
+    def offline(self, req):
+        raise httpx.ConnectError("getaddrinfo failed", request=req)
+
+    async def test_offline_token_refresh_keeps_the_calendar_route_answering(self):
+        # The 2.3.0 rehearsal ran offline: the token refresh's ConnectError was not a GoogleError, so
+        # /api/calendar/events answered 500. It now answers with the local events.
+        self.patches[2].stop()  # the real _token, with an expired access token so it must refresh
+        self.data.update(access_token=None, expires_at=0, refresh_token=google.encrypt("saved"))
+        self.response_override = self.offline
+        with patch.object(google, "_mark", lambda *a, **k: None), \
+             patch.object(calendar_routes.calendar_service, "list_range", return_value=[{"id": "local"}]), \
+             patch("core.tab_hooks.calendar_items", AsyncMock(return_value=[])), \
+             patch.object(calendar_routes.auth_manager, "is_admin", return_value=True), \
+             self.assertLogs("routes.calendar_routes", level="WARNING"):
+            response = await self.web(f"/api/calendar/events?start={START.replace('+', '%2B')}&end={END.replace('+', '%2B')}")
+        self.patches[2].start()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [{"id": "local"}])
+        self.assertTrue(any(r.url.host == "oauth2.googleapis.com" for r in self.requests), "the refresh was tried")
+
+    async def test_offline_google_routes_answer_a_plain_offline_state(self):
+        self.response_override = self.offline
+        for path in ("/api/google/calendar/calendars", "/api/google/drive/files", "/api/google/drive/storage",
+                     f"/api/google/calendar/events?start={START.replace('+', '%2B')}&end={END.replace('+', '%2B')}"):
+            response = await self.web(path)
+            self.assertEqual(response.status_code, 503, path)
+            self.assertIn("can't be reached", response.json()["detail"], path)
+
+    async def test_offline_calendar_keeps_what_it_last_fetched(self):
+        fresh = await google.calendar_events(["primary"], START, END)
+        calendars = await google.calendar_list()
+        self.assertEqual(len(fresh), 2)
+        self.response_override = self.offline
+        for cache in (google._calendar_cache, google._calendar_list_cache):  # the cache's 60 s are long gone
+            for key, (at, value) in list(cache.items()):
+                cache[key] = (at - 3600, value)
+        self.assertEqual(await google.calendar_events(["primary"], START, END), fresh)
+        self.assertEqual(await google.calendar_list(), calendars)
+        response = await self.web("/api/google/calendar/calendars")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), calendars)
+        with self.assertRaises(google.GoogleOffline):  # a range never fetched has nothing to show
+            await google.calendar_events(["primary"], "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
+
     async def test_every_calendar_chat_mutation_asks_permission_and_denial_stops_http(self):
         ctx = tool_registry.ToolContext(session_id="session", is_admin=True, turn_taint=TurnTaint())
         ctx.turn_taint.mark("Outside content")
@@ -265,7 +342,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Not run", await google_chat_tools.execute("calendar", args, ctx))
             self.assertFalse(self.requests)
 
-    async def test_calendar_chat_reads_taint_and_are_registered_for_all_admin_surfaces(self):
+    async def test_calendar_chat_reads_taint_and_are_registered_for_every_surface(self):
         for action in ("list_calendars", "list_events"):
             ctx = tool_registry.ToolContext(is_admin=True, turn_taint=TurnTaint())
             with patch.object(google_chat_tools.permissions, "decide", AsyncMock()) as decide:
@@ -275,7 +352,8 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         for surface in tool_registry.ALL:
             admin = {s.name: s for s in tool_registry.specs(surface, is_admin=True)}
             self.assertEqual(admin["google_calendar"].effect, tool_registry.EXTERNAL)
-            self.assertNotIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
+            # Runs and bots too since 2026-12-02 (owner-scoped; scripts/test_google_runs.py).
+            self.assertIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
 
     async def test_upcoming_tool_includes_google_and_taints_only_admin(self):
         with patch.object(tool_registry.memory_tools, "list_upcoming_events", return_value=[]):
@@ -356,14 +434,16 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(google, "MAX_DOWNLOAD", 4):
             self.assertEqual((await self.web("/api/google/drive/files/file/preview")).status_code, 413)
 
-    async def test_all_google_routes_are_admin_only(self):
+    async def test_all_google_routes_need_a_sign_in(self):  # phase 4c: each account has its own Google sign-ins
         for method, path, body in (("GET", "/api/google/status", None), ("GET", "/api/google/drive/storage", None),
                                    ("GET", "/api/google/drive/files/file/thumbnail", None), ("GET", "/api/google/drive/files/file/preview", None),
                                    ("GET", "/api/google/calendar/calendars", None), ("GET", f"/api/google/calendar/events?start={START}&end={END}", None),
                                    ("PATCH", "/api/google/calendar/settings", {"calendar_ids": []}),
                                    ("POST", "/api/google/calendar/action", {"action": "delete", "event_id": "timed"})):
-            self.assertEqual((await self.web(path, method, body, admin=False)).status_code, 403)
+            self.assertEqual((await self.web(path, method, body, admin=False)).status_code, 401)
         self.assertFalse(self.requests)
+        # The install's OAuth app stays with an admin.
+        self.assertEqual((await self.web("/api/google/client", "POST", {"client_id": "x"}, admin=False)).status_code, 403)
 
 
 class SanitizingTests(unittest.TestCase):

@@ -63,7 +63,9 @@ module.exports = async function sidebarChecks(c) {
   ok(await js("(() => { const d = document.getElementById('ms-drawer'); return d.inert && d.getAttribute('aria-hidden') === 'true' && !d.hasAttribute('aria-modal') && !d.hasAttribute('role') && getComputedStyle(d).visibility === 'hidden'; })()"), 'Closed, the sidebar is hidden, inert and not a dialog (Bots notices wait for open dialogs)');
   ok(await js("getComputedStyle(document.getElementById('content')).transform === 'none'"), 'Closed, the page is not moved');
   // 2026-11-03 (David): Home's greeting starts where the other tabs' titles do.
-  const titleTop = () => js("(() => { const t = document.querySelector('.ms-menu-indent'); return t ? Math.round(t.getBoundingClientRect().top) : null; })()");
+  // Measured once the entrances have finished (Home's greeting rises 14px on arrival); endless loops (live faces) do not count.
+  const titleTop = async () => { await waitFor("document.getAnimations().every(a => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity)"); return titleTopNow(); };
+  const titleTopNow = () => js("(() => { const t = document.querySelector('.ms-menu-indent'); return t ? Math.round(t.getBoundingClientRect().top) : null; })()");
   const homeTop = await titleTop();
   await navigate('calendar'); await menuShown(); await besideTitle('Calendar');
   const calendarTop = await titleTop();
@@ -99,8 +101,12 @@ module.exports = async function sidebarChecks(c) {
   eq([open.role, open.modal, open.label, open.focus, open.expanded], ['dialog', 'true', 'Menu', true, 'true'], 'Open, the sidebar is a modal dialog named Menu with focus on it');
   eq(open.brand, 'Kairos', 'The Kairos mark and name lead the sidebar');
   ok(open.mark, 'The mark is decorative');
-  eq(await rows(), ['home', 'chats', 'forge', 'bots', 'more'], 'Home, Chats, Forge, Bots, then More');
-  eq(open.labels, ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'Each row carries its name');
+  // Kip has his own row right after Chats (K2, 2026-12-04), labelled with Kip's current name.
+  await waitFor("!document.querySelector('.ms-drawer-row[data-drawer=kip]')?.hidden");   // shown once Kip's read lands
+  const ids = await rows();
+  eq(ids, ['home', 'chats', 'kip', 'forge', 'bots', 'more'], 'Home, Chats, Kip, Forge, Bots, then More');
+  ok(open.labels[2].trim().length > 0 && !['Home', 'Chats', 'Forge', 'Bots', 'More'].includes(open.labels[2]), 'The Kip row carries his own name');
+  eq(open.labels.filter((_, i) => i !== 2), ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'Each other row carries its name');
   ok(open.icons, 'Each row has a decorative icon');
   eq(open.current, ['home'], 'Home is the current row on the dashboard');
   ok(Math.abs(open.drawer[0]) < 0.5 && open.drawer[1] >= 280 && open.drawer[1] <= 330 && open.page[0] === Math.round(open.drawer[1]) && open.page[1] >= 24 && open.scrim[0] === open.page[0] && open.scrim[1] >= W && open.contentInert,
@@ -137,7 +143,7 @@ module.exports = async function sidebarChecks(c) {
   await via('bots', "document.documentElement.dataset.appMode === 'bots' && document.documentElement.dataset.view === 'botsHome'");
   eq(await navCurrent(), 'bots', 'Bots opens the roster');
   await besideTitle('Bots');
-  await via('home', "document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home' && !!document.querySelector('.dashboard-content')");
+  await via('home', "document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home') && !!document.querySelector('.dashboard-content')");
   eq(await navCurrent(), 'home', 'Home returns to Kairos and the dashboard');
   ok(await js("!document.querySelector('.ms-drawer-row[data-drawer=agents]') && !document.querySelector('#nav .nav-item[data-tab=agents]')"), 'There is no Agents row');
 
@@ -271,17 +277,13 @@ module.exports = async function sidebarChecks(c) {
     ok(await js("!!document.querySelector('.ms-conversation:not(.ms-launch-chat)') && !/ms-back-/.test(document.documentElement.className) && getComputedStyle(document.getElementById('content')).transform === 'none'"), 'A short pull on a pushed page eases back and stays there');
   } finally { await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); }
 
-  // ---- 9. Kip: its own menu button opens the sidebar ------------------------------------------------
+  // ---- 9. Kip: its page is the bot page (round 2): Back is the way out, and there is no floating menu button ------
   const kip = await js("fetch('/api/agents').then(r => r.json()).then(list => list.find(b => b.builtin === 'front_desk')?.id || null)");
   if (kip) {
-    await navigate('botsShell', { agentId: kip }); await waitFor("!!document.querySelector('.bots-frontdesk .fd-menu')"); await delay(400);
+    await navigate('botsShell', { agentId: kip }); await waitFor("!!document.querySelector('.bots-frontdesk .fd-page-chat')"); await delay(400);
     await menuGone();
-    eq(await js("[document.querySelector('.fd-menu').getAttribute('aria-label'), document.querySelector('.fd-menu').getAttribute('aria-controls')]"), ['Open menu', 'ms-drawer'], 'Kip’s menu button names the sidebar');
-    await js("document.querySelector('.fd-menu').focus(); document.querySelector('.fd-menu').click()"); await waitFor("document.documentElement.classList.contains('ms-drawer-open')"); await settled();
-    eq(await navCurrent(), 'bots', 'From Kip, Bots is current');
-    await shot('sidebar-from-kip');
-    await press('Escape'); await closed();
-    ok(await js("document.activeElement === document.querySelector('.fd-menu') && document.querySelector('.fd-menu').getAttribute('aria-expanded') === 'false'"), 'Escape returns focus to Kip’s menu button');
+    ok(await js("!document.querySelector('.fd-menu') && !document.querySelector('.fd-float') && !!document.querySelector('.bots-head-back') && !!document.querySelector('.bots-hero')"), 'Kip’s page is the bot page: a hero and a Back button, no floating menu');
+    await js("document.querySelector('.bots-head-back').click()"); await waitFor("document.documentElement.dataset.view === 'botsHome'"); await menuShown();
   }
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'"); await menuShown();
 

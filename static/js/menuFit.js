@@ -6,16 +6,18 @@
 // when the window is resized.
 const open = new Map(); // menu -> refit()
 
-addEventListener("resize", () => {
+// globalThis: botsUi.js imports this file, and it must still load in plain Node (scripts/test_bots_look.cjs).
+globalThis.addEventListener?.("resize", () => {
   for (const [menu, refit] of open) {
     if (!menu.isConnected || menu.classList.contains("hidden")) open.delete(menu);
     else refit();
   }
 });
 
+// `align`: "end" (the default) lines a fixed menu's right edge up with the anchor's; "start" its left edge.
 // `clear`: an element the menu must not cover (the prompt card a pill sits in), so the menu
 // opens beyond that element's edge rather than just beyond the anchor's.
-export function fitMenu(menu, anchor, { prefer = "below", fixed = false, gap = 10, margin = 12, cap = 480, keepSide = false, clear = null } = {}) {
+export function fitMenu(menu, anchor, { prefer = "below", fixed = false, gap = 10, margin = 12, cap = 480, keepSide = false, clear = null, align = "end" } = {}) {
   const run = () => {
     if (!menu.isConnected || menu.classList.contains("hidden") || !anchor.isConnected) return;
     const a = anchor.getBoundingClientRect();
@@ -42,7 +44,7 @@ export function fitMenu(menu, anchor, { prefer = "below", fixed = false, gap = 1
       menu.style.bottom = side === "below" ? "auto" : `${vh - c.top + gap}px`;
       menu.style.right = "auto";
       const w = menu.getBoundingClientRect().width;
-      menu.style.left = `${Math.max(minX, Math.min(a.right - w, maxX - w))}px`;
+      menu.style.left = `${Math.max(minX, Math.min(align === "start" ? a.left : a.right - w, maxX - w))}px`;
     } else {
       menu.style.position = "absolute";
       menu.style.top = side === "below" ? `calc(100% + ${reachBelow}px)` : "auto";

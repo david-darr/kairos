@@ -3,6 +3,8 @@ import { api, el, toast, confirmDialog as baseConfirmDialog, customSelect, openP
 import { ICONS } from "../icons.js";
 import { pill } from "../settingsKit.js";
 import { shareButton, githubStrip } from "../storePublish.js";
+import { libraryShareButton, renderSharedLibrary } from "../libraryShare.js";
+import { openOutside } from "../browserPane.js";
 import { builderMessage, startBuilderChat, openBuilderBrief } from "../builderBrief.js";
 import { addReaIntegration } from "../reaSetup.js";
 import { initToolStoreMobile } from "../redesignToolStoreMobile.js";
@@ -17,8 +19,9 @@ function confirmDialog(options) {
 
 // Browse what Kairos can use. Skill content and live MCP tool schemas stay
 // behind their own read/describe calls; this view only loads catalog metadata.
-export async function render(container) {
+export async function render(container, _tabId, options = {}) {
   container.innerHTML = "";
+  const lifetime = new AbortController();
   const state = { query: "", kind: "all", installed: false, skills: [], servers: [], addons: [], integrations: [], skillsError: "", catalogError: "", tabs: [], tabsError: "", admin: false, community: [], communityError: "" };
   const search = el("input", { type: "search", class: "tool-store-search", placeholder: "Search skills, tools and tabs", "aria-label": "Search skills, tools and tabs" });
   const filters = el("div", { class: "segmented-tabs tool-store-filters", role: "group", "aria-label": "Store category" });
@@ -86,6 +89,8 @@ export async function render(container) {
   // Phone redesign: rows, bottom sheet and the "+" menu wrap the same cards and buttons.
   const mobile = initToolStoreMobile({ view, results, toolbar: view.querySelector(".tool-store-toolbar"), filters, installed,
     menu: view.querySelector(".tool-store-manage"), header: view.querySelector(".view-header") });
+  // Leaving the store lets go of everything it registered outside its own page (the shell hands this over before any wait).
+  options.registerCleanup?.(() => { lifetime.abort(); mobile.dispose(); });
   results.append(el("div", { class: "tool-store-empty", role: "status", text: "Loading skills and tools…" }));
 
   search.addEventListener("input", () => { state.query = search.value.trim().toLowerCase(); draw(); });
@@ -116,10 +121,9 @@ export async function render(container) {
   refreshCommunity.hidden = !state.admin;
   if (loaded[6]?.status === "fulfilled") state.addons = loaded[6].value;
   draw();
-  if (state.admin) githubStrip(githubHost);
-  // Redraw when the redesign switch flips (the update banner is redesign-only).
-  const onAppearance = () => { if (view.isConnected) draw(); else document.removeEventListener("kairos:appearance", onAppearance); };
-  document.addEventListener("kairos:appearance", onAppearance);
+  if (state.admin) githubStrip(githubHost, { signal: lifetime.signal });
+  // (No redraw on appearance changes: nothing the catalog draws depends on the look any more, and a slider sends the event many
+  // times a second. The look reaches it through CSS.)
 
   async function showSkillManager(focusSlug = null, opener = manageSkills) {
     const managerHost = el("div", { class: "tool-store-manager" });
@@ -243,7 +247,7 @@ export async function render(container) {
   function draw() {
     if (!view.isConnected) return;
     filters.innerHTML = "";
-    for (const [id, label] of [["all", "All"], ["skills", "Skills"], ["tools", "Tools"], ["tabs", "Tabs"], ["automations", "Automations"], ["designs", "Design systems"]]) {
+    for (const [id, label] of [["all", "All"], ["skills", "Skills"], ["tools", "Tools"], ["tabs", "Tabs"], ["automations", "Automations"], ["designs", "Design systems"], ["library", "Shared library"]]) {
       const button = el("button", {
         type: "button", class: "segmented-tab" + (state.kind === id ? " active" : ""),
         text: label, "aria-pressed": state.kind === id ? "true" : "false",
@@ -260,6 +264,16 @@ export async function render(container) {
     }
     installTab.hidden = state.kind !== "tabs" || !state.admin;
     results.innerHTML = "";
+    if (state.kind === "library") {
+      // What accounts on this Kairos shared with each other (libraryShare.js), not part of the store's search.
+      remoteInstall.hidden = manageSkills.hidden = manageTools.hidden = true;
+      count.textContent = "";
+      const libraryHost = el("div", { class: "tool-store-library" });
+      results.append(libraryHost);
+      renderSharedLibrary(libraryHost);
+      mobile.sync();
+      return;
+    }
     // Design systems for the Design canvas (designSystems.js).
     if (state.kind === "designs") {
       count.textContent = "";
@@ -717,6 +731,7 @@ export async function render(container) {
       el("div", { class: "tool-store-card-foot" }, [
         item.version ? el("span", { class: "tool-store-version" }, [sourceLabel, el("span", { class: "meta", text: ` · v${item.version}` })]) : sourceLabel,
         button,
+        ["user", "imported", "recorded", "unknown"].includes(source) ? libraryShareButton("skill", item.slug) : null,
         state.admin && ["user", "imported", "recorded", "unknown"].includes(source) ? shareButton("skill", item.slug) : null,
       ]),
     ]);
@@ -884,10 +899,11 @@ export async function render(container) {
       dialog?.close();
       return;
     }
-    window.open(started.url, "_blank", "noopener");
+    // The provider sends the browser back to Kairos's own address: system browser.
+    openOutside(started.url);
     host.replaceChildren(
       el("span", { class: "meta", text: "Waiting for sign-in…" }),
-      el("a", { href: started.url, target: "_blank", rel: "noopener", text: "Open sign-in" }),
+      el("a", { href: started.url, rel: "noopener", text: "Open sign-in", onclick: (event) => { event.preventDefault(); openOutside(started.url); } }),
     );
     const deadline = Date.now() + 5 * 60 * 1000;
     let outcome = "Sign-in timed out. Try again from this server's card.";

@@ -12,13 +12,15 @@ const keyOf = item => JSON.stringify([item.design_id, item.board, item.element_i
 // An unsent message stays with its design while you go elsewhere, like a chat's draft.
 const drafts = new Map();
 
-export function mountDesignComposer(host, { getSession, onStartChat, onOpenChat, draftKey = null }) {
+// The Library tab's frame (libraryDesign.js) words the field "Change this design..." and the button "Ask Kairos" as a make's footer does:
+// placeholder and sendButton(onClick) give it those; the defaults are the phone page's and the chat pane's.
+export function mountDesignComposer(host, { getSession, onStartChat, onOpenChat, draftKey = null, placeholder = 'Describe the change', sendButton = null }) {
   let chips = [];
   let watching = null, unsubscribe = () => {};
   const list = el('div', { class: 'chat-reference-chips design-composer-chips', 'aria-label': 'Selected on the design' });
-  const input = el('textarea', { class: 'design-composer-input', rows: '1', maxlength: '16000', placeholder: 'Describe the change',
+  const input = el('textarea', { class: 'design-composer-input', rows: '1', maxlength: '16000', placeholder,
     'aria-label': 'Message to the design chat' });
-  const send = el('button', { type: 'button', class: 'btn primary design-composer-send', text: 'Send', onclick: () => submit() });
+  const send = sendButton ? sendButton(() => submit()) : el('button', { type: 'button', class: 'btn primary design-composer-send', text: 'Send', onclick: () => submit() });
   const status = el('span', { class: 'meta design-composer-status', role: 'status' });
   const start = el('button', { type: 'button', class: 'btn quiet', text: 'Start a design chat', onclick: () => onStartChat?.() });
   const open = el('button', { type: 'button', class: 'btn quiet', text: 'Open chat', onclick: () => onOpenChat?.() });

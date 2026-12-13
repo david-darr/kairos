@@ -45,12 +45,13 @@ export function createChatActivity() {
   function render() {
     const entry = latest;
     const notice = waitNotice(entry, Date.now(), lastContact());
-    if (notice) label.textContent = notice.label;
+    if (notice && label.textContent !== notice.label) label.textContent = notice.label;
     const shown = notice?.detail || '';
     if (detail.textContent !== shown) detail.textContent = shown;
     detail.hidden = !shown;
     if (noticeOn && !notice) previous = '';  // back to the plain label for whatever state it is now
     noticeOn = !!notice;
+    node.toggleAttribute('data-notice', noticeOn);   // chat-work.css: the chip stays beside a work strip while it has this to say
     // Computer steps join the list but never open it: the card stays collapsed until the person opens it.
     for (const step of (entry.toolEvents || []).slice(computerCount)) {
       list.append(el('li', { class: 'chat-computer-step' }, [stepRow(step)]));

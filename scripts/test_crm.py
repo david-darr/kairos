@@ -80,6 +80,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([r["tone"] for r in rows[:3]], ["danger", "danger", "warn"])
         self.assertIn("Oct 12, 2026 · Morgan", rows[-1]["meta"])
         self.assertEqual((cards[1]["value"], cards[1]["detail"]), (6, "2 overdue"))
+        self.assertEqual(cards[1]["due_today"], 2)
 
     def test_home_cards_empty_and_review_source(self):
         from kairos_tabs.crm import hooks
@@ -599,7 +600,6 @@ class RouteTests(unittest.TestCase):
         self.app = FastAPI()
         self.app.include_router(tab_crm.router)
         self.app.dependency_overrides[tab_crm.require_user] = lambda: "alice"
-        self.app.dependency_overrides[tab_crm.require_admin] = lambda: "alice"
         self.client = TestClient(self.app)
         self.client.__enter__()
     def tearDown(self):

@@ -26,7 +26,10 @@ if (!vm.SourceTextModule) {
     './icons.js': { ICONS: {} },
   };
   const mod = new vm.SourceTextModule(fs.readFileSync('static/js/mobileSheet.js', 'utf8'), { context });
-  await mod.link(name => new vm.SyntheticModule(Object.keys(dependencies[name]), function () {
+  // The motion tokens (since 3fe23a3a) are the real module: with no stylesheet here each falls back to the value passed.
+  await mod.link(name => name === './motionTokens.js'
+    ? new vm.SourceTextModule(fs.readFileSync('static/js/motionTokens.js', 'utf8'), { context })
+    : new vm.SyntheticModule(Object.keys(dependencies[name]), function () {
     for (const [key, value] of Object.entries(dependencies[name])) this.setExport(key, value);
   }, { context }));
   await mod.evaluate();

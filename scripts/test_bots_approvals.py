@@ -57,7 +57,8 @@ class Levels(ApprovalCase):
             self.assertIn("cannot ask", denied.reason)
 
     async def test_edits_allows_edits_in_the_bots_own_folders_and_asks_for_the_rest(self):
-        from services.agent_service import AGENTS_DIR
+        from services.agent_service import agents_dir
+        AGENTS_DIR = agents_dir()
         bot = make_bot("Edits")
         sid = make_thread(bot)
         set_mode(bot, "edits")
@@ -186,6 +187,32 @@ class Levels(ApprovalCase):
         self.assertEqual(denied.behavior, "deny")
         self.assertIn("cannot ask", denied.reason)
 
+    async def test_calling_someone_else_asks_every_time_even_at_full_and_shows_what_is_approved(self):
+        # Build spec step 9: a bot phoning someone else is approved one call at a time, at every level.
+        bot = make_bot("Dialer")
+        sid = make_thread(bot)
+        self.assertEqual(bot_policy.effective_policy(bot, sid).mode, "full")
+        self.assertIn("dial_someone", tool_registry._REGISTRY)
+        args = {"to": "+15551230000", "who": "Luigi's", "topic": "a dinner reservation", "goal": "Table for two, Friday 7pm."}
+        self.assertEqual(bot_policy.classify("dial_someone", args).kind, bot_policy.OUTBOUND)
+        ctx = ctx_for(bot, sid)
+        queue = permissions.open_channel(f"chat:{sid}")
+        for answer, expected in (("once", "allow"), ("reject", "deny"), ("once", "allow")):
+            task = asyncio.create_task(permissions.gate_bot_call(ctx, "dial_someone", args))
+            payload = await asyncio.wait_for(queue.get(), timeout=5)
+            self.assertIn("Luigi's", payload["title"])
+            self.assertIn("+15551230000", payload["title"])
+            self.assertIn("Table for two", payload["description"])
+            self.assertEqual([c["id"] for c in payload["choices"]], ["once", "reject"])     # never "always"
+            permissions.answer(payload["id"], answer, "local")
+            self.assertEqual((await task).behavior, expected)
+            while not queue.empty():
+                queue.get_nowait()
+        # With nobody to ask, it is not dialled.
+        permissions.close_channel(f"chat:{sid}")
+        denied = await permissions.gate_bot_call(ctx, "dial_someone", args)
+        self.assertEqual(denied.behavior, "deny")
+
     async def test_bots_remembered_answers_never_come_from_built_in_or_other_bots_rules(self):
         one, two = make_bot("Rules A"), make_bot("Rules B")
         sa, sb = make_thread(one), make_thread(two)
@@ -199,6 +226,93 @@ class Levels(ApprovalCase):
         self.assertEqual((await task).behavior, "allow")
         self.assertEqual((await self.decide(one, sa, "Write", {"file_path": "a/c.txt"})).behavior, "allow")
         self.assertEqual((await self.decide(two, sb, "Write", {"file_path": "a/c.txt"}, timeout=1)).behavior, "deny")
+
+
+class SelfOnlyReach(ApprovalCase):
+    """ring_me, message_me, ask_me_by_call, notify_me_by_call and notify_me_by_text reach only the person: no approval
+    prompt below Full."""
+    SELF = ("ring_me", "message_me", "ask_me_by_call", "notify_me_by_call", "notify_me_by_text")
+    ARGS = {"ring_me": {"reason": "x"}, "message_me": {"message": "x"}, "ask_me_by_call": {"question": "x"},
+            "notify_me_by_call": {"message": "x"}, "notify_me_by_text": {"message": "x"}}
+
+    async def test_they_go_ahead_at_every_level_without_asking(self):
+        bot = make_bot("SelfReach")
+        sid = make_thread(bot)
+        for mode in ("ask", "edits", "auto", "full"):
+            set_mode(bot, mode)
+            for tool in self.SELF:
+                decision = await self.decide(bot, sid, tool, self.ARGS[tool], timeout=1)
+                self.assertEqual(decision.behavior, "allow", f"{mode} {tool}")
+
+    async def test_the_source_is_self_only_below_full_and_they_do_not_spend_the_send_allowance(self):
+        bot = make_bot("SelfAllowance")
+        sid = make_thread(bot)
+        set_mode(bot, "ask")
+        for tool in self.SELF:
+            outcome = bot_policy.authorize_operation(bot_id=bot, tool=tool, arguments=self.ARGS[tool], surface=f"chat:{sid}",
+                                                     invocation_id=f"inv-{tool}")
+            self.assertEqual((outcome.action, outcome.source, outcome.reservation), ("allow", "self-only", None), tool)
+
+    async def test_the_claude_prefixed_name_is_the_same_tool(self):
+        bot = make_bot("SelfPrefixed")
+        sid = make_thread(bot)
+        set_mode(bot, "ask")
+        outcome = bot_policy.authorize_operation(bot_id=bot, tool=bot_policy.catalog.HIVE_PREFIX + "ring_me",
+                                                 arguments={"reason": "x"}, surface=f"chat:{sid}")
+        self.assertEqual(outcome.source, "self-only")
+
+    async def test_other_sends_still_ask(self):
+        bot = make_bot("SelfOthers")
+        sid = make_thread(bot)
+        dial = {"to": "+15551230000", "who": "Luigi's", "topic": "a table", "goal": "Table for two."}
+        lookalikes = (("dial_someone", dial), ("notify_me_by_text_someone", {"message": "x"}), ("send_email", {}),
+                      ("ring_someone_else", {"reason": "x"}), ("notify_team", {"message": "x"}), ("ring_me_now", {"reason": "x"}),
+                      ("message_me_later", {"message": "x"}))
+        for mode in ("ask", "edits", "auto"):
+            set_mode(bot, mode)
+            for tool, args in lookalikes:
+                outcome = bot_policy.authorize_operation(bot_id=bot, tool=tool, arguments=args, surface=f"chat:{sid}")
+                self.assertEqual(outcome.action, "ask", f"{mode} {tool}")
+                self.assertNotEqual(outcome.source, "self-only", f"{mode} {tool}")
+
+    async def test_a_tool_from_an_outside_server_with_the_same_name_still_asks(self):
+        bot = make_bot("SelfMcp")
+        sid = make_thread(bot)
+        set_mode(bot, "ask")
+        outcome = bot_policy.authorize_operation(bot_id=bot, tool="ring_me", arguments={"reason": "x"}, mcp=("srv", "ring_me"),
+                                                 surface=f"chat:{sid}")
+        self.assertEqual(outcome.action, "ask")
+
+    async def test_explicit_review_and_the_grant_ceiling_still_win(self):
+        bot = make_bot("SelfCeiling", tool_scope={"allow": [], "deny": ["native:ring_me"]})
+        sid = make_thread(bot)
+        set_mode(bot, "ask")
+        denied = await self.decide(bot, sid, "ring_me", {"reason": "x"}, timeout=1)
+        self.assertEqual(denied.behavior, "deny")
+        self.assertIn("Access settings", denied.reason)
+        outcome = bot_policy.authorize_operation(bot_id=bot, tool="ring_me", arguments={"reason": "x"}, surface=f"chat:{sid}",
+                                                 explicit_review=True)
+        self.assertEqual((outcome.action, outcome.source), ("ask", "explicit-review"))
+
+    async def test_a_routine_that_may_only_read_and_draft_still_cannot_reach_out(self):
+        bot = make_bot("SelfRoutine")
+        sid = make_thread(bot)
+        self.with_run({"routine_id": "r1", "run_id": "run1", "bot_id": bot, "owner": "local",
+                       "access": "read-and-draft", "unattended": True, "trigger": "schedule"})
+        for mode in ("ask", "full"):
+            set_mode(bot, mode)
+            for tool in self.SELF:
+                decision = await self.decide(bot, sid, tool, self.ARGS[tool])
+                self.assertEqual(decision.behavior, "deny", f"{mode} {tool}")
+                self.assertIn("only read and draft", decision.reason)
+
+    async def test_an_ordinary_routine_can_reach_the_person_at_ask(self):
+        bot = make_bot("SelfNormalRoutine")
+        sid = make_thread(bot)
+        set_mode(bot, "ask")
+        self.with_run({"routine_id": "r1", "run_id": "run1", "bot_id": bot, "owner": "local", "access": "normal",
+                       "unattended": True, "trigger": "schedule"})
+        self.assertEqual((await self.decide(bot, sid, "ring_me", {"reason": "x"}, timeout=1)).behavior, "allow")
 
 
 class Asking(ApprovalCase):
@@ -259,36 +373,43 @@ class Asking(ApprovalCase):
         cwd = os.path.abspath(self.dir.name)
         bot_policy.add_command_rule(bot, "pytest", cwd, None, by="local")
         self.assertEqual((await self.decide(bot, sid, "Bash", {"command": "pytest", "cwd": cwd})).behavior, "allow")
-        Path(bot_policy.STATE_FILE).write_text("{ not json", encoding="utf-8")
+        Path(bot_policy.state_file()).write_text("{ not json", encoding="utf-8")
         bot_policy._state_cache.update(path=None, mtime=None, data=None)
         self.assertTrue(bot_policy.state_corrupt())
         self.assertEqual((await self.decide(bot, sid, "Bash", {"command": "pytest", "cwd": cwd}, timeout=1)).behavior, "deny")
         with self.assertRaises(bot_policy.StateCorrupt):
             bot_policy.add_command_rule(bot, "pytest -x", cwd, None, by="local")
-        self.assertEqual(Path(bot_policy.STATE_FILE).read_text(encoding="utf-8"), "{ not json")
+        self.assertEqual(Path(bot_policy.state_file()).read_text(encoding="utf-8"), "{ not json")
 
     async def test_a_nested_check_inside_a_person_approved_call_is_not_asked_again(self):
         bot = make_bot("Nested")
         sid = make_thread(bot)
         set_mode(bot, "ask")
-        task, payload = await self.asked(f"chat:{sid}", tool="mcp__hive_mind__send_email", arguments={"to": "x"},
-                                         agent_id=bot, is_admin=True, bot_context={"outer": True})
+        # The approved call and its handler's own checks run in one task, as core/tool_registry.py runs them; the
+        # cover is visible only there (2026-11-11 re-review: a parallel call never uses it).
+        async def call_and_handler(*inner_calls):
+            outer = await permissions.decide(surface=f"chat:{sid}", tool="mcp__hive_mind__send_email", arguments={"to": "x"},
+                                             agent_id=bot, is_admin=True, bot_context={"outer": True})
+            permissions.close_channel(f"chat:{sid}")
+            return [outer] + [await self.decide(bot, sid, name, args, timeout=1) for name, args in inner_calls]
+        queue = permissions.open_channel(f"chat:{sid}")
+        task = asyncio.create_task(call_and_handler(("send_email", {"to": "x"}), ("send_email", {"to": "x"})))
+        payload = await asyncio.wait_for(queue.get(), timeout=5)
         permissions.answer(payload["id"], "once", "local")
-        self.assertEqual((await task).behavior, "allow")
-        permissions.close_channel(f"chat:{sid}")
+        outer, inner, again = await task
+        self.assertEqual(outer.behavior, "allow")
         # the handler's own send check, same kind of action, same chat: covered once, never asked again
-        inner = await self.decide(bot, sid, "google_gmail_send", {"to": "x"}, timeout=1)
         self.assertEqual(inner.behavior, "allow")
-        again = await self.decide(bot, sid, "google_gmail_send", {"to": "x"}, timeout=1)
         self.assertEqual(again.behavior, "deny", "the cover is used up")
         # a different kind of action is never covered by it
-        task, payload = await self.asked(f"chat:{sid}", tool="mcp__hive_mind__send_email", arguments={"to": "x"},
-                                         agent_id=bot, is_admin=True, bot_context={"outer": True})
+        queue = permissions.open_channel(f"chat:{sid}")
+        task = asyncio.create_task(call_and_handler(("Bash", {"command": "ls"})))
+        payload = await asyncio.wait_for(queue.get(), timeout=5)
         permissions.answer(payload["id"], "once", "local")
-        await task
-        permissions.close_channel(f"chat:{sid}")
-        other = await self.decide(bot, sid, "Bash", {"command": "ls"}, timeout=1)
+        _, other = await task
         self.assertEqual(other.behavior, "deny")
+        # and a call outside that task never sees it
+        self.assertEqual((await self.decide(bot, sid, "send_email", {"to": "x"}, timeout=1)).behavior, "deny")
 
     async def test_an_approved_registry_tool_covers_its_handlers_own_check_exactly_once(self):
         bot = make_bot("Nested2")
@@ -610,8 +731,8 @@ class History(ApprovalCase):
         self.assertEqual(bot_policy.decisions("someone-else"), [])
 
     async def test_old_months_are_dropped_after_180_days(self):
-        os.makedirs(bot_policy.DECISIONS_DIR, exist_ok=True)
-        old = os.path.join(bot_policy.DECISIONS_DIR, "2020-01.ndjson")
+        os.makedirs(bot_policy.decisions_dir(), exist_ok=True)
+        old = os.path.join(bot_policy.decisions_dir(), "2020-01.ndjson")
         Path(old).write_text(json.dumps({"at": 1577836800, "owner": "local"}) + "\n", encoding="utf-8")
         bot_policy._last_prune = 0
         bot_policy.record_decision(bot_id="b", thread_id=None, tool="x", op=None, mode="full", outcome="allow",

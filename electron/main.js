@@ -20,12 +20,88 @@
 // freeze (custom tabs are imported at runtime, so a frozen module graph
 // would break them).
 
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, nativeImage, screen, session } = require("electron");
-const { spawn } = require("child_process");
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, nativeImage, nativeTheme, screen, session, powerMonitor, safeStorage } = require("electron");
+const { isAddressCheckUrl } = require("./addressCheck");
+const { spawn, execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { autoUpdater } = require("electron-updater");
 const sideBrowser = require("./browser");
+const browserEngine = require("./browser-engine");
+const { createBrowse, kairosPorts, browseFolder, partitionFor } = require("./browser-browse");
+const { installBrowseIpc } = require("./browser-ipc");
+const { createBrowseProfiles } = require("./browser-profiles");
+const { openBrowseWindow } = require("./browser-window");
+const { importCsv: importBrowsePasswords } = require("./browser-passwords");
+// The password keeper's desktop routes (routes/browse_routes.py): the window's
+// sign-in cookie says whose passwords, and the secret this process gave the
+// backend says it is the desktop app asking, not a page. Bodies hold
+// passwords, so neither they nor the answers are ever logged.
+async function browsePasswordBackend(route, body) {
+  const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/browse/passwords/desktop/${route}`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Kairos-Desktop": DESKTOP_SECRET },
+    body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+// Content Studio's Prepare post (studio-prepare.js): the person pressed Open upload page for an approved post.
+// The fill plan (with the video's local path) comes from a desktop-only route; the page opens in a Browse tab on
+// the person's own sign-in, and the fill runs there, stopping before the platform's final button.
+const studioPrepare = require("./studio-prepare");
+const studioPages = require("./studio-pages");
+async function studioDesktop(path, body) {
+  const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/content-studio/desktop/${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Kairos-Desktop": DESKTOP_SECRET },
+    body: JSON.stringify(body || {}), redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof answer.detail === "string" ? answer.detail : `HTTP ${response.status}`);
+  return answer;
+}
+async function preparePost(browse, prepId) {
+  if (!DESKTOP_SECRET) return { ok: false, reason: "Open upload page needs the Kairos desktop app." };
+  let plan;
+  try { plan = await studioDesktop(`prepared/${prepId}`); } catch (err) { return { ok: false, reason: err.message }; }
+  if (!studioPrepare.hostAllowed(plan.platform, plan.upload_url)) return { ok: false, reason: "That upload page is not on the platform's own site." };
+  if (!browse.isOpen()) return { ok: false, reason: "The Kairos account changed." };
+  browse.ensureRestored();
+  const opened = browse.tabs.open(plan.upload_url);
+  if (!opened || !opened.ok) return { ok: false, reason: (opened && opened.reason) || "Browse could not open the upload page." };
+  const wc = browse.tabs.webContentsOf(opened.id);
+  if (!wc) return { ok: false, reason: "Browse could not open the upload page." };
+  studioPrepare.run({ wc, plan,
+    report: (body) => studioDesktop(`prepared/${prepId}/report`, body),
+    notify: (payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("browse:prepare-progress", payload); },
+  }).catch((err) => console.error(`[prepare] ${err.message}`));
+  return { ok: true, tabId: opened.id, platform: plan.platform };
+}
+let browseReservedPorts = null;
+const browseProfiles = createBrowseProfiles({
+  // The window's own sign-in cookie names the account; the page can't choose.
+  fetchProfile: async () => {
+    if (!backendReady) return null;
+    const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/browse/profile`, { redirect: "error", signal: AbortSignal.timeout(5000) });
+    return response.ok ? (await response.json()).profile : null;
+  },
+  open: (profile) => {
+    // Browse takes over that partition's handlers, so shareSession() comes
+    // first; the side pane follows the same account's partition.
+    const partition = partitionFor(profile);
+    sideBrowser.shareSession(partition);
+    sideBrowser.setPartition(partition);
+    return createBrowse({
+      host: () => mainWindow, partition, folder: browseFolder(app.getPath("userData"), profile),
+      downloadsFolder: () => app.getPath("downloads"), backendOrigin: new URL(BACKEND_URL).origin,
+      reservedPorts: browseReservedPorts || kairosPorts({ instancePort: INSTANCE.port }), shell,
+      send: (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); },
+      passwordBackend: DESKTOP_SECRET ? browsePasswordBackend : null,
+      createWindow: (saved) => openBrowseWindow(BACKEND_URL, saved, windowIcon()),
+    });
+  },
+  // Another account's pane must not stay open on the old profile.
+  onSwitch: () => sideBrowser.close(),
+});
 const forgePreview = require('./forgePreview');
 const textMenu = require('./contextMenu');
 const { installScreenGrab } = require("./screen-grab");
@@ -33,7 +109,16 @@ const { createDesktopLog } = require("./desktop-log");
 const { createUiSecret, uiCookie, browserHandoffUrl } = require("./ui-access");
 const { resolveInstance } = require("./instance");
 const { wantsBackground } = require("./launch-flags");
+const backendWait = require("./backend-wait");
 const { installChatWindows } = require('./chat-windows');
+// macOS: the backend's PATH and bytecode folder, the menu bar, and the question before Quit (mac-host.js, H1).
+const macHost = require("./mac-host");
+// Accounts on other computers' Kairos, beside this computer's own in the account switcher (remote-accounts.js, the
+// store and rules; remote-windows.js, their windows). Made once the app is ready.
+const remoteAccounts = require("./remote-accounts");
+const { createRemoteWindows } = require("./remote-windows");
+const { isCutOffLoad } = require("./load-errors");
+let remote = null;
 
 // Which copy this is (electron/instance.js): the real app, or a named
 // development instance with its own data folder, lock and port. Decided
@@ -211,12 +296,28 @@ function resolveBackendPython() {
   return process.platform === "win32" ? "python" : "python3";
 }
 
-function startBackend() {
+// The backend's extra environment (mac-host.js): on a Mac, the login shell's PATH (read once, at most 3 s) and a
+// bytecode folder outside the signed app; nothing elsewhere. Started early in whenReady so the read overlaps the splash.
+let backendExtraEnv = null;
+function prepareBackendEnv() {
+  if (!backendExtraEnv) {
+    const loginPath = process.platform === "darwin"
+      ? macHost.readLoginShellPath({ execFile, shell: process.env.SHELL, timeoutMs: 3000 }) : Promise.resolve(null);
+    backendExtraEnv = loginPath.then((login) => macHost.backendEnv({ platform: process.platform, env: process.env,
+      userData: app.getPath("userData"), loginPath: login, home: app.getPath("home") }));
+  }
+  return backendExtraEnv;
+}
+
+function startBackend(extraEnv = {}) {
   const pythonExe = resolveBackendPython();
   console.log(`[backend] using interpreter: ${pythonExe}`);
   backendProcess = spawn(
     pythonExe,
-    ["-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", String(INSTANCE.port)],
+    // --no-proxy-headers: uvicorn otherwise believes X-Forwarded-For and X-Forwarded-Proto from 127.0.0.1, so any
+    // local program could claim another address or https (Cloudflare plan 2.5). The window and every local caller
+    // are on loopback; no proxy sits in front of this port.
+    ["-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", String(INSTANCE.port), "--no-proxy-headers"],
     {
       cwd: REPO_ROOT,
       stdio: "pipe",
@@ -229,7 +330,8 @@ function startBackend() {
       // JARVIS_UI_SECRET: see ui-access.js. The backend removes it from its
       // own environment at startup, so nothing it starts inherits it.
       // JARVIS_INSTANCE tells the page which copy it is (the DEV badge).
-      env: { ...process.env, JARVIS_DATA_DIR: path.join(app.getPath("userData"), "data"), JARVIS_UI_SECRET: UI_SECRET,
+      env: { ...process.env, ...extraEnv, JARVIS_DATA_DIR: path.join(app.getPath("userData"), "data"),
+             JARVIS_BROWSE_DIR: path.join(app.getPath("userData"), "browser"), JARVIS_UI_SECRET: UI_SECRET,
              APP_PORT: String(INSTANCE.port), JARVIS_INSTANCE: INSTANCE.name, KAIROS_VERSION: app.getVersion(),
              KAIROS_RENDER_TOKEN: RENDER_TOKEN, JARVIS_DESKTOP_SECRET: DESKTOP_SECRET },
     },
@@ -260,18 +362,16 @@ function stopBackend() {
 // minutes costs nothing when startup is fast and avoids declaring failure on
 // a machine that was merely busy.
 const BACKEND_TIMEOUT_MS = 120000;
+// While the backend reports an update in progress (moving data on the first start of a new version, or a
+// restore), it may take as long as it needs; only this long with no progress at all counts as stuck.
+const UPDATE_STALL_MS = 5 * 60 * 1000;
 
-async function waitForBackend(timeoutMs = BACKEND_TIMEOUT_MS, onProgress) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/health`);
-      if (res.ok) return true;
-    } catch (_) { /* not up yet */ }
-    if (onProgress) onProgress(Date.now() - started);
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return false;
+function waitForBackend({ onWaiting, onUpdating } = {}) {
+  return backendWait.waitForBackend({
+    fetchImpl: (url) => fetch(url, { signal: AbortSignal.timeout(5000) }),
+    baseUrl: BACKEND_URL, timeoutMs: BACKEND_TIMEOUT_MS, stallMs: UPDATE_STALL_MS, onWaiting, onUpdating,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
+  });
 }
 
 // createWindow() is async, so anything it throws becomes a rejected promise.
@@ -282,9 +382,20 @@ async function waitForBackend(timeoutMs = BACKEND_TIMEOUT_MS, onProgress) {
 // to load, in a native dialog if it didn't.
 async function launch() {
   try {
+    // Kairos is not set up on this computer (someone chose only to sign in to another): its account opens instead.
+    if (remote && remote.localOff && !mainWindow) {
+      if (await remote.openFront()) return;
+      remote.setLocalOn();
+    }
     await createWindow();
   } catch (err) {
     const detail = (err && (err.stack || err.message)) || String(err);
+    // Any other load cut off by a closed window or the app quitting (the splash, a first-choice page): nothing failed.
+    // (Only those: a load superseded mid-start-up with the window still open stays reported.)
+    if ((!mainWindow || mainWindow.isDestroyed() || isQuitting) && isCutOffLoad(err, { windowGone: true })) {
+      console.warn(`[startup] a load was cut off (${err.code}), not failed`);
+      return;
+    }
     console.error(`[startup] ${detail}`);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents
@@ -303,10 +414,12 @@ async function launch() {
 }
 
 function showWindow() {
-  if (!mainWindow) { launch(); return; }
-  if (!mainWindow.isVisible()) mainWindow.show();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
+  // The window in front: this computer's own, or the remote account's that was chosen last (remote-windows.js).
+  const front = remote ? remote.frontWindow() : mainWindow;
+  if (!front) { launch(); return; }
+  if (!front.isVisible()) front.show();
+  if (front.isMinimized()) front.restore();
+  front.focus();
 }
 
 // .ico is a Windows-only format: macOS and Linux can't decode it, and
@@ -314,13 +427,24 @@ function showWindow() {
 // app — buildTray() runs before the window loads anything, so the throw
 // unwound createWindow(), the backend never started, and all you saw was the
 // window's black backgroundColor (David's Mac, 2026-09-04).
+// The icon follows the system's light or dark mode, like the iPhone app's (David's ask 2026-12-10): the light and dark
+// files are the iPhone icon's two versions. Windows and the Mac can't switch an installed app's own icon, so the
+// installer and Start menu keep the light one; while Kairos runs, its windows and tray follow the mode. On macOS 26 and
+// later the bundle's own icon (Kairos.icon, compiled to Assets.car) has both versions and the system switches it, in
+// the Dock and Finder alike; on an older Mac the bundle has only the light one, so the Dock icon is switched here.
+const MAC_SWITCHES_ICON = process.platform === "darwin" && Number.parseInt(require("os").release(), 10) >= 25;
+
+function iconSuffix() {
+  return nativeTheme.shouldUseDarkColors ? "-dark" : "";
+}
+
 function trayIcon() {
-  if (process.platform === "win32") return path.join(__dirname, "icon.ico");
+  if (process.platform === "win32") return path.join(__dirname, `icon${iconSuffix()}.ico`);
 
   // The menu bar wants ~18px, not the 1024px app icon. Resizing here rather
   // than letting the OS do it keeps the mark sharp, and the 2x representation
   // keeps it sharp on a Retina display too.
-  const full = nativeImage.createFromPath(path.join(__dirname, "icon.png"));
+  const full = nativeImage.createFromPath(path.join(__dirname, `icon${iconSuffix()}.png`));
   const small = full.resize({ width: 18, height: 18, quality: "best" });
   small.addRepresentation({
     scaleFactor: 2,
@@ -332,9 +456,24 @@ function trayIcon() {
 // Windows' taskbar and window corner want the .ico (it carries 16–256px
 // variants so each context picks its own size, rather than downscaling one
 // big bitmap for all of them — David's ask 2026-09-03). macOS ignores this
-// entirely and uses the icon compiled into the .app bundle.
+// and shows the Dock icon (dockIcon below).
 function windowIcon() {
-  return path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png");
+  return path.join(__dirname, `icon${iconSuffix()}.${process.platform === "win32" ? "ico" : "png"}`);
+}
+
+// The Dock wants the Mac-shaped tile (Apple's icon grid, inset with a shadow), not the full-bleed square.
+function dockIcon() {
+  return path.join(__dirname, `icon-mac${iconSuffix()}.png`);
+}
+
+// Moves every open window, the tray and the Dock to the current mode's icon.
+function applyThemeIcons() {
+  if (process.platform === "darwin") {
+    if (!MAC_SWITCHES_ICON) app.dock?.setIcon(dockIcon());
+  } else {
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.setIcon(windowIcon());
+  }
+  tray?.setImage(trayIcon());
 }
 
 function buildTray() {
@@ -360,11 +499,21 @@ async function openInBrowser() {
 
 function updateTrayMenu() {
   if (!tray) return;
+  // The accounts from other computers, for switching from here too (whatever version their own page is).
+  const others = remote ? remote.accounts() : [];
+  const accountItems = others.length ? [{ label: "Accounts", submenu: [
+    ...(remote.localOff ? [] : [{ label: "This computer", type: "radio", checked: remote.front === "local",
+      click: () => remote.switchTo("local").then(showWindow).catch(console.error) }]),
+    ...others.map((a) => ({ label: `${a.username} on ${a.host}`, type: "radio", checked: remote.front === a.id,
+      click: () => remote.switchTo(a.id).then(showWindow).catch(console.error) })),
+  ] }, { type: "separator" }] : [];
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `Open ${INSTANCE.label}`, click: showWindow },
-    { label: "Quick Entry", enabled: !!screenGrab, click: () => screenGrab?.showQuickEntry() },
+    ...accountItems,
+    { label: "Quick Entry", enabled: !!screenGrab && !(remote && remote.localOff), click: () => screenGrab?.showQuickEntry() },
     {
       label: "Open in browser",
+      enabled: !(remote && remote.localOff),
       click: () => openInBrowser().catch(console.error),
     },
     { type: "separator" },
@@ -374,35 +523,55 @@ function updateTrayMenu() {
     {
       // The only way to actually stop it. Spelled out because the whole
       // point of this feature is that closing the window does NOT do this.
-      label: `Quit ${INSTANCE.label} (stops remote access)`,
-      click: () => { isQuitting = true; app.quit(); },
+      label: remote && remote.localOff ? `Quit ${INSTANCE.label}` : `Quit ${INSTANCE.label} (stops remote access)`,
+      click: quitNow,
     },
   ]));
 }
 
-async function createWindow() {
-  const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    // The Kairos CLI's --background start: created and loaded, not shown.
-    show: !START_IN_BACKGROUND,
-    // Kairos parchment until the page reports its own colors (window:title-bar).
-    backgroundColor: "#F3EADB",
+// The main window's frame and size, shared with remote accounts' windows (remote-windows.js) so a switch looks the same.
+function windowChrome() {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  return {
+    width: Math.min(1440, workArea.width),
+    height: Math.min(900, workArea.height),
+    // Night's ground (the default look, 2026-11-16) until the page reports its own colors
+    // (window:title-bar), so a Night start does not flash parchment.
+    backgroundColor: "#1B1612",
     title: INSTANCE.label,
     titleBarStyle: "hidden",
-    // 35, not --titlebar-h (36): the bar ends in a 1px bottom border, and the
-    // controls must stop above it so the line runs on under them.
-    // Otherwise matches the page's title bar (static/css/style.css);
-    // the colour is that bar's, so the controls sit in it seamlessly.
+    // There is no title bar (2026-11-24): the page starts at the top of the window and the Windows buttons are drawn over
+    // it, clear, so they sit on whatever the page paints there. Only their symbols are coloured, in Night's ink until the
+    // page reports its own (window:title-bar), so a Night start shows no old bar. They are 40 px tall: the page's top bar
+    // (style.css --top-bar-h, 2026-12-09) is the same band. A Mac's traffic lights sit in that band too, above the sidebar
+    // card, which starts below it (redesign-sidebar.css --mac-lights-band, the same 40 px).
     ...(process.platform === "win32" ? { titleBarOverlay: {
-      color: "#EFE4D2", symbolColor: "#6B5646", height: 35,
+      color: "#00000000", symbolColor: "#F2E8D8", height: 40,
     } } : {}),
+    ...(process.platform === "darwin" ? { trafficLightPosition: { x: 26, y: 13 } } : {}),
     autoHideMenuBar: true,
     icon: windowIcon(),
+  };
+}
+
+async function createWindow() {
+  // Apps a chat made run in <webview> guests of their own session, which reaches nothing and has no WebRTC (Makes unit B
+  // fix pass 2, review N1): set up app-wide, once, before any window loads. The guest borrows only the sign-in cookies
+  // for the backend, kept in step, because the frame route serves only the signed-in owner.
+  const { sinkPort } = await require("./makesFrameGuard").installMakesHost({ app, session, origin: new URL(BACKEND_URL).origin, cookiesFrom: session.defaultSession });
+  // 1440 by 900, or the display's work area when that is smaller (a 1024 by 768 display, a small laptop), so the
+  // window never opens past the screen's edge.
+  const win = new BrowserWindow({
+    ...windowChrome(),
+    // The Kairos CLI's --background start: created and loaded, not shown.
+    show: !START_IN_BACKGROUND,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(__dirname, "preload.js"),
+      // Only for the Makes pane's app guests: every <webview> must attach in the make partition, showing a make's frame
+      // route, with its preferences forced by the main process (makesFrameGuard.js attachCheck); any other is refused.
+      webviewTag: true,
     },
   });
 
@@ -410,10 +579,20 @@ async function createWindow() {
   // A named instance keeps its name in the taskbar whatever the page calls itself.
   if (INSTANCE.name) win.on("page-title-updated", (event) => event.preventDefault());
   sideBrowser.attach(win, { backendOrigin: new URL(BACKEND_URL).origin });
+  // An app a chat made stays on its own frame route, and WebRTC cannot reach out (makesFrameGuard.js, Makes unit B).
+  require("./makesFrameGuard").installMakesFrameGuard(win.webContents, { origin: new URL(BACKEND_URL).origin });
   textMenu.attach(win);
-  forgePreview.attach(win, { backendOrigin: new URL(BACKEND_URL).origin,
-    getAllowedPorts: async id => {
-      const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/forge/sessions/${encodeURIComponent(id)}/app/allowed-ports`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  // Browse (Kairos Browser Phase 1, browser-browse.js): the person's tabbed
+  // browser, one profile per Kairos account (browser-profiles.js). It is
+  // opened on first use for whoever is signed in to this window, and closed
+  // when the window closes or its page reloads (signing out reloads it).
+  win.on("closed", () => browseProfiles.close());
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) browseProfiles.close();
+  });
+  forgePreview.attach(win, { backendOrigin: new URL(BACKEND_URL).origin, sinkPort,
+    getAllowedPorts: async (_id, address) => {
+      const response = await session.defaultSession.fetch(`${BACKEND_URL}${address}`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
       if (!response.ok) return [];
       return (await response.json()).ports;
     } });
@@ -428,7 +607,10 @@ async function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     let parsed = null;
     try { parsed = new URL(url); } catch { return { action: "deny" }; }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (isAddressCheckUrl(parsed.toString())) {
+      // The Kairos address check: the person's own browser, so it never hides behind Settings (addressCheck.js).
+      shell.openExternal(parsed.toString()).catch(() => {});
+    } else if (parsed.protocol === "http:" || parsed.protocol === "https:") {
       win.webContents.send("browser:open-request", parsed.toString());
     } else if (parsed.protocol === "mailto:") {
       shell.openExternal(url).catch(() => {});
@@ -448,6 +630,8 @@ async function createWindow() {
   });
 
   win.on("resize", () => win.webContents.send("browser:host-resized"));
+  // The page's address is kept as the person moves around; the next launch opens it (lastAddress.js, routes plan).
+  require("./lastAddress").watch(win.webContents, BACKEND_URL, { fs, path, folder: app.getPath("userData"), repoRoot: REPO_ROOT });
   win.on("closed", () => sideBrowser.close());
   win.on('closed', () => forgePreview.close());
 
@@ -495,21 +679,62 @@ async function createWindow() {
     }
   });
 
-  win.on("closed", () => { mainWindow = null; });
+  win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
+
+  // A computer with no Kairos at all asks first: set one up here, or sign in to another computer's (remote-accounts.js
+  // needsFirstChoice). A computer that already has one never sees this, in the foreground or at login.
+  if (remote && remoteAccounts.needsFirstChoice({ hasData: remoteAccounts.hasLocalData(fs, app.getPath("userData")),
+    store: { accounts: remote.accounts(), localOff: remote.localOff }, isPackaged: app.isPackaged, env: process.env })) {
+    const choice = await remote.askFirstChoice(win);
+    if (choice === "remote") {   // signed in to another Kairos; nothing starts here until someone sets it up
+      if (mainWindow === win) mainWindow = null;
+      win.destroy();
+      return;
+    }
+    await win.loadFile(path.join(__dirname, "splash.html"));
+  }
 
   if (SHOULD_SPAWN_BACKEND) {
     say("Starting the local engine…", "First launch takes longer while your system checks the app.");
-    startBackend();
+    startBackend(await prepareBackendEnv());
   }
 
-  const ok = await waitForBackend(BACKEND_TIMEOUT_MS, (elapsed) => {
-    if (elapsed > 15000) {
-      say("Still starting…", `Waiting for the local engine (${Math.round(elapsed / 1000)}s). ` +
-          "First launch can take a minute or two.");
-    }
+  const progress = (fraction) => {
+    win.webContents.executeJavaScript(`window.setProgress && window.setProgress(${JSON.stringify(fraction)})`).catch(() => {});
+  };
+  const waited = await waitForBackend({
+    onWaiting: (elapsed, updated) => {
+      if (!updated && elapsed > 15000) {
+        say("Still starting…", `Waiting for the local engine (${Math.round(elapsed / 1000)}s). ` +
+            "First launch can take a minute or two.");
+      }
+    },
+    // The backend is moving data for this version (or restoring a backup) before it can start: say so,
+    // with how far it has come, instead of timing out.
+    onUpdating: (state) => {
+      if (state.phase === "starting") {
+        say("Almost ready…", "Starting Kairos");
+        progress(null);
+      } else {
+        say(backendWait.UPDATE_HEADLINE, backendWait.describe(state));
+        progress(state.total > 0 ? Math.min(1, state.done / state.total) : null);
+      }
+    },
   });
+  progress(null);
 
-  if (!ok) {
+  if (!waited.ok && waited.stalled) {
+    say(
+      "Kairos stopped while updating your data",
+      `Nothing has been lost: the update keeps a record of every step and picks up where it stopped.\n\n` +
+      `Last step: ${backendWait.describe(waited.last) || "unknown"}.\n\n` +
+      "Quit Kairos from the tray icon and open it again.\n\n" +
+      `Details are logged to:\n${path.join(app.getPath("userData"), "data", "logs", "backend.log")}`,
+      true,
+    );
+    return;
+  }
+  if (!waited.ok) {
     say(
       "Kairos couldn't start",
       "The local engine didn't come up in time.\n\n" +
@@ -521,11 +746,32 @@ async function createWindow() {
     return;
   }
   backendReady = true;
+  if (process.platform === "darwin") watchQuitCheck();
   // Before the first page loads: with accounts off, the backend answers only
   // requests carrying this (ui-access.js). The usage overlay shares the session.
   if (UI_SECRET) await session.defaultSession.cookies.set(uiCookie(BACKEND_URL, UI_SECRET));
+  // Remote access can listen on a port the person chose; Browse keeps it
+  // closed along with the fixed Kairos ports. Best effort: the defaults
+  // already include remote access's usual port.
+  session.defaultSession.fetch(`${BACKEND_URL}/api/settings`, { signal: AbortSignal.timeout(10000) })
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((s) => {
+      browseReservedPorts = kairosPorts({ instancePort: INSTANCE.port, remotePort: Number(s.remote_access_port) || undefined });
+      browseProfiles.get()?.setReservedPorts(browseReservedPorts);
+    })
+    .catch(() => {});
   if (RENDER_TOKEN) designRender.start({ backendUrl: BACKEND_URL, token: RENDER_TOKEN });
-  await win.loadURL(BACKEND_URL);
+  // Content Studio's page-read analytics: the backend's jobs, read-only, in hidden windows on the account's Browse profile.
+  if (RENDER_TOKEN) studioPages.start({ backendUrl: BACKEND_URL, token: RENDER_TOKEN });
+  try {
+    await win.loadURL(require("./lastAddress").launchUrl(BACKEND_URL, { fs, path, folder: app.getPath("userData"), repoRoot: REPO_ROOT }));
+  } catch (err) {
+    // Cut off (the window closed, the app quit, or another navigation took over) is not "Kairos couldn't start"
+    // (load-errors.js); a real failure still goes to launch()'s report.
+    if (!isCutOffLoad(err, { windowGone: win.isDestroyed(), quitting: isQuitting })) throw err;
+    console.warn(`[startup] the first page load was cut off (${err.code}), not failed`);
+    if (win.isDestroyed()) return;
+  }
   if (process.platform === "win32" && !screenGrab) {
     screenGrab = installScreenGrab({
       getMainWindow: () => mainWindow,
@@ -556,6 +802,12 @@ async function createWindow() {
 // openDirectory dialog instead of openFile, and it returns a path rather
 // than file contents (core/vault.py reads the directory itself).
 require('./bot-approvals').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET, fromAppWindow });
+// An exact match of a reference video: the Studio card asks, this shell prompts natively and sends it with its secret.
+require('./exact-choice').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET,
+  fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
+// Deleting, restoring and purging characters and styles: the Studio card asks, this shell prompts natively and acts with its secret.
+require('./content-trash').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET,
+  fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
 
 ipcMain.handle("pick-vault-folder", async () => {
   const result = await dialog.showOpenDialog({
@@ -577,7 +829,7 @@ function fromAppWindow(event) {
   return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
 }
 
-ipcMain.handle('forge-preview:open', (event, id, url, rect) => fromAppWindow(event) ? forgePreview.open(id, url, rect) : { ok: false });
+ipcMain.handle('forge-preview:open', (event, id, url, rect, portsAddress) => fromAppWindow(event) ? forgePreview.open(id, url, rect, portsAddress) : { ok: false });
 ipcMain.handle('forge-preview:navigate', (event, url) => fromAppWindow(event) ? forgePreview.navigate(url) : { ok: false });
 ipcMain.handle('forge-preview:state', event => fromAppWindow(event) ? forgePreview.state() : { open: false });
 ipcMain.handle('forge-preview:external', event => fromAppWindow(event) ? forgePreview.openExternal() : { ok: false });
@@ -657,8 +909,47 @@ ipcMain.handle("google:open-sign-in", async (event, url) => {
   return true;
 });
 
+// Content Studio's TikTok and Instagram sign-in for the person's own app (services/content_studio/social_auth.py): only
+// TikTok's authorize page or Facebook's OAuth dialog, opened in the system browser, which returns to Kairos on loopback.
+ipcMain.handle("social:open-sign-in", async (event, url) => {
+  if (!fromAppWindow(event)) return false;
+  let target;
+  try { target = new URL(url); } catch { return false; }
+  const tiktok = target.hostname === "www.tiktok.com" && target.pathname === "/v2/auth/authorize/";
+  const meta = target.hostname === "www.facebook.com" && /^\/v\d{1,2}\.\d\/dialog\/oauth$/.test(target.pathname);
+  if (target.protocol !== "https:" || target.username || target.password || !(tiktok || meta)) return false;
+  await shell.openExternal(target.toString());
+  return true;
+});
+
+// Browse's channels (browser-ipc.js): app window only, arguments checked there.
+installBrowseIpc({ ipcMain,
+  fromAppWindow: (event) => fromAppWindow(event) && event.senderFrame === event.sender.mainFrame,
+  getBrowse: () => browseProfiles.get(), resolveBrowse: () => browseProfiles.resolve(), preparePost,
+  showKairos: (target) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    showWindow();
+    mainWindow.webContents.send("browse:show-kairos", target);
+  },
+  // Import a password CSV into the signed-in account (cookie-only route).
+  importPasswords: (browse) => importBrowsePasswords({ dialog, fs, shell, parent: browse.window(),
+    post: async (csv) => {
+      if (!browse.isOpen()) throw new Error("The Browse window or account changed.");
+      const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/browse/passwords/import`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csv }), redirect: "error", signal: AbortSignal.timeout(30000) });
+      const answer = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof answer.detail === "string" ? answer.detail : "Kairos couldn't import that file.");
+      return answer;
+    } }) });
+
 const browserFor = event => fromAppWindow(event) ? sideBrowser : chatWindows.browserFor(event);
-ipcMain.handle("browser:open", (event, url, bounds) => browserFor(event)?.open(url, bounds) || { ok: false, reason: 'denied' });
+// The pane opens on the signed-in account's profile, so that is settled first.
+ipcMain.handle("browser:open", async (event, url, bounds) => {
+  const browser = browserFor(event);
+  if (!browser) return { ok: false, reason: 'denied' };
+  if (!(await browseProfiles.resolve())) return { ok: false, reason: 'Sign in to Kairos first.' };
+  return browser.open(url, bounds) || { ok: false, reason: 'denied' };
+});
 ipcMain.handle("browser:navigate", (event, url) => browserFor(event)?.navigate(url) || { ok: false, reason: 'denied' });
 ipcMain.handle("browser:external", async (event, rawUrl) => {
   const browser = browserFor(event);
@@ -680,14 +971,15 @@ for (const [channel, method] of [
 // The window controls drawn over the page (Windows) follow its Appearance:
 // the page sends its background and text colors whenever they change.
 const HEX = /^#[0-9a-f]{6}$/i;
-// A see-through window keeps a clear background and clear controls; only their symbols recolour.
+// A see-through window keeps a clear background; its controls are clear too, in every look (2026-11-24).
 const seeThroughWindows = new WeakSet();
+// The controls sit on the page's own background, so the overlay is always clear and only the symbols take the look's
+// colour. The window's own background (what shows before the page paints and behind a resize) is the page's ground.
 ipcMain.on("window:title-bar", (event, color, symbolColor) => {
   if (!(fromAppWindow(event) || chatWindows.owns(event)) || !HEX.test(color) || !HEX.test(symbolColor)) return;
   const win = fromAppWindow(event) ? mainWindow : chatWindows.windowFor(event);
-  if (seeThroughWindows.has(win)) { win.setTitleBarOverlay({ color: "#00000000", symbolColor }); return; }
-  win.setBackgroundColor(color);
-  if (process.platform === "win32") win.setTitleBarOverlay({ color, symbolColor });
+  if (!seeThroughWindows.has(win)) win.setBackgroundColor(color);
+  if (process.platform === "win32") win.setTitleBarOverlay({ color: "#00000000", symbolColor });
 });
 // Liquid glass's see-through window (David, 2026-10-28): Windows 11's acrylic shows the desktop
 // behind the app, blurred, wherever the page is transparent. Turning it off leaves the colours to
@@ -755,7 +1047,9 @@ function setupAutoUpdate() {
       message: `Kairos ${info.version} is ready to install.`,
       detail: "It will be applied automatically the next time you quit, or you can restart now.",
     });
-    if (response === 0) autoUpdater.quitAndInstall();
+    // Both flags: quitAndInstall closes the windows before before-quit, and the main window's close only hides it
+    // unless isQuitting is set.
+    if (response === 0) { quitConfirmed = true; isQuitting = true; autoUpdater.quitAndInstall(); }
   });
 
   autoUpdater.checkForUpdates().catch(() => {});
@@ -778,6 +1072,53 @@ if (!gotTheLock) {
   app.on("second-instance", (_event, argv) => { if (!wantsBackground(argv)) showWindow(); });
 
   app.whenReady().then(() => {
+    nativeTheme.on("updated", applyThemeIcons);
+    if (process.platform === "darwin") {
+      prepareBackendEnv();
+      Menu.setApplicationMenu(Menu.buildFromTemplate(macHost.appMenuTemplate({
+        appName: "Kairos", isPackaged: app.isPackaged,
+        openSettings: () => { showWindow(); mainWindow?.webContents.send("usage-overlay:navigate", "settings", {}); },
+      })));
+      // Before macOS 26 the bundle's icon is the light one; a Mac already in dark mode gets the dark one from the start.
+      if (!MAC_SWITCHES_ICON && nativeTheme.shouldUseDarkColors) app.dock?.setIcon(dockIcon());
+      // Shutting down or restarting the Mac is not a question for Kairos to ask. If another app cancels the shutdown,
+      // Cmd-Q asks again a minute later.
+      powerMonitor.on("shutdown", () => {
+        quitConfirmed = true;
+        setTimeout(() => { if (!isQuitting) quitConfirmed = false; }, 60000).unref?.();
+      });
+    }
+    // Detached windows must lose the old profile as soon as the signed-in
+    // cookie changes, even before the primary app finishes reloading.
+    const backendHost = new URL(BACKEND_URL).hostname;
+    session.defaultSession.cookies.on("changed", (_event, cookie) => {
+      if (cookie.name === "jarvis_session" && cookie.domain?.replace(/^\./, "") === backendHost) {
+        browseProfiles.close();
+        sideBrowser.close();
+      }
+    });
+    // Kairos Browser U0 (browser-engine.js): Widevine for DRM video, and the
+    // one-time rewrite that encrypts cookies saved before the cookie fuse.
+    // Only a packaged build has the fuse (afterPack.js), so only it rewrites.
+    browserEngine.startWidevine(require("electron"));
+    if (app.isPackaged) {
+      browserEngine.resaveCookies(session.fromPartition(sideBrowser.PARTITION),
+        path.join(app.getPath("userData"), "browser", "cookies-resaved.json")).catch(console.error);
+    }
+    // Remote accounts: their store, windows and IPC, before the first window (which may need them).
+    const testCert = !app.isPackaged && process.env.KAIROS_REMOTE_TEST_CERT;
+    remote = createRemoteWindows({ app, BrowserWindow, session, ipcMain, shell, fs, safeStorage, textMenu,
+      windowOptions: windowChrome, getMainWindow: () => mainWindow, startLocal: () => launch(), isQuitting: () => isQuitting,
+      onChange: () => {
+        for (const win of remote.broadcastTargets()) win.webContents.send("accounts:changed");
+        updateTrayMenu();
+      },
+      // A development run's test host (scripts/fixtures/remote-host-backend.cjs) has a self-signed certificate: trusted by
+      // its fingerprint on 127.0.0.1 only, and never in a packaged app. Every other certificate gets Chromium's own check.
+      testCert: testCert ? (ses) => ses.setCertificateVerifyProc((request, callback) => {
+        callback(request.hostname === "127.0.0.1" && request.certificate.fingerprint === testCert ? 0 : -3);
+      }) : null });
+    remote.install({ localAllowed: () => true });
     loadOverlayPreference();
     const replaceOverlay = () => {
       overlayTracking?.setDragging(false);
@@ -801,8 +1142,47 @@ if (!gotTheLock) {
 // happens only via the tray menu (which sets isQuitting first).
 app.on("window-all-closed", () => {});
 
+// Quit on a Mac (decision E8): closing the window only hides it, as on Windows; Cmd-Q, the menu's Quit and the Dock's
+// Quit end everything, and first ask when phones are paired or work is running (mac-host.js quitQuestion). The tray's
+// Quit (its label already says it stops remote access), an update's restart and a shutdown do not ask.
+// before-quit must decide at once (a log out or restart asks every app to quit and treats a refusal as "cancel"), so
+// it uses the last answer, refreshed every 10 s, and refuses only when that answer means there is something to lose.
+let quitConfirmed = false;
+let quitAsking = false;
+let lastQuitCheck = null;
+function quitNow() { quitConfirmed = true; isQuitting = true; app.quit(); }
+function watchQuitCheck() {
+  const refresh = async () => { lastQuitCheck = await quitCheck(); };
+  refresh();
+  setInterval(refresh, 10000).unref?.();
+}
+async function quitCheck() {
+  try {
+    const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/internal/desktop/quit-check`, {
+      headers: { "X-Kairos-Desktop": DESKTOP_SECRET }, redirect: "error", signal: AbortSignal.timeout(3000) });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
+async function askBeforeQuit() {
+  const question = macHost.quitQuestion(await quitCheck());
+  if (!question) return true;
+  app.focus({ steal: true });
+  const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+  const { response } = parent ? await dialog.showMessageBox(parent, question) : await dialog.showMessageBox(question);
+  return response === 0;
+}
+
 let previewShutdownComplete = false;
 app.on("before-quit", (event) => {
+  if (process.platform === "darwin" && !quitConfirmed && backendReady && DESKTOP_SECRET
+      && macHost.quitQuestion(lastQuitCheck)) {
+    event.preventDefault();
+    if (!quitAsking) {
+      quitAsking = true;
+      askBeforeQuit().catch(() => true).then((go) => { quitAsking = false; if (go) quitNow(); });
+    }
+    return;
+  }
   if (!previewShutdownComplete && backendReady) {
     event.preventDefault();
     previewShutdownComplete = true;
@@ -811,10 +1191,12 @@ app.on("before-quit", (event) => {
     return;
   }
   isQuitting = true;
+  browseProfiles.close();
   // Destroyed, not hidden — a hidden view keeps running scripts and audio.
   sideBrowser.close();
   forgePreview.close();
   designRender.stop();
+  studioPages.stop();
   if (usageOverlay && !usageOverlay.isDestroyed()) usageOverlay.destroy();
   stopBackend();
 });

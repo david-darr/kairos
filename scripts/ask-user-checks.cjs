@@ -6,7 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'data/review/ask-user');
+const output = require('./run-isolation.cjs').perRunDir(path.join(root, 'data/review/ask-user'));  // per run (2026-12-10): data/review/ask-user-<pid>
 const questionText = '<img src=x onerror="window.__pwned=1"><b>Bold?</b> Pick one';
 const optionText = '<script>window.__pwned=2</script>Yes';
 const request = { id: 'question-check', kind: 'question', tool: 'AskUserQuestion', title: 'Waiting for your response', choices: [], arguments: {}, expires_at: Date.now() / 1000 + 1800,

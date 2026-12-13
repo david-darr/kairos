@@ -118,7 +118,7 @@ export async function mountAgentChat(host, agent, requestedSessionId = null, opt
       ]),
       el('button', { type: 'button', class: 'input-icon-btn agent-chat-delete', 'aria-label': `Delete ${chat.title}`, title: 'Delete chat', text: '×',
         onclick: async () => {
-          if (!await confirmDialog({ title: 'Delete this chat?', message: `"${chat.title}" will be deleted.`, confirmLabel: 'Delete chat' })) return;
+          if (!await confirmDialog({ title: 'Delete this chat?', message: `"${chat.title}" moves to Recently deleted. You can restore it there for 30 days.`, confirmLabel: 'Delete chat' })) return;
           await api(`/api/sessions/${chat.id}`, { method: 'DELETE' }).catch((problem) => toast(problem.message, 'error'));
           if (chat.id === sessionId) { remember(agent.id, null); await pane(null); }
           refreshList();

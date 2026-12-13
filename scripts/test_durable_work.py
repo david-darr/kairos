@@ -31,6 +31,12 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from core import events, outbox, runs, session_manager_store as store, task_scheduler  # noqa: E402
+from core import file_checkpoints  # noqa: E402
+# 2026-11-10: a task or card run checkpoints the vault and, in a source checkout, the checkout itself. Hashing the
+# checkout's ~4,500 files was 10.7 of this suite's 12 s, up to 4.8 s for one run with a warm disk cache, and more
+# under load or cold: past `started()`'s wait, so a run "never reached the model". These runs change no files;
+# checkpoints still run, over the test vault only.
+file_checkpoints.BASE_DIR = _DATA.name
 from core.middleware import require_user  # noqa: E402
 from routes import task_routes  # noqa: E402
 from services import task_service as task_module  # noqa: E402
@@ -115,7 +121,7 @@ class Base(unittest.TestCase):
             task_service.delete_task(task_id)
         with store.transaction() as conn:
             conn.execute("DELETE FROM deliveries")
-        task_scheduler._lanes.update(schedule=None, card=None)
+        task_scheduler._lanes.clear()
 
     def task(self, name, kind="interval", due_seconds_ago=1, **extra):
         fields = {"interval_seconds": 3600} if kind == "interval" else \
@@ -175,10 +181,10 @@ class AtMostOnceTests(Base):
     def test_old_history_keeps_its_terminal_outcome_without_a_rewrite(self):
         task = self.task("old history", due_seconds_ago=None)
         task_service.record_run(task["id"], "old result")
-        before = (Path(task_module.TASK_RUNS_FILE)).read_bytes()
+        before = (Path(task_module.runs_file())).read_bytes()
         restarted = task_module.TaskService()
         self.assertEqual(restarted.list_runs(task["id"])[0]["outcome"], "succeeded")
-        self.assertEqual((Path(task_module.TASK_RUNS_FILE)).read_bytes(), before)
+        self.assertEqual((Path(task_module.runs_file())).read_bytes(), before)
 
     def test_history_from_before_run_ids_does_not_stop_startup(self):
         # 2.1.0 crashed on start with KeyError: 'id' when a record written by
@@ -187,7 +193,7 @@ class AtMostOnceTests(Base):
         legacy = {"task_id": task["id"], "task_name": task["name"], "ran_at": time.time() - 3600,
                   "output": "old result", "error": None, "delivered": None}
         task_service.claim_occurrence(task["id"])  # the run starts, then Kairos closes
-        task_module.write_json_atomic(task_module.TASK_RUNS_FILE, [legacy, *task_service._runs])
+        task_module.write_json_atomic(task_module.runs_file(), [legacy, *task_service._runs])
         restarted = task_module.TaskService()
         lost = restarted.recover_interrupted_runs()
         self.assertEqual([t["id"] for t in lost], [task["id"]])
@@ -208,7 +214,10 @@ class AtMostOnceTests(Base):
         task_service.record_run(task["id"], "done")
         self.assertLessEqual(len(task_service.list_runs(task["id"])), task_module.MAX_RUNS_PER_TASK)
         self.assertEqual(sum(r["id"] == live_id for r in task_service.list_runs(task["id"])), 1)
-        self.assertEqual(task_service.list_runs(task["id"])[0]["outcome"], "succeeded")
+        # The live record itself, not whichever record sorts first: list_runs orders by ran_at, and on Windows
+        # Python 3.12's time.time() ticks every 1 to 15.6 ms, so a receipt written in the same tick as the finish
+        # ties with it and could sort ahead (2/5 runs once the suite stopped hashing the checkout, 2026-11-10).
+        self.assertEqual(next(r for r in task_service.list_runs(task["id"]) if r["id"] == live_id)["outcome"], "succeeded")
 
     def test_a_run_cut_off_by_a_crash_is_recorded_lost_and_not_run_again(self):
         task = self.task("brief", deliver_to_channel="discord")
@@ -510,9 +519,9 @@ class ScheduleTests(Base):
         self.assertNotIn("time_zone", task)
         self.assertNotIn("weekdays", task)
         self.assertEqual(datetime.fromisoformat(task["next_run_at"]).astimezone().hour, 6)
-        stored = Path(task_module.TASKS_FILE).read_bytes()
+        stored = Path(task_module.tasks_file()).read_bytes()
         restarted = task_module.TaskService()
-        self.assertEqual(Path(task_module.TASKS_FILE).read_bytes(), stored)
+        self.assertEqual(Path(task_module.tasks_file()).read_bytes(), stored)
         self.assertEqual(restarted.get_task(task["id"]), task)
         due = datetime.fromisoformat(task["next_run_at"]).timestamp()
         with patch.object(task_module.time, "time", return_value=due):
@@ -566,13 +575,14 @@ class LaneTests(Base):
             with patch.object(task_scheduler, "_task_brain", brain_for):
                 await task_scheduler._tick()
                 for _ in range(100):
-                    if task_service.list_runs(task["id"]):
+                    # The card's model call has begun too (its claim lands on disk first, 2026-11-10).
+                    if task_service.list_runs(task["id"]) and "card" in gates:
                         break
                     await asyncio.sleep(0.02)
                 self.assertTrue(task_service.list_runs(task["id"]), "the brief ran while the card was still running")
                 self.assertEqual(task_service.get_task(card["id"])["status"], "running")
                 gates["card"].set()
-                await task_scheduler._lanes["card"]
+                await task_scheduler.lane("card")
 
         asyncio.run(go())
         self.assertEqual(task_service.get_task(card["id"])["status"], "review")

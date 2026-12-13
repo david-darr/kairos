@@ -117,13 +117,19 @@ def _clean_payload(body: dict) -> dict:
         payload["data_context"] = body["data_context"]
     if body.get("pointed"):
         payload["pointed"] = list(body["pointed"])[:5]
+    # A turn a paired phone started always gets its "reply ready" push (core/mobile_activity.py _quiet_reply).
+    if body.get("from_phone") is True:
+        payload["from_phone"] = True
+    # A person sending from the desktop right now; only such a turn can have its push held (_quiet_reply).
+    elif body.get("by_hand") is True:
+        payload["by_hand"] = True
     return payload
 
 
 def _shown(payload: dict) -> dict:
     """What identifies a send for retry matching. The leaf the person saw is left out:
     a lost-response retry is the same message however far the thread has moved."""
-    return {key: value for key, value in payload.items() if key != "expected_leaf_id"}
+    return {key: value for key, value in payload.items() if key not in ("expected_leaf_id", "from_phone", "by_hand")}
 
 
 def _row_by_id(sid: str, message_id: str) -> dict | None:
@@ -237,7 +243,8 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
             _announce(sid, owner, "queued", result["queue_id"])
             return result
         try:
-            _launch(owner, sid, bot, payload, result["message_index"], generation, context)
+            _launch(owner, sid, bot, payload, result["message_index"], generation, context,
+                    by_hand=payload.get("by_hand") is True)
         except BaseException:
             chat_service.release_session(sid)
             store.fail_dispatch(sid, generation)
@@ -245,8 +252,10 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
         return result
 
 
-def _launch(owner: str, sid: str, bot: dict, payload: dict, index: int, generation: str, context: str) -> None:
-    """Start the turn for a message that is saved and recorded. The session claim is held."""
+def _launch(owner: str, sid: str, bot: dict, payload: dict, index: int, generation: str, context: str,
+            *, by_hand: bool = False) -> None:
+    """Start the turn for a message that is saved and recorded. The session claim is held. `by_hand` is a turn a
+    person started from the desktop just now; a queued message drained later is not one."""
     from core import chat_references
     from services import bot_goal_runs
     note = _context_note(sid, payload)
@@ -257,7 +266,8 @@ def _launch(owner: str, sid: str, bot: dict, payload: dict, index: int, generati
     references = chat_references.metadata(payload.get("references") or [])
     chat_live.start(sid, payload["text"], payload.get("attachment_ids") or [], True, context, references,
                     user=owner, turn_id=generation, accepted_index=index, claimed=True,
-                    turn_note=note, chunk_filter=chunk_filter)
+                    turn_note=note, chunk_filter=chunk_filter, from_phone=payload.get("from_phone") is True,
+                    by_hand=by_hand)
     _runtime(sid, owner, bot["id"], "started", generation)
     if payload.get("mode") == "goal":
         from core import session_manager_store
@@ -316,6 +326,15 @@ def turn_ended(sid: str, run: dict) -> None:
         store.terminal(sid, generation, pause=pause)
     except KeyError:
         return
+    # The incident feed's two other turn failures (services/bot_incidents.py), sent before the turn's own event so the
+    # ledger files the more exact kind: a turn a watchdog stopped for going quiet, and one that could not begin.
+    refused = run.get("_could_not_start")
+    if refused:
+        events.emit("bot.turn.could_not_start", refused, level="warn", agent_id=bot_id, session_id=sid, owner=owner,
+                    turn_id=generation, run_id=run.get("runId"))
+    elif run.get("_stalled"):
+        events.emit("bot.turn.stalled", "The model went quiet, so the turn was stopped.", level="warn",
+                    agent_id=bot_id, session_id=sid, owner=owner, turn_id=generation, run_id=run.get("runId"))
     kind = {"done": "bot.turn_done", "failed": "bot.turn_failed", "stopped": "bot.turn_stopped"}.get(status)
     if kind:
         events.emit(kind, f"Bot turn {status}", level="warn" if status == "failed" else "info",
@@ -447,14 +466,19 @@ async def drain(bot_id: str) -> int:
 
 
 async def startup() -> dict:
-    """After a restart: reconcile every uncertain dispatch, then let queues run."""
-    recovered = 0
-    for sid in store.sessions_dispatching():
-        recovered += recover(sid)
-    bots = store.bots_with_pending()
-    for bot_id in bots:
-        schedule_drain(bot_id)
-    return {"recovered": recovered, "bots": len(bots)}
+    """After a restart: reconcile every uncertain dispatch, then let queues run, in every account (each has
+    its own chats and bots, Multi-Account group 4). A drain started here keeps its account."""
+    from core import accounts
+    recovered = started = 0
+    for account_id in accounts.all_accounts():
+        with accounts.as_account(account_id):
+            for sid in store.sessions_dispatching():
+                recovered += recover(sid)
+            bots = store.bots_with_pending()
+            for bot_id in bots:
+                schedule_drain(bot_id)
+            started += len(bots)
+    return {"recovered": recovered, "bots": started}
 
 
 def recover(sid: str) -> int:
@@ -554,15 +578,34 @@ def interrupt(owner: str, sid: str, turn_id: str) -> dict:
 # -- reading ---------------------------------------------------------------------
 
 _HIDDEN_KEYS = ("tool_rounds", "sent", "image_attachment_ids")
-_TYPED_ROWS = ("handoff", "fd_card")
+_TYPED_ROWS = ("handoff", "fd_card", "bot_created")
+
+
+def _with_media_fields(items: list) -> list:
+    """A sent file's `name` and `mime` beside its stored `filename` and `url`, so a
+    page draws a picture, video or audio file as a playable tile (the type comes from the
+    name; the files are still served only through the chat's own routes)."""
+    from pathlib import PurePath
+    from core import chat_artifacts
+    result = []
+    for item in items:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        name = item.get("name") or item.get("filename") or ""
+        mime = item.get("mime") or chat_artifacts.MEDIA_MIMES.get(PurePath(name).suffix.lower())
+        result.append({**item, "name": name, **({"mime": mime} if mime else {})})
+    return result
 
 
 def client_message(row: dict, owner: str, versions: dict | None = None) -> dict:
     message = {key: value for key, value in row.items() if key not in _HIDDEN_KEYS}
-    # Rows other services post with a `type` (a handoff, a front-desk card) draw as that kind (Bots Phases 4-5).
+    # Rows other services post with a `type` (a handoff, a front-desk card, a bot made from the chat) draw as that kind.
     if not message.get("kind") and row.get("type") in _TYPED_ROWS:
         message["kind"] = row["type"]
     message["id"] = row.get("bot_message_id")
+    if row.get("attachments"):
+        message["attachments"] = _with_media_fields(row["attachments"])
     message["reply_to"] = row.get("reply_to_id")
     message["reactions"] = reaction_list(row.get("reactions"), owner)
     if versions and row.get("bot_message_id") in versions:
@@ -636,7 +679,7 @@ def state(owner: str, sid: str) -> dict:
             "branch_revision": thread["branch_revision"],
             "turn": ({"id": turn["turn_id"], **{k: turn[k] for k in ("turn_id", "status", "stopping", "started_at", "permission")}}
                      if turn else None),
-            "context": _context_view(session),
+            "context": _context_view(session, endpoint),
             "queue": {"items": [_queue_item(i) for i in queue["items"]], "revision": queue["revision"],
                       "paused": queue["paused"], "consumed_queue_ids": queue["consumed_queue_ids"]},
             "goal": bot_goal_runs.current(sid),
@@ -652,10 +695,19 @@ def state(owner: str, sid: str) -> dict:
             "last_read_message_id": thread.get("last_read_message_id")}
 
 
-def _context_view(session: dict) -> dict:
-    """The context meter the header shows: percent used when a turn has measured it, else None."""
+def _context_view(session: dict, endpoint: dict | None = None) -> dict:
+    """The context meter the header shows: percent used when a turn has measured it, else None. `auto`
+    when the conversation compacts itself, so the header asks nothing of the person: a local or API model
+    with auto-compaction on (services/chat_service.py, in the background), or a CLI that manages its own
+    context."""
     meter = session.get("context_state") or {}
-    return {"percent": meter.get("percent") if isinstance(meter.get("percent"), (int, float)) else None}
+    kind = (endpoint or {}).get("kind")
+    auto = kind in ("claude_cli", "codex_cli", "antigravity_cli")
+    if kind in chat_service.AUTO_COMPACT_KINDS:
+        from core import settings as settings_store
+        auto = bool(settings_store.get_setting("auto_compact"))
+    return {"percent": meter.get("percent") if isinstance(meter.get("percent"), (int, float)) else None,
+            "auto": auto}
 
 
 # -- branches --------------------------------------------------------------------
@@ -717,7 +769,8 @@ async def regenerate(owner: str, sid: str, body: dict) -> dict:
     payload = {"send_id": body["send_id"], "text": row_text, "expected_leaf_id": body.get("expected_leaf_id"),
                "attachment_ids": [a["id"] for a in question.get("attachments") or []],
                "reply_to_id": question.get("reply_to_id"), "citations": question.get("citations") or [],
-               "references": [], "mode": None, "regenerate_of": path[-1]["bot_message_id"]}
+               "references": [], "mode": None, "regenerate_of": path[-1]["bot_message_id"],
+               **({"by_hand": True} if body.get("by_hand") is True else {})}
     chat_service.validate_image_attachments(sid, payload["attachment_ids"])
     await _quiet(sid)
     return _admit(owner, sid, bot, payload, "", direct_only=True, claimed=True,
@@ -845,7 +898,7 @@ def _search_worker(owner: str, q: str, bot_id: str | None, sid: str | None, limi
     needle = q.lower()
     with _SEARCH_SLOTS:
         with sstore.transaction() as conn:
-            clauses, args = ["s.agent_id IS NOT NULL", "m.role IN ('user','assistant')",
+            clauses, args = ["s.agent_id IS NOT NULL", "s.trashed_at IS NULL", "m.role IN ('user','assistant')",
                              "instr(lower(m.content), ?) > 0"], [needle]
             if bot_id:
                 clauses.append("s.agent_id = ?")

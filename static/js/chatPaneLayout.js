@@ -2,6 +2,9 @@ import { mountStackedPane, desktopPanes, paneStorageKey } from './chatPaneStack.
 import { el } from './api.js';
 import { holdReadingPositions } from './chatScrollAnchor.js';
 import { maximumChatWidth } from './chatPaneState.js';
+import { motionMs, motionCurve } from './motionTokens.js';
+import { openerNow, restoreFocus } from './popupKit.js';
+import { chatSidePanel } from './chatSidePanel.js';
 
 // The chat keeps most of the room and a document opens beside it at about
 // 40% (David, 2026-10-09: "the default width to be a lot smaller"). These
@@ -15,8 +18,16 @@ let current = null;
 
 // Every right-hand pane registers here so even rapid opens close the native
 // browser synchronously. The registration owns the divider and its listeners.
-export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, animate = false, kind } = {}) {
-  if (!sharedRoot && desktopPanes(host)) return mountStackedPane(host, panel, close, { onDrag, kind }, mountChatPane);
+export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, animate = false, kind, keepNarrow = false } = {}) {
+  if (!sharedRoot && desktopPanes(host)) return mountStackedPane(host, panel, close, { onDrag, kind, keepNarrow }, mountChatPane);
+  // A pane that is not stacked (a narrow window's overlay, the stack's own shared root) also gives focus back when it closes.
+  const opener = sharedRoot ? null : openerNow();
+  // In the redesign a narrow window's overlay is a popup-family panel too (redesign-parts.css), at the width scale: md or lg.
+  const family = !sharedRoot && window.innerWidth > 768 && !!host.closest('.kairos-redesign') && !host.classList.contains('forge-conversation');
+  if (family) {
+    panel.classList.add('rd-panel');
+    panel.dataset.size ||= panel.classList.contains('chat-files-panel') || panel.classList.contains('chat-computer-pane') ? 'md' : 'lg';
+  }
   holdReadingPositions(); // Capture before the pane's first layout can move the reader.
   const main = host.querySelector('#chat-main');
   // Capture the painted width before replacing a pane. An auto width cannot
@@ -125,13 +136,23 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   if (split) host.classList.add('pane-opening');
   host.classList.add('has-pane');
   host.append(handle);
-  if (host.moveBefore && panel.isConnected) host.moveBefore(panel, null);
+  // In a chat the pane is shown inside the chat's ONE side panel (chatSidePanel.js), at every desktop width; a phone keeps
+  // the pane's own full screen.
+  const side = chatSidePanel();
+  const hosting = side && side.host === host && window.innerWidth > 768
+    ? side.hostPane(panel, { close, divider: handle, size: panel.dataset.size || '' }) : null;
+  if (hosting) { /* the panel holds it */ }
+  else if (host.moveBefore && panel.isConnected) host.moveBefore(panel, null);
   else host.append(panel);
   sync();
   const targetWidth = main?.getBoundingClientRect().width;
   if (animateDocuments) {
-    const timing = { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' };
-    entrance.push(panel.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing));
+    // Hosted in the chat's side panel, the panel's own CSS entrance (chat-side-enter) is the one entrance of the pane, and the chat's
+    // width follows it with the same duration and curve; the pane adds no slide of its own. Unhosted (a narrow window) it slides itself.
+    const timing = hosting
+      ? { duration: motionMs('--rd-dur-spring-sheet', 640), easing: motionCurve('--rd-spring-sheet', 'ease') }
+      : { duration: motionMs('--rd-dur-push', 280), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') };
+    if (!hosting) entrance.push(panel.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing));
     if (split) {
       // Measure the settled CSS split, including its saved-width clamp.
       const animation = main.animate([{ width: `${openingWidth}px` }, { width: `${targetWidth}px` }], timing);
@@ -145,9 +166,16 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   }
   if (!animateDocuments) host.classList.remove('pane-opening');
   let hostWidth = host.clientWidth;
+  // Synced in the next frame, never inside the observer's own delivery: the width it writes resizes the pane and the
+  // transcript, which other observers watch (a "ResizeObserver loop" when the pane opened a PDF, chat-smoke 2026-12-07).
+  let syncFrame = 0;
   const observer = new ResizeObserver(() => {
-    if (host.clientWidth !== hostWidth) { stopEntrance(); hostWidth = host.clientWidth; }
-    sync();
+    if (syncFrame) return;
+    syncFrame = requestAnimationFrame(() => {
+      syncFrame = 0;
+      if (host.clientWidth !== hostWidth) { stopEntrance(); hostWidth = host.clientWidth; }
+      sync();
+    });
   });
   observer.observe(host);
   window.addEventListener('resize', onWindowResize);
@@ -162,12 +190,15 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
       holdReadingPositions();
       stopEntrance();
       stopDrag(); setMaximized(false);
-      observer.disconnect(); window.removeEventListener('resize', onWindowResize);
+      observer.disconnect(); cancelAnimationFrame(syncFrame); window.removeEventListener('resize', onWindowResize);
       motion.removeEventListener('change', onMotionChange);
       handle.remove();
+      hosting?.release();
       host.classList.remove('has-pane', 'pane-dragging');
       host.style.removeProperty('--chat-pane-width');
       if (current === registration) current = null;
+      if (family) panel.classList.remove('rd-panel');
+      if (opener) restoreFocus(opener, panel);
     },
   };
 }

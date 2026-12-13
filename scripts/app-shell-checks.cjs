@@ -47,7 +47,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, base, demo
   for (const tab of ['home', 'chat', 'notes', 'library', 'calendar', 'tasks']) {
     assert.ok(allTabs.includes(tab), `${tab} is in All tabs`);
   }
-  for (const label of ['Go to Home', 'Go to Chats', 'Go to Notes', 'Go to Library', 'Go to Calendar', 'Go to Tasks', 'Open Settings']) {
+  for (const label of ['Go to Home', 'Go to Chats', 'Go to Notes', 'Go to Library', 'Go to Calendar', 'Go to Automations', 'Open Settings']) {
     assert.ok(labels.includes(label), `palette lists "${label}"`);
   }
   await js("(() => { const i = document.querySelector('.palette-input'); i.value = 'calen'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
@@ -161,6 +161,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, base, demo
   console.log('PASS: Profile identity, role, counts and every settings link');
 
   await require('./app-shell-gap-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, fixtures, press });
+  await require('./business-brand-checks.cjs')({ js, win, waitFor, delay, base, demoState });
   // A view keeps mounting after its first element shows (an agent opens its chat pane a beat later).
   // Navigating away mid-mount lets the old page build avatars while it unloads, and Chromium reports
   // those data: SVG loads as blocked connects (CSP). Let the page go quiet before each launch link.
@@ -171,22 +172,23 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, base, demo
   // A bot link opens that bot's page, which the in-memory Bots backend answers while botsLive is set.
   const priorBots = { live: demoState.botsLive, attention: demoState.botsAttention };
   demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
-  for (const [query, check] of [
-    ['?view=calendar', "document.querySelector('#sidebar .nav-item[data-tab=calendar]')?.classList.contains('active')"],
-    ['?view=notes', "document.querySelector('#sidebar .nav-item[data-tab=notes]')?.classList.contains('active')"],
-    ['?newchat=1', "document.querySelector('#rd-all-tabs .nav-item[data-tab=chat]')?.classList.contains('active')"],
-    ['?view=not-a-tab', "document.querySelector('#sidebar .nav-item[data-tab=home]')?.classList.contains('active')"],
+  for (const [query, address, check] of [
+    ['?view=calendar', '/calendar', "document.querySelector('#sidebar .nav-item[data-tab=calendar]')?.classList.contains('active')"],
+    ['?view=notes', '/notes', "document.querySelector('#sidebar .nav-item[data-tab=notes]')?.classList.contains('active')"],
+    ['?newchat=1', '/chats', "document.querySelector('#rd-all-tabs .nav-item[data-tab=chat]')?.classList.contains('active')"],
+    ['?view=not-a-tab', '/', "document.querySelector('#sidebar .nav-item[data-tab=home]')?.classList.contains('active')"],
     // Notification links: a bot opens that bot, a chat opens that chat, anything malformed falls back to Home.
-    ['?agent=a1', "document.documentElement.dataset.appMode === 'bots' && document.documentElement.dataset.botsAgent === 'a1' && !!document.querySelector('.bots-shell[data-agent-id=\"a1\"]')"],
-    ['?chat=abcdef123456', "!!document.querySelector('#chat-messages[data-session-id=\"abcdef123456\"]')"],
-    ['?chat=not-a-chat-id', "document.querySelector('#sidebar .nav-item[data-tab=home]')?.classList.contains('active')"],
+    // A bot opens on its latest conversation, whose address it then shows.
+    ['?agent=a1', '/bots/a1/chats/bots-t1', "document.documentElement.dataset.appMode === 'bots' && document.documentElement.dataset.botsAgent === 'a1' && !!document.querySelector('.bots-shell[data-agent-id=\"a1\"]')"],
+    ['?chat=abcdef123456', '/chats/abcdef123456', "!!document.querySelector('#chat-messages[data-session-id=\"abcdef123456\"]')"],
+    ['?chat=not-a-chat-id', '/', "document.querySelector('#sidebar .nav-item[data-tab=home]')?.classList.contains('active')"],
   ]) {
     await pageQuiet();
     await win.loadURL(base + '/' + query);
     await waitFor(check, 15000);
-    // The view opens first; the address is cleaned once it has.
-    await waitFor("location.pathname + location.search === '/'", 5000).catch(() => {});
-    assert.equal(await js("location.pathname + location.search"), '/', `${query} is removed from the address after opening`);
+    // The view opens first; the old link is then rewritten to the page's own address (routes plan, 2026-12-09).
+    await waitFor(`location.pathname + location.search === ${JSON.stringify(address)}`, 5000).catch(() => {});
+    assert.equal(await js("location.pathname + location.search"), address, `${query} becomes ${address} after opening`);
   }
   await pageQuiet();
   await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");

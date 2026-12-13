@@ -8,21 +8,27 @@ for (const [, name] of source.matchAll(/render: (\w+)/g)) context[name] = () => 
 vm.createContext(context);
 const definitions = source.slice(source.indexOf('const SECTION_GROUPS = ['), source.indexOf('\n];', source.indexOf('const SECTION_GROUPS = [')) + 3);
 const visible = source.slice(source.indexOf('function visibleSections()'), source.indexOf('\nfunction buildNav()'));
-vm.runInContext(definitions + '\n' + visible + '\nthis.groups = visibleSections; this.registry = SECTION_GROUPS;', context);
+const scope = source.slice(source.indexOf('const THIS_KAIROS'), source.indexOf('const SECTION_GROUPS = [')).replace('export ', '');
+vm.runInContext(scope + definitions + '\n' + visible + '\nthis.groups = visibleSections; this.sectionScope = sectionScope; this.registry = SECTION_GROUPS;', context);
 const ids = groups => groups.flatMap(group => group.sections.map(section => section.id)).sort();
 for (const admin of [true, false]) {
   context.cachedStatus.is_admin = admin;
   const originalGroups = context.registry.filter(group => !group.admin || admin)
-    .map(group => ({ ...group, sections: group.sections.filter(section => !section.admin || admin) }));
+    .map(group => ({ ...group, sections: group.sections.filter(section => (!section.admin || admin) && (admin || (context.sectionScope(section) === 'mine' && section.id !== 'bot-computers'))) }))
+    .filter(group => group.sections.length);
   const board = context.groups();
   assert.deepEqual(ids(board), ids(originalGroups), 'Every authorized section remains reachable exactly once');
   assert.deepEqual(Array.from(board, group => group.label), admin
-    ? ['General', 'Models', 'Connections', 'Agents', 'Bots', 'Your data', 'Access', 'Advanced']
-    : ['General', 'Models', 'Connections', 'Bots', 'Your data', 'Access']);
-  assert.deepEqual(Array.from(board[0].sections, section => section.id), ['appearance', 'layout', 'notifications', 'speech', 'shortcuts']);
-  assert.ok(board.find(group => group.id === 'connections').sections.some(section => section.id === 'integrations' && section.label === 'Integrations' && ['calendar', 'email'].every(word => section.keywords.includes(word))));
-  assert.ok(!board.find(group => group.id === 'your-data').sections.some(section => section.id === 'integrations'));
-  assert.ok(!board.find(group => group.id === 'access').sections.some(section => section.id === 'remote'));
+    ? ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data', 'Access', 'Administration']
+    : ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data']);
+  assert.deepEqual(Array.from(board[0].sections, section => section.id), ['account']);
+  assert.deepEqual(Array.from(board[1].sections, section => section.id), ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']);
+  // "Integrations" and "Connected apps" are one page, "Connections", for members too (its chat and calendar half is admin-only inside the page).
+  const connections = board.find(group => group.id === 'connections').sections.find(section => section.id === 'connections');
+  assert.ok(connections && connections.label === 'Connectors' && ['calendar', 'email', 'bots', 'apps', 'integrations', 'connected apps'].every(word => connections.keywords.includes(word)));
+  assert.ok(!ids(board).includes('integrations') && !ids(board).includes('bot-apps'), 'the two old ids are aliases, not pages');
+  assert.ok(!board.find(group => group.id === 'bots').sections.some(section => section.id === 'connections'));
+  assert.ok(!(board.find(group => group.id === 'access')?.sections || []).some(section => section.id === 'remote'));
   for (const group of board) for (const section of group.sections) {
     const original = originalGroups.flatMap(group => group.sections).find(item => item.id === section.id);
     assert.equal(section.render, original.render, 'Deep links retain the original renderer');

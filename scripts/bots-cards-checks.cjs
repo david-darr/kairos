@@ -32,7 +32,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.botsLive = true;
     demoState.botsCards = undefined;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__cardsPriorMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       window.__cardsErrs = []; window.addEventListener('error', e => window.__cardsErrs.push(String(e.message)));
       window.addEventListener('unhandledrejection', e => window.__cardsErrs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason)));
@@ -54,6 +54,9 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
 
     const open = (extra) => call('/api/bot-cards/__fixture/open', 'POST', { thread_id: threadId, bot_id: botId, ...extra }).then(r => { assert.equal(r.status, 200); return r.body; });
     const rows = () => js("[...document.querySelectorAll('#cards-transcript .bots-card-row')].map(n => ({ id: n.dataset.cardId, status: n.dataset.status, text: n.querySelector('.bots-card-row-text').textContent }))");
+    // The transcript slot learns of a settlement through its own refresh (a fetch after the event), so it can trail the composer
+    // slot, which already shows the next card. Wait for the row to say it before asserting (found in the full run, 2026-11-10).
+    const rowSays = (id, expected) => waitFor(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(id)}] .bots-card-row-text')?.textContent === ${q(expected)}`);
     const rowText = id => js(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(id)}] .bots-card-row-text')?.textContent || ''`);
     const mount = (slot, id, side) => js(`(async () => {
       const M = await import('/static/js/botsApprovalCards.js');
@@ -82,11 +85,13 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.approval')");
     assert.equal(await text('#cards-composer .bots-cards-title'), 'Run a command');
     assert.deepEqual(await js("[...document.querySelectorAll('#cards-composer .bots-cards-actions button')].map(b => b.textContent)"),
-      ['Deny', 'Allow once', 'Always allow git status']);
+      ['Deny', 'Allow once', 'Always allow git status'], 'DOM order: Deny first, so Tab reaches Deny before Allow');
+    assert.equal(await js("(() => { const b = n => document.querySelector('#cards-composer [data-action=' + n + ']').getBoundingClientRect(); return b('deny').right <= b('allow-once').left + 1 && b('remember-always').right <= b('allow-once').left + 1; })()"), true, 'wide: Deny on the left, the gold Allow once on the right of the row');
     assert.equal(await text('#cards-composer .bots-cards-target code'), 'git status');
     assert.equal(await text('#cards-composer .bots-card-details dd'), 'git status');
     assert.deepEqual((await rows()).map(r => r.text), ['Waiting for you', 'Waiting for you', 'Waiting for you'], 'every card is a compact row in the transcript');
-    assert.equal(await js("getComputedStyle(document.querySelector('#cards-composer .bots-cards-panel')).borderTopLeftRadius"), '14px', 'the Bots card corner');
+    assert.equal(await js("getComputedStyle(document.querySelector('#cards-composer .bots-cards-panel')).borderTopLeftRadius"),
+      await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-r-group').trim()"), 'the needs-you card corner (2026-11-17: the group radius, was 14px)');
     assert.equal(await js("document.querySelector('#cards-composer [role=group]').getAttribute('aria-labelledby') === document.querySelector('#cards-composer .bots-cards-title').id"), true);
     await capture('bots-cards-approval');
 
@@ -95,13 +100,14 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     const first = await waitWrite(start, `/api/bot-cards/${approval.id}/respond`, 'POST');
     assert.deepEqual(body(first), { action: 'allow', remember: 'once', reviewed_revision: 1 });
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.connector, #cards-composer .bots-cards-panel.question')");
-    assert.equal(await rowText(approval.id), 'Allowed once');
+    // An allowed approval leaves the chat (David, 2026-11-17); the settled text still says what happened (unit-tested).
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')`);
     assert.equal(demoState.botsCards.settled[approval.id], 1, 'one settlement');
     assert.deepEqual(await js('window.__settled'), [approval.id], 'the page is told once');
     // Reload: a fresh mount shows the same settled row, and a second answer is refused.
     await mountBoth();
-    await waitFor(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')?.dataset.status === 'allowed'`);
-    assert.equal(await rowText(approval.id), 'Allowed once');
+    await waitFor("!!document.querySelector('#cards-transcript')");
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')`);
     const again = await call(`/api/bot-cards/${approval.id}/respond`, 'POST', { action: 'allow', remember: 'once' });
     assert.equal(again.status, 409);
     assert.equal(again.body.card.status, 'allowed');
@@ -114,6 +120,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await click('#cards-composer [data-action="done"]');
     assert.deepEqual(body(await waitWrite(start, `/api/bot-cards/${connector.id}/resume`, 'POST')), { outcome: 'done' });
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.question')");
+    await rowSays(connector.id, 'Answered');
     assert.equal(await rowText(connector.id), 'Answered');
 
     // ======================= Six questions =========================================================================
@@ -148,6 +155,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("document.querySelector('#cards-composer .bots-cards-custom').__kept = true");
     await new Promise(r => setTimeout(r, 3800));
     assert.deepEqual(await js("[document.activeElement.__kept === true, document.activeElement.value]"), [true, 'my own'], 'a poll never rebuilds the card under the person');
+    // 2026-11-17: the panel's entrance plays once, on arrival. A keystroke, a pick or Next rebuilds the panel but never replays it.
+    await fill('#cards-composer .bots-cards-custom', 'my own text');
+    assert.deepEqual(await js("(() => { const p = document.querySelector('#cards-composer .bots-cards-panel'); return [p.classList.contains('is-arriving'), p.getAnimations().length]; })()"), [false, 0], 'a redraw does not replay the entrance');
+    await fill('#cards-composer .bots-cards-custom', 'my own');
     for (let i = 3; i <= 5; i++) {
       await click('#cards-composer [data-action="next"]');
       assert.equal(await text('#cards-composer .bots-cards-prompt'), `Question ${i}?`);
@@ -186,8 +197,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     start = writes.length;
     await click('#cards-composer [data-action="remember-always"]');
     assert.equal(body(await waitWrite(start, `/api/bot-cards/${third.id}/respond`, 'POST')).remember, 'always');
-    await waitFor(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(third.id)}]')?.dataset.status === 'allowed'`);
-    assert.equal(await rowText(third.id), 'Always allowed: npm test');
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(third.id)}]')`);
     const stale = await open({ kind: 'approval', title: 'Send a message', details: { target: 'mail', lines: [] } });
     await refresh();
     await waitFor(`!!document.querySelector('#cards-composer .bots-cards-panel[data-card-id=${q(stale.id)}]')`);
@@ -261,6 +271,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.ok(metrics.over <= 2, `no sideways scroll on a phone: ${JSON.stringify(metrics)}`);
     assert.ok(metrics.min >= 44, `44px targets: ${JSON.stringify(metrics)}`);
     assert.equal(metrics.wide, true, 'the actions stack full width');
+    assert.equal(await js("(() => { const b = [...document.querySelectorAll('#cards-composer .bots-cards-actions .bots-btn')]; const tops = b.map(n => n.getBoundingClientRect().top); return b[tops.indexOf(Math.max(...tops))].dataset.action; })()"), 'deny', 'narrow: the stacked layout keeps Deny at the bottom, where it was');
     const transcript = await js("(() => { const h = document.getElementById('cards-transcript'); return h.scrollWidth - h.clientWidth; })()");
     assert.ok(transcript <= 2, 'the transcript slot does not scroll sideways either');
     await capture('bots-cards-phone');

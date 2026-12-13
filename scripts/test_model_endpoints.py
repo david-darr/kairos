@@ -128,7 +128,7 @@ class Models(unittest.TestCase):
         self.assertEqual(self.admin.post("/api/models", json={"kind": "api"}).status_code, 422, "a name is required")
         self.assertEqual(model_endpoints.list_endpoints(), [], "refused requests saved nothing")
         made = self.add()
-        self.assertNotIn(KEY, Path(model_endpoints.ENDPOINTS_FILE).read_text(encoding="utf-8"), "the key is encrypted at rest")
+        self.assertNotIn(KEY, Path(model_endpoints.endpoints_file()).read_text(encoding="utf-8"), "the key is encrypted at rest")
         self.assertNotIn(KEY, json.dumps(made))
         self.assertTrue(made["has_api_key"])
         self.assertNotIn(KEY, self.admin.get("/api/models").text)
@@ -148,12 +148,23 @@ class Models(unittest.TestCase):
         text = choices.text
         for secret in (KEY, self.base, "base_url", "has_api_key"):
             self.assertNotIn(secret, text)
+        # Phase 4c: connections are per account. Nobody signed in: 401. A member reaches their own list (never the
+        # admin's connection, its address or its key), and the admin's connection is not theirs to test, change or delete.
         for method, path, body in (("get", "", None), ("post", "", {"name": "x"}), ("delete", f"/{made['id']}", None),
                                    ("post", f"/{made['id']}/test", {}), ("patch", f"/{made['id']}/image-support", {"enabled": True}),
                                    ("get", "/usage", None), ("get", "/quotas", None)):
-            for who, c in (("member", self.member), ("anonymous", self.anon)):
-                got = getattr(c, method)("/api/models" + path, **({} if body is None else {"json": body}))
-                self.assertIn(got.status_code, (401, 403), f"{who} {method} {path} -> {got.status_code}")
+            kwargs = {} if body is None else {"json": body}
+            got = getattr(self.anon, method)("/api/models" + path, **kwargs)
+            self.assertEqual(got.status_code, 401, f"anonymous {method} {path} -> {got.status_code}")
+            got = getattr(self.member, method)("/api/models" + path, **kwargs)
+            self.assertNotIn(got.status_code, (401, 403), f"member {method} {path} -> {got.status_code}")
+            for secret in (KEY, self.base, made["id"]):
+                self.assertNotIn(secret, got.text, f"member {method} {path} shows the admin's connection")
+            if path.startswith("/" + made["id"]):
+                self.assertEqual(got.status_code, 404, f"member {method} {path}")
+        self.assertEqual(self.member.get("/api/models").json(), [])
+        self.assertEqual(self.admin.get(f"/api/models").status_code, 200)
+        self.assertEqual(self.member.put(f"/api/models/{made['id']}/shares", json={"usernames": []}).status_code, 403, "sharing stays admin")
         self.assertEqual(self.anon.get("/api/models/choices").status_code, 401)
 
     # -- probing: bad IDs, bad keys, timeouts -------------------------------------------
@@ -201,7 +212,16 @@ class Models(unittest.TestCase):
     def test_discovery_with_no_key_or_a_failing_provider_returns_the_fallback_not_invented_ids(self):
         model_discovery._cache.clear()
         custom = self.add()  # a custom URL is not a known provider: nothing to discover
+        # Connections are each account's own; the member uses this one only once it is shared (D3).
+        self.assertEqual(self.member.get(f"/api/models/{custom['id']}/catalog").status_code, 404)
+        self.assertEqual(self.admin.put(f"/api/models/{custom['id']}/shares", json={"usernames": ["member"]}).json(),
+                         {"usernames": ["member"]})
         self.assertEqual(self.member.get(f"/api/models/{custom['id']}/catalog").json(), [])
+        choice = next(c for c in self.member.get("/api/models/choices").json() if c["id"] == custom["id"])
+        self.assertNotIn("base_url", choice)
+        self.assertEqual(self.member.put(f"/api/models/{custom['id']}/shares", json={"usernames": []}).status_code, 403)
+        self.assertEqual(self.admin.put(f"/api/models/{custom['id']}/shares", json={"usernames": []}).json(), {"usernames": []})
+        self.assertEqual(self.member.get(f"/api/models/{custom['id']}/catalog").status_code, 404)
         self.assertEqual(self.member.get("/api/models/missing/catalog").status_code, 404)
         official = {"id": "ep1", "kind": "api", "base_url": "https://api.openai.com/v1", "api_key_encrypted": None}
         self.assertEqual(asyncio.run(model_discovery.list_for_endpoint(official)), [], "no key: nothing is invented")

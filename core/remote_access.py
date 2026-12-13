@@ -4,7 +4,7 @@ another computer, without exposing anything to the open internet.
 David's ask (2026-09-03): users setting up the downloaded app should be able
 to turn this on themselves, the way scripts/run_remote.py does it by hand
 here. That script stays as the dev/CLI path; this module is the in-app
-equivalent, driven from Settings > Remote Access and offered during
+equivalent, driven from Settings > Connections > Remote access and offered during
 onboarding.
 
 Security model, unchanged from the script and deliberately strict:
@@ -397,6 +397,12 @@ def _port_available(host: str, port: int) -> tuple[bool, str]:
 
 def is_running() -> bool:
     return _server_task is not None and not _server_task.done()
+
+
+def current_url() -> Optional[str]:
+    """The address other devices reach this Kairos at right now, or None while the listener is not running.
+    For the phone pairing screen (routes/phone_app_routes.py): cheap, no Tailscale call."""
+    return _current_url if is_running() else None
 
 
 def is_watching() -> bool:

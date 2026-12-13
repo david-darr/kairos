@@ -30,13 +30,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 STATIC, DEMO, OUT = REPO / "static", REPO / "demo", REPO / "docs" / "demo"
 # The CLI's Kip sheets are not part of the site; nor are the Design looks' fonts (13 MB), since the demo has no designs.
-LEFT_OUT = ("usage-overlay.html", "css/usage-overlay.css", "img/mascot/", "fonts/looks/")
+LEFT_OUT = ("usage-overlay.html", "browse-window.html", "js/browseWindow.js", "css/usage-overlay.css", "img/mascot/", "fonts/looks/")
 # The hero and the lazy PDF viewer/worker keep their own module files.
 # The site also draws the mascot (Kairos Mascot build spec, 2026-10-22).
-KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
+KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/kipParts.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
 DEMO_STYLE = """<style>
   .demo-badge { position: fixed; z-index: 10200; right: 14px; bottom: 14px; padding: 6px 12px; border-radius: 999px;
     background: #2A1F18; color: #F3EADB; font: 500 11px/1.4 Jost, "Segoe UI", sans-serif; pointer-events: none; opacity: .92; }
+  /* Back to the website: a small pill in the top centre, above the app's own header row. */
+  .demo-back { position: fixed; z-index: 10200; top: 5px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center;
+    height: 20px; padding: 0 11px; border-radius: 999px; background: #12142A; color: #E7BA6C; border: 1px solid #E7BA6C66;
+    font: 500 11px/1 Jost, "Segoe UI", sans-serif; letter-spacing: .02em; text-decoration: none; white-space: nowrap; }
+  .demo-back:hover, .demo-back:focus-visible { background: #1B1E3F; border-color: #E7BA6C; color: #FFE5AB; outline: none; }
+  .demo-back .short { display: none; }
+  @media (max-width: 600px) { .demo-back { top: 2px; height: 16px; padding: 0 9px; font-size: 10px; } .demo-back .long { display: none; } .demo-back .short { display: inline; } }
 </style>"""
 # app.js loads a tab's module from a path held in a variable, which no bundler
 # can follow. Literal imports bundle built-in views and each prebuilt view.
@@ -111,6 +118,9 @@ def bundle(target):
         # The background effects import the vendored art (static/vendor/ascii-magic) by relative
         # path, including a per-piece dynamic import esbuild expands into a glob; both need the files staged.
         shutil.copytree(STATIC / "vendor", stage / "static" / "vendor")
+        # Studio's editor maths takes the keyframe interpolation from the motion engine (static/motion/overlay.js),
+        # so the one curve the render draws is the one the editor shows.
+        shutil.copytree(STATIC / "motion", stage / "static" / "motion")
         for original in (REPO / "tabs").rglob("*.js"):
             copied = stage / original.relative_to(REPO)
             copied.parent.mkdir(parents=True, exist_ok=True)

@@ -13,10 +13,52 @@ let connecting = null;
 // It only stamps a time: a heartbeat never notifies, re-renders or refetches.
 let lastPacketAt = 0;
 
+// Two kinds of global listener. subscribeAll hears every packet, reply text included (a view that draws the text).
+// subscribeState hears only a change in what a list or a counter shows about a turn: running or not, waiting on a
+// permission, the first text arriving, connected or not, its error and title. A chunk of reply text changes none of
+// those, so the sidebar, the activity row and Forge no longer redraw on every chunk, and the changes that do come are
+// handed over at most once a frame, the latest entry for each chat.
+const _stateListeners = new Set();
+const _stateSigs = new Map();
+const _statePending = new Set();
+let _stateFlush = 0;
+function _stateSig(entry) {
+  if (!entry) return '';
+  return [entry.status, entry.permission ? entry.permission.id || 1 : 0, entry.stopping ? 1 : 0, entry.connected === false ? 0 : 1,
+    entry.text ? 1 : 0, entry.error || '', entry.sessionTitle || '', entry.turnId || ''].join('|');
+}
+function _flushState() {
+  _stateFlush = 0;
+  const ids = [..._statePending];
+  _statePending.clear();
+  for (const sessionId of ids) {
+    const entry = _inflight.get(sessionId) || null;
+    for (const callback of [..._stateListeners]) {
+      try { callback(sessionId, entry); } catch (error) { console.error('Live chat state listener failed', error); }
+    }
+  }
+}
+function _queueState(sessionId) {
+  _statePending.add(sessionId);
+  if (_stateFlush) return;
+  // A frame at most; a hidden window draws no frames, so a short timer is the backstop.
+  const run = () => { if (_stateFlush) { clearTimeout(_stateFlush.timer); _flushState(); } };
+  _stateFlush = { timer: setTimeout(run, 100) };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+}
+function _notifyState(sessionId, entry) {
+  if (!_stateListeners.size) return;
+  const sig = _stateSig(entry);
+  if (sig === (_stateSigs.get(sessionId) || '')) return;
+  if (sig) _stateSigs.set(sessionId, sig); else _stateSigs.delete(sessionId);
+  _queueState(sessionId);
+}
+
 function _notify(sessionId) {
   const entry = _inflight.get(sessionId) || null;
   if (entry) for (const callback of _listeners.get(sessionId) || []) callback(entry);
   for (const callback of _globalListeners) callback(sessionId, entry);
+  _notifyState(sessionId, entry);
 }
 
 function _finish(sessionId, entry, status, error = null) {
@@ -36,6 +78,12 @@ function _finish(sessionId, entry, status, error = null) {
   }, FINISHED_RETENTION_MS);
 }
 
+/** Narration as one line: its white space folded, cut at 240 characters. */
+export function interimLine(text) {
+  const line = String(text || '').split(/[ \t\r\n]+/).join(' ').trim();
+  return line.length > 240 ? line.slice(0, 239).trimEnd() + '…' : line;
+}
+
 function _mergeRun(sessionId, run) {
   const old = _inflight.get(sessionId);
   // A fresh browser reads completed replies from saved session history. The
@@ -43,6 +91,9 @@ function _mergeRun(sessionId, run) {
   if (!old && run.status !== 'processing') return;
   const same = !old?.turnId || old.turnId === run.turnId;
   if (old && same && (old.revision || 0) > (run.revision || 0)) return;
+  // A snapshot fetched for the previous turn can land after the next message was sent: it shows that turn finished,
+  // which must not finish the turn now running here (this one has no turn ID yet, or a different one).
+  if (old?.status === 'processing' && run.status !== 'processing' && old.turnId !== run.turnId) return;
   const entry = same ? old || {} : {};
   const wasProcessing = entry.status === 'processing';
   const wasLocal = entry.local && same;
@@ -100,6 +151,22 @@ function _packet(packet) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:design-changed', { detail: packet }));
     return;
   }
+  // A tool just wrote a file in a chat's workspace (services/chat_workspace.py: paths only): the workspace pane and its button read it.
+  if (packet.type === 'workspace_changed') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: packet }));
+    return;
+  }
+  // A chat's app, document, diagram or code got a version (core/chat_makes.py): the Makes pane opens or redraws it (chatContent.js).
+  if (packet.type === 'make_changed') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:make-changed', { detail: packet }));
+    return;
+  }
+  // A make the model is still writing (Makes unit C, core/make_drafts.py): the Makes pane's Code view fills as it
+  // arrives (makesDraft.js). Not a turn's state: nothing here keeps it.
+  if (packet.type === 'make_draft') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:make-draft', { detail: packet }));
+    return;
+  }
   // Bots runtime frames (queue changes, turn lifecycle: U1's `bot.*` types) belong to the Bots conversation
   // that is open on that session. They never touch a live turn's text, so they are only handed on.
   if (['bot_card', 'bot_automation_change'].includes(packet.type)) {
@@ -117,6 +184,15 @@ function _packet(packet) {
   if (packet.revision && packet.revision <= (entry.revision || 0)) return;
   if (packet.revision) entry.revision = packet.revision;
   if (packet.type === 'chunk') entry.text += packet.chunk;
+  else if (packet.type === 'interim') {
+    // The text since the last tool boundary was narration, not the answer (services/chat_live.py clears it too). It
+    // leaves the reply and is kept as one quiet line for the work strip (chatWorkStrip.js). The steps' marks pointed
+    // into that text, so they start again at 0.
+    const line = interimLine(entry.text);
+    if (line) (entry.interim ||= []).push(line);
+    entry.text = '';
+    for (const step of entry.toolSteps || []) step.text_at = 0;
+  }
   else if (packet.type === 'tool_event') { (entry.toolEvents ||= []).push(packet.value); entry.waitingSince = null; }
   else if (packet.type === 'tool_step') {
     // Mirrors chat_live._stepped: a running tool is not a slow model; once it finishes the wait clock restarts.
@@ -190,6 +266,13 @@ export function subscribeAll(callback) {
   _globalListeners.add(callback);
   return () => _globalListeners.delete(callback);
 }
+// callback(sessionId, entry) when a turn starts, ends, stops, asks for or clears a permission, reconnects or its title or
+// error changes; never for reply text alone. Delivered at most once a frame per chat, with its latest entry (null once
+// the finished turn is forgotten).
+export function subscribeState(callback) {
+  _stateListeners.add(callback);
+  return () => { _stateListeners.delete(callback); if (!_stateListeners.size) _stateSigs.clear(); };
+}
 
 export function clearPermission(sessionId, requestId) {
   const entry = _inflight.get(sessionId);
@@ -200,7 +283,9 @@ export function clearPermission(sessionId, requestId) {
   _notify(sessionId);
 }
 
-export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = []) {
+// `origin` "voice" marks spoken words (Open Mic): the server never lets them raise the permission or answer an
+// approval (services/chat_text_controls.py, security review M2, 2026-11-30). Unset means typed.
+export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = [], { origin } = {}) {
   if (!source) connect().catch(() => {});
   if (_inflight.get(sessionId)?.status === 'processing') throw new Error('This chat already has a response in progress');
   const entry = { text: '', prompt: text, startedAt: Date.now() / 1000, status: 'processing',
@@ -212,7 +297,8 @@ export function startTurn(sessionId, sessionTitle, text, attachmentIds, referenc
   _notify(sessionId);
   const requestId = crypto.randomUUID();
   const start = () => fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, message: text, attachment_ids: attachmentIds, references, request_id: requestId }) });
+    body: JSON.stringify({ session_id: sessionId, message: text, attachment_ids: attachmentIds, references, request_id: requestId,
+      ...(origin ? { origin } : {}) }) });
   // A phone can lose the acceptance response. Retry the same request once;
   // the live backend deduplicates it without repeating work.
   const startPromise = start().catch(() => start())

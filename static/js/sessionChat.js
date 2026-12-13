@@ -21,6 +21,7 @@ import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported }
 import { creativeSelectionButton } from './creativeConnections.js';
 import { mountSessionAttachments, attachmentHistory } from './sessionAttachments.js';
 import { agentCall } from './agentCall.js';
+import { callSummaryParts, callDetailsNode } from './callSummaryDetails.js';
 
 const CLI_KINDS = ['claude_cli', 'codex_cli', 'antigravity_cli'];
 const queues = new Map();
@@ -86,7 +87,7 @@ export async function mountSessionChat(host, options = {}) {
           mic.setAttribute('aria-label', 'Dictate a message');
         } else {
           const speech = await getSpeechStatus();
-          if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Speech.');
+          if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
           const active = createRecorder(); await active.start();
           if (disposed) { active.cancel(); return; }
           recorder = active; mic.setAttribute('aria-label', 'Stop recording and transcribe');
@@ -110,7 +111,10 @@ export async function mountSessionChat(host, options = {}) {
     const agent = message && renderAgentHandoff(message, sessionId);
     if (agent) return agent;
     const body = el('div', { class: 'msg-body' });
-    renderMessageBody(body, text, sessionId, role === 'assistant');
+    // A call's one summary: the short text, with its transcript and latency folded under it (callSummaryDetails.js).
+    const call = message?.call_summary_id ? callSummaryParts({ ...message, content: text }) : null;
+    renderMessageBody(body, call ? call.summary : text, sessionId, role === 'assistant');
+    if (call) { const fold = callDetailsNode(call.details, (node, markdown) => renderMessageBody(node, markdown, sessionId, true)); if (fold) body.append(fold); }
     return el('div', { class: `msg ${role}`, ...(message?.call_summary_id ? {'data-call-summary':message.call_summary_id} : {}) }, [body,
       ...(options.agent && role === 'assistant' ? [el('div', { class: 'agent-message-byline' }, [agentAvatar(options.agent, 24), el('span', { text: options.agent.name })])] : []),
       ...(role === 'user' && message?.attachments?.length ? [attachmentHistory(message.attachments, sessionId)] : []),
@@ -531,7 +535,8 @@ export async function mountSessionChat(host, options = {}) {
   input.addEventListener('keydown', (event) => {
     if (shouldSendOnEnter(event)) { event.preventDefault(); submit({ fromKeyboard: true }); }
   });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; });
+  // CSS grows the box (field-sizing, chat.css); only a browser without it measures (Chat Speed 2.3.0).
+  input.addEventListener('input', () => { if (!globalThis.CSS?.supports?.('field-sizing', 'content')) { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; } });
 
   await load();
   const unsubscribeLive = chatStream.subscribeAll((id, entry) => {

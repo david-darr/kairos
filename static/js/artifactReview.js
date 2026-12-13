@@ -216,13 +216,20 @@ export function mountArtifactReview(tab) {
   changed();
   return {
     leave() { if (!enabled) return false; setEnabled(false); return true; },
+    // A phone's Comments sheet lists these and starts a new one (chatContent.js, 2026-12-07).
+    saved: () => savedComments().filter(r => r.url === tab.url),
+    select() { setEnabled(true); },
     edit(item) {
       setEnabled(true); editing = item; picks = [...item.picks]; anchor = picks[0]; input.value = item.comment; box.hidden = false; focusPick = true;
       const pick = picks[0], slide = pick.match(/^pptx:slide=(\d+)/), page = pick.match(/^pdf:page=(\d+)/), sheet = pick.match(/^xlsx:sheet=(.+);cell=/);
       if (slide) content.querySelector(`[aria-label="Go to slide ${slide[1]}"]`)?.click();
       if (page) content.querySelector(`[aria-label="Go to page ${page[1]}"]`)?.click();
       if (sheet) [...content.querySelectorAll('.office-tab')].find(n => n.textContent === decodeURIComponent(sheet[1]))?.click();
-      if (/^text:/.test(pick) && !content.querySelector('.artifact-lines')) [...actions.querySelectorAll('button')].find(n => n.textContent === 'Source')?.click();
+      // A line pick needs the lines: the Makes pane's Code view (the Source button of the media viewer's toolbar before that).
+      if (/^text:/.test(pick) && !content.querySelector('.artifact-lines')) {
+        if (content.views?.can.code) content.views.set('code');
+        else [...actions.querySelectorAll('button')].find(n => n.textContent === 'Source')?.click();
+      }
       paint(); root?.querySelector('.artifact-picked')?.scrollIntoView({ block: 'center' }); position(); input.focus({ preventScroll: true });
     },
     dispose() { lifetime.abort(); rootEvents?.abort(); observer.disconnect(); resize.disconnect(); listeners.delete(changed); cancelAnimationFrame(frame); box.remove(); }

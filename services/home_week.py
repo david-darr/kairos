@@ -6,7 +6,7 @@ import re
 from core import session_manager_store as store
 from core.atomic_io import read_json
 from core.auth import SINGLE_USER
-from services.task_service import TASKS_FILE, TASK_RUNS_FILE
+from services.task_service import runs_file, tasks_file
 
 
 def home_week(user: str, week: str | None = None) -> dict:
@@ -16,7 +16,7 @@ def home_week(user: str, week: str | None = None) -> dict:
         day = date.fromisoformat(week)
     else:
         day = date.today()
-    start = day - timedelta(days=day.weekday())
+    start = day - timedelta(days=(day.weekday() + 1) % 7)  # weeks run Sunday to Saturday
     end = start + timedelta(days=7)
     # Construct each local midnight rather than adding 168 hours across DST.
     lower = datetime.combine(start, time.min).timestamp()
@@ -31,7 +31,7 @@ def home_week(user: str, week: str | None = None) -> dict:
         return slots[(local.date() - start).days * 2 + (local.hour >= 12)]
 
     with store.transaction() as conn:
-        sessions = {row['id']: json.loads(row['doc']) for row in conn.execute('SELECT id, doc FROM sessions')}
+        sessions = {row['id']: json.loads(row['doc']) for row in conn.execute('SELECT id, doc FROM sessions WHERE trashed_at IS NULL')}
         messages = conn.execute("SELECT DISTINCT session_id, ts FROM messages WHERE role = 'user' AND ts >= ? AND ts < ?",
                                 (lower, upper)).fetchall()
 
@@ -52,10 +52,10 @@ def home_week(user: str, week: str | None = None) -> dict:
 
     # This is one row per execution, including live runs. Model telemetry can
     # contain several runs for one routine, so counting it would double-count.
-    tasks = read_json(TASKS_FILE, {})
+    tasks = read_json(tasks_file(), {})
     unavailable = ['notes_done']  # Notes have updated_at, not completed_at, and no owner.
     missing_start = False
-    for run in read_json(TASK_RUNS_FILE, []):
+    for run in read_json(runs_file(), []):
         task = tasks.get(run.get('task_id'), {})
         owner = next((task.get(k) for k in ('owner_user', 'owner', 'user_id', 'created_by') if task.get(k)), None)
         owned = owner == user if owner else owns_session(task.get('origin_session_id'))
@@ -80,6 +80,6 @@ def home_week(user: str, week: str | None = None) -> dict:
     totals = {key: sum(slot[key] for slot in slots) for key in ('chats', 'agent_runs')}
     totals['notes_done'] = 0
     daily = [sum(slot['chats'] + slot['agent_runs'] for slot in slots[i:i + 2]) for i in range(0, 14, 2)]
-    busiest = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[daily.index(max(daily))] if any(daily) else None
+    busiest = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat')[daily.index(max(daily))] if any(daily) else None
     return {'start': start.isoformat(), 'end': (end - timedelta(days=1)).isoformat(),
             'slots': slots, 'totals': totals, 'busiest': busiest, 'unavailable': unavailable}

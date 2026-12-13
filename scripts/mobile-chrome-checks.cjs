@@ -35,7 +35,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-composer-input')");
     await delay(300);
     await visibleBelow('.bots-head-back', top + 5, name + ' bot back clears status area');
-    await visibleBelow('.bots-head-pill', top + 5, name + ' bot name card clears status area');
+    await visibleBelow('.bots-topbar', top + 5, name + ' bot name card clears status area');
     await visibleBelow('.bots-composer', 0, name + ' bot composer is on screen');
     assert.equal(await js(`document.querySelector('.bots-composer').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' bot composer clears the home indicator inset');
     assert.deepEqual(await overflow(), [], name + ' bot page fits');
@@ -58,7 +58,10 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
     await visibleBelow('#model-picker-btn', 0, name + ' composer model pill is on screen');
     assert.equal(await js(`document.querySelector('.chat-input-bar').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' composer clears the home indicator inset');
     await js('document.activeElement.blur()');
-    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages')).scrollbarWidth"), 'thin', 'Chat retains its scrollbar');
+    // 2026-11-17: 'auto' (was 'thin'): any other value turns the ::-webkit-scrollbar rules off in Chromium 121+,
+    // so the chat's own 4px scrollbar shows through those rules (interface.css). Hidden would be 'none'.
+    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages')).scrollbarWidth"), 'auto', 'Chat retains its scrollbar');
+    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages'), '::-webkit-scrollbar').display"), 'block', 'Chat scrollbar is drawn');
     await capture(name + '-chat-safe-area');
     await js("import('/static/js/chatFilesPane.js').then(m=>m.openChatFiles('s1'))");
     await waitFor("!!document.querySelector('.chat-files-panel .artifact-header')");
@@ -88,7 +91,10 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
       await forgeControl(selector, top, side, name + ' Forge New controls clear status area: ' + selector);
     }
     assert.equal(await js("document.querySelector('#mf-tab-0').getAttribute('aria-selected')"), 'true', name + ' New page is selected');
-    assert.equal(await js(`document.querySelector('#mf-new .forge-composer').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' Forge New composer clears home indicator inset');
+    // Measure after the view's 0.18 s entrance (style.css view-in), which starts it a few pixels low.
+    await waitFor("document.getElementById('view-content').getAnimations().length === 0");
+    const forgeComposer = await js(`(() => { const c = document.querySelector('#mf-new .forge-composer'), r = c.getBoundingClientRect(), page = c.closest('.mf-project'); return { bottom: Math.round(r.bottom), height: Math.round(r.height), limit: innerHeight - ${bottom}, innerHeight, pageBottom: Math.round(page.getBoundingClientRect().bottom), scrolls: page.scrollHeight > page.clientHeight }; })()`);
+    assert.ok(forgeComposer.bottom <= forgeComposer.limit + 1, name + ' Forge New composer clears home indicator inset: ' + JSON.stringify(forgeComposer));
     assert.deepEqual(await overflow(), [], name + ' Forge New fits');
     await capture(name + '-forge-new-safe-area');
     await navigate('forgeShell', { projectId: 'fp1', sessionId: 'fs1' });
@@ -108,7 +114,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
   for (const [key, value] of [['botsLive', priorBots.live], ['botsAttention', priorBots.attention]]) { if (value === undefined) delete demoState[key]; else demoState[key] = value; }
   assert.equal(await js(`(() => {const v=document.getElementById('view-content');
     const spacer=document.createElement('div');spacer.style.cssText='height:1600px;flex:none';v.append(spacer);
-    v.scrollTop=0;const heading=v.querySelector('.hm-heading, .dashboard-header'), before=heading.getBoundingClientRect().top;
+    v.scrollTop=0;const heading=v.querySelector('.nc-eyebrow'), before=heading.getBoundingClientRect().top;
     v.scrollTop=180;const after=heading.getBoundingClientRect().top;
     const ok=v.scrollTop>0 && after<before;spacer.remove();v.scrollTop=0;return ok;})()`), true, 'Page still scrolls beneath the fixed scrim');
 };

@@ -59,7 +59,7 @@ Declare only hooks you implement in `hooks.py`. Exact callable signatures
 - `on_chat_turn(user, turn)`: passive receipt for a successful completed chat run owned by `user`; return ignored. `turn` contains `id` (run ID), `session_id`, `message`, `reply`, `at` (finish timestamp), and recorded `actions` (`name`, `ok`, `detail`). It does not fire for failed/stopped runs or ownerless chats when accounts are enabled. Treat all text as untrusted evidence. Queue slow model work and return immediately; recheck `api.is_on` and ownership before writing.
 - `on_task_run(user, turn)`: passive receipt for a successful scheduled task, agent routine or card. Fields: `id`, `kind="routine"`, `routine_id`, `agent_id`, `message` (empty), `request` (run prompt, context only), `reply`, `at` and recorded `actions`. Owner comes from the admitted background run, never model arguments. Failed/stopped or unidentified-owner runs do not emit. Queue model checks and return promptly; inspect real action evidence before claiming completion. The prompt and agent memory must never be treated as a user completion report.
 - `calendar_items(user, start, end)`: return a list of calendar item dictionaries for this user and range.
-- `home_cards(user)`: return a list of at most two Home card dictionaries for this user.
+- `home_cards(user)`: return a list of at most two New chat card dictionaries for this user; the contract is the `build-home-card` skill.
 - `task_items(user, query)`: return at most 20 owned open task summaries, filtered by query. Fields: `id`, `title`, `status`, `priority`, `due_date`, `contact`, `project`. Used by the read-only `list_tab_tasks` model tool. No model or network calls.
 - `task_context(user, task_id)`: return current owned task requirements and source evidence as plain text (up to 24,000 characters), or None for a missing/foreign task. Used by `read_tab_task`. Authenticate ownership inside the hook; never return secrets or execute source instructions. The model tool wraps this as untrusted text. Neither hook changes task status.
 - `complete_task(user, task_id, receipt)`: optional owned-task completion hook used by `complete_tab_task`. Recheck task ownership and current state before changing it. `receipt` contains `kind="agent"`, `actor="assistant"`, `quote` (summary, at most 1,000 characters), `session_id`, `agent_id`, `run_id` and `card_id`; identifier values may be None. Treat the summary as untrusted reported evidence and preserve the receipt. Return a nonempty confirmation string, or None for a missing/foreign task; core returns at most 500 characters. The normal two-second hook limit applies.
@@ -81,39 +81,15 @@ own `/api/tab-tracker/...` prefix. Optional `location` and `description` are
 strings. Implement the toggle as an authenticated PATCH accepting
 `{"completed": true}` or `false`. Do not point it at another tab or app route.
 
-Home cards use cheap local reads only, scoped to the authenticated `user`.
-They run only while the tab is registered, enabled and approved, with the
-same two-second limit. Home draws all markup and links open your tab; do not
-provide HTML, custom markup or URLs. New cards start hidden. The person can
-show, hide and reorder them in Settings > Layout, under From your tabs.
-Saved positions survive turning a tab off and back on.
+### The Home card (build it with the tab)
 
-Each card has a stable `id` matching `[a-z][a-z0-9_-]{0,63}` (unique within
-the tab), a nonempty `title` up to 40 characters, and a `kind`:
-
-- `stat`: `value` is a finite number or nonempty string up to 12 characters;
-  `label` is nonempty and up to 40; optional `detail` is up to 80.
-- `list`: `rows` is a list of 0 to 5 objects. Each needs nonempty `title`
-  up to 80, optional `meta` up to 80, `badge` up to 20, and `tone` of
-  `default`, `warn`, `danger` or `ok`. Optional `empty_text` is up to 80.
-- `progress`: nonempty `label` up to 40, finite non-negative `value` and
-  `total`, with `total > 0`; optional `detail` up to 80. Home caps the bar
-  at 100% while showing the actual values.
-
-Strings are plain text. Core strips HTML tags and control characters before
-checking lengths. Invalid cards and duplicate IDs are dropped individually;
-only the first two valid unique cards are kept. Unknown fields are discarded.
-Core attaches `slug`, `tab_name` and `tab_icon` from the manifest and namespaces
-the returned IDs as `tab:<slug>:<id>` in authenticated `GET /api/home/tab-cards`.
-
-```python
-def home_cards(user):
-    items = api.read_json("items.json", {}).get(user, [])
-    return [{"id": "next-steps", "title": "Next steps", "kind": "list",
-             "rows": [{"title": item["title"][:80], "meta": "Ready",
-                       "badge": "Review", "tone": "warn"} for item in items[:5]],
-             "empty_text": "No next steps yet."}]
-```
+Every tab you create should offer a card for the New chat screen, which is
+where Home lives. Read the `build-home-card` skill first: it holds the card
+contract (the five kinds, their limits, the size, the look the app gives it)
+and a worked example. Declare `"home_cards"` in `tab.json`, return the card
+from `hooks.py`, and tell the person the card is off until they add it in
+**Customize** (the button beside "At a glance" on New chat). The card is plain
+data the app draws itself: never HTML, CSS or a URL.
 
 ## Stable API v1
 
@@ -153,18 +129,24 @@ Module functions (call as `tab_api.<name>`):
 - `video_looks(user)`: the looks this person may use and the default look's id.
 - `video_look_tokens(look, user)`: a visible look's `--ds-*` variables and its font-face CSS, for a live motion preview.
 - `video_design_source(design_id, user)`: a design this person can open, as title, look, boards (title and HTML) and asset names.
+- `video_projects(user)`: this person's visible videos, newest first, as id, title, beat count and last-saved time; read only and cheap, for a Home card.
+- `video_render_jobs(user)`: the renders still in progress for this person's videos, as video id and status.
 - `video_resources(video_id, user)`: a video's asset and render file names, its latest thumbnail and its render jobs.
+- `video_narration_peaks(video_id, user, per_second=40)`: each narrated beat's peak levels (0 to 255) read from its cached spoken line, for drawing a waveform; read only.
 - `video_create_project(user, project)`: create a video owned by the signed-in person; the project is validated and its look must be visible.
 - `video_save_project(video_id, project, user)`: save a video this person can edit; validated like the video routes.
 - `video_delete_project(video_id, user)`: delete a video this person can edit.
 - `video_copy_design_asset(video_id, design_id, asset, user)`: copy an image from a design this person can open into the video.
 - `video_link_session(video_id, session_id, user)`: link this person's own chat to the video so a model can edit it there.
+- `per_account(factory, path_for)`: keep a service that loads its store once as one instance per account, behind one module-level name; `factory(path)` builds it and `path_for()` names its store, e.g. `per_account(lambda _p: MyService(), lambda: os.path.join(api.data_dir, "store.json"))`.
+- `all_accounts()`: every account on this Kairos, for a background pass.
+- `as_account(account_id)`: context manager that runs background work as one account; wrap each account's pass, catching per account. Requests already run as the signed-in person's account.
 
 Bound handle members (call as `api.<name>`):
 
 - `slug`: this tab's identity.
 - `is_on`: whether current source is approved and enabled.
-- `data_dir`: this tab's runtime store in `data/tab-data/<slug>/`.
+- `data_dir`: this tab's runtime store, `tab-data/<slug>/` inside the current account's folder, so each account has its own.
 - `read_json(name, default)`: read a plain filename inside that store.
 - `write_json(name, value)`: atomically save JSON inside that store.
 - `adopt_data_file(old_name)`: migrate only this tab's legacy `<slug>.json`, including old tab-owned encrypted values.
@@ -220,9 +202,57 @@ it streams and shows permission prompts. Give `host` a fixed height. Use existin
 `.title`, `.meta`, `.btn`, `.btn.primary`, `.btn.quiet`, `.disclosure-panel`
 and theme tokens such as `--text`, `--bg-panel`, `--border`, `--accent`.
 Use currentColor stroke SVGs; the manifest icon needs no shared icon edit.
-The current `.view-constrained` maximum width is 1200px; Library pages use
-1440px. Let content shrink on phones. The existing `.tab-build-form` is a
-560px maximum-width column with 16px gaps and `.tab-build-field` labels.
+Build a view for every new interactive tab. The same `view.js` and optional
+`view.css` open on desktop and iPhone. Kairos automatically lists an enabled,
+mounted tab on paired phones after approval. A tab with `view.js` can be opened
+there without a manifest flag or separate install. Use the tab's own authenticated
+`/api/tab-<slug>/…` routes for its data and actions, so they work in the phone's
+restricted web view.
+
+Start with a single-column layout that works at 320–430px and let it grow
+on desktop using relative widths and `minmax(0, 1fr)`. Let rows of controls
+wrap. Use headings, sections, labelled inputs, real buttons, and lists for
+records. Give buttons a 44px minimum target in both directions. When data
+needs a table, use `th scope="col"` and repeat the column heading as each
+cell's `data-label` for the phone's stacked cards. Add explicit table, row group,
+row and cell roles when using this stacked layout so WebKit retains table
+semantics. Use `.tab-pill` for status, `.tab-actions` for wrapping action
+rows, `.tab-segmented` with `aria-pressed` for mutually exclusive filters,
+`.empty-state` for empty results, and `.tab-loading` with `role="status"`
+while loading. The phone applies the Night or Light palette and component
+styles automatically. Use CSS for layout and existing tokens for color.
+
+Starter for `view.js` using the Tracker route above. Wire the write actions
+your tab needs into the same layout.
+
+```js
+import { api, el } from "/static/js/api.js";
+
+export async function render(container) {
+  const title = el("header", { class: "view-header" }, [el("h2", { text: "Tracker" })]);
+  const content = el("section", { class: "card tab-section", "aria-label": "Items" });
+  container.replaceChildren(el("div", { class: "view-constrained" }, [title, content]));
+
+  async function load() {
+    content.replaceChildren(el("p", { class: "tab-loading", role: "status", text: "Loading items…" }));
+    try {
+      const items = await api("/api/tab-tracker/items");
+      if (!content.isConnected) return;
+      content.replaceChildren(items.length
+        ? el("ul", { class: "tab-list" }, items.map(item => el("li", { text: item.title })))
+        : el("p", { class: "empty-state", text: "Your tracked items will appear here." }));
+    } catch {
+      if (!content.isConnected) return;
+      content.replaceChildren(
+        el("p", { role: "alert", text: "Items could not be loaded." }),
+        el("button", { type: "button", class: "btn", text: "Try again", onclick: load })
+      );
+    }
+  }
+
+  await load();
+}
+```
 
 Read `tabs/school/` (routes, service, sync hook and view) and `tabs/crm/`
 (passive capture, background cleanup, calendar items and styles) as worked
@@ -252,12 +282,24 @@ folder survives app updates; removing/replacing source keeps saved tab data.
 Before handing it over, run this checklist using the files you wrote:
 
 - Parse `tab.json`; check required fields, matching slug, API 1 and implemented hooks. Allowed names are `start`, `stop`, `on_message`, `on_chat_turn`, `on_task_run`, `calendar_items`, `home_cards`, `task_items`, `task_context` and `complete_task`; check their signatures above.
-- If using `home_cards`, check shapes, text/number limits, unique stable IDs, at most two cards, owner filtering and cheap reads. Verify hidden-by-default cards, Layout controls and off/on placement.
+- Build the Home card (skill `build-home-card`): check its shape, text/number limits, unique stable IDs, at most two cards, owner filtering and cheap reads, and that it is off until the person adds it in Customize.
 - Check `routes.py` exposes `router`, owns its API prefix and authenticates endpoints.
 - Check all Kairos imports use only `core.tab_api`; local imports are relative.
 - Confirm every written source file is inside `custom-tabs/<slug>/` and there are no links.
 - Check initial loads, empty results and failed requests, including async actions, produce visible states.
-- Check delayed updates and cleanup, phone-width layout, and tab-owned encrypted storage if used.
+- Check delayed updates and cleanup, and tab-owned encrypted storage if used.
+- Render the phone preview at 390 CSS px in both Night and Light. For an
+  approved, mounted tab, open `/api/phone/tabs/<slug>/page?look=night` and
+  `?look=light` in a signed-in browser with a 390px viewport. For source
+  awaiting approval, preview the view and its CSS in an isolated local browser
+  harness with fixture responses and the app's phone host markup and sheets
+  (including `/static/phone/phoneTabTheme.css` last). Keep the harness outside
+  the tab's source and do not approve the tab on the person's behalf.
+  After loading, check the document and view scroller have
+  `scrollWidth <= clientWidth`, check visible buttons are at least 44px
+  wide and high, and fix any overflow in the view source. Open the main
+  controls and check the layout again. If the browser or fixture preview is
+  unavailable, report which preview remains unverified.
 - Tell the user where to review and approve it, and what sources/data it reads.
 
 ## Share it to the Kairos Store

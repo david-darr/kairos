@@ -18,6 +18,8 @@ const COLUMNS = [
 ];
 const CANCELLED = { key: "cancelled", label: "Cancelled", hint: "Stopped before completion" };
 const reduced = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// 2026-11-23 motion exception: a card that arrived or changed keeps its highlight for 1.6 s so it can be seen; that is a hold, not a transition, so it has no token.
+const HIGHLIGHT_MS = 1600;
 
 export function createBoard({ onSelect } = {}) {
   const columnsHost = el("div", { class: "swarm-board" });
@@ -116,7 +118,7 @@ export function createBoard({ onSelect } = {}) {
       if (!travel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) {
         if (entry.changed) {
           entry.card.classList.add(travel ? "swarm-card-arrived" : "swarm-card-changed");
-          timers.push(setTimeout(() => entry.card.classList.remove("swarm-card-arrived", "swarm-card-changed"), 1600));
+          timers.push(setTimeout(() => entry.card.classList.remove("swarm-card-arrived", "swarm-card-changed"), HIGHLIGHT_MS));
         }
         continue;
       }
@@ -132,7 +134,7 @@ export function createBoard({ onSelect } = {}) {
         entry.card.style.transform = "";
         if (entry.changed) {
           entry.card.classList.add("swarm-card-arrived");
-          timers.push(setTimeout(() => entry.card.classList.remove("swarm-card-arrived"), 1600));
+          timers.push(setTimeout(() => entry.card.classList.remove("swarm-card-arrived"), HIGHLIGHT_MS));
         }
       }
     }

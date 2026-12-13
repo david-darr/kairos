@@ -91,6 +91,17 @@ class Base(unittest.TestCase):
 
 
 class Inventory(Base):
+    def test_a_connector_not_added_yet_carries_the_mark_it_will_have_once_added(self):
+        from core import connector_accounts, connector_products
+        for catalog_id in ("notion", "sentry"):
+            row = self.app(f"catalog:{catalog_id}")
+            self.assertEqual(row["connector"]["mark"], catalog_id)
+            self.assertEqual(row["connector"]["color"], connector_products.COLORS[catalog_id])
+            entry = next(e for e in connector_products.catalog() if e["id"] == catalog_id)
+            added = integrations.create_mcp_server(entry["name"], "http", url=entry["url"])
+            self.assertEqual(connector_accounts.describe(added)["mark"], row["connector"]["mark"], "same mark before and after adding")
+            integrations.delete_integration(added["id"])
+
     def test_every_kind_of_app_appears_with_a_state_and_a_category(self):
         server = bot_mcp_config.save({"name": "acme", "transport": "http", "url": "https://mcp.acme.test/mcp"})
         found = self.inventory()
@@ -172,6 +183,28 @@ class Inventory(Base):
         self.assertEqual(self.app("whop")["state"], "available")
         added = bot_mcp_config.save({"name": "whop", "transport": "http", "url": "https://mcp.whop.com/mcp", "enabled": False})
         self.assertEqual((self.app("whop")["state"], self.app("whop")["integration_id"]), ("added", added["id"]))
+
+
+class EditThroughIntegrations(Base):
+    """A server the bots editor cannot store (capitals, a token, a sign-in with no client block) is edited through /api/integrations:
+    replace_id keeps the record, keep_api_key keeps its token, auth "oauth" and the sign-in survive (2026-11-17)."""
+
+    def test_replace_keeps_token_auth_and_settings(self):
+        first = integrations.create_mcp_server("GitHub", "http", url="https://api.githubcopilot.com/mcp/", api_key="tok-123", auth="oauth")
+        stored = integrations._load()[first["id"]]
+        stored["call_timeout_minutes"] = 7
+        stored["oauth"] = {"token": "kept"}
+        integrations.write_json_atomic(integrations.integrations_file(), {**integrations._load(), first["id"]: stored})
+        again = integrations.create_mcp_server("GitHub", "http", url="https://api.githubcopilot.com/mcp/", api_key=None, auth="oauth",
+                                               replace_id=first["id"], keep_api_key=True)
+        self.assertEqual(again["id"], first["id"])
+        record = integrations._load()[first["id"]]
+        self.assertEqual(record["api_key_encrypted"], stored["api_key_encrypted"], "the saved token is kept when none is sent")
+        self.assertEqual(record["auth"], "oauth")
+        self.assertEqual(record["call_timeout_minutes"], 7)
+        self.assertEqual(record["oauth"], {"token": "kept"}, "the same url and auth keep the sign-in")
+        cleared = integrations.create_mcp_server("GitHub", "http", url="https://api.githubcopilot.com/mcp/", api_key=None, auth="oauth", replace_id=first["id"])
+        self.assertIsNone(integrations._load()[cleared["id"]]["api_key_encrypted"], "without keep_api_key a blank token clears it, as before")
 
 
 class Authorize(Base):

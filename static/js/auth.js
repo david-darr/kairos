@@ -19,9 +19,11 @@ import { restoreWelcomeAppearance } from "./appearance.js";
 // A development copy (scripts/dev_instance.py) names itself on the sign-in
 // card too, so a password is never typed into the wrong window by mistake.
 let appName = "Kairos";
+let minPasswordLength = 12;
 export async function run(overlay) {
   restoreWelcomeAppearance();
   const status = await api("/api/auth/status");
+  minPasswordLength = status.min_password_length || minPasswordLength;
   if (status.instance) appName = `Kairos (${status.instance})`;
   if (status.local_access_locked) {
     // Accounts are off and this page is not the Kairos app window, so the
@@ -34,8 +36,15 @@ export async function run(overlay) {
 
   await new Promise((resolve) => {
     if (status.setup_required) renderSetup(overlay, resolve);
-    else renderLogin(overlay, resolve);
+    else renderLogin(overlay, resolve, { chooser: true });
   });
+}
+
+// "Add another account" from the switcher (accountSwitcher.js), or the password again for one whose remembered
+// sign-in expired: the same sign-in card over the app, with a way back.
+export function renderAddAccount(overlay, { username = '', reason = '', onCancel, onDone }) {
+  renderLogin(overlay, onDone, { username, reason, onCancel,
+    title: username ? `Sign in to ${username}` : 'Add another account' });
 }
 
 function renderLocalAccessLocked(overlay) {
@@ -67,7 +76,7 @@ function card(children) {
 
 function renderSetup(overlay, onDone) {
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
-  const passInput = el("input", { type: "password", placeholder: "Password", autocomplete: "new-password" });
+  const passInput = el("input", { type: "password", placeholder: `Password (${minPasswordLength}+ characters)`, autocomplete: "new-password" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
 
   const submit = async () => {
@@ -99,8 +108,9 @@ function renderSetup(overlay, onDone) {
   userInput.focus();
 }
 
-function renderLogin(overlay, onDone) {
+function renderLogin(overlay, onDone, { chooser = false, username = '', reason = '', title = '', onCancel = null } = {}) {
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
+  userInput.value = username;
   const passInput = el("input", { type: "password", placeholder: "Password", autocomplete: "current-password" });
   const totpInput = el("input", { placeholder: "2FA code", style: "display:none;" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
@@ -127,38 +137,54 @@ function renderLogin(overlay, onDone) {
   passInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
 
   overlay.innerHTML = "";
-  overlay.appendChild(card([
-    el("h2", { text: appName }),
-    el("div", { class: "sub", text: "Sign in to continue." }),
+  const host = card([
+    el("h2", { text: title || appName }),
+    el("div", { class: "sub", text: reason || (title ? "It joins the accounts on this device. Switch between them with one click." : "Sign in to continue.") }),
     userInput,
     passInput,
     totpInput,
     err,
     el("div", { class: "onboarding-actions" }, [
-      el("div", {}),
+      onCancel ? el("button", { class: "btn quiet", text: "Cancel", onclick: onCancel }) : el("div", {}),
       el("button", { class: "btn", text: "Log In", onclick: submit }),
     ]),
     backLink("Forgot password?", () => renderForgotPassword(overlay, onDone)),
-  ]));
-  userInput.focus();
+  ]);
+  overlay.appendChild(host);
+  if (onCancel) host.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } });
+  (username ? passInput : userInput).focus();
+  // Signed out, with other accounts still signed in on this device: they are one click away, as on the switcher.
+  if (chooser) import("./accountSwitcher.js").then(async (switcher) => {
+    const device = await switcher.loadDeviceAccounts();
+    if (!device.enabled || !device.accounts.length || !host.isConnected) return;
+    const list = el("div", { class: "acct-chooser", role: "group", "aria-label": "Accounts on this device" });
+    for (const account of device.accounts) {
+      const pick = el("button", { type: "button", class: "acct-chooser-row", "data-account": account.username,
+        onclick: () => {
+          if (account.expired) { userInput.value = account.username; passInput.focus(); err.textContent = "That sign-in has expired. Enter the password."; return; }
+          switcher.switchAccount(account.username, { fromSignIn: true });
+        } }, [
+        el("span", { class: "acct-chip", "aria-hidden": "true" }, [el("span", { class: "acct-chip-initial", text: account.username.slice(0, 1).toUpperCase() })]),
+        el("span", { class: "acct-row-name", text: account.username }),
+        el("span", { class: "meta", text: account.expired ? "Sign in again" : account.pin ? "PIN" : "Signed in" }),
+      ]);
+      if (/^[a-z]{2,16}$/.test(account.color || "")) pick.querySelector(".acct-chip").style.setProperty("--chip-color", `var(--acct-${account.color})`);
+      list.append(pick);
+    }
+    host.querySelector(".sub").after(el("div", { class: "acct-chooser-label meta", text: "Signed in on this device" }), list,
+      el("div", { class: "acct-chooser-label meta", text: "Or sign in to another account" }));
+  }).catch(() => {});
 }
 
-// Forgot password (David's ask 2026-09-10): there's no per-user email field
-// anywhere in auth.json, so identity is checked against whatever's already
-// configured in the Email tab instead - enter a username plus an address
-// that matches one of those accounts, and a 6-digit code goes out through
-// that same account's own SMTP. Two steps, same shape as TOTP's
-// enroll-then-confirm flow: request the code, then redeem it.
+// Request a code for the account's verified recovery address, then redeem it.
 function renderForgotPassword(overlay, onDone) {
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
-  const emailInput = el("input", { placeholder: "Connected email address", type: "email", autocomplete: "email" });
+  const emailInput = el("input", { placeholder: "Verified recovery email", type: "email", autocomplete: "email" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
-  const info = el("div", { class: "meta", style: "min-height: 18px; margin-top: 8px;" });
-
   const submit = async () => {
-    err.textContent = ""; info.textContent = "";
+    err.textContent = "";
     if (!userInput.value.trim() || !emailInput.value.trim()) {
-      err.textContent = "Enter both your username and the connected email.";
+      err.textContent = "Enter your username and verified recovery email.";
       return;
     }
     try {
@@ -166,12 +192,7 @@ function renderForgotPassword(overlay, onDone) {
         method: "POST",
         body: JSON.stringify({ username: userInput.value.trim(), email: emailInput.value.trim() }),
       });
-      // Deliberately the same message whether or not anything actually
-      // matched server-side - the backend already made that choice
-      // (routes/auth_routes.py), the UI just displays it as-is rather than
-      // inferring anything from it.
-      info.textContent = r.message;
-      renderResetCode(overlay, userInput.value.trim(), onDone);
+      renderResetCode(overlay, userInput.value.trim(), r.message, onDone);
     } catch (e) {
       err.textContent = e.message.replace(/^\d+: /, "");
     }
@@ -181,11 +202,10 @@ function renderForgotPassword(overlay, onDone) {
   overlay.innerHTML = "";
   overlay.appendChild(card([
     el("h2", { text: "Reset password" }),
-    el("div", { class: "sub", text: "Enter your username and the email address already connected in the Email tab. If they match, a code goes out to that address." }),
+    el("div", { class: "sub", text: "Enter your username and the recovery email you verified in Account settings." }),
     userInput,
     emailInput,
     err,
-    info,
     el("div", { class: "onboarding-actions" }, [
       el("div", {}),
       el("button", { class: "btn", text: "Send code", onclick: submit }),
@@ -195,9 +215,9 @@ function renderForgotPassword(overlay, onDone) {
   userInput.focus();
 }
 
-function renderResetCode(overlay, username, onDone) {
-  const codeInput = el("input", { placeholder: "6-digit code", autocomplete: "one-time-code", inputmode: "numeric" });
-  const passInput = el("input", { type: "password", placeholder: "New password (8+ characters)", autocomplete: "new-password" });
+function renderResetCode(overlay, username, message, onDone) {
+  const codeInput = el("input", { placeholder: "10-digit code", autocomplete: "one-time-code", inputmode: "numeric" });
+  const passInput = el("input", { type: "password", placeholder: `New password (${minPasswordLength}+ characters)`, autocomplete: "new-password" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
 
   const submit = async () => {
@@ -217,7 +237,7 @@ function renderResetCode(overlay, username, onDone) {
   overlay.innerHTML = "";
   overlay.appendChild(card([
     el("h2", { text: "Enter your code" }),
-    el("div", { class: "sub", text: `Check the inbox for the email you entered. The code expires in 15 minutes.` }),
+    el("div", { class: "sub", text: `${message} The code expires in 15 minutes.` }),
     codeInput,
     passInput,
     err,

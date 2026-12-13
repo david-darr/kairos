@@ -16,12 +16,12 @@ import logging
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from core import model_catalog, model_endpoints, projects
+from core import accounts as app_accounts, cli_env, model_catalog, model_endpoints, projects
 from core.swarm import accounts, architect
 from core.swarm.adapters import WorkerContext, build_worker, capability_for
 from core.swarm.budget import BudgetLimit
 from core.swarm.checkpoints import download_handoff
-from core.swarm.models import Conflict, NotFound, PersistenceFault
+from core.swarm.models import Conflict, LeaseLost, NotFound, PersistenceFault
 from core.swarm.memory import SwarmMemory
 from core.swarm.runtime import SwarmRuntime
 from core.swarm.store import SwarmStore
@@ -61,6 +61,7 @@ class SwarmService:
         self.cycles = {}
         self.scheduler = None
         self._retry_task = None
+        self._recovery_task = None
 
     async def start(self):
         try:
@@ -70,7 +71,7 @@ class SwarmService:
             # acknowledge an interrupt mid-turn at all, at 5 seconds or at 25,
             # so a pause takes the short path and records an honest unknown
             # rather than waiting for an acknowledgement that never comes.
-            self.runtime = SwarmRuntime(self.store, self.directory / "systems", poll_interval=1, stop_timeout=12)
+            self.runtime = self._new_runtime()
             await self.runtime.start()
             self.scheduler = asyncio.create_task(self._schedule_loop())
         except Conflict as exc:
@@ -89,19 +90,24 @@ class SwarmService:
             self.fault = exc
             logger.exception("Swarm unavailable; other app features remain available")
 
+    def _new_runtime(self):
+        return SwarmRuntime(self.store, self.directory / "systems", poll_interval=1, stop_timeout=12)
+
     async def _retry_start(self):
-        """Background retry for the Conflict case above. Reuses the same
-        SwarmRuntime instance — its start() is safe to call again as long as
-        the first attempt never set self.generation (Conflict raises before
-        that assignment), so nothing needs re-constructing. Only a Conflict
-        is worth retrying: it means the lease is still held, which is a fact
-        that can change on its own. Any other exception here means a real
-        problem, not a lease race, so it's reported and given up on exactly
-        like the single-attempt path above."""
+        """Background retry for the Conflict case above, with a fresh
+        SwarmRuntime each attempt: reusing one is unsafe once a failed attempt
+        has set its generation (a Conflict from _observe after acquiring),
+        since start() then refuses with "Runtime already started" forever.
+        Only a Conflict is worth retrying: it means the lease is still held,
+        which is a fact that can change on its own. Any other exception here
+        means a real problem, not a lease race, so it's reported and given up
+        on exactly like the single-attempt path above."""
         while True:
             await asyncio.sleep(RUNTIME_RETRY_SECONDS)
+            fresh = self._new_runtime()
             try:
-                await self.runtime.start()
+                await fresh.start()
+                self.runtime = fresh
             except Conflict:
                 continue
             except Exception as exc:
@@ -111,6 +117,59 @@ class SwarmService:
             self.fault = None
             self.scheduler = asyncio.create_task(self._schedule_loop())
             logger.info("Swarm runtime lease acquired after retry; Swarm is now available")
+            return
+
+    def _watch_runtime(self):
+        """Start recovery once if the running runtime lost its own lease.
+
+        Only a lost lease is healed here: it can lapse with nothing wrong (the
+        machine slept past the TTL), and a fresh runtime is the safe answer
+        because starting one already moves started work to unknown and pauses
+        its company for the owner's review. A storage fault (a failed sqlite
+        call sets the store's sticky fault) stays down: the cause is unknown
+        and retrying could repeat a half-written step.
+        """
+        runtime = self.runtime
+        if (runtime is None or not isinstance(runtime.fault, LeaseLost) or self.fault
+                or (self._recovery_task and not self._recovery_task.done())):
+            return
+        logger.warning("Swarm runtime lost its lease; recovering with a new runtime")
+        self._recovery_task = asyncio.create_task(self._recover_runtime(runtime))
+
+    async def _recover_runtime(self, dead):
+        """Replace a runtime whose lease went stale, the way _retry_start does
+        for a startup conflict: a held lease (Conflict) is retried every
+        RUNTIME_RETRY_SECONDS, anything else is reported and given up on.
+
+        The dead runtime's cycles are cancelled first. Left alone they would
+        keep looping against a runtime that refuses all work, and could end
+        their missions as stalled when nothing was wrong with the work."""
+        try:
+            cycles = list(self.cycles.values())
+            for cycle in cycles:
+                cycle.cancel()
+            if cycles:
+                await asyncio.gather(*cycles, return_exceptions=True)
+            await dead.close()
+        except Exception:
+            logger.exception("Swarm: closing the failed runtime raised; continuing with recovery")
+        told = False
+        while True:
+            fresh = self._new_runtime()
+            try:
+                await fresh.start()
+            except Conflict as exc:
+                if not told:  # once, not every RUNTIME_RETRY_SECONDS for as long as another process holds it
+                    logger.warning("Swarm runtime lease still held; retrying every %ss: %s", RUNTIME_RETRY_SECONDS, exc)
+                    told = True
+                await asyncio.sleep(RUNTIME_RETRY_SECONDS)
+                continue
+            except Exception as exc:
+                self.fault = exc
+                logger.exception("Swarm recovery failed for a reason other than a held lease; giving up")
+                return
+            self.runtime = fresh
+            logger.info("Swarm runtime recovered with a new lease; Swarm is available again")
             return
 
     def status(self, system_id=None):
@@ -153,7 +212,9 @@ class SwarmService:
         base_url, model, api_key, num_ctx = model_endpoints.resolve_runtime(endpoint_id)
         return {"id": endpoint_id, "name": record.get("name") or endpoint_id,
                 "kind": record.get("kind") or "api", "base_url": base_url, "model": model,
-                "api_key": api_key, "num_ctx": num_ctx}
+                "api_key": api_key, "num_ctx": num_ctx,
+                "shared": bool(record.get("shared")), "owner_account": record.get("owner_account"),
+                "cli_sign_in": record.get("cli_sign_in")}
 
     @staticmethod
     def _connection(endpoint_id):
@@ -190,7 +251,8 @@ class SwarmService:
             if not reason and endpoint.get("kind") == "codex_cli":
                 from core.swarm.adapters.codex_worker import installation_blocker, model_record
                 reason = installation_blocker()
-                if not reason and model_record(agent.get("model") or endpoint.get("model")) is None:
+                home = cli_env.codex_dir(cli_env.account_for_endpoint(model_endpoints.get_endpoint(endpoint["id"])))
+                if not reason and model_record(agent.get("model") or endpoint.get("model"), home) is None:
                     reason = "Choose an available model from the Codex CLI catalog."
             if reason:
                 problems.append(f"{agent['name']} ({endpoint['name']}): {reason}")
@@ -233,11 +295,10 @@ class SwarmService:
 
     @staticmethod
     def _memory_owner_scope(owner):
-        """Whose chats a company's memory search may read: None means all (an admin or
-        accounts off); otherwise the company owner, so a member's company finds only theirs."""
-        from core.auth import auth_enabled, auth_manager
-        if owner and auth_manager.is_admin(owner):
-            return None
+        """Whose chats a company's memory search may read: the company owner's, admin or not. Chats
+        live per account and the cycle runs as the owner's account, so nobody searches everyone's.
+        None only when accounts are off and there is no owner (the one local user's chats)."""
+        from core.auth import auth_enabled
         if not owner and not auth_enabled():
             return None
         return owner or ""
@@ -245,7 +306,9 @@ class SwarmService:
     def _worker_factory(self, system_id):
         system = self.store.get_system(system_id)
         configuration = json.loads(system.get("configuration") or "{}")
-        memory = SwarmMemory(configuration.get("memory"), self._memory_owner_scope(system.get("owner")))
+        from core.accounts import account_for_owner
+        memory = SwarmMemory(configuration.get("memory"), self._memory_owner_scope(system.get("owner")),
+                             account=account_for_owner(system.get("owner")))
         scheduled = configuration.get("mode") == "scheduled"
         scratch = self.directory / "systems" / system_id / "work"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -264,7 +327,8 @@ class SwarmService:
                                          memory=memory, scheduled=scheduled,
                                          jarvis_agent_id=agent.get("jarvis_agent_id")),
                 scratch_dir=str(scratch), model=agent.get("model") or endpoint.get("model") or None,
-                effort=agent.get("effort") or None, env={}))
+                effort=agent.get("effort") or None,
+                env=cli_env.homes(cli_env.account_for_endpoint(endpoint))))
 
         return factory
 
@@ -283,27 +347,28 @@ class SwarmService:
         """Linked teammates follow their agent's current name and role; a
         deleted agent leaves an ordinary teammate behind."""
         from services.agent_service import agent_service
+        owner = self.store.get_system(system_id).get("owner")
         for member in self.store.team(system_id):
             agent_id = member.get("jarvis_agent_id")
             if not agent_id:
                 continue
             agent = agent_service.get(agent_id)
             if agent is None:
-                self.store.unlink_agent(agent_id)
+                self.store.unlink_agent(agent_id, owner)
             elif (member["name"], member["role"]) != (agent["name"], _role(agent, member["is_lead"])):
-                self.store.agent_renamed(agent_id, agent["name"], _role(agent, member["is_lead"]))
+                self.store.agent_renamed(agent_id, agent["name"], _role(agent, member["is_lead"]), owner)
 
-    def agent_changed(self, agent, *, deleted=False):
+    def agent_changed(self, agent, owner=None, *, deleted=False):
         """An agent was renamed or deleted (routes/agent_routes.py). Each
         cycle also runs refresh_links, so a change made while Swarm was
         unavailable is still picked up before the team works again."""
         if self.store is None:
             return
         if deleted:
-            self.store.unlink_agent(agent["id"])
+            self.store.unlink_agent(agent["id"], owner)
             return
-        for team in self.store.teams_for_agent(agent["id"]):
-            self.store.agent_renamed(agent["id"], agent["name"], _role(agent, team["is_lead"]))
+        for team in self.store.teams_for_agent(agent["id"], owner):
+            self.store.agent_renamed(agent["id"], agent["name"], _role(agent, team["is_lead"]), owner)
 
     def sync_agents(self, system_id):
         """Carry new team events back to the linked agents, once each.
@@ -382,8 +447,18 @@ class SwarmService:
         """An owner's answer that arrived through an agent's inbox (the app,
         Discord or a connector), delivered as an owner message."""
         owner = self.store.get_system(system_id)["owner"]
-        return self.message(owner, system_id, body, "answer:" + hashlib.sha256(
-            f"{system_id}:{body}:{self.store.clock()}".encode()).hexdigest()[:24])
+        acct = self._owner_account(owner)
+        if acct is None:
+            raise ValueError("this company's owner no longer exists")
+        with app_accounts.as_account(acct):
+            return self.message(owner, system_id, body, "answer:" + hashlib.sha256(
+                f"{system_id}:{body}:{self.store.clock()}".encode()).hexdigest()[:24])
+
+    @staticmethod
+    def _owner_account(owner):
+        """The account a company's background work runs as: its owner's, or None when that user is
+        gone. Never another account's: a company with no owner account does no background work."""
+        return app_accounts.account_for_owner(owner)
 
     FIRST_OBJECTIVE = "Read the owner's messages and the mission, then assign the work to your team."
     NEXT_OBJECTIVE = ("Review what this company has produced against its mission. If the mission is met, "
@@ -579,6 +654,24 @@ class SwarmService:
             logger.exception("swarm: syncing the team's agents failed; it is retried after the next cycle")
 
     async def _cycle(self, system_id):
+        """One company's work, run as its owner's account (workers, memory, bridges and every task they
+        start copy this context)."""
+        try:
+            owner = self.store.get_system(system_id).get("owner")
+            acct = self._owner_account(owner)
+        except Exception:
+            logger.exception("swarm: could not read the company's owner; its cycle is skipped")
+            self.cycles.pop(system_id, None)
+            return
+        if acct is None:
+            logger.warning("swarm: company %s belongs to %r, who no longer exists; its work is skipped",
+                           system_id, owner)
+            self.cycles.pop(system_id, None)
+            return
+        with app_accounts.as_account(acct):
+            await self._cycle_as_owner(system_id)
+
+    async def _cycle_as_owner(self, system_id):
         try:
             self.refresh_links(system_id)
             while True:
@@ -658,23 +751,40 @@ class SwarmService:
                 fresh = self.store.get_system(system["id"])
                 if fresh["state"] == "paused" or self.store.mission_concluded(system["id"]):
                     continue
-                if self.agent_blockers(system["id"]):
+                acct = self._owner_account(system.get("owner"))
+                if acct is None:
+                    logger.warning("swarm: scheduled company %s belongs to %r, who no longer exists; skipped",
+                                   system["id"], system.get("owner"))
                     continue
-                if fresh["state"] == "stopped":
-                    self.store.reopen_for_start(system["id"])
-                    fresh = self.store.get_system(system["id"])
-                if fresh["state"] != "idle" or system["id"] in self.cycles:
-                    continue
-                self._seed_run(system["id"], shift_id=shift["id"])
-                self._dispatch(system["id"])
+                with app_accounts.as_account(acct):
+                    if self.agent_blockers(system["id"]):
+                        continue
+                    if fresh["state"] == "stopped":
+                        self.store.reopen_for_start(system["id"])
+                        fresh = self.store.get_system(system["id"])
+                    if fresh["state"] != "idle" or system["id"] in self.cycles:
+                        continue
+                    self._seed_run(system["id"], shift_id=shift["id"])
+                    self._dispatch(system["id"])
 
     async def _schedule_loop(self):
+        """Tick schedules while Swarm is available. While it is not, say so once
+        (and once more on recovery) instead of a traceback every poll."""
+        available = True
         try:
             while True:
-                try:
-                    await self.tick_schedules()
-                except Exception:
-                    logger.exception("Swarm schedule tick failed; persisted work remains available")
+                self._watch_runtime()
+                if self.status()["available"]:
+                    if not available:
+                        logger.info("Swarm is available again; schedule ticks resume")
+                        available = True
+                    try:
+                        await self.tick_schedules()
+                    except Exception:
+                        logger.exception("Swarm schedule tick failed; persisted work remains available")
+                elif available:
+                    logger.warning("Swarm is unavailable; schedule ticks are paused until it recovers")
+                    available = False
                 await asyncio.sleep(SCHEDULE_POLL_SECONDS)
         except asyncio.CancelledError:
             pass
@@ -882,6 +992,10 @@ class SwarmService:
 
     async def close(self):
         try:
+            if self._recovery_task:
+                self._recovery_task.cancel()
+                await asyncio.gather(self._recovery_task, return_exceptions=True)
+                self._recovery_task = None
             if self._retry_task:
                 self._retry_task.cancel()
                 await asyncio.gather(self._retry_task, return_exceptions=True)

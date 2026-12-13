@@ -19,11 +19,16 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from core.constants import BASE_DIR, DATA_DIR
+from core import accounts
+from core.constants import BASE_DIR
 
 logger = logging.getLogger(__name__)
 
-SKILLS_DIR = os.path.join(DATA_DIR, "skills")
+SKILLS_DIR = None  # test override; normally the current account's skills folder
+
+
+def skills_dir() -> str:
+    return SKILLS_DIR or accounts.path("skills")
 
 # Skills that ship with the app (David's ask 2026-09-03). They live here
 # rather than in data/skills because data/ is deliberately excluded from
@@ -37,7 +42,11 @@ _LEGACY_SEED_HASHES = {
     # Every shipped version (git log of skill_templates/build-custom-tab), plus
     # the pre-bundling 2026-09-07 draft that early installs already had under
     # this slug, which seeding then refused to overwrite.
-    "build-custom-tab": {"cb601557a8d3156a08a2a10d5f6a753ca075e16c36259925250ffccfb77fd125",  # before the video tab_api (2026-11-04)
+    "build-custom-tab": {"9d04a12ce94b0ffe548fcb34b781fc2adf93a598239f277fda6668858716d81a",  # before the phone preview and starter
+                         "5f44bec885b403612b8ac26b33691520963a96d4a032ac8c6d7e20df65a742a4",  # before the Home card moved to build-home-card (2026-11-17)
+                         "d8b2798ebd65997fa039e6c9682ba2f711cccdd529739ffc8a335672b2bc1471",  # before video_narration_peaks (2026-11-10)
+                         "5c25edf522860b764fe9287895aea9508da5a2332a3097a5a3aa39b1513bd3af",  # before per-account tab data (2026-11-06)
+                         "cb601557a8d3156a08a2a10d5f6a753ca075e16c36259925250ffccfb77fd125",  # before the video tab_api (2026-11-04)
                          "9208f6c1ecd88727c39e4da118b643adda15ab4d6b9fcff5be2ffe91c678ac50",
                          "b3099ef75916ad7fcb0ad94ede4e39f268db52d6bb6ea261172dc60c38940a60",
                          "3a9fe0fa1ecda46b4c6a9ef85249d97656896d04148959b52adb7578af88d1d9",
@@ -77,7 +86,7 @@ def _skill_path(slug: str) -> str:
     """The one place a slug becomes a path, so the one place it is checked."""
     if not isinstance(slug, str) or not _VALID_SLUG_RE.fullmatch(slug):
         raise ValueError(f"invalid skill name: {slug!r}")
-    return os.path.join(SKILLS_DIR, slug, "SKILL.md")
+    return os.path.join(skills_dir(), slug, "SKILL.md")
 
 
 class SkillUnreadable(ValueError):
@@ -165,22 +174,40 @@ def seed_default_skills() -> list[str]:
     ever seeded once. Refresh SKILL.md only while it still matches the last
     seed (or a known old bundled copy); never replace edits or resurrect deletions.
 
-    Returns the slugs actually seeded this call.
+    Seeds every account (each has its own skills folder); the first admin's
+    account keeps its tracking in the install settings, every other account
+    in its own settings. Returns the slugs actually seeded this call.
     """
+    seeded = []
+    for account_id in accounts.all_accounts():
+        with accounts.as_account(account_id):
+            for slug in _seed_account(account_id):
+                if slug not in seeded:
+                    seeded.append(slug)
+    return seeded
+
+
+def _seed_account(account_id: str) -> list[str]:
     from core import settings as settings_store
 
     if not os.path.isdir(SKILL_TEMPLATES_DIR):
         return []
 
-    already = set(settings_store.get_setting("seeded_skills") or [])
-    hashes = dict(settings_store.get_setting("seeded_skill_hashes") or {})
+    is_first = account_id == accounts.local_account()
+
+    def read(key):
+        return (settings_store.get_setting(key) if is_first
+                else settings_store.get_account_setting(key, account_id))
+
+    already = set(read("seeded_skills") or [])
+    hashes = dict(read("seeded_skill_hashes") or {})
     old_hashes = hashes.copy()
     seeded = []
     for slug in sorted(os.listdir(SKILL_TEMPLATES_DIR)):
         template_dir = os.path.join(SKILL_TEMPLATES_DIR, slug)
         if not os.path.isdir(template_dir):
             continue
-        target_dir = os.path.join(SKILLS_DIR, slug)
+        target_dir = os.path.join(skills_dir(), slug)
         try:
             src_skill = os.path.join(template_dir, "SKILL.md")
             dst_skill = os.path.join(target_dir, "SKILL.md")
@@ -205,7 +232,7 @@ def seed_default_skills() -> list[str]:
                     relative = src.relative_to(template_dir)
                     dst = Path(target_dir) / relative
                     # Never follow links or clobber user files, including guides.
-                    if _linked(src) or any(_linked(part) for part in [dst, *dst.parents]):
+                    if _linked(src) or _link_within(skills_dir(), dst):
                         continue
                     if not dst.exists():
                         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -219,7 +246,11 @@ def seed_default_skills() -> list[str]:
             logger.exception("skills_service: couldn't seed bundled skill '%s'", slug)
 
     if seeded or hashes != old_hashes:
-        settings_store.update_settings(seeded_skills=sorted(already | set(seeded)), seeded_skill_hashes=hashes)
+        fields = {"seeded_skills": sorted(already | set(seeded)), "seeded_skill_hashes": hashes}
+        if is_first:
+            settings_store.update_settings(**fields)
+        else:
+            settings_store.update_account_settings(account_id, **fields)
     if seeded:
         logger.info("skills_service: seeded bundled skills %s", ", ".join(seeded))
     return seeded
@@ -227,6 +258,13 @@ def seed_default_skills() -> list[str]:
 
 def _linked(path):
     return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _link_within(root, path) -> bool:
+    """A link at root or anywhere below it on the way to path. Links above root are the system's (macOS's /var ->
+    /private/var) and are not refused (core/links.py link_within)."""
+    from core.links import link_within
+    return link_within(root, path, lambda part: _linked(Path(part)))
 
 
 def read_supporting_file(slug: str, relative: str) -> str:
@@ -239,7 +277,7 @@ def read_supporting_file(slug: str, relative: str) -> str:
     target = skill_root / relative
     if target.suffix.lower() not in {".md", ".txt", ".json"}:
         raise ValueError("Only text reference files can be read with read_skill")
-    if any(_linked(part) for part in [target, *target.parents]) or not target.resolve().is_relative_to(skill_root.resolve()):
+    if _link_within(skills_dir(), target) or not target.resolve().is_relative_to(skill_root.resolve()):
         raise ValueError("Skill references cannot contain links or escape their folder")
     if not target.is_file() or target.stat().st_size > 400000:
         raise ValueError("Skill reference is missing or exceeds the text limit")
@@ -248,10 +286,10 @@ def read_supporting_file(slug: str, relative: str) -> str:
 
 def list_skills() -> list[dict]:
     from core import addons
-    if not os.path.isdir(SKILLS_DIR):
+    if not os.path.isdir(skills_dir()):
         return []
     skills = []
-    for slug in sorted(os.listdir(SKILLS_DIR)):
+    for slug in sorted(os.listdir(skills_dir())):
         # A folder the app could not have created (dotfiles, hand-made names)
         # is skipped rather than failing the whole listing.
         if not _VALID_SLUG_RE.fullmatch(slug) or not addons.skill_available(slug):
@@ -335,15 +373,15 @@ def import_skill(filename: str, raw_content: str, confirmed: bool = False, *,
         from core import tab_folders
         from core.store_schema import safe_path
         destination = Path(path).parent
-        if tab_folders.is_link(SKILLS_DIR) or tab_folders.is_link(str(destination)):
+        if tab_folders.is_link(skills_dir()) or tab_folders.is_link(str(destination)):
             raise ValueError("Skill destination cannot be a link")
         if destination.exists():
             tab_folders.code_files(str(destination), user=False)
             if not replace:
                 raise FileExistsError(f"skill '{slug}' already exists")
-        os.makedirs(SKILLS_DIR, exist_ok=True)
-        staged = Path(SKILLS_DIR) / (".install-" + uuid.uuid4().hex)
-        backup = Path(SKILLS_DIR) / (".previous-" + uuid.uuid4().hex)
+        os.makedirs(skills_dir(), exist_ok=True)
+        staged = Path(skills_dir()) / (".install-" + uuid.uuid4().hex)
+        backup = Path(skills_dir()) / (".previous-" + uuid.uuid4().hex)
         staged.mkdir()
         try:
             (staged / "SKILL.md").write_text(rendered, encoding="utf-8")
@@ -373,13 +411,16 @@ def import_skill(filename: str, raw_content: str, confirmed: bool = False, *,
             "scan": scan["verdict"]}
 
 
-def delete_skill(slug: str) -> None:
+def delete_skill(slug: str) -> bool:
+    """Remove a skill from this account; False when it does not exist here."""
     path = _skill_path(slug)
-    if os.path.exists(path):
-        from core import tab_folders
-        # Bundle files share the same checked folder as SKILL.md.
-        tab_folders.code_files(os.path.dirname(path), user=False)
-        skill_dir = os.path.dirname(path)
-        shutil.rmtree(skill_dir)
-        from services import skill_curator
-        skill_curator.forget(slug)
+    if not os.path.exists(path):
+        return False
+    from core import tab_folders
+    # Bundle files share the same checked folder as SKILL.md.
+    tab_folders.code_files(os.path.dirname(path), user=False)
+    skill_dir = os.path.dirname(path)
+    shutil.rmtree(skill_dir)
+    from services import skill_curator
+    skill_curator.forget(slug)
+    return True

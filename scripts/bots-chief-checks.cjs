@@ -14,7 +14,7 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
   const restore = await isolateBotsCheck({ js, demoState }, { botsChief: chief });
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { const box = document.createElement('div'); box.id = 'chief-host'; box.dataset.appMode = 'bots';
       box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:420px;height:100vh;overflow:auto;z-index:9999;background:var(--bots-app, #fff)';
       box.innerHTML = '<div id="chief-row"></div><div id="chief-setup"></div>'; document.body.append(box); })()`);

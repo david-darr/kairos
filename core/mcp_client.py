@@ -17,6 +17,7 @@ tool held for review there - new or changed since it was pinned - is left
 out of what a chat is offered.
 """
 import logging
+import contextvars
 import re
 import asyncio
 import concurrent.futures
@@ -37,17 +38,25 @@ _NAME_OK = re.compile(r"[^a-zA-Z0-9_-]")
 def _target(config: dict):
     from mcp.client.stdio import StdioServerParameters
     if config.get("type") == "stdio":
+        from core import accounts
+        accounts.require_machine_access("A local MCP command")
         return StdioServerParameters(command=config["command"], args=list(config.get("args") or []),
                                      env=config.get("env") or None)
     headers = config.get("headers") or {}
+    from core import net_guard
+    # An account without machine access: every connection resolves once, is checked, and goes to that address
+    # (core/net_guard.py), so a name cannot answer public to the check and private to the connection.
+    guarded = net_guard.guarded()
     if config.get("type") == "sse":
         from mcp.client.sse import sse_client
+        if guarded:
+            return sse_client(config["url"], headers=headers or None,
+                              httpx_client_factory=lambda headers=None, timeout=None, auth=None: net_guard.client(headers=headers, timeout=timeout, auth=auth))
         return sse_client(config["url"], headers=headers or None)
-    if not headers:
+    if not headers and not guarded:
         return config["url"]
-    import httpx2
     from mcp.client.streamable_http import streamable_http_client
-    return streamable_http_client(config["url"], http_client=httpx2.AsyncClient(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
+    return streamable_http_client(config["url"], http_client=net_guard.client(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
 
 
 def _client(config: dict, timeout: float):
@@ -55,18 +64,46 @@ def _client(config: dict, timeout: float):
     return Client(_target(config), read_timeout_seconds=timeout)
 
 
-def _read_only(tool) -> Optional[bool]:
-    """The server's own read-only claim for a tool, or None when it made none."""
-    hint = getattr(getattr(tool, "annotations", None), "read_only_hint", None)
+def _read_only(tool, name: str = "read_only_hint") -> Optional[bool]:
+    """The server's own claim for a tool (read-only, destructive, open-world), or None when it made none."""
+    hint = getattr(getattr(tool, "annotations", None), name, None)
     return hint if isinstance(hint, bool) else None
+
+
+ICON_TYPES = ("image/png", "image/jpeg", "image/webp", "image/svg+xml")
+MAX_ICON = 48_000
+
+
+def server_icon(info) -> str:
+    """The server's own icon from its server info (MCP Implementation.icons), only as an inline data: image of a plain
+    image type and a bounded size; '' otherwise. A remote icon address is never fetched (no hotlinking); the UI draws
+    the data: image in an <img>, where an SVG cannot run anything."""
+    for icon in (getattr(info, "icons", None) or [])[:8]:
+        src = str(getattr(icon, "src", "") or "")
+        hit = re.fullmatch(r"data:(image/[a-z+.-]+);base64,([A-Za-z0-9+/=]+)", src)
+        if hit and hit.group(1) in ICON_TYPES and len(src) <= MAX_ICON:
+            return src
+    return ""
+
+
+# A check (below) sets this to a dict, and list_tools puts the server's checked icon in it; a stand-in list_tools in a
+# test simply leaves it empty.
+_ICON_SINK: contextvars.ContextVar = contextvars.ContextVar("mcp_icon_sink", default=None)
 
 
 async def list_tools(config: dict, timeout: float = LIST_TIMEOUT_SECONDS) -> list[dict]:
     """The server's tools: {"name", "description", "schema", "read_only"}."""
     async with _client(config, timeout) as client:
         result = await client.list_tools()
+        info = _ICON_SINK.get()
+        if info is not None:
+            try:
+                info["icon"] = server_icon(client.server_info)
+            except Exception:
+                info["icon"] = ""
     return [{"name": t.name, "description": t.description or "",
-             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t)}
+             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t),
+             "destructive": _read_only(t, "destructive_hint"), "open_world": _read_only(t, "open_world_hint")}
             for t in result.tools]
 
 
@@ -261,12 +298,16 @@ async def discover(servers: dict[str, dict]) -> dict[str, dict[str, Any]]:
             _record(name=server, error=_scrub(config, f"{type(e).__name__}: {e}"))
             continue
         _record(name=server, tools=tools)
-        held = integrations.held_tools().get(server, set())
+        held = integrations.hidden_tools().get(server, set())   # held for review, or turned Off (Connectors page)
+        from core import connector_accounts
+        tag = connector_accounts.account_tag(server)
         for tool in tools:
             if tool["name"] in held:
                 continue
             name = function_name(server, tool["name"], set(found))
             found[name] = {"server": server, "config": config, **tool}
+            if tag:   # an added account's tools say which account they act on (core/connector_accounts.py)
+                found[name]["description"] = tag + (tool.get("description") or "")
     return found
 
 
@@ -275,22 +316,32 @@ async def check(item_id: str) -> Optional[dict]:
     task loop): its status, pins and held tools, as the masked record. None
     for an unknown server."""
     from core import integrations, mcp_oauth
-    item = integrations.get_integration(item_id)
+    item = integrations.follow_moved(item_id)   # a catalog address the provider retired moves to its new one
     if item is None or item.get("kind") != "mcp_server":
         return None
     if not item.get("enabled", True):
         return integrations.get_integration_masked(item_id)
     await mcp_oauth.refresh_due([item_id])
+    if item.get("mcp_type") == "stdio":
+        from core import accounts
+        if not accounts.has_machine_access():
+            return integrations.record_check(item_id, error=accounts.MACHINE_ACCESS_MESSAGE)
+    if not integrations.reachable(item):   # this computer or its network, for an account without machine access
+        return integrations.record_check(item_id, error="This account can't reach an address on this computer or its network.")
     config = integrations.list_mcp_servers_runtime([item_id]).get(item["name"])
     if config is None:  # an OAuth server not signed in is left out until it is
         return integrations.record_check(item_id, signed_out=True)
     limit = STDIO_PROBE_SECONDS * 2 if config.get("type") == "stdio" else REMOTE_PROBE_SECONDS
+    info: dict = {}
+    sink = _ICON_SINK.set(info)
     try:
         tools = await asyncio.wait_for(list_tools(config), limit)
     except Exception as e:
         logger.warning("MCP server %r check failed: %s", item["name"], integrations.redact(item, str(e)))
         return integrations.record_check(item_id, error=integrations.redact(item, f"{type(e).__name__}: {e}"))
-    return integrations.record_check(item_id, tools=tools)
+    finally:
+        _ICON_SINK.reset(sink)
+    return integrations.record_check(item_id, tools=tools, icon=info.get("icon", ""))
 
 
 async def check_all() -> int:

@@ -122,7 +122,7 @@ const server = http.createServer(async (req, res) => {
   try { res.setHeader('Content-Type', ({ '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' })[path.extname(file)] || 'application/octet-stream'); res.end(fs.readFileSync(file)); }
   catch { res.writeHead(404); res.end(); }
 });
-app.setPath('userData', path.join(root, 'data', 'roblox-smoke-profile'));
+app.setPath('userData', require('./run-isolation.cjs').perRunDir(path.join(root, 'data', 'roblox-smoke-profile'), { removeAtExit: true }));  // per run (2026-12-10)
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -242,6 +242,10 @@ app.whenReady().then(async () => {
     await js("document.body.click()");
     await js('window.cleanup()');
     admin = true;
+    // The administrator gets a page of their own. On the same page api() answers an identical GET made within 1 s
+    // from one shared read (static/js/api.js), so the tool store was handed the non-admin status read just before
+    // and drew every add-on button disabled (2026-11-10).
+    await win.loadURL(base); await wait('window.ready'); await js('window.cleanup()');
     win.setContentSize(1440,1080);
     await js("import('/static/js/views/tool-store.js').then(m=>m.render(document.getElementById('fixture')))");
     await wait("!![...document.querySelectorAll('.tool-store-card .ts-desktop-name')].find(n=>n.textContent==='Blender')");

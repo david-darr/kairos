@@ -23,24 +23,29 @@ and works identically across every connected model kind.
 
 JSON-backed, same atomic-write convention as model_endpoints.py.
 """
-import os
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
+from core import accounts
 from core.atomic_io import read_json, write_json_atomic
-from core.constants import DATA_DIR
 from services import documents_service
 
-PROJECTS_FILE = os.path.join(DATA_DIR, "projects.json")
+# Each account's own projects.json (Multi-Account phase 2); a test may point this at its own file.
+PROJECTS_FILE = None
+
+
+def projects_file() -> str:
+    return PROJECTS_FILE or accounts.path("projects.json")
 
 
 def _load() -> dict:
-    return read_json(PROJECTS_FILE, {})
+    return read_json(projects_file(), {})
 
 
 def _save(data: dict) -> None:
-    write_json_atomic(PROJECTS_FILE, data)
+    write_json_atomic(projects_file(), data)
 
 
 def list_projects() -> list[dict]:
@@ -49,6 +54,31 @@ def list_projects() -> list[dict]:
 
 def get_project(project_id: str) -> Optional[dict]:
     return _load().get(project_id)
+
+
+def vet_folder(path: str) -> str:
+    from core.workspace import vet_workspace
+    from services.confined_files import anchor, private_guard
+
+    try:
+        resolved = vet_workspace(path)
+        if resolved:
+            with anchor(Path(resolved)) as opened:
+                private_guard(accounts.effective_account())(opened.path)
+                return str(opened.path)
+    except (OSError, ValueError):
+        pass
+    raise ValueError("not a usable workspace folder")
+
+
+def set_folder(project_id: str, path: str | None) -> str | None:
+    data = _load()
+    project = data[project_id]
+    folder = vet_folder(path) if path is not None else None
+    project["workspace_dir"] = folder
+    project["updated_at"] = time.time()
+    _save(data)
+    return folder
 
 
 def create_project(name: str, instructions: str = "") -> dict:

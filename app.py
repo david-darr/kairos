@@ -1,9 +1,23 @@
 # app.py — slim orchestrator (Odysseus-style: wiring only, no business logic here)
+import asyncio
 import logging
 import os
+import sys
+import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+# --- bytecode outside a Mac app (mac-plan-v2 H1) ---
+# Python writing .pyc files into Kairos.app breaks its signature. electron/mac-host.js sets PYTHONPYCACHEPREFIX for the
+# backend it starts; this covers a backend started some other way from inside the app (and every import after this
+# line), and hands the folder on to the Python processes it starts. Only inside a Mac app bundle: a source checkout
+# and Windows keep their __pycache__ folders.
+if (sys.pycache_prefix is None and os.environ.get("JARVIS_DATA_DIR")
+        and "/Contents/Resources/backend/" in os.path.abspath(__file__).replace(os.sep, "/")):
+    sys.pycache_prefix = os.path.join(os.path.dirname(os.path.abspath(os.environ["JARVIS_DATA_DIR"])), "pycache")
+    os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
+# --- end bytecode ---
+
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
@@ -11,7 +25,16 @@ from fastapi.responses import FileResponse
 # reads the data folder (core/backup.py, roadmap phase 8). Most services load
 # their files when imported.
 from core import backup as _backup
+from core import account_migration as _account_migration
+# Either can take minutes on a large profile, and uvicorn only opens the port after this file and the
+# start-up below: until then the port answers with the progress (core/startup_progress.py), from the first second.
+from core import startup_progress as _startup_progress
+_startup_progress.serve_if_needed(_backup.pending_restore_file() is not None, _account_migration.pending())
 _RESTORED = _backup.apply_pending_restore()
+# Then personal data moves into account folders, still before anything opens it (core/account_migration.py).
+from core import accounts as _accounts_module
+_LAYOUT = _account_migration.run()
+_startup_progress.update("starting", "Starting Kairos")
 
 from core.constants import STATIC_DIR
 from core.middleware import SecurityHeadersMiddleware
@@ -34,6 +57,8 @@ from routes import (
     model_setup_routes,
     speech_routes,
     call_routes,
+    ring_routes,
+    phone_routes,
     workspace_routes,
     forge_routes,
     system_routes,
@@ -41,6 +66,7 @@ from routes import (
     integrations_routes,
     creative_routes, addon_routes,
     google_routes,
+    microsoft_routes,
     channels_routes,
     document_routes,
     vault_routes,
@@ -52,7 +78,7 @@ from routes import (
     sandbox_routes,
     checkpoint_routes,
     agent_routes,
-    connector_routes,
+    connector_routes, connectors_page_routes,
     computer_routes,
     trigger_routes,
     hook_routes,
@@ -126,9 +152,24 @@ async def lifespan(_app: FastAPI):
     # 2026-09-03: the app reported "no priorities" while the connected vault
     # was full of them). See core/vault_sync.py.
     from core import tool_access
-    tool_access.sweep_screens()
     from core import image_gen
-    image_gen.sweep_scratch()
+    from core import call_voices
+    from core import accounts as _startup_accounts
+    for _account in _startup_accounts.all_accounts():  # each account's own folders
+        with _startup_accounts.as_account(_account):
+            tool_access.sweep_screens()
+            image_gen.sweep_scratch()
+            call_voices.sweep_old_filler_cache()   # thinking fillers were removed (2026-11-11): drop their cached clips
+            from core import content_trash
+            try:
+                content_trash.purge_expired()      # characters and styles in the trash for 30 days or more
+            except Exception:
+                logging.getLogger(__name__).exception("content trash: the startup sweep failed")
+            try:
+                from core import chat_trash
+                chat_trash.purge_expired()         # chats in Recently deleted for 30 days or more
+            except Exception:
+                logging.getLogger(__name__).exception("chat trash: the startup sweep failed")
     vault_sync.sync_on_startup()
     if _RESTORED:  # a backup swapped in before the imports (core/backup.py)
         from core import events
@@ -159,10 +200,21 @@ async def lifespan(_app: FastAPI):
     # Turns off pulled community installs (services/store_catalog.py).
     start_store_watch()
     from services import background_tasks; background_tasks.start()
+    # Public price lists for cost estimates (Session Usage and Model Tracking): daily, only with API connections.
+    from core import price_feeds; price_feeds.start()
+    # Deleted characters and styles: removed for good after 30 days in the trash, swept daily (core/content_trash.py).
+    from core import content_trash as _content_trash; _content_trash.start()
     # Bot conversations: reconcile uncertain dispatches and restart waiting queues.
     from services import bot_chat_service; await bot_chat_service.startup()
+    # Nested chats: a child's report that was waiting for its parent when Kairos stopped is delivered now.
+    from services import chat_family; await chat_family.resume_pending()
     from services import bot_skill_library
-    bot_skill_library.migrate_global()
+    # A one-time copy of the old global skills; it records what it finished and retries the rest next start. A
+    # failure here costs that copy, never the whole backend (CI run 48451451020: one bad path stopped startup).
+    try:
+        bot_skill_library.migrate_global()
+    except Exception:
+        logging.getLogger(__name__).exception("bot skills: the one-time library import failed; it retries next start")
     from routes import bot_memory_routes
     from services import bot_memory_upkeep
     async def tidy_notebook(bot_id):
@@ -177,7 +229,7 @@ async def lifespan(_app: FastAPI):
     await bot_rooms.startup()
     bot_incidents.start()
     try:
-        front_desk.ensure()
+        front_desk.ensure_all()
     except Exception:
         logging.getLogger(__name__).exception("the front desk could not be set up; Bots home offers to bring it back")
     front_desk_tick.start()
@@ -190,7 +242,7 @@ async def lifespan(_app: FastAPI):
         if thread:
             chat_live.broadcast_owner({**packet, "sessionId": thread})
     remove_card_listener = bot_cards.store().add_listener(publish_bot_resource)
-    bot_automation_changes.store().add_listener(publish_bot_resource)
+    remove_change_listener = bot_automation_changes.store().add_listener(publish_bot_resource)
     task_scheduler.start()
     # Tool-result search text for old chats: batched in a daemon thread so it never holds the
     # store lock against startup (core/session_manager_store.py).
@@ -203,7 +255,18 @@ async def lifespan(_app: FastAPI):
     # (core/remote_access.py). Never raises — a machine that's dropped off
     # the tailnet must still boot normally.
     await remote_access.start_if_enabled()
+    # The Kairos address through Cloudflare (core/remote_address.py): its watchdog brings up the tunnel listener
+    # and cloudflared if the person turned it on. Never raises.
+    from core import remote_address
+    await remote_address.start_if_enabled()
     await swarm_service.startup(_app)
+    from core import file_checkpoints
+    checkpoint_stop = threading.Event()
+    # Its own thread: it runs for the life of the backend and must not take a slot of the shared executor.
+    checkpoint_maintenance = threading.Thread(
+        target=file_checkpoints.maintain, args=(checkpoint_stop, file_checkpoints.claim_source_warmup()),
+        name="checkpoint-maintenance", daemon=True)
+    checkpoint_maintenance.start()
     try:
         # Startup after Swarm must share its cleanup boundary (2026-10-15).
         from core import mobile_activity
@@ -212,10 +275,14 @@ async def lifespan(_app: FastAPI):
         from services import bot_push
         bot_push.start()
         await agent_calls.recover()
+        # Start-up is done: the progress answer (if one was open) gives uvicorn its port.
+        from core import startup_progress
+        startup_progress.stop()
         yield
     finally:
+        checkpoint_stop.set()
         remove_card_listener()
-        bot_automation_changes.store()._listeners.remove(publish_bot_resource)
+        remove_change_listener()
         from services.forge_apps import forge_apps
         from services.forge_terminals import forge_terminals
         try:
@@ -229,8 +296,13 @@ async def lifespan(_app: FastAPI):
             from core import computer
             await computer.manager.close_all()
             await remote_access.stop()
+            from core import remote_address, remote_tunnel
+            await remote_address.shutdown()  # cloudflared first, so it never answers for a closed listener
+            await remote_tunnel.stop()
             await agent_calls.shutdown()
             await background_tasks.stop()
+            await price_feeds.stop()
+            await _content_trash.stop()
             session_manager_store.stop_background_migration()
             task_scheduler.stop()
             bot_app_events.stop()
@@ -255,14 +327,28 @@ async def lifespan(_app: FastAPI):
             llamacpp_engine.stop()
             from core import speech_acceleration
             speech_acceleration.stop()
+            # Saves still waiting to be written (tasks and run history, core/store_writer.py) land now.
+            from core import store_writer
+            store_writer.flush()
+            await asyncio.to_thread(checkpoint_maintenance.join, 15)
 
 
 app = FastAPI(title="Kairos", lifespan=lifespan)
 
 app.add_middleware(SecurityHeadersMiddleware)
+# Added last, so outermost: every request knows its account before anything else runs (core/accounts.py).
+from core.middleware import AccountContextMiddleware; app.add_middleware(AccountContextMiddleware)
+
+
+@app.exception_handler(_accounts_module.NoAccount)
+async def _no_account(request, exc):
+    # Personal data asked for with nobody signed in: the same answer as any route that needs a sign-in.
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": "authentication required"}, status_code=401)
 
 app.include_router(auth_routes.router)
 app.include_router(session_routes.router)
+from routes import chat_workspace_routes; app.include_router(chat_workspace_routes.router)  # a chat's read-only workspace
 app.include_router(chat_routes.router)
 from routes import background_task_routes; app.include_router(background_task_routes.router)
 app.include_router(skills_routes.router)
@@ -273,8 +359,18 @@ app.include_router(email_routes.router)
 app.include_router(settings_routes.router)
 app.include_router(model_routes.router)
 app.include_router(model_setup_routes.router)
+from routes import model_sign_in_routes; app.include_router(model_sign_in_routes.router)  # Settings > Model sign-ins
 app.include_router(speech_routes.router)
 app.include_router(call_routes.router)
+from routes import voice_engine_routes; app.include_router(voice_engine_routes.router)
+app.include_router(ring_routes.router)
+app.include_router(phone_routes.router)
+from routes import phone_app_routes; app.include_router(phone_app_routes.router)  # the Kairos iPhone app: pairing, home, push
+from routes import phone_tab_routes; app.include_router(phone_tab_routes.router)  # the iPhone app's tab list and the page a tab runs in
+from routes import device_routes; app.include_router(device_routes.router)  # a paired Mac's tool channel and its sources
+from routes import reach_me_routes; app.include_router(reach_me_routes.router)  # Settings > Reach me
+from routes import business_routes; app.include_router(business_routes.router)  # Kairos Business: the install's brand and apps
+from routes import safety_routes; app.include_router(safety_routes.router)  # Settings > Safety: kill switch, blocked recipients
 app.include_router(workspace_routes.router)
 app.include_router(forge_routes.router)
 app.include_router(system_routes.router)
@@ -283,22 +379,27 @@ app.include_router(integrations_routes.router)
 app.include_router(creative_routes.router)
 app.include_router(addon_routes.router)
 app.include_router(google_routes.router)
+app.include_router(microsoft_routes.router)
 app.include_router(channels_routes.router)
 app.include_router(document_routes.router)
 app.include_router(vault_routes.router)
 app.include_router(cookbook_routes.router)
 app.include_router(remote_routes.router)
+app.include_router(remote_routes.tunnel_router)
 app.include_router(project_routes.router)
 app.include_router(swarm_routes.router)
 app.include_router(permission_routes.router)
+from routes import desktop_shell_routes; app.include_router(desktop_shell_routes.router)  # the Mac's Quit question
 from routes import notch_routes; app.include_router(notch_routes.router)
+from routes import browse_routes; app.include_router(browse_routes.router)
 app.include_router(sandbox_routes.router)
 app.include_router(checkpoint_routes.router)
 # Bots Phase 1 routers (conversations at /api/bot-chat, attention at /api/bot-attention), declared
 # before the generic /api/agents routes; /api/notifications stays device enrollment.
-from routes import bot_chat_routes, bot_attention_routes
+from routes import bot_chat_routes, bot_attention_routes, bot_pulse_routes
 app.include_router(bot_chat_routes.router)
 app.include_router(bot_attention_routes.router)
+app.include_router(bot_pulse_routes.router)  # the Bots sidebar's one poll
 # A missing optional Bots module leaves its UI's visible recovery in place.
 from importlib import import_module as _bots_import_module
 for _bots_extra_name in ("routes.bot_voice_routes", "routes.bot_onboarding_routes"):
@@ -322,6 +423,7 @@ app.include_router(agent_routes.router)
 app.include_router(image_routes.router)
 app.include_router(computer_routes.router)
 app.include_router(connector_routes.router)
+app.include_router(connectors_page_routes.router)
 app.include_router(trigger_routes.router)
 app.include_router(hook_routes.router)
 app.include_router(tool_routes.router)
@@ -334,9 +436,26 @@ from core import middleware as _video_middleware
 # Only this exact fixed-script player may retain its restrictive response CSP.
 _video_middleware._OWN_POLICY_PATHS += (video_routes.PLAYER_PATH,)
 app.include_router(video_routes.router)
+from routes import character_routes  # Pack A characters: specs, sheets and the person's approval (Video Styles unit 3)
+_video_middleware._OWN_POLICY_PATHS += (character_routes.SHEET_PAGE_PATH,)
+app.include_router(character_routes.router)
+from routes import style_pack_routes  # user-made style packs: brief, duplicate, starter, import/export, the person's approval
+app.include_router(style_pack_routes.router)
+from routes import content_trash_routes  # deleting, restoring and purging characters and styles: the person's own act
+app.include_router(content_trash_routes.router)
+from routes import chat_trash_routes  # Recently deleted chats: list, restore, the ask for Delete forever
+app.include_router(chat_trash_routes.router)
 app.include_router(design_routes.router)
 app.include_router(design_routes.systems_router)
 app.include_router(design_routes.render_router)
+from routes import make_routes; app.include_router(make_routes.router)  # Makes: a chat's apps, documents, diagrams and code (unit B)
+from routes import share_manage_routes; app.include_router(share_manage_routes.router)  # the sharer's controls: people and links (core/share_service.py)
+from routes import shared_with_me_routes; app.include_router(shared_with_me_routes.router)  # Library > Makes > Shared with you (core/shared_with_me.py)
+from routes import share_routes; app.include_router(share_routes.router)  # /s/: shared makes and designs for people with a token or key (core/share_store.py)
+from routes import library_routes; app.include_router(library_routes.router)  # shared library (Multi-Account phase 5)
+from routes import content_studio_routes; app.include_router(content_studio_routes.router)  # Content Studio team: scoring record, pipeline, approvals
+app.include_router(content_studio_routes.worker_router)  # the desktop app's page-read worker (per-launch render token)
+app.include_router(content_studio_routes.social_router)  # TikTok and Instagram sign-in return (state-checked, no session)
 
 # Developer Mode (David's ask 2026-09-01) — the only app.py edit a custom
 # tab ever needs. Eligible folder tabs and approved legacy routes get
@@ -344,7 +463,20 @@ app.include_router(design_routes.render_router)
 # Tabs the user builds live in the data directory so app updates can't wipe
 # them (David's ask 2026-09-03). migrate_user_tabs() relocates any created by
 # an older build, before discovery runs.
+# An app update can change an installed add-on's files (the Roblox tab lives in one): refresh them
+# before the tabs mount, so the tab loads the new code instead of failing once.
+def _refresh_addons():
+    from core import addons
+    try:
+        refreshed = addons.refresh()
+        if refreshed: logging.getLogger(__name__).info('Refreshed add-on files: %s', ', '.join(refreshed))
+    except Exception:
+        logging.getLogger(__name__).exception('Add-on refresh failed; continuing')
+
+
+_refresh_addons()
 custom_tabs.migrate_user_tabs()
+from core import business_brand as _business_brand; _business_brand.load()  # a build's shipped brand turns its tabs on before they mount
 custom_tabs.mount_all(app)
 app.include_router(system_routes.custom_views_router)
 
@@ -354,18 +486,53 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # Generated images (David's ask 2026-09-10 — image generation for chat and
 # Discord). StaticFiles needs the directory to exist before mounting, same
 # reason custom_tabs.ensure_user_tab_dirs() runs before its own mount above.
-os.makedirs(image_gen.GENERATED_DIR, exist_ok=True)
-app.mount(image_gen.GENERATED_URL_PREFIX, StaticFiles(directory=image_gen.GENERATED_DIR), name="generated-images")
-# Generated Office/PDF files (David's ask 2026-09-10, same session — a
-# pptx/docx/xlsx/pdf a skill builds locally via Bash, not an image pulled
-# from a URL). See core/image_gen.py's GENERATED_FILES_DIR comment.
-os.makedirs(image_gen.GENERATED_FILES_DIR, exist_ok=True)
-app.mount(image_gen.GENERATED_FILES_URL_PREFIX, StaticFiles(directory=image_gen.GENERATED_FILES_DIR), name="generated-files")
+def _generated_file_response(folder, name):
+    """Serve one file from the current account's generated folder: a strict name (no .., drive, absolute path,
+    backslash, colon or NUL), and the real path must stay inside the folder, else 404."""
+    parts = name.split("/")
+    if (not name or any(c in name for c in ("\\", ":", "\x00")) or name.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)):
+        raise HTTPException(404, "Not Found")
+    root = os.path.realpath(folder)
+    target = os.path.realpath(os.path.join(root, *parts))
+    if os.path.commonpath([root, target]) != root or not os.path.isfile(target):
+        raise HTTPException(404, "Not Found")
+    return FileResponse(target)
+
+
+# The folders are per account, so these are routes that look the folder up per request, not fixed mounts
+# (a mount would keep the folder of whoever started the app). Registered here, before any catch-all.
+@app.api_route(image_gen.GENERATED_URL_PREFIX + "/{name:path}", methods=["GET", "HEAD"], name="generated-images")
+async def generated_image(name: str):
+    return _generated_file_response(image_gen.generated_dir(), name)
+
+
+# Generated Office/PDF files (David's ask 2026-09-10, same session — a pptx/docx/xlsx/pdf a skill builds locally
+# via Bash, not an image pulled from a URL). See core/image_gen.py's GENERATED_FILES_DIR comment.
+@app.api_route(image_gen.GENERATED_FILES_URL_PREFIX + "/{name:path}", methods=["GET", "HEAD"], name="generated-files")
+async def generated_file(name: str):
+    return _generated_file_response(image_gen.generated_files_dir(), name)
 
 
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(f"{STATIC_DIR}/index.html")
+
+
+# Every page has its own address (/calendar, /chats/<id>; static/js/routes.js): a GET that no route answered and that
+# is a page address (core/app_pages.py: not /api, /static or another reserved prefix, not a file) gets the app page,
+# which opens the page the address names. An exception handler, not a catch-all route, so a tab mounted later
+# (custom_tabs.mount_one) still answers its own paths, and every reserved path keeps its real 404 (JSON under /api).
+from starlette.exceptions import HTTPException as _StarletteHTTPException
+from fastapi.exception_handlers import http_exception_handler as _default_http_exception_handler
+from core.app_pages import is_app_page_path as _is_app_page_path
+
+
+@app.exception_handler(_StarletteHTTPException)
+async def _app_page_fallback(request, exc):
+    if exc.status_code == 404 and request.method in ("GET", "HEAD") and _is_app_page_path(request.url.path):
+        return FileResponse(f"{STATIC_DIR}/index.html")
+    return await _default_http_exception_handler(request, exc)
 
 
 @app.get("/sw.js")

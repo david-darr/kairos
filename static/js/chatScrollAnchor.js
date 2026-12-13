@@ -4,6 +4,16 @@ export function holdReadingPositions() {
   for (const helper of live) helper.hold();
 }
 
+// A block that changes height after its paint (a Mermaid diagram drawn late, chatMermaid.js): a transcript that was
+// at its end, or following its reply, is still there after `change` has changed the block. Other readers are left
+// where they are. "At its end" is the reach views/chat.js follows a streaming reply within.
+const END_REACH = 100;
+export function keepEndAcross(node, change) {
+  const ends = [...live].filter(helper => helper.atEnd(node));
+  change();
+  for (const helper of ends) helper.toEnd();
+}
+
 export function keepReadingPosition(scroller, { pinned } = {}) {
   let lastWidth = null, atBottom = true, anchor = null, frame = 0;
   let held = false, heldUntil = 0, releaseTimer = 0;
@@ -46,7 +56,11 @@ export function keepReadingPosition(scroller, { pinned } = {}) {
     anchor = crossing || below;
   }
   const release = () => { clearTimeout(releaseTimer); held = false; capture(); };
-  const helper = { hold() {
+  const helper = {
+    atEnd: node => scroller.contains(node) && scroller.clientHeight > 0
+      && (pinned?.() ?? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < END_REACH),
+    toEnd() { scroller.scrollTop = scroller.scrollHeight; },
+    hold() {
     if (!scroller.clientHeight || !scroller.isConnected) return;
     // One pane change can hold several times (mount, then setMaximized after
     // the split's first layout); keep the first, pre-change position.
@@ -62,7 +76,9 @@ export function keepReadingPosition(scroller, { pinned } = {}) {
   live.add(helper);
   const scheduleCapture = () => {
     if (held && performance.now() > heldUntil) release();
-    if (!held && !frame) frame = requestAnimationFrame(() => { frame = 0; if (!held) capture(); });
+    // Read in the task after the frame is drawn, when the page's places are already worked out (round 5): read in the
+    // frame itself, it made the browser lay a chat out twice as it opened (5 to 18 ms).
+    if (!held && !frame) frame = requestAnimationFrame(() => setTimeout(() => { frame = 0; if (!held) capture(); }, 0));
   };
   scroller.addEventListener('scroll', scheduleCapture, { passive: true });
   scheduleCapture();

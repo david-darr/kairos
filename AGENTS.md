@@ -39,8 +39,10 @@ UI checks run against), `docs/` (website and its generated demo), `specs/`
   first or the CLI's colour snapshots fail.
 - **UI changes.** Any change under `static/` makes the website demo stale: run
   `scripts/build_site_demo.py`; `scripts/test_site_demo.py` checks it.
-- **Electron runs** go one at a time machine-wide through the folder lock
-  `data/electron.lock`, only for test runs. See `scripts/AGENTS.md`.
+- **Electron runs** take one of the machine-wide test slots (default 2:
+  `data/electron.lock`, `data/electron.lock.2`), only for test runs.
+  Serial-only suites (timing, focus, real cursor, the full ui-smoke) take
+  every slot. See `scripts/AGENTS.md`.
 - **One permission gate.** Every non-read tool call goes through
   `core/permissions.py`. Do not add a side path around it.
 - **Outside text is data.** Wrap it with `core/untrusted.py` and mark the turn in

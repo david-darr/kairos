@@ -16,7 +16,7 @@ const { pathToFileURL } = require('node:url');
 
 // -- A stand-in DOM, enough for these views ---------------------------------------
 class Node {
-  constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.listeners = {}; this._text = ''; this.value = ''; this.checked = false; this.disabled = false; this.parent = null; this.tabIndex = 0; }
+  constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.listeners = {}; this._text = ''; this.value = ''; this.checked = false; this.disabled = false; this.parent = null; this.tabIndex = 0; this.style = {}; }
   get classList() { const node = this; return { add: c => { const set = new Set((node.attrs.class || '').split(/\s+/).filter(Boolean)); set.add(c); node.attrs.class = [...set].join(' '); } }; }
   get className() { return this.attrs.class || ''; } set className(v) { this.attrs.class = v; }
   set textContent(v) { this._text = String(v); this.children = []; }
@@ -29,7 +29,9 @@ class Node {
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-  focus() { Node.focused = this; }
+  remove() {}
+  focus() { Node.focused = this; document.activeElement = this; }
+  contains(other) { return other === this || this.all().includes(other); }
   click() { return this.fire('click'); }
   fire(type, extra = {}) { const event = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...extra }; for (let n = this; n; n = n.parent) { for (const fn of n.listeners[type] || []) fn(event); } return event; }
   all() { return this.children.flatMap(c => (typeof c === 'string' ? [] : [c, ...c.all()])); }
@@ -37,10 +39,14 @@ class Node {
   find(pred) { return this.all().find(pred); }
   filter(pred) { return this.all().filter(pred); }
   querySelector() { return null; }
+  querySelectorAll(sel) { return sel === 'input[type=radio]' ? this.all().filter(n => n.tag === 'input' && n.attrs.type === 'radio') : []; }
   get dataset() { return new Proxy({}, { get: (_, k) => this.attrs[`data-${k}`], set: (_, k, v) => { this.attrs[`data-${k}`] = v; return true; } }); }
 }
-global.document = { createElement: tag => new Node(tag), hidden: false, addEventListener() {}, removeEventListener() {} };
+global.document = { createElement: tag => new Node(tag), hidden: false, events: [], dispatchEvent(event) { this.events.push(event.type); }, addEventListener() {}, removeEventListener() {} };
 global.matchMedia = () => ({ matches: false });
+// The mascot drawing reads its colours from the page; the stand-in answers one fixed colour (the look is checked through data-avatar-spec).
+global.getComputedStyle = () => ({ color: 'rgb(10, 20, 30)' });
+document.documentElement = new Node('html');
 const timers = [];
 const realSet = global.setInterval;
 global.setInterval = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
@@ -62,7 +68,7 @@ function makeCtx(rows, args = {}) {
   const calls = [];
   const state = { rows, failNext: null };
   const ctx = {
-    args, calls, state, counts: [], opened: [], closed: 0,
+    args, calls, state, counts: [], opened: [], panels: [], closed: 0,
     get: async url => {
       calls.push(['GET', url]);
       if (url.endsWith('/inbox')) return { rows: state.rows, count: state.rows.filter(r => r.bucket === 'needs-you').length };
@@ -74,7 +80,7 @@ function makeCtx(rows, args = {}) {
       if (state.failNext) { const error = state.failNext; state.failNext = null; throw error; }
       return { ok: true };
     },
-    setCounts: counts => ctx.counts.push(counts), openTarget: target => { ctx.opened.push(target); return true; }, open: () => true, close: () => { ctx.closed += 1; },
+    setCounts: counts => ctx.counts.push(counts), openTarget: target => { ctx.opened.push(target); return true; }, open: (name, args) => { ctx.panels.push([name, args]); return true; }, close: () => { ctx.closed += 1; },
     errorText: e => String(e.message).replace(/^\d+: /, ''),
   };
   return ctx;
@@ -92,11 +98,13 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     const ctx = makeCtx([row('item:1', 'needs-you', { read: true }), row('item:2', 'needs-you'), row('item:3', 'news', { kind: 'report', actions: ['reply', 'open'] }), row('item:4', 'done')]);
     const view = await Inbox.mount(root, ctx);
     const tabs = root.filter(n => n.attrs.role === 'radio').map(text);
-    assert.deepEqual(tabs, ['Needs you 2', 'News 1', 'Done 1']);
+    assert.deepEqual(tabs, ['Needs you 2', 'All 1', 'Done'], 'Needs you counts what waits; All counts the unread reports');
     assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:2', 'item:1'], 'unread first');
     assert.deepEqual(ctx.counts.at(-1), { inbox: 2 });
-    root.find(n => n.attrs['data-value'] === 'news').click();
-    assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:3']);
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:2', 'item:3', 'item:4', 'item:1'], 'All keeps every bucket, unread first');
+    root.find(n => n.attrs['data-value'] === 'done').click();
+    assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:4']);
     view.dispose();
   });
 
@@ -190,6 +198,36 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     assert.deepEqual(posts(ctx).find(c => c[1].endsWith('/respond'))[2], { action: 'respond', expected_revision: 'rev-permission:q1', answers: { 'Which slot?': 'Wed' } });
   });
 
+  await named('a typed answer survives closing the reading view and clears once sent', async () => {
+    const store = {};
+    global.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+    const questions = [{ question: 'Why?', header: '', multiSelect: false, options: [] }];
+    const rows = [row('permission:d1', 'needs-you', { actions: ['respond', 'skip'], questions })];
+    const root = new Node('div');
+    const ctx = makeCtx(rows);
+    await Inbox.mount(root, ctx);
+    root.find(n => n.has('bots-attn-row')).click(); await tick();
+    const typedBox = () => root.find(n => n.tag === 'input' && n.attrs.type === 'text');
+    typedBox().value = 'half typed'; typedBox().fire('input');
+    root.find(n => n.attrs['data-action'] === 'back').click(); await tick();
+    assert.ok(store['kairos.questionDrafts.v1'].includes('half typed'), 'the draft is in localStorage');
+    root.find(n => n.has('bots-attn-row')).click(); await tick();
+    assert.equal(typedBox().value, 'half typed', 'reopening restores the draft');
+    button(root, 'Send answers').click(); await tick();
+    assert.equal(posts(ctx).find(c => c[1].endsWith('/respond'))[2].answers['Why?'], 'half typed');
+    assert.equal(store['kairos.questionDrafts.v1'], undefined, 'sending clears the draft');
+    // Settled elsewhere: a draft for a question that left the open list is dropped on the next load.
+    const root2 = new Node('div');
+    const ctx2 = makeCtx(rows);
+    const view2 = await Inbox.mount(root2, ctx2);
+    root2.find(n => n.has('bots-attn-row')).click(); await tick();
+    root2.find(n => n.tag === 'input' && n.attrs.type === 'text').value = 'again'; root2.find(n => n.tag === 'input' && n.attrs.type === 'text').fire('input');
+    assert.ok(store['kairos.questionDrafts.v1'].includes('again'));
+    ctx2.state.rows = []; await view2.refresh();
+    assert.equal(store['kairos.questionDrafts.v1'], undefined, 'a question answered elsewhere drops its draft');
+    delete global.localStorage;
+  });
+
   await named('Mark done files it and approves nothing', async () => {
     const root = new Node('div');
     const ctx = makeCtx([row('review:c1', 'needs-you', { kind: 'review', actions: ['approve', 'reply', 'open'] })]);
@@ -221,6 +259,216 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:2']);
   });
 
+  const report = (id, extra = {}) => row(id, 'news', { kind: 'report', actions: ['reply', 'open'], ...extra });
+
+  await named('opening a report reads it and files it done: no reply box, no Mark done, Home told to look again', async () => {
+    const root = new Node('div');
+    document.events.length = 0;
+    const ctx = makeCtx([report('item:r1')]);
+    await Inbox.mount(root, ctx);
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    root.find(n => n.has('bots-attn-row')).click(); await tick(); await tick();
+    assert.ok(root.find(n => n.has('bots-attn-read')), 'the reading view is open');
+    assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/inbox/item%3Ar1/done'], 'done files and reads; the report is not left half-filed');
+    const shown = label => root.find(n => n.tag === 'button' && text(n).includes(label) && n.attrs.hidden === undefined);
+    assert.ok(!root.find(n => n.tag === 'textarea') && !shown('Mark done') && !shown('Send reply'), 'a report is read, not answered');
+    assert.ok(button(root, 'Open in chat'));
+    assert.ok(document.events.includes('jarvis:agents-changed'), 'Home and the sidebar re-read the inbox');
+  });
+
+  await named('Review names the report: the Inbox opens that row on News and files it', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([row('item:q', 'needs-you'), report('item:r1'), report('item:r2', { subject: 'The other report' })], { agentId: 'a1', sourceId: 'item:r2' });
+    await Inbox.mount(root, ctx);
+    const reading = root.find(n => n.has('bots-attn-read'));
+    assert.equal(reading.attrs['data-id'], 'item:r2', 'the clicked report, not the first row');
+    assert.ok(text(root).includes('The other report'));
+    assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/inbox/item%3Ar2/done']);
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:q', 'item:r1', 'item:r2'], 'back lands on All, where news lives: the other report is listed, and the filed one sits last as read');
+    assert.equal(Node.focused?.attrs['data-id'], 'item:r2', 'back returns focus to the row that was open');
+  });
+
+  await named('a report that changed under the reader is not filed: the 409 reloads it and the newer text is filed', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1', { body: 'Run one', revision: 'rev-1' })], { agentId: 'a1', sourceId: 'item:r1' });
+    const realPost = ctx.post;
+    ctx.post = async (url, body) => {
+      if (url.endsWith('/done') && body.expected_revision === 'rev-1') {
+        ctx.calls.push(['POST', url, body]);
+        ctx.state.rows = [report('item:r1', { body: 'Run two', revision: 'rev-2', runs: 2 })];   // the routine ran again
+        throw new Error('409: That report changed while you were reading it. Reload to see the newer one.');
+      }
+      return realPost(url, body);
+    };
+    await Inbox.mount(root, ctx);
+    assert.deepEqual(posts(ctx).map(c => c[2].expected_revision), ['rev-1', 'rev-2'], 'it filed only the revision it had shown');
+    assert.ok(text(root).includes('Run two') && !text(root).includes('Run one'), 'and the person is reading the newer text');
+  });
+
+  await named('a named item that is gone says so instead of opening something else', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1')], { agentId: 'a1', sourceId: 'item:missing' });
+    await Inbox.mount(root, ctx);
+    assert.ok(!root.find(n => n.has('bots-attn-read')));
+    assert.ok(text(root).includes('no longer in your inbox'));
+    assert.equal(posts(ctx).length, 0);
+  });
+
+  await named('a repeated routine shows how many runs its one report covers', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1', { runs: 4 })]);
+    await Inbox.mount(root, ctx);
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    assert.ok(text(root).includes('4 runs'));
+  });
+
+  // -- the 2026-11-24 redesign: faces, names, kinds, filters, groups, the detail view ------------------
+  const botsList = [{ id: 'a1', name: 'Scout', color: 'd9b260' }, { id: 'a2', name: 'Archivist', color: 'b9d2e3' }, { id: 'kip', name: 'Kip', builtin: 'front_desk' }];
+  const withBots = ctx => { const get = ctx.get; ctx.get = async url => (url === '/api/agents' ? botsList : get(url)); return ctx; };
+  const mixed = () => [
+    row('item:1', 'needs-you', { kind: 'question' }),
+    row('item:2', 'needs-you', { kind: 'approval', sender: { id: 'a2', name: 'Archivist' }, actions: ['allow', 'deny'], at: Date.now() / 1000 - 300 }),
+    row('item:3', 'needs-you', { kind: 'review', sender: { id: 'kip', name: 'Kip' }, actions: ['approve', 'reply', 'open'], at: Date.now() / 1000 - 400 }),
+    row('item:4', 'news', { kind: 'report', actions: ['reply', 'open'], runs: 2, at: Date.now() / 1000 - 3 * 86400 }),
+    row('item:5', 'done', { kind: 'question', read: true, sender: { id: 'a2', name: 'Archivist' }, at: Date.now() / 1000 - 86400 - 3600 }),
+  ];
+  const rowsOf = root => root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']);
+  const rowNode = (root, id) => root.find(n => n.has('bots-attn-row') && n.attrs['data-id'] === id);
+
+  await named('every row shows the sending bot face and name, a kind mark, the subject and a dot', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx(mixed())));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    for (const [id, name, kind] of [['item:1', 'Scout', 'Question'], ['item:2', 'Archivist', 'Approval'], ['item:3', 'Kip', 'Review'], ['item:4', 'Scout', 'Report']]) {
+      const node = rowNode(root, id);
+      assert.ok(node.find(n => n.has('bots-attn-face') && n.find(m => m.tag === 'img')), `${id} has a drawn face`);
+      assert.equal(node.find(n => n.has('bots-attn-sender')).textContent, name);
+      assert.equal(node.find(n => n.has('bots-attn-kind')).textContent, kind);
+      assert.equal(node.find(n => n.has('bots-attn-subject')).textContent, `Subject ${id}`);
+      assert.ok(node.find(n => n.has('bots-attn-snippet')) && node.find(n => n.has('bots-attn-age')) && node.find(n => n.has('bots-attn-dot')));
+    }
+    assert.ok(rowNode(root, 'item:1').has('unread'), 'an unread row is marked');
+    assert.ok(rowNode(root, 'item:1').has('needs'), 'a row waiting on you is marked');
+    assert.ok(!rowNode(root, 'item:5').has('needs'), 'a done row is not');
+  });
+
+  await named('the face is the bot look: Kip is the front desk Kip, each bot keeps its own colour', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx(mixed())));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    const spec = id => JSON.parse(rowNode(root, id).find(n => n.attrs['data-avatarSpec']).attrs['data-avatarSpec']);
+    assert.equal(spec('item:3').color, 'ink', 'Kip draws as the front desk');
+    assert.notEqual(spec('item:1').color, spec('item:2').color, 'two bots, two looks');
+  });
+
+  await named('rows are grouped by day: Today, Yesterday, Earlier', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx(mixed())));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    assert.deepEqual(root.filter(n => n.has('bots-attn-day-label')).map(text), ['Today', 'Yesterday', 'Earlier']);
+    assert.deepEqual(rowsOf(root), ['item:1', 'item:2', 'item:3', 'item:5', 'item:4']);
+  });
+
+  await named('the list narrows by bot (a row of faces), by kind, and clears', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx(mixed())));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    const faces = root.filter(n => n.has('bots-attn-bot'));
+    assert.deepEqual(faces.map(n => n.attrs['aria-label'] || n.textContent), ['Every bot', 'Scout', 'Archivist', 'Kip']);
+    const pick = name => root.find(n => n.has('bots-attn-bot') && n.attrs['aria-label'] === name);
+    const archivist = pick('Archivist');
+    archivist.focus(); archivist.click();
+    assert.deepEqual(rowsOf(root), ['item:2', 'item:5']);
+    assert.equal(pick('Archivist').attrs['aria-pressed'], 'true');
+    assert.ok(root.all().includes(archivist) && Node.focused === archivist, 'choosing a bot keeps the same button, and focus on it');
+    pick('Archivist').click();
+    assert.equal(rowsOf(root).length, 5, 'choosing the chosen bot again clears it');
+    pick('Kip').click();
+    assert.deepEqual(rowsOf(root), ['item:3']);
+    root.find(n => n.has('bots-attn-bot') && n.has('all')).click();
+    const kinds = root.find(n => n.has('bots-attn-kinds'));
+    assert.deepEqual(kinds.children.map(text), ['All kinds', 'Question', 'Approval', 'Review', 'Report']);
+    kinds.value = 'question'; kinds.fire('change');
+    assert.deepEqual(rowsOf(root), ['item:1', 'item:5']);
+    pick('Archivist').click();
+    assert.deepEqual(rowsOf(root), ['item:5'], 'bot and kind together');
+  });
+
+  await named('an empty list says what is empty; a filter with no match offers Clear filters', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx([row('item:9', 'done', { read: true })])));
+    assert.ok(text(root).includes('You are all caught up') && text(root).includes('Nothing is waiting on you.'));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    const search = root.find(n => n.attrs.type === 'search');
+    search.value = 'zzz'; search.fire('input');
+    assert.ok(text(root).includes('Nothing matches'));
+    root.find(n => n.attrs['data-action'] === 'clear-filters').click();
+    assert.deepEqual(rowsOf(root), ['item:9']);
+    assert.equal(search.value, '');
+  });
+
+  await named('a plain question has a gold Send reply; with an Approve beside it the reply is not gold', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, makeCtx([row('item:1', 'needs-you'), row('review:1', 'needs-you', { kind: 'review', actions: ['approve', 'reply', 'open'] })]));
+    rowNode(root, 'item:1').click(); await tick();
+    assert.ok(button(root, 'Send reply').has('primary'), 'the reply is the primary on a question');
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    rowNode(root, 'review:1').click(); await tick();
+    assert.ok(button(root, 'Approve').has('primary') && !button(root, 'Request changes').has('primary'), 'one gold button');
+  });
+
+  await named('the All tab counts unread reports (the server count wins); filing one lowers it; the bot list is read once', async () => {
+    const root = new Node('div');
+    const ctx = withBots(makeCtx([row('item:q', 'needs-you'), report('item:r1'), report('item:r2')]));
+    const get = ctx.get; let agentReads = 0;
+    ctx.get = async url => { if (url === '/api/agents') agentReads += 1; const out = await get(url); return url.endsWith('/inbox') ? { ...out, unread_reports: 5 } : out; };
+    const view = await Inbox.mount(root, ctx);
+    const tabs = () => root.filter(n => n.attrs.role === 'radio').map(text);
+    assert.deepEqual(tabs(), ['Needs you 1', 'All 5', 'Done']);
+    await view.refresh(); await view.refresh();
+    assert.equal(agentReads, 1, 'polling does not refetch the bots');
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    rowNode(root, 'item:r1').click(); await tick(); await tick();
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    assert.equal(tabs()[1], 'All 4', 'opening a report files it, so one fewer is unread');
+  });
+
+  await named('Clear filters and an emptied list leave focus on the chosen tab, not the page', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx([row('item:9', 'done', { read: true })])));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    const search = root.find(n => n.attrs.type === 'search');
+    search.value = 'zzz'; search.fire('input');
+    root.find(n => n.attrs['data-action'] === 'clear-filters').click();
+    assert.equal(Node.focused?.attrs['data-value'], 'all', 'focus is on the checked tab');
+  });
+
+  await named('a bot the list lacks is drawn without writing a record into the mascot registry', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([row('item:1', 'needs-you', { sender: { id: 'ghost', name: 'Ghost' } })]);
+    await Inbox.mount(root, ctx);
+    const face = rowNode(root, 'item:1').find(n => n.has('bots-attn-face'));
+    assert.ok(face.find(n => n.tag === 'img') && face.find(n => n.attrs['data-avatarSpec']), 'it still has a seeded face');
+  });
+
+  await named('opening shows the bot face, name, kind and time with the body, and Back keeps focus on the row', async () => {
+    const root = new Node('div');
+    const ctx = withBots(makeCtx(mixed()));
+    await Inbox.mount(root, ctx);
+    rowNode(root, 'item:2').click(); await tick();
+    const reading = root.find(n => n.has('bots-attn-read'));
+    assert.equal(reading.find(n => n.has('bots-attn-read-name')).textContent, 'Archivist');
+    assert.ok(reading.find(n => n.has('bots-attn-face') && n.find(m => m.tag === 'img')), 'the detail shows the face');
+    assert.equal(reading.find(n => n.has('bots-attn-kind')).textContent, 'Approval');
+    assert.ok(reading.find(n => n.has('bots-attn-age')).textContent.length > 0, 'and a time');
+    assert.ok(reading.find(n => n.has('bots-attn-body-card')).textContent.includes('Body item:2'), 'the body is a readable card');
+    assert.ok(button(root, 'Allow once').has('primary') && button(root, 'Deny').has('danger') && !button(root, 'Deny').has('primary'), 'gold for the primary only');
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    assert.deepEqual(rowsOf(root), ['item:1', 'item:3', 'item:2'], 'the one just read drops below the unread');
+    assert.equal(Node.focused?.attrs['data-id'], 'item:2', 'focus is back on the row that was open');
+  });
+
   // -- the feed ---------------------------------------------------------------------
   const note = (id, extra = {}) => ({ id, kind: 'question', agent_id: 'a1', title: `Alert ${id}`, body: '', at: Date.now() / 1000, read: false, pinned: false,
     target: { tab: 'botsShell', agentId: 'a1', sessionId: 's1', messageId: 'm' + id }, ...extra });
@@ -248,6 +496,16 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     root.find(n => n.has('bots-attn-row')).click(); await tick();
     assert.deepEqual(ctx.opened, [{ tab: 'botsShell', agentId: 'a1', sessionId: 's1', messageId: 'mn7' }]);
     assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/notifications/n7/read']);
+  });
+
+  await named('a reports notification opens that report in the Inbox, not a chat', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([]);
+    ctx.state.feed = [note('n8', { kind: 'done', inbox_id: 'item:r8' })];
+    await Feed.mount(root, ctx);
+    root.find(n => n.has('bots-attn-row')).click(); await tick();
+    assert.deepEqual(ctx.panels, [['inbox', { agentId: 'a1', sourceId: 'item:r8' }]]);
+    assert.deepEqual(ctx.opened, [], 'no conversation is opened');
   });
 
   await named('pinning moves an alert to the top and a failed pin rolls back', async () => {

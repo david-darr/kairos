@@ -31,6 +31,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Simple Icons
+
+Source: https://github.com/simple-icons/simple-icons
+Release: npm simple-icons 16.38.0 (published 2026-11-15), downloaded once from the npm registry with `npm pack`. License: CC0 1.0 Universal (Public Domain Dedication).
+Unmodified SVG files for the connector products in static/vendor/simple-icons/ (65 of the package's 3,472 icons), with the package's LICENSE.md and DISCLAIMER.md beside them. static/js/connectorIcons.js lists which product uses which file and its official brand colour (from the package's data); static/js/connectorMarks.js draws them in the chat's connector chips, the + > Connectors popover and Settings > Connectors. Nothing is loaded from simpleicons.org or any CDN. Brands without an icon there keep their earlier mark.
+
+**Trademarks.** CC0 covers Simple Icons' own work, not the brands. Every logo is a trademark of its owner (Google, Slack Technologies, Atlassian, Notion Labs, GitHub, GitLab, Figma, HubSpot, Asana, Box, Intercom, Datadog, Netlify, Block (Square), Telegram, Discord, Signal Foundation, Matrix.org Foundation, Mattermost, Meta (WhatsApp), Apple (iMessage), Airtable, Dropbox, Stripe, PayPal, Cloudflare, Vercel, Supabase, Sentry and the others listed by the package's data). They are shown only to identify which product a connector is, and Kairos is not affiliated with or endorsed by any of them. The package's DISCLAIMER.md applies: users are asked to check each icon's licence and brand guidelines and to seek the permissions their project needs, and a brand may ask for its icon to be removed or changed. Whether an icon stays in a distributed build is the repository owner's call under that brand's guidelines.
+
 ## Geist and Geist Mono
 
 Source: https://github.com/vercel/geist-font
@@ -97,3 +105,21 @@ License: SIL Open Font License 1.1 for every family below. Unmodified .ttf files
 - syne: Copyright 2017 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
 - unbounded: Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded)
 - vt323: Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com)
+
+## Qwen3-TTS and the HD voice runner
+
+Source: https://github.com/QwenLM/Qwen3-TTS (model code, as packaged in qwen-tts-hf 0.1.1.post1) and https://github.com/andimarafioti/faster-qwen3-tts (faster-qwen3-tts 0.5.4, the CUDA-graph runner).
+License: Apache License 2.0 (Qwen3-TTS code and the Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice and -Base weights; Copyright 2026 The Alibaba Qwen team) and MIT (the runner; Copyright (c) 2026 Andres Marafioti). Modified copies in sidecars/hd_voice/vendor/ with both licence texts and a NOTICE.md that lists every change; used only by the optional HD voice, in its own process. The weights, PyTorch and the other packages it needs are downloaded only when an admin installs HD voice (pinned in core/hd_voice_manifest.json). The Iris voice clip is kyutai/tts-voices voice-donations/3973.wav, CC0.
+
+## React, ReactDOM and Sucrase (apps a chat makes)
+
+Source: https://github.com/facebook/react (react 18.3.1 and react-dom 18.3.1, MIT, Copyright (c) Facebook, Inc. and its affiliates) and https://github.com/alangpierce/sucrase (sucrase 3.35.1, MIT, Copyright (c) 2012-2018 various contributors), with Sucrase's bundled dependencies lines-and-columns 1.2.4 (MIT), ts-interface-checker 0.1.13 (Apache License 2.0) and @jridgewell/gen-mapping 0.3.13, sourcemap-codec 1.5.5, trace-mapping 0.3.31 and resolve-uri 3.1.2 (MIT).
+In static/vendor/makes: the unmodified UMD production builds of React and ReactDOM, and Sucrase's transform bundled into one browser script (sucrase.min.js) by scripts/build-makes-vendor.cjs. Every package's licence text is in static/vendor/makes/licenses/, and VENDORED.txt lists each file with its SHA-256. An app a chat makes (core/chat_makes.py) loads them from Kairos itself; nothing is loaded from a CDN.
+
+## Microsoft logo (Microsoft 365 accounts)
+
+static/img/connectors/microsoft.svg is the four-square Microsoft logo, drawn locally as four plain squares in Microsoft's published colours, to name the Microsoft 365 connection the way Microsoft's sign-in branding guidelines describe (https://learn.microsoft.com/entra/identity-platform/howto-add-branding-in-apps). It is a Microsoft trademark, not covered by Kairos's licence, and is used only to identify the Microsoft sign-in. Simple Icons no longer ships Microsoft's marks, so none is copied from it.
+
+## cloudflared
+
+Cloudflare's tunnel connector, https://github.com/cloudflare/cloudflared, Apache License 2.0, Copyright Cloudflare, Inc. Kairos does not ship it: when a person turns on their Kairos address, Kairos downloads one pinned release from Cloudflare's GitHub releases, checks its SHA-256 against the value in `core/tunnel_binary.py`, and keeps it in the data folder (`bin/`). The license text is at https://github.com/cloudflare/cloudflared/blob/master/LICENSE.

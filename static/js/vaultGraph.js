@@ -17,6 +17,7 @@ const token = (name) => getComputedStyle(document.documentElement).getPropertyVa
 const PALETTE = Array.from({ length: 8 }, (_, i) => `--chart-${i + 1}`);
 const RING = 95;
 const SETTLE_TICKS = 240;
+const SETTLE_SLICE_MS = 8;   // reduced motion: how long one slice of the settling run may take
 // Once settled, the map keeps breathing: every note drifts a few pixels around
 // where it rests, so the map never looks frozen. Big maps update at half rate.
 const DRIFT_AMPLITUDE = 4;
@@ -81,7 +82,45 @@ function focusLayout(nodes, hops) {
   return byId;
 }
 
-export function createVaultGraph(container, { store = createVaultStore(), focus = null, depth = 1, select = null, onBrowse } = {}) {
+// The ring (Library Redesign 2.4, the Library's centre pane): the whole vault as one circle at any size. Notes sit on
+// rings inside it, grouped by project or top folder into sectors; each group is a coloured arc around the edge. A
+// picked or hovered note lights its links and dims every unrelated dot to 25%; a hover card names the dot.
+const RING_R = 300;
+const RING_DIM = .25;
+function ringLayout(nodes, groupOf, order) {
+  const notes = nodes.filter(n => n.type === "note");
+  const groups = new Map(order.map(name => [name, []]));
+  for (const n of notes) { const g = groupOf(n); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(n); }
+  const used = [...groups].filter(([, list]) => list.length);
+  const total = notes.length || 1;
+  const rings = Math.max(3, Math.min(9, Math.ceil(Math.sqrt(total / 10))));
+  const radii = Array.from({ length: rings }, (_, i) => RING_R * (.34 + .6 * (rings === 1 ? 1 : i / (rings - 1))));
+  // Each group's share of the circle follows its size, with a floor so a small group still shows.
+  const floor = Math.min(.04, 1 / Math.max(used.length, 1) / 2);
+  const shares = used.map(([, list]) => Math.max(floor, list.length / total));
+  const sum = shares.reduce((a, b) => a + b, 0) || 1;
+  const arcs = [];
+  let angle = -Math.PI / 2;
+  used.forEach(([name, list], gi) => {
+    const span = shares[gi] / sum * Math.PI * 2;
+    arcs.push({ name, start: angle, end: angle + span });
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    list.forEach((n, i) => {
+      const a = angle + span * (i + .5) / list.length;
+      const r = radii[(i * 11 + gi) % rings]; // 11 shares no factor with 3 to 9 rings, so a group spreads over all of them
+      n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; n.vx = 0; n.vy = 0; n.fixed = false;
+      n.homeX = n.x; n.homeY = n.y;
+    });
+    angle += span;
+  });
+  for (const n of nodes) if (n.type !== "note") { n.x = 0; n.y = 0; n.vx = 0; n.vy = 0; }
+  const byId = {};
+  nodes.forEach((n) => { byId[n.id] = n; });
+  return { byId, arcs, radii };
+}
+
+// ring: the Library's circle (above), drawn in the Vault's centre pane. onOpenNote(id): a dot was chosen there.
+export function createVaultGraph(container, { store = createVaultStore(), focus = null, depth = 1, select = null, onBrowse, ring = false, onOpenNote } = {}) {
   let sim = null; // { nodes, edges, byId } currently laid out
   let raf = null, disposed = false, onScreen = true, lastFrame = 0, frameSkip = false, settledTicks = 0, autoFit = true, drag = null, pointerDown = null;
   let selectedId = null, hoveredId = null, viewportWidth = 0, viewportHeight = 0, editor = null, peek = null, panelNote = null;
@@ -90,6 +129,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   const filters = { orphans: false, hideFolders: false, hideDaily: false, projects: new Set() };
   let focusId = focus, focusDepth = Math.max(1, Math.min(3, depth || 1));
   let colorGroups = new Map();
+  let ringShape = null;   // { arcs, radii } of the ring layout
 
   const canvas = el("canvas", { id: "vault-graph-canvas", "aria-label": "Vault map. Use search or the note list to open notes." });
   const panelBody = el("div", { class: "vault-panel-body" });
@@ -109,10 +149,22 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   const toolbar = el("div", { class: "vault-toolbar" }, [browseBtn, search, fitBtn, foldersBtn]);
   const wrap = el("div", { class: "vault-graph-wrap" }, [canvas, toolbar, el("div", { class: "vault-map-controls" }, [focusBar, filterRow, legend]), searchResults, panel,
     el("div", { class: "vault-caption" }, [counts, el("span", { class: "vault-caption-hint", text: "Drag to explore · Scroll to zoom · Select to read" })])]);
+  const card = el("div", { class: "vault-map-card", "aria-hidden": "true", hidden: true }, [el("strong"), el("small")]);
+  if (ring) {
+    wrap.classList.add("vault-map-ring");
+    wrap.append(card);
+    browseBtn.hidden = true; foldersBtn.hidden = true;
+    wrap.querySelector(".vault-caption-hint").textContent = "Hover a dot to see its note · Click a dot or a search result to open it";
+    canvas.setAttribute("aria-label", "Vault map, a circle of your notes. Use the map search or the note list to open a note.");
+  }
   container.replaceChildren(wrap);
   // Read by the renderer checks (scripts/vault-checks.cjs).
   canvas._vaultMap = { visible: () => visibleNodes().map(n => n.id), links: () => drawnLinks, linkAlpha: LINK_ALPHA, focus: () => focusId, depth: () => focusDepth,
-    positions: () => (sim?.nodes || []).slice(0, 40).map(n => [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10]), settled: () => settledTicks >= SETTLE_TICKS };
+    positions: () => (sim?.nodes || []).slice(0, 40).map(n => [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10]), settled: () => settledTicks >= SETTLE_TICKS,
+    ring, selected: () => selectedId, scale: () => transform.scale,
+    // Where a note's dot is on screen (client pixels), or null.
+    at: id => { const n = sim?.byId[id]; if (!n) return null; const r = canvas.getBoundingClientRect();
+      return [r.left + viewportWidth / 2 + transform.x + n.x * transform.scale, r.top + viewportHeight / 2 + transform.y + n.y * transform.scale]; } };
   let drawnLinks = 0;
 
   // -- toolbar ---------------------------------------------------------------
@@ -133,6 +185,8 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
         if (!target) { setFocus(node.type === "note" ? node.id : null); }
         const shown = sim.byId[node.id];
         if (shown) { autoFit = false; transform.x = -shown.x * transform.scale; transform.y = -shown.y * transform.scale; }
+        // On the desktop ring a note picked from search opens, as a dot click does (the keyboard's way in).
+        if (ring && !mobileOn() && node.type === "note" && onOpenNote) { onOpenNote(node.id); return; }
         selectNode(node.id);
       },
     }));
@@ -191,7 +245,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
     return token(PALETTE[colorGroups.get(groupFor(node))?.color ?? hashIndex(groupFor(node))]);
   }
   function isVisible(node) {
-    if (node.type === "folder") return !filters.hideFolders && !focusId && !filters.orphans && !filters.projects.size;
+    if (node.type === "folder") return !ring && !filters.hideFolders && !focusId && !filters.orphans && !filters.projects.size;
     if (filters.hideDaily && node.daily) return false;
     if (filters.projects.size && !filters.projects.has(groupFor(node))) return false;
     if (filters.orphans && (backlinkCount(node.id) || store.outlinks.get(node.id)?.length)) return false;
@@ -202,6 +256,23 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   function relayout() {
     if (!store.graph) return;
     const graph = store.graph;
+    if (ring) {
+      // The circle keeps every note where it sits; focus mode shows only the notes around one note, in place.
+      const nodes = graph.nodes.map(n => ({ ...n }));
+      const laid = ringLayout(nodes, groupFor, [...colorGroups.keys()]);
+      ringShape = laid;
+      let shown = nodes, edges = graph.edges;
+      if (focusId && store.note(focusId)) {
+        const hops = store.neighbourhood(focusId, focusDepth);
+        shown = nodes.filter(n => hops.has(n.id));
+        const keep = new Set(shown.map(n => n.id));
+        edges = graph.edges.filter(e => e.kind === "link" && keep.has(e.source) && keep.has(e.target));
+      } else focusId = null;
+      sim = { nodes: shown, edges, byId: laid.byId };
+      settledTicks = SETTLE_TICKS; autoFit = true;
+      drawFilters(); updateCounts(); fitToView(); redraw();
+      return;
+    }
     if (focusId && store.note(focusId)) {
       const hops = store.neighbourhood(focusId, focusDepth);
       const nodes = graph.nodes.filter(n => hops.has(n.id)).map(n => ({ ...n }));
@@ -214,7 +285,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
       sim = { nodes, edges: graph.edges, byId: radialLayout(nodes, graph.edges, "") };
     }
     settledTicks = 0; autoFit = true;
-    if (reducedMotion.matches) { while (settledTicks < SETTLE_TICKS) { tick(); settledTicks++; } }
+    if (reducedMotion.matches) settleNow();
     drawFilters(); updateCounts(); fitToView(); redraw();
   }
 
@@ -230,6 +301,13 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
 
   // -- physics ---------------------------------------------------------------------
   function fitToView() {
+    if (ring) {
+      // Always the whole circle, as large as the pane allows: a circle at any width.
+      if (!viewportWidth || !viewportHeight) return;
+      transform.scale = Math.max(.1, Math.min(viewportWidth - 24, viewportHeight - 96) / (2 * (RING_R + 34)));
+      transform.x = 0; transform.y = -8;
+      return;
+    }
     const nodes = visibleNodes();
     if (!nodes.length || !viewportWidth || !viewportHeight) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -244,6 +322,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   }
 
   function tick() {
+    if (ring) return;
     const nodes = sim.nodes, byId = sim.byId;
     for (let i = 0; i < nodes.length; i++) {
       const a = nodes[i];
@@ -280,8 +359,28 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   }
 
   // -- drawing ------------------------------------------------------------------------
+  // With reduced motion the layout is settled at once, not animated. The same ticks run in the same order, but in slices of a few
+  // milliseconds (the first one before this returns, so a small graph is settled when its caller continues, as it always was), so a
+  // large graph no longer holds the page for the whole run. Until it is settled the canvas keeps what it showed rather than
+  // drawing positions that are about to move.
+  let settleToken = 0, settleHeld = false;
+  function settleNow() {
+    const token = ++settleToken;
+    const run = first => {
+      if (token !== settleToken || disposed || !sim) return;
+      const started = performance.now();
+      let ticks = 0;
+      while (settledTicks < SETTLE_TICKS && (ticks < 2 || performance.now() - started < SETTLE_SLICE_MS)) { tick(); settledTicks++; ticks++; }
+      if (settledTicks < SETTLE_TICKS) { settleHeld = true; requestAnimationFrame(() => run(false)); return; }
+      settleHeld = false;
+      if (!first) { fitToView(); redraw(); }
+    };
+    run(true);
+  }
+
   function draw() {
-    if (!sim || disposed) return;
+    if (!sim || disposed || settleHeld) return;
+    if (ring) { drawRing(); return; }
     const ctx = canvas.getContext("2d");
     const w = viewportWidth, h = viewportHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -344,6 +443,89 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
     ctx.restore();
   }
 
+  // The ring: orbits, ticks, a coloured arc per group, links bent toward the centre, and the dots.
+  function drawRing() {
+    const ctx = canvas.getContext("2d");
+    const w = viewportWidth, h = viewportHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(w / 2 + transform.x, h / 2 + transform.y);
+    ctx.scale(transform.scale, transform.scale);
+    const px = 1 / transform.scale;
+    const ink = token("--ink-rgb"), accent = token("--accent-rgb");
+    const visible = new Set(visibleNodes().map(n => n.id));
+    const picked = hoveredId ?? selectedId;
+    const related = picked === null ? null : new Set([picked, ...(store.outlinks.get(picked) || []), ...(store.backlinks.get(picked) || [])]);
+    // Orbits and the outer edge, dotted; ticks every 5 degrees, longer every 30.
+    ctx.setLineDash([2 * px, 4 * px]);
+    ctx.strokeStyle = `rgba(${ink}, .13)`; ctx.lineWidth = px;
+    for (const r of [...(ringShape?.radii || []), RING_R + 10]) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = `rgba(${ink}, .3)`;
+    for (let i = 0; i < 72; i++) {
+      const a = i * Math.PI / 36, r0 = RING_R + (i % 6 === 0 ? 14 : 18), r1 = RING_R + 22;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); ctx.stroke();
+    }
+    ctx.lineWidth = 2.4 * px; ctx.lineCap = "round";
+    for (const arc of ringShape?.arcs || []) {
+      const gap = Math.min(.05, (arc.end - arc.start) / 6);
+      ctx.beginPath(); ctx.arc(0, 0, RING_R + 4, arc.start + gap, arc.end - gap);
+      ctx.strokeStyle = token(PALETTE[colorGroups.get(arc.name)?.color ?? hashIndex(arc.name)]);
+      ctx.globalAlpha = filters.projects.size && !filters.projects.has(arc.name) ? .25 : .86;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1; ctx.lineCap = "butt";
+    drawnLinks = 0;
+    for (const e of sim.edges) {
+      if (e.kind !== "link" || !visible.has(e.source) || !visible.has(e.target)) continue;
+      const a = sim.byId[e.source], b = sim.byId[e.target];
+      const lit = picked !== null && (e.source === picked || e.target === picked);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y);
+      ctx.quadraticCurveTo((a.x + b.x) * .13, (a.y + b.y) * .13, b.x, b.y);
+      ctx.strokeStyle = lit ? `rgba(${accent}, .85)` : `rgba(${ink}, ${picked === null ? LINK_ALPHA * .4 : LINK_ALPHA * .22})`;
+      ctx.lineWidth = (lit ? 1.4 : .7) * px; ctx.stroke();
+      drawnLinks++;
+    }
+    for (const n of sim.nodes) {
+      if (!visible.has(n.id) || n.type !== "note") continue;
+      const lit = !related || related.has(n.id);
+      const on = n.id === selectedId || n.id === hoveredId;
+      const r = (on ? 5 : lit && related ? 4.2 : 3.2 + Math.min(2.4, Math.sqrt(backlinkCount(n.id)) * .7)) * Math.max(px, .8);
+      ctx.globalAlpha = lit ? 1 : RING_DIM;
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fillStyle = nodeColor(n); ctx.fill();
+      ctx.globalAlpha = 1;
+      if (on || n.id === focusId) { ctx.beginPath(); ctx.arc(n.x, n.y, r + 4 * px, 0, Math.PI * 2); ctx.lineWidth = 1.5 * px; ctx.strokeStyle = `rgb(${accent})`; ctx.stroke(); }
+    }
+    // The picked note's name, on a halo so it reads over the links.
+    const named = selectedId !== null && sim.byId[selectedId] && visible.has(selectedId) ? sim.byId[selectedId] : null;
+    if (named && hoveredId === null) {
+      ctx.font = `500 ${12 * px}px Jost, Segoe UI, sans-serif`;
+      const right = named.x > 0;
+      ctx.textAlign = right ? "right" : "left";
+      const tx = named.x + (right ? -12 : 12) * px, ty = named.y + 4 * px;
+      ctx.lineJoin = "round"; ctx.lineWidth = 4 * px; ctx.strokeStyle = token("--rd-surface-solid") || token("--bg-panel-solid");
+      ctx.strokeText(named.name, tx, ty); ctx.fillStyle = token("--rd-ink") || token("--text"); ctx.fillText(named.name, tx, ty);
+      ctx.textAlign = "start";
+    }
+    ctx.restore();
+  }
+
+  // The hover card: the dot's note, its folder and how many links it has, beside the dot.
+  function showCard(node) {
+    if (!ring) return;
+    if (!node || node.type !== "note") { card.hidden = true; return; }
+    const links = (store.outlinks.get(node.id)?.length || 0) + backlinkCount(node.id);
+    card.querySelector("strong").textContent = node.name;
+    card.querySelector("small").textContent = `${node.folder || "Vault root"} · ${links} ${links === 1 ? "link" : "links"}`;
+    card.hidden = false;
+    const sx = viewportWidth / 2 + transform.x + node.x * transform.scale, sy = viewportHeight / 2 + transform.y + node.y * transform.scale;
+    const left = Math.max(8, Math.min(sx + 14, viewportWidth - card.offsetWidth - 8));
+    const top = Math.max(8, Math.min(sy - card.offsetHeight - 10, viewportHeight - card.offsetHeight - 8));
+    card.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }
+
   // Ambient drift: a zero-mean sine per node (own phase and speed), applied as a
   // velocity so each note stays within DRIFT_AMPLITUDE of where it settled.
   function drift(now) {
@@ -403,6 +585,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
 
   // -- the reader panel / phone peek -------------------------------------------------------
   async function selectNode(id) {
+    if (ring && !mobileOn()) { selectedId = store.byId.has(id) ? id : null; redraw(); return; }
     if (!await canLeave()) return;
     editor?.destroy(); editor = null;
     selectedId = id; redraw();
@@ -513,14 +696,14 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
     redraw();
     pointerDown = { x: e.clientX, y: e.clientY, moved: false };
     const hit = hitTest(e.clientX, e.clientY);
-    if (hit) { hit.fixed = true; drag = { node: hit }; }
+    if (hit && !ring) { hit.fixed = true; drag = { node: hit }; }
     else { drag = { pan: true, startX: e.clientX, startY: e.clientY, startTX: transform.x, startTY: transform.y }; canvas.classList.add("dragging"); }
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!sim) return;
     if (!drag) {
       const hit = hitTest(e.clientX, e.clientY);
-      if ((hit?.id ?? null) !== hoveredId) { hoveredId = hit?.id ?? null; redraw(); }
+      if ((hit?.id ?? null) !== hoveredId) { hoveredId = hit?.id ?? null; showCard(hit); redraw(); }
       canvas.style.cursor = hit ? "pointer" : "grab";
       return;
     }
@@ -530,9 +713,15 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   });
   canvas.addEventListener("pointerup", () => {
     if (drag?.node) drag.node.fixed = false;
-    if (pointerDown && !pointerDown.moved) { const hit = hitTest(pointerDown.x, pointerDown.y); if (hit) selectNode(hit.id); }
+    if (pointerDown && !pointerDown.moved) {
+      const hit = hitTest(pointerDown.x, pointerDown.y);
+      // On the ring a dot opens its note in the centre pane (a Library tab); a phone still peeks first.
+      if (hit && ring && hit.type === "note" && onOpenNote && !mobileOn()) { card.hidden = true; onOpenNote(hit.id); }
+      else if (hit) selectNode(hit.id);
+    }
     drag = null; pointerDown = null; canvas.classList.remove("dragging"); redraw();
   });
+  canvas.addEventListener("pointerleave", () => { if (hoveredId !== null && !drag) { hoveredId = null; showCard(null); redraw(); } });
   canvas.addEventListener("pointercancel", () => { if (drag?.node) drag.node.fixed = false; drag = null; pointerDown = null; canvas.classList.remove("dragging"); redraw(); });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault(); autoFit = false;
@@ -546,7 +735,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   // Off-screen (another Library section, scrolled away) the loop stops; back in view it resumes.
   const visibility = new IntersectionObserver((entries) => { onScreen = entries[entries.length - 1].isIntersecting; if (onScreen) redraw(); });
   visibility.observe(wrap);
-  const motionChange = () => { if (reducedMotion.matches && sim) { while (settledTicks < SETTLE_TICKS) { tick(); settledTicks++; } } redraw(); };
+  const motionChange = () => { if (reducedMotion.matches && sim) settleNow(); else { settleToken++; settleHeld = false; } redraw(); };
   reducedMotion.addEventListener("change", motionChange);
   const phoneChange = () => { if (!mobileOn()) peek?.close(); else if (panel.classList.contains("open")) { panel.classList.remove("open"); } };
   phone.addEventListener("change", phoneChange);
@@ -565,7 +754,7 @@ export function createVaultGraph(container, { store = createVaultStore(), focus 
   async function canLeave() { return editor ? editor.canLeave() : true; }
 
   return {
-    canLeave, store, focus: setFocus,
+    canLeave, store, focus: setFocus, focusId: () => focusId,
     destroy() {
       disposed = true;
       if (raf) cancelAnimationFrame(raf);

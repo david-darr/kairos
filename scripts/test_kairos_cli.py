@@ -87,6 +87,14 @@ class TurnBookTests(unittest.TestCase):
         events = book.apply({"type": "snapshot", "runs": {}})
         self.assertEqual([e.kind for e in events], ["permission_closed", "finished"])
 
+    def test_snapshot_recovers_an_interim_boundary_missed_on_reconnect(self):
+        book = TurnBook()
+        book.apply({"type": "started", "sessionId": "s", "run": {"turnId": "t", "revision": 1}})
+        book.apply({"type": "chunk", "sessionId": "s", "turnId": "t", "revision": 2, "chunk": "Found"})
+        events = book.apply({"type": "snapshot", "runs": {"s": {"turnId": "t", "text": "Found it.",
+                                                                 "revision": 4, "interimRevision": 3}}})
+        self.assertEqual([(e.kind, e.text) for e in events], [("interim", ""), ("text", "Found it.")])
+
 
 class StreamTests(unittest.TestCase):
     def test_commits_at_newlines_only(self):
@@ -894,13 +902,17 @@ class QuestionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.callback = callback
             def start(self):
                 self.connected.set()
+                self.callback(TurnEvent("text", "s1", turn, text="Checking."))
+                self.callback(TurnEvent("interim", "s1", turn))
                 self.callback(TurnEvent("permission", "s1", turn, value=QUESTION))
+                self.callback(TurnEvent("text", "s1", turn, text="Ready."))
                 self.callback(TurnEvent("finished", "s1", turn))
             async def stop(self):
                 pass
         with patch.object(headless, "LiveFeed", Feed), patch.object(chat, "start_turn", AsyncMock(return_value="t1")):
             self.assertEqual(await runner.run("s1", "question"), 0)
         self.assertEqual(json.loads(out.getvalue())["questions"], [{"id":"q1","result":"skipped"}])
+        self.assertEqual(json.loads(out.getvalue())["text"], "Ready.")
 
     def test_question_render_sanitizes_model_text(self):
         request = {**QUESTION, "questions":[{"question":"Which layout?\x1b[31m", "options":[{"label":"Tabs"}]}]}

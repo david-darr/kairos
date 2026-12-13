@@ -2,7 +2,7 @@
   "id": "roblox",
   "name": "Roblox Development",
   "description": "Build games in native Roblox Studio with a project workspace, personal UI/model style and asset provenance.",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "skills": [
     "roblox-dev-skill",
     "roblox-ui-design",
@@ -10,8 +10,8 @@
   ],
   "files": {
     "runtime/roblox_assets.py": "8031dff645ee8e0b9584ba327f3e5549fd5a35a3f7b080092dd26231a845669d",
-    "runtime/roblox_style.py": "a5a38b53b661425b1d7f4bb4cafd7191cdba88af880c2a3ae06db1c9ac74aeb3",
-    "runtime/roblox_workspace.py": "3f683e0cb913f74077a61255bb0308204117354200938a67ccf28a2574d0f6b3",
+    "runtime/roblox_style.py": "27daadd3c81d8f0e4f33e6e4257bd86493262f197b3306c80366e891322f1a3f",
+    "runtime/roblox_workspace.py": "fd3841fbe747b4a7c3c9a807ac153481ca16e45c49d1d8d74e0cec1c31ce75c7",
     "skills/roblox-asset-pipeline/SKILL.md": "40db083f32f4ae2a4b93265bb55fd9b707abc1b274fa3a37542bcbf6fa21c286",
     "skills/roblox-dev-skill/.gitattributes": "553e47fdb70fffb42eac726446ad2c7b61ccaf42bfa71373ec12a92ea9ab0995",
     "skills/roblox-dev-skill/LICENSE": "1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685",
@@ -39,6 +39,6 @@
     "tabs/roblox/routes.py": "1f91144b88e27d9699c77e55c88dbb587dc80af66f05c12cc3147d41c06336f5",
     "tabs/roblox/tab.json": "9a0d3224bd550e860ddbff159cb70beb8e892d18b255c0ed1b5d75ac1499bea1",
     "tabs/roblox/view.css": "383ba16ff2226a733ad5b47c10d1e13b0b6da493ca0e31fdf1dede0b38a052db",
-    "tabs/roblox/view.js": "041a551884abdc31c2d4c343175f6b378ac191db8ff127e2f01f64652225670a"
+    "tabs/roblox/view.js": "5d7e9b8ac0e2ea2692fa626c519de1a7e9844ba83a0ba798abbf1e2e5f52e377"
   }
 }

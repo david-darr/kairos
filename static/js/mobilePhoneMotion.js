@@ -14,16 +14,26 @@ export function mountPhoneMotion() {
   let root, tab, frame, restoring;
   const scrollers = node => [node, ...node.querySelectorAll('[id], .ms-history-list, .mf-dashboard-body')];
   const key = (node, i) => node.id || `${node.className}:${i}`;
-  const save = () => {
+  // Leaving a page records every scroller on it, once (as every scroll did before).
+  const snapshot = () => {
     if (mobileOn() && root && tab) positions.set(tab, new Map(scrollers(root).map((node, i) => [key(node, i), node.scrollTop])));
   };
-  document.addEventListener('scroll', event => { if (root?.contains(event.target) || event.target === root) save(); }, true);
+  // A scroll records the scroller that moved, not the whole page: the old snapshot of every id'd element ran on every scroll event.
+  const save = event => {
+    const node = event.target;
+    if (!mobileOn() || !root || !tab || !(node === root || root.contains(node))) return;
+    const at = node === root ? 0 : node.id ? -1 : scrollers(root).indexOf(node);
+    if (at === -1 && !node.id) return;
+    let saved = positions.get(tab); if (!saved) positions.set(tab, saved = new Map());
+    saved.set(key(node, Math.max(at, 0)), node.scrollTop);
+  };
+  document.addEventListener('scroll', save, true);
   const paint = () => {
     frame = 0;
     if (!mobileOn()) return;
     const next = document.getElementById('view-content');
     if (!next) return;
-    if (root !== next) { save(); root = next; tab = next.dataset.view || document.documentElement.dataset.view; restoring = new Map(positions.get(tab) || []); }
+    if (root !== next) { snapshot(); root = next; tab = next.dataset.view || document.documentElement.dataset.view; restoring = new Map(positions.get(tab) || []); }
     // Wait for the view's actual content, rather than animate its loading placeholder.
     if (!entered.has(root) && root.children.length && !root.firstElementChild.matches('.empty-state')) {
       entered.add(root); root.classList.add('rd-enter-rise');
@@ -60,6 +70,12 @@ export function mountPhoneMotion() {
     }
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
-  new MutationObserver(schedule).observe(document.getElementById('app') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-mobile-view'] });
-  phone.addEventListener('change', schedule); document.addEventListener('kairos:appearance', schedule); schedule();
+  // Watching is for a phone's page only: disconnected on a computer, connected (and the page placed) when the layout becomes a phone's.
+  const motion = new MutationObserver(schedule);
+  const watch = () => {
+    motion.disconnect();
+    if (mobileOn()) motion.observe(document.getElementById('app') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-mobile-view'] });
+    schedule();
+  };
+  phone.addEventListener('change', watch); document.addEventListener('kairos:appearance', schedule); watch();
 }

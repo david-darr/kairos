@@ -16,7 +16,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 table{border-collapse:collapse} td,th{padding:6px 10px;text-align:center;vertical-align:middle;border-bottom:1px solid var(--hairline-soft)} th{font-weight:500;color:var(--text-dim)}
 .panel{background:var(--bg-panel-solid);border:1px solid var(--hairline-soft);border-radius:16px;padding:12px;display:inline-block;margin:0 12px 12px 0;vertical-align:top}
 .kip{image-rendering:pixelated;width:48px;height:48px}.row{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}.row figure{margin:0;text-align:center}</style></head>
-<body><h2 id="title">Ajar</h2><div class="panel"><table id="grid"></table></div><div class="panel"><div class="row" id="bots"></div></div><div class="panel"><div class="row" id="kips"></div></div>
+<body><h2 id="title">Ajar</h2><div class="panel"><table id="grid"></table></div><div class="panel"><div class="row" id="bots"></div></div><div class="panel"><div class="row" id="kips"></div></div><div class="panel"><div class="row" id="shapes"></div></div><div class="panel"><div class="row" id="parts"></div></div>
 <script type="module">
 import * as M from '/static/js/mascot.js';
 import { initAppearance, updateAppearance } from '/static/js/appearance.js';
@@ -46,6 +46,27 @@ for (const state of ['idle', 'thinking', 'needs', 'success', 'error', 'sleeping'
   img.src = M.kipUrl({ version: 3, character: 'ajar', shape, color, acc, finish: 'flat' }, state); fig.append(img);
   const cap = document.createElement('figcaption'); cap.textContent = state; fig.append(cap); document.getElementById('kips').append(fig);
 }
+// Every shape in every finish and a few poses: the sheet that shows the eight bodies side by side.
+for (const finish of ['flat', 'halftone', 'pixel']) for (const state of ['idle', 'needs', 'sleeping']) for (const shape of M.AJAR_SHAPES) {
+  const spec = { version: 3, character: 'ajar', shape, color: M.AJAR_COLORS[M.AJAR_SHAPES.indexOf(shape) % 6], acc: shape === 'wide' ? 'spectacles' : shape === 'ghost' ? 'scarf' : 'none', finish };
+  const fig = document.createElement('figure'); fig.className = 'shape-fig'; fig.dataset.shape = shape; fig.dataset.finish = finish; fig.dataset.pose = state;
+  fig.append(M.createMascot({ spec, size: 96, state, finish }));
+  const cap = document.createElement('figcaption'); cap.textContent = shape + ' ' + finish + ' ' + state; fig.append(cap); document.getElementById('shapes').append(fig);
+}
+// Look v4 parts (Kip companion update K0): every eye in the poses that swap the eye, then glasses, extras, textures, colours.
+const BASE4 = { version: 4, character: 'ajar', shape: 'round', color: '#E8C39E', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' };
+const part = (spec, label, state = 'idle', size = 72) => {
+  const fig = document.createElement('figure'); fig.className = 'part-fig'; fig.dataset.label = label;
+  fig.append(M.createMascot({ spec: { ...BASE4, ...spec }, size, state, finish: undefined }));
+  const cap = document.createElement('figcaption'); cap.textContent = label; fig.append(cap); document.getElementById('parts').append(fig);
+};
+for (const state of ['idle', 'success', 'sleeping', 'needs']) for (const eyes of M.EYES) part({ eyes }, eyes + ' ' + state, state);
+for (const glasses of M.GLASSES) part({ glasses }, 'glasses ' + glasses);
+for (const extra of M.EXTRAS) part({ extra }, 'extra ' + extra);
+for (const texture of M.TEXTURES) part({ texture }, 'texture ' + texture, 'idle', 96);
+for (const color of [...M.KIP_COLORS, 'ink']) part({ color, eyes: 'bright' }, color);
+for (const shape of M.AJAR_SHAPES) part({ shape, extra: 'forelock', glasses: 'visor', eyes: 'wide' }, shape + ' forelock visor');
+for (const shape of M.AJAR_SHAPES) part({ shape, extra: 'wings', glasses: 'half', eyes: 'sleepy', texture: 'grain' }, shape + ' wings half');
 window.ready = true;
 </script></body></html>`;
 
@@ -68,7 +89,7 @@ app.whenReady().then(async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb(d.url.startsWith(base) || d.url.startsWith('data:') ? {} : { cancel: true }));
-  const win = new BrowserWindow({ width: 1180, height: 2250, show: false, useContentSize: true, webPreferences: { offscreen: true } });
+  const win = new BrowserWindow({ width: 1180, height: 3300, show: false, useContentSize: true, webPreferences: { offscreen: true } });
   const errors = [];
   win.webContents.on('console-message', d => { if (d.level === 'error') errors.push(d.message); });
   const js = code => win.webContents.executeJavaScript(code);
@@ -83,6 +104,11 @@ app.whenReady().then(async () => {
       await delay(400);
       const picture = await win.webContents.capturePage();
       fs.writeFileSync(path.join(out, `ajar-${name}.png`), picture.toPNG());
+      // The look v4 parts sit below the fold of the offscreen window: show only them and capture again.
+      await js(`document.querySelectorAll('.panel').forEach(p => { p.style.display = p.querySelector('#parts') ? '' : 'none'; })`);
+      await delay(100);
+      fs.writeFileSync(path.join(out, `ajar-parts-${name}.png`), (await win.webContents.capturePage()).toPNG());
+      await js(`document.querySelectorAll('.panel').forEach(p => { p.style.display = ''; })`);
     }
     await check('every state renders at every size', async () => {
       const missing = await js(`window.M.MASCOT_STATES.flatMap(s => [16, 28, 72, 176].map(size => {
@@ -100,7 +126,29 @@ app.whenReady().then(async () => {
         return getComputedStyle(svg).shapeRendering.toLowerCase() === 'crispedges' && body.width > size * .55 && (s === 'success' || s === 'sleeping' || eye.height >= size * .05) && point.width >= size * .05 ? null : [s + '@' + size, getComputedStyle(svg).shapeRendering, Math.round(body.width), Math.round(eye.height), Math.round(point.width)].join(' '); })).filter(Boolean)`);
       assert.deepEqual(bad, []);
       assert.equal(await js("document.querySelectorAll('kairos-mascot[size=\"16\"] svg[data-finish=pixel] image, kairos-mascot svg[data-finish=pixel] .aj-tone').length"), 0, 'no raster in the pixel style');
-      assert.equal(await js("(() => { const draw = size => { const n = window.M.createMascot({ state: 'idle', size }); document.body.append(n); const finish = n.querySelector('svg').dataset.finish; n.remove(); return finish; }; return draw(16) + ' ' + draw(96); })()"), 'flat halftone', 'the default halftone style draws flat below 44px');
+      assert.equal(await js("(() => { const draw = size => { const n = window.M.createMascot({ state: 'idle', size }); document.body.append(n); const finish = n.querySelector('svg').dataset.finish; n.remove(); return finish; }; return draw(16) + ' ' + draw(96); })()"), 'flat flat', 'the default Soft light style draws flat at every size');
+    });
+    await check('every shape draws in every finish and pose, and its SVG path is the geometry the pixel sampler uses', async () => {
+      const bad = await js(`window.M.AJAR_SHAPES.flatMap(shape => ['flat', 'halftone', 'pixel'].flatMap(finish => ['idle', 'needs', 'sleeping'].map(state => {
+        const node = document.querySelector('.shape-fig[data-shape=' + shape + '][data-finish=' + finish + '][data-pose=' + state + '] svg.ajar');
+        const box = node?.querySelector('.aj-body')?.getBoundingClientRect();
+        return node && node.dataset.shape === shape && node.dataset.finish === finish && box.width > 40 ? null : shape + ' ' + finish + ' ' + state; }))).filter(Boolean)`);
+      assert.deepEqual(bad, []);
+      const off = await js(`(() => { const out = [];
+        for (const shape of window.M.AJAR_SHAPES) {
+          const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + window.M.SHAPE_PATHS[shape] + '</svg>', 'image/svg+xml').documentElement;
+          const holder = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); holder.setAttribute('viewBox', '0 0 140 140'); holder.innerHTML = svg.innerHTML; document.body.append(holder);
+          const el = holder.firstElementChild; let wrong = 0;
+          for (let y = 0; y < 140; y += 1.5) for (let x = 0; x < 140; x += 1.5) {
+            if (Math.hypot(x - 100, y - 36) < 24) continue;  // the bite
+            const d = window.M.insideBody(shape, x, y);
+            if (Math.abs(d) < 1.6) continue;  // within the edge: rounding only
+            const point = new DOMPoint(x, y);
+            if (el.isPointInFill(point) !== (d < 0)) wrong++;
+          }
+          holder.remove(); if (wrong) out.push(shape + ' ' + wrong);
+        } return out; })()`);
+      assert.deepEqual(off, [], 'the sampler and the SVG shape agree');
     });
     await check('static images load for every state', async () => {
       assert.equal(await js("[...document.querySelectorAll('#grid img')].filter(i => i.naturalWidth > 0).length"), 8);
@@ -111,9 +159,10 @@ app.whenReady().then(async () => {
       assert.equal(await js("(() => { const n = window.M.createMascot({ label: '<b>x</b>', decorative: false }); document.body.append(n); const ok = n.getAttribute('aria-label') === '<b>x</b>, idle' && !n.querySelector('b'); n.remove(); return ok; })()"), true);
       assert.equal(await js("document.querySelector('#grid td:last-child kairos-mascot').getAttribute('aria-hidden')"), 'true', 'decorative mascots are hidden from assistive tech');
     });
-    await check('no SVG filters, no canvas per instance', async () => {
-      assert.equal(await js("document.querySelectorAll('kairos-mascot filter, kairos-mascot canvas').length"), 0);
-      assert.equal(await js("[...document.images].some(i => decodeURIComponent(i.src).includes('<filter'))"), false);
+    await check('no SVG filter but the flat finish soft shadow, no canvas per instance', async () => {
+      assert.equal(await js("document.querySelectorAll('kairos-mascot canvas').length"), 0);
+      assert.equal(await js("[...document.querySelectorAll('kairos-mascot svg.ajar')].filter(svg => svg.querySelectorAll('filter').length !== (svg.dataset.finish === 'flat' ? 1 : 0)).length"), 0, 'one filter in a flat face, none in any other finish');
+      assert.equal(await js("[...document.images].some(i => (decodeURIComponent(i.src).match(/<filter/g) || []).length > 1 || decodeURIComponent(i.src).includes('feTurbulence'))"), false);
     });
     await check('motion runs, and reduced motion leaves none', async () => {
       assert.ok(await js("document.getAnimations().filter(a => a.effect?.target?.closest?.('kairos-mascot')).length > 0"), 'animations run when motion is allowed');

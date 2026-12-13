@@ -51,7 +51,7 @@ const createMascot = () => el('kairos-mascot');
 const emptyState = ({ title, text }) => el('section', {}, [createMascot(), el('h2', { text: title }), el('p', { text })]);
 const observers = [];
 class MutationObserver { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.disconnected = true; } }
-const context = vm.createContext({ document, el, createMascot, emptyState, segmented: () => el('div'), chatStream, MutationObserver, mountConversations: () => () => {}, CSS: { escape: value => value }, api: async () => { requests++; return sessions; }, Date });
+const context = vm.createContext({ document, el, createMascot, emptyState, segmented: () => el('div'), chatStream, MutationObserver, mountConversations: () => () => {}, mobileOn: () => true /* the cards board is desktop-only; homeCards has its own checks */, mountHomeCards: () => { throw new Error('the board is desktop only'); }, CSS: { escape: value => value }, api: async () => { requests++; return sessions; }, Date });
 const source = fs.readFileSync(path.join(__dirname, '../static/js/redesignChatParts.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source + '\nthis.parts = { chatAge, workingChats, mountChatParts };', context);
 const { chatAge, workingChats, mountChatParts } = context.parts;
@@ -71,21 +71,22 @@ async function run() {
   const messages = el('div', { id: 'chat-messages' });
   const main = el('div', { id: 'chat-main', class: 'is-empty' }, [messages, el('div', { class: 'chat-composer-dock' })]);
   const dock = main.querySelector('.chat-composer-dock');
-  const menu = el('div', { class: 'overflow-menu hidden' });
+  const menu = el('div', { class: 'overflow-menu rd-menu hidden' });
   const container = el('div', {}, [panel, main, menu]); root.append(container);
   const dispose = mountChatParts(container);
   await Promise.resolve(); await Promise.resolve();
   assert.equal(messages.childNodes.length, 0, 'empty-state must never enter the message list');
   assert.equal(container.querySelector('.rd-chat-idle').hidden, false);
   assert.equal(dock.parent, container.querySelector('.rd-chat-idle-layout'));
-  assert.equal(menu.classList.contains('rd-menu-in'), true);
+  // The chat's menus are the popup family's (.rd-menu), which opens and closes by itself: mounting adds no entrance class.
+  assert.equal(menu.classList.contains('rd-menu-in'), false); assert.equal(menu.classList.contains('rd-menu'), true);
   processing = false; streamListener(); const requestCount = requests;
   streamListener(); assert.equal(requests, requestCount, 'stream updates must not fetch session metadata');
   main.classList.remove('is-empty'); observers[0].fn(); assert.equal(container.querySelector('.rd-chat-idle').hidden, true);
   dispose(); assert.equal(row.childNodes[0], original); assert.equal(streamListener, null);
   assert.equal(dock.parent, main, 'restore the original composer dock on cleanup');
   assert.equal(container.querySelector('.rd-chat-idle-layout'), null);
-  assert.equal(container.querySelector('.rd-chat-idle'), null); assert.equal(menu.classList.contains('rd-menu-in'), false);
+  assert.equal(container.querySelector('.rd-chat-idle'), null); assert.equal(menu.classList.contains('rd-menu-in'), false); assert.equal(menu.classList.contains('rd-menu'), true, 'cleanup leaves the family class on the menu');
   assert(observers.every(observer => observer.disconnected));
   console.log('PASS: real activity only, mascot off, empty message list, stream fetch bounds, cleanup.');
 }

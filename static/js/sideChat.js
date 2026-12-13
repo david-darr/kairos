@@ -1,4 +1,5 @@
 import { keepReadingPosition } from './chatScrollAnchor.js';
+import { mountTopBlur } from './topBlur.js';
 // Side-by-side chats (David's ask 2026-09-25, after Hermes Desktop's split
 // panes): a second chat open next to the main one. Drag a chat from the list
 // onto the right half of the chat area, or pick "Open side by side" from its
@@ -107,12 +108,14 @@ function build(session) {
   const modeNotice = el('div', { class: 'chat-permission-notice', hidden: modeSelect.value !== 'auto',
     text: 'Auto approvals on. Codex and Antigravity Auto remove their workspace sandbox.' });
   api('/api/auth/status').then(status => { autoOption.disabled = !status.is_admin; }).catch(() => {});
+  // The shared top blur (topBlur.js), as every chat has it: the messages dissolve at the top edge of their own pane, under this pane's header.
+  const messagesWrap = el('div', { class: 'side-messages-wrap' }, [messages]);
   const divider = el('div', { class: 'side-chat-divider', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize side chat', tabindex: '0' });
   pane = el('section', { class: 'side-chat', 'aria-label': `Side chat: ${session.title}`, 'data-session-id': session.id }, [
     divider,
     el('div', { class: 'side-chat-inner' }, [
       el('header', { class: 'side-chat-header' }, [title, el('div', { class: 'side-chat-actions' }, [modeControl, makeMain, close])]),
-      messages,
+      messagesWrap,
       el('div', { class: 'side-chat-composer glass' }, [inputTop, send, modeNotice]),
     ]),
   ]);
@@ -120,7 +123,8 @@ function build(session) {
   const handoffs = watchAgentHandoffs(messages, () => sessionId);
   disposeHandoffs = () => handoffs.dispose();
   layout.append(pane);
-  disposeAnchor = keepReadingPosition(messages);
+  const anchor = keepReadingPosition(messages), blur = mountTopBlur({ scroller: messages, host: messagesWrap, layerHost: messagesWrap, edge: true });
+  disposeAnchor = () => { anchor(); blur.dispose(); };
   layout.classList.add('has-side-chat');
   applyWidth();
   messages.scrollTop = messages.scrollHeight;
@@ -163,12 +167,19 @@ function build(session) {
       // A newer turn must never paint into this reply.
       if (bound && entry !== bound) return;
       if (!pane?.isConnected || sessionId !== id) return;
-      renderMessageBody(replyBody, entry.text || (entry.status === 'processing' ? '' : '(no reply)'), id, true);
+      renderMessageBody(replyBody, entry.text || (entry.status === 'processing' ? '' : '(no reply)'), id, true,
+        { live: entry.status === 'processing' });
       if (entry.permission && entry.permission.id !== shownPermission) {
         shownPermission = entry.permission.id;
         showPermissionPrompt(entry.permission, () => { entry.permission = null; });
       }
       const replyCard = replyBody.closest('.msg');
+      // The permission typed in words (services/chat_text_controls.py, 2026-11-30): this pane's mode follows it.
+      if (entry.status === 'done' && entry.textControl?.kind === 'permission') {
+        const mode = entry.textControl.mode === 'auto' ? 'auto' : 'base';
+        modeSelect.value = mode; modeSelect.dataset.saved = mode; modeControl.dataset.mode = mode; modeNotice.hidden = mode !== 'auto';
+        replyCard?.classList.add('msg-text-control');
+      }
       if (entry.status === 'done' && entry.handoffs) { replyCard?.remove(); handoffs.refresh(); }
       if (entry.status === 'failed' && replyCard && !replyCard.classList.contains('msg-failed')) {
         replyCard.classList.add('msg-failed');
@@ -215,7 +226,8 @@ function build(session) {
   input.addEventListener('keydown', (event) => {
     if (shouldSendOnEnter(event)) { event.preventDefault(); submit({ fromKeyboard: true }); }
   });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; });
+  // CSS grows the box (field-sizing, chat.css); only a browser without it measures (Chat Speed 2.3.0).
+  input.addEventListener('input', () => { if (!globalThis.CSS?.supports?.('field-sizing', 'content')) { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; } });
 }
 
 function applyWidth() {

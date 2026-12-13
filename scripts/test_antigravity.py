@@ -197,7 +197,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_multiline_stdin_stream_resume_usage_and_factory(self):
         brain = self.brain(model='gemini-4-argon', effort='high')
         events = [e async for e in brain.events('First line\nsecond "quoted" line\nthird line')]
-        self.assertEqual(''.join(e.data['text'] for e in events if e.kind == runs.EventKind.TEXT), 'Hello Gemini\n')
+        self.assertEqual(events[:2], [runs.text('Writing the file.'), runs.interim()])
+        self.assertEqual([e.data['text'] for e in events[2:] if e.kind == runs.EventKind.TEXT], ['Hello ', 'Gemini\n'])
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_STARTED]), 1)
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_FINISHED]), 1)
         self.assertEqual(brain.last_usage['total_tokens'], 13)
@@ -261,7 +262,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         b = self.brain()
         with patch.dict(os.environ, {'FAKE_AGY_WARNINGS': '1', 'FAKE_AGY_UNKNOWN_STEP': '1'}), self.assertLogs(adapter.logger, level='WARNING') as logs:
             events = [e async for e in b.events('answer')]
-        self.assertEqual(''.join(e.data['text'] for e in events if e.kind == runs.EventKind.TEXT), 'Hello Gemini\n')
+        self.assertEqual([e.data['text'] for e in events if e.kind == runs.EventKind.TEXT],
+                         ['Writing the file.', 'Hello ', 'Gemini\n'])
         self.assertTrue(any('future_step' in message for message in logs.output))
         self.assertEqual(events[-1].kind, runs.EventKind.RESULT)
 
@@ -317,6 +319,50 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
             events = [e async for e in b.events('choose')]
         self.assertEqual(len(calls), 2)
         self.assertIn('Color: Blue', calls[1])
+
+
+class KillTreeTests(unittest.IsolatedAsyncioTestCase):
+    """A process that exits on its own just before taskkill runs is a confirmed stop (taskkill exit 128)."""
+
+    async def test_taskkill_not_found_counts_as_stopped(self):
+        from core import codex_brain
+
+        class Proc:
+            pid, returncode = 4242, None
+            def kill(self): pass
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+        for code, confirmed in [(0, True), (128, True), (1, False)]:
+            killer = AsyncMock()
+            killer.wait.return_value = code
+            with patch.object(codex_brain.sys, 'platform', 'win32'), \
+                 patch.object(codex_brain.asyncio, 'create_subprocess_exec', new=AsyncMock(return_value=killer)):
+                self.assertEqual(await codex_brain._kill_process_tree(Proc()), confirmed, code)
+
+    async def test_taskkill_not_found_while_still_running_is_not_a_stop(self):
+        """128 with the process still alive (taskkill refused): only the parent gets killed, so no confirmation."""
+        from core import codex_brain
+
+        class Running:
+            pid, returncode = 4242, None
+            killed = False
+            def kill(self):
+                self.killed = True
+            async def wait(self):
+                if not self.killed:
+                    await asyncio.sleep(30)
+                self.returncode = 1
+                return 1
+
+        killer = AsyncMock()
+        killer.wait.return_value = 128
+        proc = Running()
+        with patch.object(codex_brain.sys, 'platform', 'win32'), \
+             patch.object(codex_brain.asyncio, 'create_subprocess_exec', new=AsyncMock(return_value=killer)):
+            self.assertFalse(await codex_brain._kill_process_tree(proc))
+        self.assertTrue(proc.killed)
 
 
 if __name__ == '__main__':

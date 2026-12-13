@@ -5,6 +5,7 @@
 // (/api/notifications); this reads /api/bot-attention/notifications.
 import { icon } from './botsIcons.js';
 import { Segmented } from './botsUi.js';
+import { answerRing } from './ringHost.js';
 import { BASE, FEED_FILTERS, filterNotifications, unreadCount, formatAge, kindLabel, navigationFor, h, errorText } from './botsAttentionHost.js';
 
 export async function mount(root, ctx) {
@@ -49,7 +50,7 @@ export async function mount(root, ctx) {
         filters,
       ]),
       view.error ? h('p', { class: 'bots-attn-note error', role: 'alert', text: view.error }) : null,
-      h('div', { class: 'bots-attn-rows', role: 'list' }, rows.length ? rows.map(item) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No notifications here.' : 'Loading...' })]),
+      h('div', { class: 'bots-attn-rows', role: 'list' }, rows.length ? rows.map(item) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No notifications here.' : 'Loading…' })]),
     );
   }
 
@@ -66,12 +67,20 @@ export async function mount(root, ctx) {
     open.setAttribute('aria-label', `${row.read ? '' : 'Unread. '}${kindLabel(row.kind)}: ${row.title}`);
     open.addEventListener('click', async () => {
       if (!row.read) { row.read = true; ctx.post(`${BASE}/notifications/${encodeURIComponent(row.id)}/read`).catch(() => {}); ctx.setCounts({ notifications: unreadCount(view.rows) }); }
-      if (target) ctx.openTarget(row.target); else draw();
+      // A report's notification opens that report in the Inbox, not a chat (it has no conversation of its own).
+      if (row.kind === 'done' && String(row.inbox_id || '').startsWith('item:') && row.agent_id) ctx.open('inbox', { agentId: row.agent_id, sourceId: row.inbox_id });
+      else if (target) ctx.openTarget(row.target); else draw();
     });
     const pin = h('button', { type: 'button', class: `bots-icon-btn bots-attn-pin${row.pinned ? ' on' : ''}`, 'aria-pressed': row.pinned ? 'true' : 'false',
       'aria-label': row.pinned ? 'Unpin' : 'Pin', title: row.pinned ? 'Unpin' : 'Pin' }, [icon('pin', { size: 16 })]);
     pin.addEventListener('click', () => act(`/notifications/${encodeURIComponent(row.id)}/pin`, { pinned: !row.pinned }, () => { row.pinned = !row.pinned; view.rows.sort((a, b) => (b.pinned - a.pinned) || (b.at - a.at)); }));
-    return h('div', { class: 'bots-attn-feed-row', role: 'listitem' }, [open, pin]);
+    // A missed call can be returned: it opens that bot's call screen with the reason it rang.
+    const callBack = row.call_back?.ring_id ? h('button', { type: 'button', class: 'bots-btn bots-attn-callback', 'data-action': 'call-back', text: 'Call back' }) : null;
+    callBack?.addEventListener('click', async () => {
+      callBack.disabled = true;
+      try { await answerRing(row.call_back.ring_id); } catch (error) { view.error = 'That call can no longer be returned.'; callBack.disabled = false; draw(); }
+    });
+    return h('div', { class: 'bots-attn-feed-row', role: 'listitem' }, [open, ...(callBack ? [callBack] : []), pin]);
   }
 
   await load();

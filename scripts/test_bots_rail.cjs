@@ -21,6 +21,37 @@ const bot = (id, name, extra = {}) => ({ id, name, enabled: true, status: 'idle'
   const R = await load('js/botsRail.js');
   const S = await load('js/botStatus.js');
 
+  check('the sidebar polls one slim route and asks only for the lists that changed (100-bot scale test)', () => {
+    assert.equal(R.pulsePath({}), '/api/bot-pulse', 'nothing held: every list comes back');
+    assert.equal(R.pulsePath({ agents: 'a1', team: 't 1', automations: '', junk: 'x' }), '/api/bot-pulse?agents=a1&team=t%201');
+    const held = { agents: 'a1', conversations: 'c1', team: 't1', automations: 'm1' };
+    // agents changed (its body came back), team unchanged, conversations unreadable, automations new.
+    const reply = { versions: { agents: 'a2', conversations: null, team: 't1', automations: 'm2' }, agents: [], automations: { automations: [] } };
+    assert.deepEqual(R.heldAfter(held, reply), { agents: 'a2', team: 't1', automations: 'm2' });
+    // A version that moved without its body (a lost reply) is not taken: the next poll asks again.
+    assert.deepEqual(R.heldAfter({ team: 't1' }, { versions: { team: 't2' } }), {});
+    assert.equal(R.pulsePath({ agents: 'a1' }, ['agents', 'nope']), '/api/bot-pulse?agents=a1&only=agents');
+  });
+
+  check('the Bots home grid reads the bot list only when it changed, and the whole list without the pulse', async () => {
+    const calls = [];
+    let version = 'v1';
+    const request = async path => {
+      calls.push(path);
+      if (path.startsWith('/api/bot-pulse')) return path.includes(`agents=${version}`) ? { versions: { agents: version } } : { versions: { agents: version }, agents: [{ id: version }] };
+      return [{ id: 'whole' }];
+    };
+    const read = R.changedAgentsReader(request);
+    assert.deepEqual(await read(), [{ id: 'v1' }], 'the first read brings the list');
+    assert.equal(await read(), null, 'unchanged: nothing comes back');
+    version = 'v2';
+    assert.deepEqual(await read(), [{ id: 'v2' }], 'changed: the new list');
+    assert.deepEqual(await read(true), [{ id: 'v2' }], 'forced: the list again');
+    assert.deepEqual(calls, ['/api/bot-pulse?only=agents', '/api/bot-pulse?agents=v1&only=agents', '/api/bot-pulse?agents=v1&only=agents', '/api/bot-pulse?only=agents']);
+    const old = R.changedAgentsReader(async path => { if (path.startsWith('/api/bot-pulse')) throw new Error('404'); return [{ id: 'whole' }]; });
+    assert.deepEqual(await old(), [{ id: 'whole' }]);
+  });
+
   check('bots are ordered by `order`, then by name', () => {
     const list = [bot('d', 'Dune', { order: 2 }), bot('b', 'Birch', { order: 0 }), bot('c', 'Cedar', { order: 1 }), bot('a', 'Alder', { order: 2 })];
     assert.deepEqual(R.visibleBots(list).map(b => b.id), ['b', 'c', 'a', 'd'], 'order first, a tie by name');

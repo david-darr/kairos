@@ -12,6 +12,15 @@ class Conflict(SwarmError):
     pass
 
 
+class LeaseLost(Conflict):
+    """This runtime's own lease expired or was taken over.
+
+    Distinct from other conflicts because it is the one that a host can heal by
+    starting a fresh runtime (a new id and generation): the lease can lapse
+    without anything being wrong, for instance when the machine slept.
+    """
+
+
 class NotFound(SwarmError):
     pass
 

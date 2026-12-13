@@ -90,10 +90,12 @@ def resolve(session_id: str, reference: dict) -> str:
 
 DESIGN_MODE_FIRST = (
     "\n\n[Design mode] This chat designs on Kairos's Design canvas. Before designing, read the design-canvas skill "
-    "(read_skill design-canvas). Pick the format from the request (website pairs, app, poster, slides, social, document, "
-    "print, banner, email), create the design with design_create and its first board, add the rest one at a time "
-    "with design_add_board, then change it with design_edit by element id. Include the design link the tool "
-    "returns in your reply.")
+    "(read_skill design-canvas). Gather real references first (the person's files, the real product, brand or site; "
+    "design_create kit=... for a brand kit). Pick the format from the request (website pairs, app, poster, slides, "
+    "social, document, print, banner, graphic, email), create the design with design_create and its first board, add the rest one "
+    "at a time with design_add_board, then change it with design_edit by element id. Every board comes back as a "
+    "picture: look at it and fix what is weak before you reply. Your reply is the design link the tool returns and "
+    "one line.")
 
 
 LINKED_MAX = 5
@@ -117,18 +119,23 @@ def linked_work_context(session_id: str) -> str:
     recent = lambda rows: sorted(rows, key=lambda r: r.get("updated") or r.get("created") or 0, reverse=True)[:LINKED_MAX]
     videos = recent(video_store.videos_for_chat(session_id))
     designs = recent(design_store.designs_for_chat(session_id))
-    if not videos and not designs:
+    from core import chat_makes  # a chat's apps, documents, diagrams and code (Makes unit B, 2026-11-29)
+    makes = chat_makes.for_session(session_id)[:LINKED_MAX]
+    if not videos and not designs and not makes:
         return ""
     items = [f'video {v["id"]} "{_label(v.get("title"))}" (version {v.get("version", 1)})' for v in videos]
     items += [f'design {d["id"]} "{_label(d.get("title"))}"' for d in designs]
+    items += [f'{m["type"]} make {m["id"]} "{_label(m.get("title"))}" (version {m.get("latest", 1)})' for m in makes]
     tools = []
     if videos:
         tools.append("for a video, video_outline, then video_edit or video_add_image, video_preview and video_render")
     if designs:
         tools.append("for a design, design_edit or design_add_board")
+    if makes:
+        tools.append("for a make, make_read then make_update with find/replace edits")
     return ("\n\n[Linked work] This chat already has: " + "; ".join(items) + ". When the user asks to change, extend "
             "or redo it, change that one in place (" + "; ".join(tools) + "), passing its id. Do not build a separate "
-            "video or design with the shell, scripts or files, and make a new one only when the user asks for a new one.")
+            "video, design or make with the shell, scripts or files, and make a new one only when the user asks for a new one.")
 
 
 def design_mode_context(session_id: str) -> str:

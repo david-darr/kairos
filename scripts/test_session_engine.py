@@ -17,14 +17,16 @@ import json
 import os
 import sqlite3
 import sys
-import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from test_data_support import TestDataDirectory
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-environment = tempfile.TemporaryDirectory(prefix="jarvis-session-engine-")
+environment = TestDataDirectory("jarvis-session-engine-")
 os.environ["JARVIS_DATA_DIR"] = environment.name
 
 from core import memory_tools, runs, session_manager_store as store, settings as settings_store, task_scheduler  # noqa: E402
@@ -32,6 +34,11 @@ from core.external_brain import ExternalBrain  # noqa: E402
 from core.providers import openai_compatible  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from services import chat_service  # noqa: E402
+
+
+def tearDownModule():
+    environment.cleanup()
+
 
 LOCAL = {"id": "local", "name": "Local", "kind": "local", "model": "local-model"}
 CLAUDE = {"id": "claude", "name": "Claude", "kind": "claude_cli", "model": ""}
@@ -64,6 +71,9 @@ class ChatCase(unittest.IsolatedAsyncioTestCase):
         self.sid = session_manager.create_session("engine")["id"]
         patch.object(chat_service, "_resolve_endpoint", return_value=LOCAL).start()
         patch("core.model_endpoints.resolve_runtime", return_value=("http://fake", "local-model", None, None)).start()
+        # These turns use scripted models and test run bookkeeping, so there is no checkout to snapshot.
+        self.enterContext(patch.object(chat_service.file_checkpoints, "around_turn",
+                                       side_effect=lambda *_args, **_kwargs: nullcontext()))
 
     async def asyncTearDown(self):
         patch.stopall()
@@ -116,10 +126,12 @@ class RunTests(ChatCase):
                 pass
         with patch.object(chat_service, "_get_brain", return_value=(Slow(), False)):
             task = asyncio.create_task(consume())
-            await asyncio.wait_for(streaming.wait(), 5)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
+            try:
+                await asyncio.wait_for(streaming.wait(), 5)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
         row = store.list_runs(self.sid)[0]
         self.assertEqual((row["outcome"], row["stop_confirmed"]), ("stopped", 0))
 
@@ -152,7 +164,8 @@ class RunTests(ChatCase):
 
 class UpgradeTests(unittest.TestCase):
     def test_an_older_database_is_copied_whole_before_its_upgrade(self):
-        folder = tempfile.mkdtemp(dir=environment.name)
+        folder = Path(environment.name, "upgrade")
+        folder.mkdir()
         path = os.path.join(folder, "sessions.db")
         old = sqlite3.connect(path)
         old.executescript(store._SCHEMA.split("-- One row per model run")[0])
@@ -187,7 +200,8 @@ class UpgradeTests(unittest.TestCase):
             store.close()
 
     def test_a_new_database_needs_no_copy(self):
-        folder = tempfile.mkdtemp(dir=environment.name)
+        folder = Path(environment.name, "new")
+        folder.mkdir()
         path = os.path.join(folder, "sessions.db")
         store.close()
         try:
@@ -217,27 +231,44 @@ class AutoCompactTests(ChatCase):
         settings_store.update_settings(auto_compact=True)
         self.addCleanup(lambda: settings_store.update_settings(auto_compact=True))
         self.compacted = []
+        chat_service._ahead.clear()
+        self.addCleanup(chat_service._ahead.clear)
 
-        async def compact(session_id, keep_tail=chat_service.COMPACTION_TAIL_KEEP):
-            self.compacted.append(len(session_manager.get_session(session_id)["messages"]))
-            self.kept = keep_tail
-            return {"archived": 4}
-        patch.object(chat_service, "_compact_session", new=compact).start()
+        # Seamless compaction (2026-11-07): the summary is written in the background, on what the chat held
+        # when it started; the message that started it goes ahead without waiting for it.
+        async def summarise(session_id, endpoint, fold):
+            self.compacted.append(fold["through_index"])
+            self.kept = 8 - fold["through_index"]
+            return "SUMMARY", None
+        patch.object(chat_service, "_write_summary", new=summarise).start()
 
     def fill(self, percent, size=10):
         for i in range(8):
             session_manager.append_message(self.sid, "user" if i % 2 == 0 else "assistant", f"turn {i} " + "x" * size)
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": percent, "capacity_tokens": 8192})
+        # A reading as the backend saves it: the measured tokens and their share of the window agree.
+        session_manager.set_context_state(self.sid, {"used_tokens": 8192 * percent // 100, "percent": percent, "capacity_tokens": 8192})
 
     async def send(self):
         with patch.object(openai_compatible, "_post_chat", new=tool_turn()):
-            return await chat_service.send_message(self.sid, "next")
+            reply = await chat_service.send_message(self.sid, "next")
+        job = chat_service._ahead.get(self.sid)
+        if job:
+            await job["task"]
+        return reply
 
-    async def test_near_a_full_window_it_compacts_before_the_message_goes_in(self):
+    async def test_near_a_full_window_the_summary_is_written_from_the_chat_before_the_message(self):
         self.fill(90)
         self.assertEqual(await self.send(), "Nothing open.")
-        self.assertEqual(self.compacted, [8], "compacted before the new message was saved")
+        self.assertEqual(self.compacted, [2], "folded through the 8 messages held before the new one, minus the tail")
         self.assertEqual(self.kept, chat_service.COMPACTION_TAIL_KEEP, "short messages: the usual six are kept")
+        # The next message finds it ready and applies it with no model call; nothing is added to the chat.
+        session_manager.set_context_state(self.sid, {"used_tokens": 7372, "percent": 90, "capacity_tokens": 8192})
+        shown = [m["content"] for m in session_manager.get_session(self.sid)["messages"]]
+        self.assertTrue(await chat_service._compact_if_nearly_full(self.sid))
+        session = session_manager.get_session(self.sid)
+        self.assertEqual([m["content"] for m in session["messages"]], shown, "the transcript is exactly as it was")
+        self.assertEqual(len(session["compactions"]), 1)
+        self.assertEqual(self.compacted, [2], "no second summary")
 
     async def test_long_recent_messages_are_not_all_kept(self):
         """Found live: six long kept messages left an 8,192-token chat at 96%
@@ -263,24 +294,29 @@ class AutoCompactTests(ChatCase):
         self.fill(80)
         await self.send()
         self.assertEqual(self.compacted, [])
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": 95})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7782, "percent": 95, "capacity_tokens": 8192})
         settings_store.update_settings(auto_compact=False)
         await self.send()
         self.assertEqual(self.compacted, [], "the setting turns it off")
         settings_store.update_settings(auto_compact=True)
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": 95})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7782, "percent": 95, "capacity_tokens": 8192})
         with patch.object(chat_service, "_resolve_endpoint", return_value=CLAUDE):
             self.assertFalse(await chat_service._compact_if_nearly_full(self.sid), "Claude Code compacts itself")
+            chat_service.prepare_compaction_ahead(self.sid)
+            self.assertNotIn(self.sid, chat_service._ahead, "nor ahead of time")
         session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": None})
         self.assertFalse(await chat_service._compact_if_nearly_full(self.sid), "an unknown window is never guessed")
 
     async def test_a_failed_compaction_never_costs_the_message(self):
         self.fill(95)
 
-        async def broken(session_id):
+        async def broken(session_id, endpoint, fold):
             raise RuntimeError("the summariser fell over")
-        with patch.object(chat_service, "_compact_session", new=broken):
+        with patch.object(chat_service, "_write_summary", new=broken):
             self.assertEqual(await self.send(), "Nothing open.")
+        self.assertFalse(session_manager.get_session(self.sid).get("compactions"))
+        with patch.object(chat_service, "_auto_plan", side_effect=RuntimeError("planning fell over")):
+            self.assertFalse(await chat_service._compact_if_nearly_full(self.sid))
 
 
 if __name__ == "__main__":

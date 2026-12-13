@@ -1,7 +1,7 @@
 """Read-only Explorer for registered folders before a session is selected."""
 from pathlib import Path
 
-from services import forge_git
+from services import confined_files, forge_git
 from services.forge_projects import vet_project
 from services.forge_sessions import confined, ForgeSessions
 
@@ -19,10 +19,12 @@ def project_files(project, name=''):
                     for path in names if path and path.startswith(prefix)}
     else:
         children = set()
-        for child in folder.iterdir():
-            children.add('/'.join(filter(None, (name, child.name))))
-            if len(children) >= 500:
-                break
+        with confined_files.anchor(root) as opened, opened.scan(name) as (_, entries):
+            for child, _, _, blocked in entries:
+                if not blocked and child not in ('.', '..'):
+                    children.add('/'.join(filter(None, (name, child))))
+                if len(children) >= 500:
+                    break
     entries = []
     for child in children:
         try:
@@ -38,4 +40,4 @@ def project_files(project, name=''):
 
 def project_file(project, name):
     root = Path(vet_project(project['path']))
-    return dict(path=name, content=ForgeSessions._text(confined(root, name)))
+    return dict(path=name, content=ForgeSessions._text(root, name))

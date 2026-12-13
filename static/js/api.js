@@ -26,7 +26,7 @@ function sharedGet(path, options) {
 
 // A "something changed" event means the server's answer may differ, so the share is dropped
 // (this listener is registered first, so it runs before the views' own refresh handlers).
-for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state"]) {
+for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state", "kairos:chat-trash"]) {
   document.addEventListener(name, () => { sharedReads.clear(); recentReads.clear(); });
 }
 
@@ -35,12 +35,63 @@ export function clearSharedReads() { sharedReads.clear(); recentReads.clear(); }
 
 // A slow-changing JSON GET (the signed-in user, the connection and project lists) reused for 30 s,
 // so reopening Chats or Home does not ask again. Any write, change event or finished turn drops it.
-export async function apiRecent(path) {
+export async function apiRecent(path, options = {}) {
   const hit = recentReads.get(path);
   if (hit && Date.now() - hit.at < RECENT_MS) return structuredClone(hit.value);
-  const value = await api(path);
+  const value = await api(path, options);
   if (value && typeof value === "object" && !(value instanceof Response)) recentReads.set(path, { at: Date.now(), value: structuredClone(value) });
   return value;
+}
+
+// Signed out mid-use (the session ended or the account was removed): say so once a minute at most.
+// Never reload on its own, which would throw away what someone is typing; the next load signs in again.
+let recovering = false, lastSignedOutNotice = 0;
+async function recoverSignIn() {
+  if (recovering || Date.now() - lastSignedOutNotice < 60000) return;
+  recovering = true;
+  try {
+    const status = await fetch("/api/auth/status").then(r => r.json()).catch(() => null);
+    if (!status || !status.auth_enabled || status.username) return;
+    lastSignedOutNotice = Date.now();
+    toast("You were signed out. Reload Kairos to sign in again.", "error");
+    document.dispatchEvent(new CustomEvent("kairos:signed-out"));
+  } finally { recovering = false; }
+}
+
+// One prompt for every Forge request that finds Forge locked at the same moment, only while Forge is open (a
+// background call elsewhere never asks), and after a Cancel not again until the person's next click (so Forge's
+// own polling never nags, while "Open Home again to retry" still asks).
+let forgeUnlocking = null;
+let forgeDeclined = false;
+export function unlockForge() {
+  if (forgeDeclined) return Promise.resolve(false);
+  forgeUnlocking ||= (async () => {
+    try {
+      const { requestRecentAuth } = await import("./recentAuth.js");
+      const proof = await requestRecentAuth("Confirm it's you to use Forge here");
+      if (!proof) {
+        forgeDeclined = true;
+        const again = event => {
+          if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
+          forgeDeclined = false;
+          document.removeEventListener("pointerdown", again, true);
+          document.removeEventListener("keydown", again, true);
+        };
+        document.addEventListener("pointerdown", again, true);
+        document.addEventListener("keydown", again, true);
+        return false;
+      }
+      await api("/api/forge/remote-unlock", { method: "POST", headers: { "Content-Type": "application/json", ...proof } });
+      // Anything that gave up while Forge was locked (the rail's "Projects could not load") reads again.
+      document.dispatchEvent(new CustomEvent("kairos:forge-unlocked"));
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      setTimeout(() => { forgeUnlocking = null; }, 0);
+    }
+  })();
+  return forgeUnlocking;
 }
 
 export async function api(path, options = {}) {
@@ -56,6 +107,12 @@ export async function api(path, options = {}) {
   } finally {
     if (method !== "GET") clearSharedReads();
   }
+  // Only Forge's own calls carry the header (its routes, a Forge session's turn or approval): ask only on the Forge page.
+  if (res.status === 403 && res.headers.get("x-kairos-locked") === "forge" && !options.forgeRetried
+      && location.pathname.startsWith("/forge")) {
+    // The Forge on the public address: confirm it is you, then the same request goes again once (core/remote_tunnel.py).
+    if (await unlockForge()) return api(path, { ...options, forgeRetried: true });
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -69,7 +126,10 @@ export async function api(path, options = {}) {
     // error toasts the moment the backend hiccups).
     // `toast: false` is for callers that show the failure themselves (e.g. the
     // Forge editor's save-conflict dialog), so it doesn't appear twice.
-    const method = (options.method || "GET").toUpperCase();
+    // Signed-out (the session ended or the account was removed): sign in again, once, never in a loop.
+    if (res.status === 401 && !String(path).startsWith("/api/auth/")) recoverSignIn();
+    // A 403 on a read stays quiet (the view shows its own fallback); a refused write says why in plain words.
+    if (res.status === 403 && (!detail || detail === "Forbidden")) detail = "Your account can't do that. Ask an admin of this Kairos.";
     if (method !== "GET" && options.toast !== false) toast(`${detail}`, "error");
     throw new Error(`${res.status}: ${detail}`);
   }
@@ -118,7 +178,7 @@ export function el(tag, attrs = {}, children = []) {
       // string content -- setAttribute("disabled", false) still writes
       // disabled="false", which every browser treats as disabled. That
       // silently made `disabled: !allReady`-style props permanently true
-      // regardless of the actual condition (Settings > Remote Access'
+      // regardless of the actual condition (Settings > Connections > Remote access'
       // "Turn on remote access" button, found stuck grayed-out on a fully
       // ready install; cookbook.js's "Use in Chat" button has the same
       // pattern and was very likely broken the same way, just unnoticed).
@@ -155,8 +215,10 @@ const FORGE_SHEET = 'dialog[open]:has(.mf-tool, .mf-commit, .mf-overview, .mf-pr
 
 // One lifecycle for panel dialogs, including nested destructive confirmations.
 // A group replaces its previous panel; confirmations can sit above that panel.
+// Library Redesign, phase 1 (2026-12-10): `describe: true` makes the body the dialog's description
+// (aria-describedby), for a confirm or a short sheet whose body is one message.
 export function openPanelDialog({ title, body, footer, wide = false, className = "", group = null,
-  opener = document.activeElement, owner = null, onClose, initialFocus }) {
+  opener = document.activeElement, owner = null, onClose, initialFocus, describe = false }) {
   // A phone session menu restores its original action before invoking it.
   // Return to the visible menu trigger when that action lives in a parked pane.
   if (opener?.getClientRects && !opener.getClientRects().length) opener = document.querySelector('.mf-session-header [aria-label="Session actions"]') || opener;
@@ -172,9 +234,10 @@ export function openPanelDialog({ title, body, footer, wide = false, className =
   const panel = el("div", { class: `glass modal-panel panel-dialog${wide ? " panel-dialog-wide" : ""}${className ? ` ${className}` : ""}`,
     role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" }, [
     el("h4", { class: "modal-header" }, [el("span", { id: titleId, text: title }), closeButton]),
-    el("div", { class: "modal-body" }, [body]),
+    el("div", { class: "modal-body", id: `${titleId}-body` }, [body]),
     footer ? el("div", { class: "modal-footer" }, [footer]) : null,
   ]);
+  if (describe) panel.setAttribute("aria-describedby", `${titleId}-body`);
   const backdrop = el("div", { class: "modal-backdrop" }, [panel]);
   let closed = false;
   const controls = () => [...panel.querySelectorAll('button, input, textarea, select, a[href], summary, [tabindex]')]
@@ -228,18 +291,34 @@ export function openPanelDialog({ title, body, footer, wide = false, className =
   return dialog;
 }
 
-export function confirmDialog({ title, message, confirmLabel = "Delete", danger = true }) {
+// `onConfirm` (optional, may be async): runs before the dialog closes. While it runs the confirm button
+// shows busy and both buttons wait; if it throws, the dialog stays open so the person can try again or cancel.
+export function confirmDialog({ title, message, confirmLabel = "Delete", danger = true, onConfirm = null }) {
   return new Promise((resolve) => {
-    const cancelBtn = el("button", { class: "btn", text: "Cancel" });
-    const confirmBtn = el("button", { class: danger ? "btn danger" : "btn", text: confirmLabel });
-    let settled = false;
-    const finish = (result) => {
-      if (settled) return;
+    const cancelBtn = el("button", { class: "btn", type: "button", text: "Cancel" });
+    const confirmBtn = el("button", { class: danger ? "btn danger" : "btn", type: "button", text: confirmLabel });
+    let settled = false, working = false;
+    const finish = async (result) => {
+      if (settled || working) return;
+      if (result && onConfirm) {
+        working = true;
+        confirmBtn.setAttribute("aria-busy", "true");
+        cancelBtn.disabled = true;
+        try { await onConfirm(); }
+        catch (error) {
+          working = false;
+          confirmBtn.removeAttribute("aria-busy");
+          cancelBtn.disabled = false;
+          toast(error?.message || "That did not work. Try again.", "error");
+          return;
+        }
+        working = false;
+      }
       settled = true;
       dialog.close();
       resolve(result);
     };
-    const dialog = openPanelDialog({ title, body: el("div", { class: "muted", text: message }),
+    const dialog = openPanelDialog({ title, body: el("div", { class: "muted", text: message }), describe: true,
       footer: el("div", {}, [cancelBtn, confirmBtn]), className: "confirm-panel", initialFocus: confirmBtn,
       onClose: () => { if (!settled) { settled = true; resolve(false); } } });
     // Enter confirms, except on another focused button: Enter on Cancel cancels.
@@ -320,22 +399,53 @@ export function closeOptionMenu() {
   menu.remove();
 }
 
-// items: [{ value, text, selected, disabled } | { heading }]
-export function openOptionMenu(anchor, items, onPick) {
+// items: [{ value, text, selected, disabled, icon, description } | { heading }]
+// Library Redesign, phase 1 (2026-12-10): `icon` (an SVG string from icons.js, or a node) leads a row,
+// `description` adds a quieter second line, and options.check draws a check mark beside the picked row.
+// Typing letters moves to the next row that starts with them; Home and End go to the first and last.
+// options.className adds a look to the list (the Library's "kc-select-menu").
+let optionMenuId = 0;
+export function openOptionMenu(anchor, items, onPick, { check = false, className = "" } = {}) {
   closeOptionMenu();
-  const menu = el("div", { class: "custom-select-menu", role: "listbox" });
+  const menuId = `option-menu-${++optionMenuId}`;
+  const menu = el("div", { class: "custom-select-menu" + (check ? " has-check" : "") + (className ? ` ${className}` : ""), role: "listbox", id: menuId });
+  const labelled = anchor.getAttribute?.("aria-label") || anchor.closest?.("[aria-label]")?.getAttribute("aria-label");
+  if (labelled) menu.setAttribute("aria-label", labelled);
+  let group = null;
   for (const item of items) {
-    if (item.heading !== undefined) { menu.append(el("div", { class: "custom-select-heading", text: item.heading })); continue; }
+    if (item.heading !== undefined) {
+      const headingId = `${menuId}-h${menu.children.length}`;
+      group = el("div", { role: "group", "aria-labelledby": headingId, class: "custom-select-group" }, [
+        el("div", { class: "custom-select-heading", id: headingId, role: "presentation", text: item.heading })]);
+      menu.append(group);
+      continue;
+    }
+    const rich = item.icon || item.description || check;
     const row = el("button", {
       type: "button", role: "option", "aria-selected": String(!!item.selected),
-      class: "custom-select-item" + (item.selected ? " active" : "") + (item.disabled ? " disabled" : ""),
-      text: item.text,
+      class: "custom-select-item" + (item.selected ? " active" : "") + (item.disabled ? " disabled" : "") + (rich ? " has-parts" : ""),
     });
-    if (item.disabled) row.disabled = true;
+    if (!rich) row.textContent = item.text;
+    else {
+      if (item.icon) {
+        const icon = el("span", { class: "custom-select-icon", "aria-hidden": "true" });
+        if (typeof item.icon === "string") icon.insertAdjacentHTML("beforeend", item.icon); else icon.append(item.icon);
+        row.append(icon);
+      }
+      row.append(el("span", { class: "custom-select-text" }, [
+        el("span", { class: "custom-select-name", text: item.text }),
+        item.description ? el("span", { class: "custom-select-description", text: item.description }) : null,
+      ]));
+      if (check) row.append(el("span", { class: "custom-select-check", "aria-hidden": "true" }));
+    }
+    row.dataset.typeahead = String(item.text || "").trim().toLowerCase();
+    if (item.disabled) { row.disabled = true; row.setAttribute("aria-disabled", "true"); }
     // Focus goes back to the control without a keyboard ring after a click.
     else row.addEventListener("click", (e) => { e.stopPropagation(); closeOptionMenu(); anchor.focus?.({ focusVisible: false }); onPick(item.value); });
-    menu.append(row);
+    (group || menu).append(row);
   }
+  anchor.setAttribute?.("aria-controls", menuId);
+  anchor.setAttribute?.("aria-expanded", "true");
   // A modal <dialog> sits in the browser's top layer, above everything on
   // <body> whatever the z-index, so a menu for a control inside one lives in
   // that dialog (still `fixed`, so its overflow cannot clip it).
@@ -375,18 +485,35 @@ export function openOptionMenu(anchor, items, onPick) {
   (menu.querySelector(".custom-select-item.active") || menu.querySelector(".custom-select-item:not(.disabled)"))?.scrollIntoView({ block: "nearest" });
 
   const rows = () => [...menu.querySelectorAll(".custom-select-item:not(.disabled)")];
+  let typed = "", typedAt = 0;
   const onKey = (e) => {
     // Capture phase, so Escape closes this menu and not also the Settings
     // window or dialog behind it.
     if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeOptionMenu(); anchor.focus?.(); return; }
     if (e.key === "Tab") { closeOptionMenu(); return; }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault(); e.stopImmediatePropagation();
     const list = rows();
     if (!list.length) return;
     const at = list.indexOf(document.activeElement);
     const start = at < 0 ? list.findIndex((r) => r.classList.contains("active")) : at;
-    const next = e.key === "ArrowDown" ? Math.min(list.length - 1, start + 1) : Math.max(0, start < 0 ? 0 : start - 1);
+    let next;
+    if (e.key === "ArrowDown") next = Math.min(list.length - 1, start + 1);
+    else if (e.key === "ArrowUp") next = Math.max(0, start < 0 ? 0 : start - 1);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = list.length - 1;
+    else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Type-ahead: letters typed within a second build a prefix; a single letter cycles through matches.
+      const now = Date.now();
+      typed = now - typedAt > 1000 ? e.key.toLowerCase() : typed + e.key.toLowerCase();
+      typedAt = now;
+      const from = typed.length === 1 ? start + 1 : Math.max(0, start);
+      next = -1;
+      for (let i = 0; i < list.length; i += 1) {
+        const index = (from + i) % list.length;
+        if (list[index].dataset.typeahead.startsWith(typed)) { next = index; break; }
+      }
+      if (next < 0) return;
+    } else return;
+    e.preventDefault(); e.stopImmediatePropagation();
     list[next].focus();
   };
   const onClick = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) closeOptionMenu(); };
@@ -395,6 +522,8 @@ export function openOptionMenu(anchor, items, onPick) {
   // 18-platform list in Settings closed the moment it was scrolled).
   const onScroll = (e) => {
     if (menu.contains(e.target)) return;
+    // Only a scroll that moves the control counts: a row beside it scrolling sideways (the Makes tabs) leaves it where it is.
+    if (e.target !== document && typeof e.target?.contains === 'function' && !e.target.contains(anchor)) return;
     // The programmatic scroll's event arrives after the menu is mounted.
     const position = scrolled.get(e.target);
     if (position && position.top === e.target.scrollTop && position.left === e.target.scrollLeft) return;
@@ -405,6 +534,7 @@ export function openOptionMenu(anchor, items, onPick) {
   window.addEventListener("scroll", onScroll, true);
   window.addEventListener("resize", closeOptionMenu);
   openMenu = { menu, anchor, cleanup: () => {
+    anchor.setAttribute?.("aria-expanded", "false");
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener("click", onClick, true);
     window.removeEventListener("scroll", onScroll, true);
@@ -461,18 +591,32 @@ export function useAppMenusForSelects() {
 // already build, and exposes a compatible-enough surface (.value getter/
 // setter, .disabled, real "change" events) that no call site needs a
 // different shape. Its list is the shared option menu above.
+// Library Redesign, phase 1 (2026-12-10): an <optgroup> becomes a heading; an option's data-icon (SVG markup
+// from icons.js) and data-description become its icon and second line. attrs.check draws the check mark,
+// attrs.menuClass adds a look to the list, attrs["aria-label"] names the button, and .busy shows it working.
 export function customSelect(attrs = {}, optionEls = []) {
-  const opts = [].concat(optionEls).filter(Boolean).map((o) => ({
+  const opts = [];
+  const read = (o, heading) => ({
     value: o.getAttribute("value") ?? "",
     text: o.textContent,
     disabled: o.hasAttribute("disabled"),
     initiallySelected: o.hasAttribute("selected"),
-  }));
+    icon: o.dataset?.icon || "",
+    description: o.dataset?.description || "",
+    heading,
+  });
+  for (const o of [].concat(optionEls).filter(Boolean)) {
+    if (o.tagName === "OPTGROUP") for (const child of o.children) opts.push(read(child, o.getAttribute("label") || ""));
+    else opts.push(read(o, null));
+  }
   let current = (opts.find((o) => o.initiallySelected) || opts[0] || { value: "" }).value;
 
-  const btn = el("button", { type: "button", class: "custom-select-btn", "aria-haspopup": "listbox" });
+  const btn = el("button", { type: "button", class: "custom-select-btn", "aria-haspopup": "listbox", "aria-expanded": "false" });
+  if (attrs["aria-label"]) btn.setAttribute("aria-label", attrs["aria-label"]);
+  if (attrs["aria-labelledby"]) btn.setAttribute("aria-labelledby", attrs["aria-labelledby"]);
+  const icon = el("span", { class: "custom-select-icon", "aria-hidden": "true", hidden: true });
   const label = el("span", { class: "custom-select-label" });
-  btn.append(label, el("span", { class: "custom-select-chevron" }));
+  btn.append(icon, label, el("span", { class: "custom-select-chevron" }));
   const wrap = el("div", { class: "custom-select" });
   wrap.append(btn);
 
@@ -486,16 +630,34 @@ export function customSelect(attrs = {}, optionEls = []) {
   function syncLabel() {
     const match = opts.find((o) => o.value === current);
     label.textContent = match ? match.text : "";
+    icon.replaceChildren();
+    icon.hidden = !match?.icon;
+    if (match?.icon) icon.insertAdjacentHTML("beforeend", match.icon);
   }
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (wrap.disabled) return;
+    if (wrap.disabled || wrap.busy) return;
     if (isOpenFor(btn)) { closeOptionMenu(); return; }
-    openOptionMenu(btn, opts.map((o) => ({ value: o.value, text: o.text, disabled: o.disabled, selected: o.value === current })), (value) => {
+    const items = [];
+    let heading = null;
+    for (const o of opts) {
+      if (o.heading !== null && o.heading !== heading) items.push({ heading: o.heading });
+      heading = o.heading;
+      items.push({ value: o.value, text: o.text, disabled: o.disabled, selected: o.value === current, icon: o.icon, description: o.description });
+    }
+    openOptionMenu(btn, items, (value) => {
       current = value;
       syncLabel();
       wrap.dispatchEvent(new Event("change"));
-    });
+    }, { check: !!attrs.check, className: attrs.menuClass || "" });
+  });
+  // The keys that open a listbox button: Arrow Down and Up open the list too (WAI-ARIA select-only combobox).
+  btn.addEventListener("keydown", (e) => {
+    if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || isOpenFor(btn) || wrap.disabled || wrap.busy) return;
+    e.preventDefault();
+    btn.click();
+    const menu = openMenu?.menu;
+    (menu?.querySelector(".custom-select-item.active:not(.disabled)") || menu?.querySelector(".custom-select-item:not(.disabled)"))?.focus();
   });
 
   Object.defineProperty(wrap, "value", {
@@ -505,6 +667,10 @@ export function customSelect(attrs = {}, optionEls = []) {
   Object.defineProperty(wrap, "disabled", {
     get() { return btn.disabled; },
     set(v) { btn.disabled = !!v; wrap.classList.toggle("disabled", !!v); },
+  });
+  Object.defineProperty(wrap, "busy", {
+    get() { return btn.getAttribute("aria-busy") === "true"; },
+    set(v) { if (v) btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy"); wrap.classList.toggle("busy", !!v); },
   });
   if (attrs.disabled) wrap.disabled = true;
 

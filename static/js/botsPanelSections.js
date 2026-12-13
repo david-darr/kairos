@@ -109,10 +109,14 @@ export function visibilityFacts(status) {
 }
 
 // Voice and alerts: what can really be chosen on this setup.
-export function voiceFacts(agent, catalog, liveChoices) {
+// "live" is the older GPT-Live call mode; GPT-Live is now one of the realtime choices, so it shows as Realtime.
+export function voiceFacts(agent, catalog, realtimeChoices) {
   const voices = Array.isArray(catalog?.voices) ? catalog.voices.map(v => ({ id: String(v.id ?? v.name ?? v), name: String(v.name ?? v.id ?? v) })) : [];
-  const live = Array.isArray(liveChoices) ? liveChoices.length > 0 : false;
-  return { voices, hasVoices: voices.length > 0, liveAvailable: live, callMode: agent.call_mode === 'live' && !live ? 'turns' : agent.call_mode || 'turns' };
+  const realtime = Array.isArray(realtimeChoices) ? realtimeChoices.length > 0 : false;
+  const live = Array.isArray(realtimeChoices) && realtimeChoices.some(c => c && c.provider === 'openai_live');
+  const wanted = agent.call_mode === 'live' ? 'realtime' : agent.call_mode || 'turns';
+  const mode = wanted === 'realtime' && !realtime ? 'turns' : wanted;
+  return { voices, hasVoices: voices.length > 0, liveAvailable: live, realtimeAvailable: realtime, realtimeChoices: Array.isArray(realtimeChoices) ? realtimeChoices : [], callMode: mode };
 }
 
 // Delivery: the connected channels, the chosen one and whether it still exists.
@@ -288,9 +292,11 @@ function identitySection(ctx) {
   } });
   const jobRow = TextRow({ title: 'Job', hint: 'What is this bot for?', value: agent.role || '', maxLength: 200, onCommit: v => ctx.update({ role: v.trim() }) });
   const blurbRow = TextRow({ title: 'Introduction', value: agent.blurb || '', maxLength: 4000, multiline: true, onCommit: v => ctx.update({ blurb: v }) });
-  const groupRow = teamRow(ctx);
+  // Kip (the front desk) is the person's own companion, not a member of a team: no Job, no Team, no Make chief (2026-12-04).
+  const front = agent.builtin === 'front_desk';
+  const groupRow = front ? null : teamRow(ctx);
   const look = h('div', { class: 'bots-avatar-host' });
-  const wrap = h('div', { 'data-panel-card': 'identity' }, [Card({ className: 'bots-identity', children: [nameRow, jobRow, blurbRow, groupRow] }), caps('Look'), look]);
+  const wrap = h('div', { 'data-panel-card': 'identity' }, [Card({ className: 'bots-identity', children: front ? [nameRow, blurbRow] : [nameRow, jobRow, blurbRow, groupRow] }), caps('Look'), look]);
   ctx.mountAvatar(look);
   wrap.nameField = nameRow.field;
   return wrap;
@@ -311,7 +317,7 @@ function deliverySection(ctx) {
     const select = ctx.ui.customSelect({ 'aria-label': 'Report to' }, [h('option', { value: '', text: 'In the app only' }), ...facts.channels.map(c => h('option', { value: c.id, text: c.label }))]);
     select.value = facts.chosen;
     select.addEventListener('change', () => ctx.update({ deliver_to_channel: select.value || null }));
-    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings, under Channels.')];
+    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings > Connectors > Messaging.')];
     return h('div', {}, [
       Card({ children: [h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Tell me on' }),
         h('span', { class: 'bots-row-hint', text: 'Where its reports and questions reach you.' })]), select])] }),
@@ -436,7 +442,8 @@ function routinesBasics(ctx) {
   const list = goals.map(g => {
     const last = runs.find(r => r.task_id === g.id);
     const toggle = Button({ label: g.enabled === false ? 'Resume' : 'Pause', iconName: g.enabled === false ? 'play' : 'pause', onClick: () => act(() => ctx.ui.api(`/api/tasks/${g.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: g.enabled === false }), toast: false })) });
-    const check = Button({ label: 'Check now', iconName: 'zap', disabled: g.enabled === false, onClick: () => act(() => ctx.ui.api(`/api/tasks/${g.id}/run`, { method: 'POST', toast: false }), 'Started') });
+    // Answered as soon as the check starts (taskRunNow.js RUN_AT_ONCE; not imported: this file loads in plain Node).
+    const check = Button({ label: 'Check now', iconName: 'zap', disabled: g.enabled === false, onClick: () => act(() => ctx.ui.api(`/api/tasks/${g.id}/run`, { method: 'POST', toast: false, headers: { 'Content-Type': 'application/json', Prefer: 'respond-async' } }), 'Started') });
     const edit = Button({ label: 'Edit', iconName: 'pencil', onClick: () => editRoutine(g) });
     const remove = Button({ label: 'Remove', iconName: 'trash-2', variant: 'danger', onClick: async () => {
       if (await ctx.ui.confirmDialog({ title: `Remove ${g.name}?`, message: 'It stops running. Its past runs stay in History.', confirmLabel: 'Remove' })) act(() => ctx.ui.api(`/api/tasks/${g.id}`, { method: 'DELETE', toast: false }), 'Removed');
@@ -499,7 +506,7 @@ function accessBasics(ctx) {
     const draw = () => {
       body.replaceChildren();
       const all = ctx.state.agent.integration_ids === null || ctx.state.agent.integration_ids === undefined;
-      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings, under Integrations.',
+      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings > Connectors.',
         checked: all, onChange: v => { ctx.update({ integration_ids: v ? null : servers.map(s => s.id) }); draw(); } }));
       if (!all) for (const s of servers) body.append(SwitchRow({ title: s.name, checked: ctx.state.agent.integration_ids.includes(s.id),
         onChange: v => { const set = new Set(ctx.state.agent.integration_ids); if (v) set.add(s.id); else set.delete(s.id); ctx.update({ integration_ids: [...set] }); } }));
@@ -598,7 +605,7 @@ function permissionsBasics(ctx) {
     RadioGroup({ label: 'Approval', value: facts.effective, options: APPROVAL_LEVELS.map(l => ({ value: l.value, title: l.title, hint: l.hint, disabled: !l.now })), onChange: v => ctx.update({ approval_mode: v }) }),
     note('Full acts without asking. Tool and account grants still limit what it can reach.'),
     Card({ label: 'Limits', children: [SwitchRow({ title: 'This bot is on', hint: 'Off, it takes no new work and its routines do not run.', checked: agent.enabled !== false, onChange: v => ctx.update({ enabled: v }) }), capRow] }),
-    Card({ label: 'Messages outside the app', children: [h('div', { class: 'bots-row bots-stack-row' }, [outbound, h('span', { class: 'bots-row-hint', text: 'Below Full, sending asks or uses this daily allowance.' })]), outCap] }),
+    Card({ label: 'Messages outside the app', children: [h('div', { class: 'bots-row bots-stack-row' }, [outbound, h('span', { class: 'bots-row-hint', text: 'Below Full, sending asks or uses this daily allowance. Ringing, calling, messaging or texting you never asks.' })]), outCap] }),
     Card({ label: 'Always allowed', children: [...allowed, note('Exact rules apply within the bot\'s grants.')] }),
   ]);
 }
@@ -613,18 +620,18 @@ function voiceSection(ctx) {
       onChange: v => ctx.update({ notifications: v }) })] }),
     caps('Voice'),
     loading(async () => {
-      const [catalog, live] = await Promise.all([ctx.ui.api('/api/agent-calls/voices', { toast: false }).catch(() => null), ctx.ui.api('/api/agent-calls/live-choices', { toast: false }).catch(() => [])]);
-      const facts = voiceFacts(ctx.state.agent, catalog, live);
+      const [catalog, realtime] = await Promise.all([ctx.ui.api('/api/agent-calls/voices', { toast: false }).catch(() => null), ctx.ui.api('/api/agent-calls/realtime-choices', { toast: false }).catch(() => [])]);
+      const facts = voiceFacts(ctx.state.agent, catalog, realtime);
       const voice = ctx.ui.customSelect({ 'aria-label': 'Voice' }, [h('option', { value: '', text: facts.hasVoices ? 'Default voice' : 'No voice connected' }), ...facts.voices.map(v => h('option', { value: v.id, text: v.name }))]);
       voice.value = ctx.state.agent.voice_id || ''; voice.disabled = !facts.hasVoices;
       voice.addEventListener('change', () => ctx.update({ voice_id: voice.value || null }));
-      const mode = Segmented({ label: 'Call mode', value: facts.callMode, options: [{ value: 'turns', label: 'Turns' }, { value: 'live', label: 'Live' }],
-        onChange: v => { if (v === 'live' && !facts.liveAvailable) { ctx.ui.toast('Live calls need an OpenAI connection with an API key.', 'error'); ctx.rerender(); return; } ctx.update({ call_mode: v }); } });
+      const mode = Segmented({ label: 'Call mode', value: facts.callMode, options: [{ value: 'turns', label: 'Same as Settings' }, { value: 'local', label: 'Local' }, { value: 'realtime', label: 'Realtime' }],
+        onChange: v => { if (v === 'realtime' && !facts.realtimeAvailable) { ctx.rerender(); import('./freeVoiceSetup.js').then(({ openFreeVoiceSetup }) => openFreeVoiceSetup({ onConnected: () => { ctx.update({ call_mode: 'realtime' }); } })).catch(() => ctx.ui.toast('Realtime calls need an API connection with a key for OpenAI, xAI or Google.', 'error')); return; } ctx.update({ call_mode: v }); } });
       return h('div', {}, [
         Card({ children: [
           SwitchRow({ title: 'Speak its replies', hint: facts.hasVoices ? 'It reads each reply aloud in its voice.' : 'Saved. It speaks once a voice is connected.', checked: !!ctx.state.agent.speak_replies, onChange: v => ctx.update({ speak_replies: v }) }),
-          h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Voice' }), h('span', { class: 'bots-row-hint', text: facts.hasVoices ? 'Used for spoken replies and calls.' : 'Connect a voice server to choose one.' })]), voice]),
-          h('div', { class: 'bots-row bots-stack-row' }, [mode, h('span', { class: 'bots-row-hint', text: facts.liveAvailable ? 'Turns waits for you to finish. Live listens as you talk.' : 'Turns is the call mode available on this setup.' })])] }),
+          h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Voice' }), h('span', { class: 'bots-row-hint', text: facts.hasVoices ? 'Default voice uses the Voice in Settings > Models and voice > Speech and voice. Pick one to give this bot its own voice for spoken replies and calls.' : 'It speaks with the device voice until the Voice in Settings > Models and voice > Speech and voice is ready.' })]), voice]),
+          h('div', { class: 'bots-row bots-stack-row' }, [mode, h('span', { class: 'bots-row-hint', text: facts.realtimeAvailable ? `Same as Settings follows the Voice in Settings > Models and voice > Speech and voice; Local or Realtime overrides it for this bot only. Local runs speech, thinking and voice on your setup. Realtime is a speech-to-speech model on your own key (OpenAI Realtime${facts.liveAvailable ? ', GPT-Live' : ''}, Grok or Gemini): the quickest, cleanest back-and-forth, billed per minute. Real work still goes to this bot.` : 'Same as Settings follows the Voice in Settings > Models and voice > Speech and voice; Local or Realtime overrides it for this bot only. Realtime needs an OpenAI, xAI or Google API connection with a key. A free Gemini key works: choose Realtime to set one up.' })])] }),
       ]);
     }, 'Voice settings'),
   ]);
@@ -726,6 +733,8 @@ function usageSection(ctx) {
     Card({ label: `Last ${facts.runs} runs`, children: facts.runs ? [fact('Results', Object.entries(facts.tally).map(([k, n]) => `${OUTCOME[k] || k}: ${n}`)), ...(facts.average ? [fact('Average length', `${facts.average} seconds`)] : [])]
       : [note('There are no runs to count yet.')] }),
     Card({ label: 'Cost', children: [note('Cost is not tracked yet, so none is shown. Run counts above are exact.')] }),
+    Card({ label: 'Report', children: [note('What it did, made and asked, run by run, with errors and their fixes.'),
+      Button({ label: 'Open report', iconName: 'gauge', onClick: () => import('./botsActivityReport.js').then(m => m.openBotReport({ botId: agent.id })) })] }),
   ]);
 }
 

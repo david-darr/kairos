@@ -28,18 +28,21 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
 import time
 import unittest
-import uuid
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-environment = Path(__file__).resolve().parents[1] / (".design-test-" + uuid.uuid4().hex[:12])
-environment.mkdir()
+# 2026-11-10: an owned system-temp folder, not `.design-test-*` in the checkout. A bare rmtree there failed
+# whenever something still held a file (a watcher or scanner on the checkout, a store left open), and the
+# folder it left behind was committed once (2a86b415). TestDataDirectory closes the stores and log files it
+# owns and retries the delete.
+from scripts.test_data_support import TestDataDirectory  # noqa: E402
+_fixture = TestDataDirectory(prefix="jarvis-design-test-")
+environment = Path(_fixture.name)
 os.environ["JARVIS_DATA_DIR"] = str(environment)
 
 from fastapi import FastAPI  # noqa: E402
@@ -626,7 +629,7 @@ class ExportTests(unittest.TestCase):
                         continue
                     job = json.loads(block[6:])
                     seen.append(job)
-                    self.assertRegex(job["path"], r"^/api/designs/[a-f0-9]{12}/boards/[a-z0-9-]+/render\?rt=\d{10}\.[A-Za-z0-9_-]{24}$")
+                    self.assertRegex(job["path"], r"^/api/designs/[a-f0-9]{12}/boards/[a-z0-9-]+/render\?rt=\d{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}$")
                     slug = job["path"].split("/boards/")[1].split("/")[0]
                     self.assertTrue(design_render.verify(self.design_id, slug, job["path"].split("rt=")[1]))
                     design_render_bridge.complete(job["id"], _png() if job["kind"] == "png" else _pdf())
@@ -899,7 +902,7 @@ class FormatTests(unittest.TestCase):
 
     def test_a_website_is_a_desktop_and_mobile_pair_that_grows(self):
         sid = new_chat()
-        made = text(call("design_create", {"title": "Kairos site", "look": "kairos", "boards": [
+        made = text(call("design_create", {"title": "Studio site", "look": "kairos", "boards": [
             {"title": "Home", "format": "website", "orientation": "landscape", "html": "<main><h1>Kairos</h1></main>",
              "mobile_html": "<main><h1>Kairos</h1><p>Phone</p></main>"}]}, ctx(sid)))
         design_id = re.search(r"Created design ([a-f0-9]{12})", made).group(1)
@@ -991,7 +994,7 @@ class FormatTests(unittest.TestCase):
         client = TestClient(app)
         design_id = client.post("/api/designs", json={"title": "Old site"}).json()["id"]
         # The shape of the dev "Kairos website redesign": frame none, odd sizes, free layout.
-        path = Path(design_store.DESIGNS_DIR) / design_id / "design.json"
+        path = Path(design_store.designs_dir()) / design_id / "design.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         html = design_store.board_html(design_id, "screen-1")
         sizes = {"home": (1468, 3990, "Home"), "features": (1440, 2500, "Features"), "home-phone": (1072, 3076, "Home (phone)")}
@@ -999,9 +1002,9 @@ class FormatTests(unittest.TestCase):
                           for n, (slug, (w, h, t)) in enumerate(sizes.items())}
         data.pop("layout", None)
         path.write_text(json.dumps(data), encoding="utf-8")
-        (Path(design_store.DESIGNS_DIR) / design_id / "boards" / "screen-1.html").unlink()
+        (Path(design_store.designs_dir()) / design_id / "boards" / "screen-1.html").unlink()
         for slug in sizes:
-            (Path(design_store.DESIGNS_DIR) / design_id / "boards" / f"{slug}.html").write_text(html, encoding="utf-8")
+            (Path(design_store.designs_dir()) / design_id / "boards" / f"{slug}.html").write_text(html, encoding="utf-8")
         client.patch(f"/api/designs/{design_id}", json={"title": "Old site, renamed"})  # A version holding the old boards.
         shown = client.get(f"/api/designs/{design_id}").json()
         self.assertEqual(shown["layout"], "free")
@@ -1042,6 +1045,21 @@ class FormatTests(unittest.TestCase):
         packet = next(p for p in heard if p["tool"] == "design_create")
         self.assertEqual(packet["sessionId"], sid, "the chat opens the design beside it on the first event")
 
+    def test_deleting_or_linking_a_design_tells_listeners_so_the_makes_button_follows(self):
+        sid, other = new_chat(), new_chat()
+        design_id, _ = create(sid, boards=[{"title": "One", "format": "app", "orientation": "portrait"}])
+        heard = []
+        design_store.on_change(heard.append)
+        try:
+            design_store.link_chat(design_id, other)
+            design_store.link_chat(design_id, other)  # already linked: nothing new to say
+            design_store.delete(design_id)
+        finally:
+            design_store._listeners.remove(heard.append)
+        self.assertEqual([p["tool"] for p in heard if p.get("listChanged")], ["link", "delete"])
+        self.assertTrue(all(p["quiet"] for p in heard), "never a redraw or an auto-open")
+        self.assertEqual(next(p for p in heard if p["tool"] == "link")["sessionId"], other)
+
     def test_add_board_route_takes_a_format(self):
         app = FastAPI(); app.include_router(design_routes.router)
         client = TestClient(app)
@@ -1067,10 +1085,11 @@ class ElectronWorkerTests(unittest.TestCase):
 
 
 def tearDownModule():
-    # Windows will not delete a database that is still open.
-    from core import session_manager_store
-    session_manager_store.close()
-    shutil.rmtree(environment)
+    # Windows will not delete a file that is still open: the fixture closes the session store, chat-task
+    # timers and log files under the folder before it deletes it.
+    _fixture.cleanup()
+    if environment.exists():
+        raise AssertionError(f"the design test data folder was left behind: {environment}")
 
 
 if __name__ == "__main__":

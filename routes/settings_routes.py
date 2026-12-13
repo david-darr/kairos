@@ -1,19 +1,20 @@
 """Settings — the Settings tab. Vault location, Discord channel config, and
-onboarding state. All admin-gated (matches Odysseus's own settings-write
-policy — see specs/auth-security.md): in the single-user default this is a
-no-op (SINGLE_USER is always admin), it only matters once AUTH_ENABLED=true.
+onboarding state. The "My account" settings (core/settings.py ACCOUNT_KEYS: vault, helper model, auto-compact,
+computer-step days, onboarding) and one's own Discord bots are each signed-in account's own. Settings of the
+whole install (computer use, the tool lists) stay admin (specs/auth-security.md).
 """
 import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from core import discord_bots_store, permissions, tool_registry, settings as settings_store
+from core import accounts, discord_bots_store, permissions, tool_registry, settings as settings_store
 from core.channels import discord_channel
-from core.middleware import require_admin
+from core.middleware import require_admin, require_user
 from core.session_manager import session_manager
 from core.vault import build_custom_vault, resolve_vault_dir, seed_vault_if_empty
+from core import vault as vault_store
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -63,18 +64,28 @@ class SetDisabledToolsRequest(BaseModel):
 
 
 @router.get("")
-async def get_settings(user: str = Depends(require_admin)) -> dict:
+async def get_settings(user: str = Depends(require_user)) -> dict:
     raw = settings_store.load_settings()
     return {
         "onboarding_complete": raw["onboarding_complete"],
-        "vault_dir": raw["vault_dir"] or resolve_vault_dir(),
+        "vault_dir": resolve_vault_dir(),
         "disabled_tools": raw["disabled_tools"],
         "auto_compact": raw["auto_compact"],
+        "auto_compact_tokens": raw["auto_compact_tokens"],
+        "chat_reply_style": raw.get("chat_reply_style") or "direct",
+        "design_model": raw.get("design_model") or "chat",
         "computer_use": raw["computer_use"],
         "computer_steps_days": raw.get("computer_steps_days", 7),
         "helper_endpoint_id": raw["helper_endpoint_id"],
         "helper_endpoint": _helper_summary(),
+        "ring_preference": _first_call(),
     }
+
+
+def _first_call():
+    """The first way in Settings > Reach me's call order, which "When a bot calls you" shows and sets. None: calls off."""
+    from core import reach_me
+    return reach_me.first_call()
 
 
 def _helper_summary() -> dict | None:
@@ -83,8 +94,24 @@ def _helper_summary() -> dict | None:
     return {"id": endpoint["id"], "name": endpoint["name"], "kind": endpoint["kind"]} if endpoint else None
 
 
+class SetRingPreferenceRequest(BaseModel):
+    preference: str
+
+
+@router.post("/ring-preference")
+async def set_ring_preference(body: SetRingPreferenceRequest, user: str = Depends(require_user)) -> dict:
+    """Which way bot calls try first: the first way in Settings > Reach me's call order, the one place that decides it
+    (core/reach_me.py). The rest of the order keeps its places."""
+    from core import reach_me
+    if body.preference not in reach_me.CALL_CHANNELS:
+        raise HTTPException(status_code=422, detail=f"preference must be one of {list(reach_me.CALL_CHANNELS)}")
+    reach_me.set_first_call(body.preference)
+    return {"ok": True, "ring_preference": reach_me.first_call()}
+
+
 class SetAutoCompactRequest(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    tokens: int | None = Field(default=None, strict=True, ge=100_000, le=1_000_000)
 
 
 class SetComputerUseRequest(BaseModel):
@@ -106,7 +133,7 @@ class SetComputerStepsRequest(BaseModel):
 
 
 @router.post("/computer-steps")
-async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(require_admin)) -> dict:
+async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(require_user)) -> dict:
     """Settings > Computer use: how long models' computer steps are kept
     (core/computer_trajectory.py); 0 keeps none and deletes what is kept."""
     if body.days not in (0, 1, 7, 30):
@@ -118,11 +145,47 @@ async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(
 
 
 @router.post("/auto-compact")
-async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(require_admin)) -> dict:
-    """Settings > Added Models: compact local and API chats near a full
-    window (services/chat_service.py _compact_if_nearly_full)."""
-    settings_store.update_settings(auto_compact=body.enabled)
-    return {"ok": True, "auto_compact": body.enabled}
+async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(require_user)) -> dict:
+    """Settings > Models and voice > Models and connections: compact every chat in the background (Claude Code and
+    Codex by their own compaction while idle, API and local by Kairos's summary; services/chat_service.py), and the
+    optional token limit (core/compaction_limits.py)."""
+    changes = {}
+    if body.enabled is not None:
+        changes["auto_compact"] = body.enabled
+    if "tokens" in body.model_fields_set:
+        changes["auto_compact_tokens"] = body.tokens
+    saved = settings_store.update_settings(**changes)
+    return {"ok": True, "auto_compact": saved["auto_compact"], "auto_compact_tokens": saved["auto_compact_tokens"]}
+
+
+class SetReplyStyleRequest(BaseModel):
+    style: str
+
+
+@router.post("/reply-style")
+async def set_reply_style(body: SetReplyStyleRequest, user: str = Depends(require_user)) -> dict:
+    """Set the account's reply length for chats, bots and task reports.
+
+    Open chats pick it up at the next message. Both choices keep interim narration out of the final reply.
+    """
+    if body.style not in ("direct", "detailed"):
+        raise HTTPException(422, "style must be direct or detailed")
+    saved = settings_store.update_settings(chat_reply_style=body.style)
+    return {"ok": True, "chat_reply_style": saved["chat_reply_style"]}
+
+
+class SetDesignModelRequest(BaseModel):
+    mode: str
+
+
+@router.post("/design-model")
+async def set_design_model(body: SetDesignModelRequest, user: str = Depends(require_user)) -> dict:
+    """Which model a chat that is designing runs on (core/design_turns.py): "chat" (the chat's own model, the default,
+    David 2026-12-04) or "strongest". Per account; an open chat picks it up at its next message."""
+    if body.mode not in ("strongest", "chat"):
+        raise HTTPException(422, "mode must be strongest or chat")
+    saved = settings_store.update_settings(design_model=body.mode)
+    return {"ok": True, "design_model": saved["design_model"]}
 
 
 class SetHelpersRequest(BaseModel):
@@ -130,8 +193,8 @@ class SetHelpersRequest(BaseModel):
 
 
 @router.post("/helpers")
-async def set_helpers(body: SetHelpersRequest, user: str = Depends(require_admin)) -> dict:
-    """Settings > Added Models > Helpers: the model helpers run on
+async def set_helpers(body: SetHelpersRequest, user: str = Depends(require_user)) -> dict:
+    """Settings > Models and voice > Models and connections > Helpers: the model helpers run on
     (core/helpers.py). Never Claude or Codex: their own tools can't be
     limited to reading."""
     from core import helpers, model_endpoints
@@ -145,13 +208,13 @@ async def set_helpers(body: SetHelpersRequest, user: str = Depends(require_admin
 
 
 @router.post("/onboarding-complete")
-async def complete_onboarding(user: str = Depends(require_admin)) -> dict:
+async def complete_onboarding(user: str = Depends(require_user)) -> dict:
     settings_store.update_settings(onboarding_complete=True)
     return {"ok": True}
 
 
 @router.post("/vault-dir")
-async def set_vault_dir(body: VaultDirRequest, user: str = Depends(require_admin)) -> dict:
+async def set_vault_dir(body: VaultDirRequest, user: str = Depends(require_user)) -> dict:
     # Check the folder and seed it first; only a folder that works is saved.
     # A relative or empty path would resolve against the app's own folder.
     path = body.path
@@ -160,10 +223,14 @@ async def set_vault_dir(body: VaultDirRequest, user: str = Depends(require_admin
     if os.path.exists(path) and not os.path.isdir(path):
         raise HTTPException(status_code=400, detail="That path is a file, not a folder.")
     try:
+        vault_store.check_vault_dir(path)  # before anything is written there: an account without machine access keeps its vault in its own folder
+    except accounts.MachineAccessDenied as error:
+        raise HTTPException(status_code=403, detail=str(error))
+    try:
         seed_vault_if_empty(path)
     except OSError as error:
         raise HTTPException(status_code=400, detail=f"That folder cannot be used: {error}")
-    settings_store.update_settings(vault_dir=path)
+    vault_store.set_vault_dir(path)  # the signed-in admin's own vault
     # Only affects *new* Brain connections (new sessions, or existing
     # sessions after their next reconnect) — a session with an already-open
     # Claude Agent SDK connection keeps its original cwd until it reconnects.
@@ -173,33 +240,41 @@ async def set_vault_dir(body: VaultDirRequest, user: str = Depends(require_admin
 
 
 @router.post("/vault-setup")
-async def setup_vault(body: VaultSetupRequest, user: str = Depends(require_admin)) -> dict:
+async def setup_vault(body: VaultSetupRequest, user: str = Depends(require_user)) -> dict:
     """Onboarding questionnaire (David's ask 2026-08-31) — builds a vault
     structure shaped to the areas the user said they want tracked, replacing
     the generic seed if nothing real has touched it yet (see
     core/vault.py::build_custom_vault's untouched-seed guard)."""
-    vault_dir = settings_store.get_setting("vault_dir") or resolve_vault_dir()
+    vault_dir = resolve_vault_dir()
     applied = build_custom_vault(vault_dir, body.areas, body.profile_note or "")
     return {"ok": True, "vault_dir": vault_dir, "applied": applied}
 
 
+def _own_discord_bot(bot_id: str) -> None:
+    """An admin manages their own account's Discord bots (Multi-Account group 6); another account's is 404."""
+    bot = discord_bots_store.get_bot(bot_id)
+    if bot is None or not discord_bots_store.mine(bot):
+        raise HTTPException(status_code=404, detail="no such Discord bot")
+
+
 @router.get("/discord-bots")
-async def list_discord_bots(user: str = Depends(require_admin)) -> list[dict]:
+async def list_discord_bots(user: str = Depends(require_user)) -> list[dict]:
     """David's ask 2026-09-01: "you should be able to see all the bots you
     have connected to" — multiple bots, not the original single-token
     design (see core/discord_bots_store.py)."""
-    return discord_bots_store.list_bots()
+    return [b for b in discord_bots_store.list_bots() if discord_bots_store.mine(b)]
 
 
 @router.post("/discord-bots")
-async def create_discord_bot(body: CreateDiscordBotRequest, user: str = Depends(require_admin)) -> dict:
+async def create_discord_bot(body: CreateDiscordBotRequest, user: str = Depends(require_user)) -> dict:
     bot = discord_bots_store.create_bot(body.name, body.token, body.allowed_user_id, body.model_endpoint_id)
     await discord_channel.restart()
     return bot
 
 
 @router.patch("/discord-bots/{bot_id}")
-async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: str = Depends(require_admin)) -> dict:
+async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: str = Depends(require_user)) -> dict:
+    _own_discord_bot(bot_id)
     try:
         bot = discord_bots_store.update_bot(
             bot_id, name=body.name, token=body.token,
@@ -221,8 +296,27 @@ async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: s
     return bot
 
 
+class SetDiscordVoiceRequest(BaseModel):
+    voice_channel_id: Optional[str] = None   # empty turns voice off
+
+
+@router.put("/discord-bots/{bot_id}/voice")
+async def set_discord_voice(bot_id: str, body: SetDiscordVoiceRequest, user: str = Depends(require_user)) -> dict:
+    """The one voice channel this bot may join to talk with its allowed user. Off until set."""
+    _own_discord_bot(bot_id)
+    try:
+        bot = discord_bots_store.set_voice_channel(bot_id, body.voice_channel_id)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    if not bot["voice_channel_id"]:
+        from services import discord_voice
+        await discord_voice.leave(bot_id)
+    return bot
+
+
 @router.delete("/discord-bots/{bot_id}")
-async def delete_discord_bot(bot_id: str, user: str = Depends(require_admin)) -> dict:
+async def delete_discord_bot(bot_id: str, user: str = Depends(require_user)) -> dict:
+    _own_discord_bot(bot_id)
     discord_bots_store.delete_bot(bot_id)
     await discord_channel.restart()
     return {"ok": True}
@@ -232,7 +326,8 @@ async def delete_discord_bot(bot_id: str, user: str = Depends(require_admin)) ->
 # behavior scoped to a specific Discord channel, not just the whole bot) --
 
 @router.post("/discord-bots/{bot_id}/channels")
-async def add_discord_channel(bot_id: str, body: AddDiscordChannelRequest, user: str = Depends(require_admin)) -> dict:
+async def add_discord_channel(bot_id: str, body: AddDiscordChannelRequest, user: str = Depends(require_user)) -> dict:
+    _own_discord_bot(bot_id)
     if not body.discord_channel_id.strip().isdigit():
         raise HTTPException(status_code=400, detail=(
             "That doesn't look like a Discord channel ID (numbers only). "
@@ -250,7 +345,8 @@ async def add_discord_channel(bot_id: str, body: AddDiscordChannelRequest, user:
 
 
 @router.patch("/discord-bots/{bot_id}/channels/{entry_id}")
-async def update_discord_channel(bot_id: str, entry_id: str, body: UpdateDiscordChannelRequest, user: str = Depends(require_admin)) -> dict:
+async def update_discord_channel(bot_id: str, entry_id: str, body: UpdateDiscordChannelRequest, user: str = Depends(require_user)) -> dict:
+    _own_discord_bot(bot_id)
     try:
         bot = discord_bots_store.update_channel(bot_id, entry_id, label=body.label, mode=body.mode)
     except KeyError as e:
@@ -262,7 +358,8 @@ async def update_discord_channel(bot_id: str, entry_id: str, body: UpdateDiscord
 
 
 @router.delete("/discord-bots/{bot_id}/channels/{entry_id}")
-async def delete_discord_channel(bot_id: str, entry_id: str, user: str = Depends(require_admin)) -> dict:
+async def delete_discord_channel(bot_id: str, entry_id: str, user: str = Depends(require_user)) -> dict:
+    _own_discord_bot(bot_id)
     try:
         bot = discord_bots_store.remove_channel(bot_id, entry_id)
     except KeyError as e:

@@ -14,6 +14,11 @@ from core.session_manager import session_manager
 LINK = re.compile(r"!?\[[^\]]*\]\(<?(/generated-(?:images|files)/[^\s)>]+)>?\)")
 TEXT_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".json", ".py", ".js", ".ts", ".jsx", ".tsx", ".css", ".html", ".htm", ".xml", ".yaml", ".yml", ".sql", ".sh", ".ps1", ".java", ".c", ".cpp", ".rs", ".go", ".log", ".svg"}
 IMAGE_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+# Played inline by the chat's media viewer (2026-11-07). Only formats Chromium
+# plays natively; anything else stays a download.
+VIDEO_MIMES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
+AUDIO_MIMES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac"}
+MEDIA_MIMES = {**IMAGE_MIMES, **VIDEO_MIMES, **AUDIO_MIMES}
 MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 # Higher than the text ceiling because Office files carry their own
 # compression and embedded media, so a perfectly ordinary deck or workbook is
@@ -45,7 +50,7 @@ def resolve(session_id: str, url: str) -> tuple[Path, dict]:
             raise HTTPException(404, "This file is not referenced by this chat")
         if prefix not in ("generated-images", "generated-files"):
             raise HTTPException(400, "invalid artifact path")
-        root = Path(image_gen.GENERATED_DIR if prefix == "generated-images" else image_gen.GENERATED_FILES_DIR).resolve()
+        root = Path(image_gen.generated_dir() if prefix == "generated-images" else image_gen.generated_files_dir()).resolve()
         target = (root / name).resolve()
         if target.parent != root or not target.is_file():
             raise HTTPException(404, "The generated file is no longer available")
@@ -60,7 +65,7 @@ def resolve(session_id: str, url: str) -> tuple[Path, dict]:
     if ext in office_preview.PREVIEWABLE:
         kind = "office"
     else:
-        kind = "image" if ext in IMAGE_MIMES else "pdf" if ext == ".pdf" else "html" if ext in (".html", ".htm") else "markdown" if ext in (".md", ".markdown") else "text" if ext in TEXT_EXTENSIONS else "download"
+        kind = "image" if ext in IMAGE_MIMES else "video" if ext in VIDEO_MIMES else "audio" if ext in AUDIO_MIMES else "pdf" if ext == ".pdf" else "html" if ext in (".html", ".htm") else "markdown" if ext in (".md", ".markdown") else "text" if ext in TEXT_EXTENSIONS else "download"
     if kind in ("html", "markdown", "text") and size > MAX_PREVIEW_BYTES:
         kind = "download"
     if kind == "office" and size > MAX_OFFICE_BYTES:
@@ -76,8 +81,18 @@ def publish(session_id: str, source: str) -> dict:
         raise HTTPException(404, "session not found")
     root = Path(session.get("workspace_dir") or resolve_vault_dir()).resolve()
     path = (root / source).resolve()
+    # The generated files folder is where the prompt tells Codex to build a deliverable (core/system_prompt.py), so it
+    # is publishable too; so is the shared one an older thread's first instructions still name (CS-477 chat,
+    # 2026-12-04: the publisher refused it and the reply linked two .kt files by local path).
+    from core import accounts
+    from services.chat_workspace import generated_roots
+    for folder in generated_roots(accounts.has_machine_access()):
+        candidate = Path(source) if Path(source).is_absolute() else None
+        if candidate is not None and candidate.resolve().is_relative_to(folder.resolve()):
+            root, path = folder.resolve(), candidate.resolve()
+            break
     if not path.is_relative_to(root) or not path.is_file():
-        raise HTTPException(400, "Only files in this chat's workspace can be published")
+        raise HTTPException(400, "Only files in this chat's workspace or its generated files folder can be published")
     if any(part.startswith('.') for part in path.relative_to(root).parts):
         raise HTTPException(400, "Hidden files cannot be published as chat artifacts")
     if path.stat().st_size > 25 * 1024 * 1024:

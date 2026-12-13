@@ -15,7 +15,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 JS = REPO / "static" / "js"
 CSS = REPO / "static" / "css"
-MODES = {"kairos", "forge", "bots"}
+# Browse (Kairos Browser Phase 1) is the fourth mode, desktop app only.
+MODES = {"kairos", "forge", "bots", "browse"}
 
 
 def text(path: Path) -> str:
@@ -93,16 +94,21 @@ class BotsShellStaticTests(unittest.TestCase):
     def test_app_js_builds_the_switch_from_appmodes(self):
         app = text(JS / "app.js")
         self.assertIn("from './appModes.js'", app)
-        self.assertIn("MODE_SWITCH", app)
-        self.assertIn("mountBotsRail", app)
-        self.assertIn("botsRailCleanup", app)
+        # 2026-11-17: the segmented MODE_SWITCH became the logo app switcher (appSwitcher.js, round-2 shell).
+        self.assertIn("from './appSwitcher.js'", app)
+        self.assertIn("createSwitcher({ modes: apps", app)
+        # 2026-11-20: a desktop's Bots keeps the Kairos sidebar; its rail opens in the Bots popup beside it.
+        self.assertIn("openBots: openBotsPopup", app)
+        self.assertIn("mountBotsRail(body, { popout: true })", text(JS / "botsPopout.js"))
 
     def test_the_retired_agents_tab_is_out_of_navigation_but_its_links_still_arrive(self):
         app = text(JS / "app.js")
         self.assertNotIn('{ id: "agents", label: "Agents", icon: "agents" }', app)
         # One boundary maps every old link (botsNavigation.js); app.js applies it before the mode and phone route.
         self.assertIn("normalizeBotsTarget('agents', options)", app)
-        self.assertIn("notificationTarget(url, location.origin)", app)
+        # Page addresses (2026-12-09): every link goes through routes.js parseRoute, which applies that boundary.
+        self.assertIn("parseRoute(url, location.origin)", app)
+        self.assertIn("notificationTarget(link.href, origin)", text(JS / "routes.js"))
         self.assertGreaterEqual(app.count("tab: 'botsShell', agentId"), 2, "desktop notification and notch chip open the bot directly")
         self.assertNotIn("switchTab('agents'", app)
 

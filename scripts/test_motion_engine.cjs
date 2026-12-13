@@ -9,7 +9,7 @@ const path = require('node:path');
     { id: 'a', kind: 'title', bars: 1, transition: 'whip' },
     { id: 'b', bars: 2, transition: 'zoom' }, { id: 'c', kind: 'end', bars: 1 }
   ] });
-  assert.equal(p.duration, 8); assert.equal(p.fps, 30); assert.equal(p.bar, 2);
+  assert.equal(p.duration, 8); assert.equal(p.fps, 60, '60 frames a second is kept (step 6)'); assert.equal(L.normalizeProject({ fps: 24 }).fps, 30, 'any other rate is 30'); assert.equal(p.bar, 2);
   assert.deepEqual(p.beats.map(b => [b.start, b.end]), [[0, 2], [2, 6], [6, 8]]);
   assert.equal(L.beatAt(p, 2).id, 'b'); assert.equal(L.beatAt(p, -1).id, 'a');
   assert.equal(L.beatAt(p, 8).id, 'c'); assert.equal(L.beatAt(p, Infinity).id, 'a');
@@ -33,7 +33,7 @@ const path = require('node:path');
   assert.equal(bad.beats[0].number.length, L.LIMITS.number); assert.equal(bad.beats[0].items.length, 5);
   assert.equal(bad.beats[0].items[0].length, 100); assert.notEqual(bad.beats[0].id, bad.beats[1].id);
   assert.equal(L.normalizeProject({ bpm: -5 }).bpm, 40);
-  assert.equal(L.normalizeProject({ beats: Array(90).fill({}) }).beats.length, 64);
+  assert.equal(L.normalizeProject({ beats: Array(130).fill({}) }).beats.length, 100);
   for (const value of [null, {}, { beats: [] }]) assert.ok(L.normalizeProject(value).duration > 0);
   assert.equal(L.assetName('assets/abc-123.jpg'), 'abc-123.jpg');
   for (const name of ['https://x/y', '/etc/passwd', 'assets/../x', 'a%2fb.png', 'x?rt=bad']) assert.equal(L.assetName(name), '');
@@ -57,7 +57,9 @@ const path = require('node:path');
       assert.ok(box.x >= safe.x - 1e-6 && box.y >= safe.y - 1e-6);
       assert.ok(box.x + box.w <= safe.x + safe.w + 1e-6 && box.y + box.h <= safe.y + safe.h + 1e-6);
       const floor = box.role === 'number' ? 525 : box.role === 'body' ? (kind === 'list' ? 59.4 : kind === 'big-number' ? 54 : kind === 'end' ? 59.4 : 45.36) : L.TYPE[kind][0];
-      assert.ok(box.size >= floor - .01, `${kind}/${aspect}/${box.role}: ${box.size} < ${floor}`);
+      // Below the floor only a short figure or heading that would otherwise be cut off with "..." (layout.js).
+      const short = box.role === 'number' || box.text.split(/\s+/u).length <= 4;
+      assert.ok(box.size >= floor - .01 || (short && !box.truncated), `${kind}/${aspect}/${box.role}: ${box.size} < ${floor}`);
       assert.equal(box.minSize, floor);
       if (box.role === 'title' && !['split'].includes(kind)) assert.ok(box.w >= safe.w * .60);
       if (box.role === 'title' && !long && ['title', 'end'].includes(kind)) {
@@ -147,12 +149,20 @@ const path = require('node:path');
     fontFamily: 'sans-serif', getPropertyValue: () => '' });
   for (const aspect of Object.keys(L.SIZES)) for (const kind of L.KINDS) for (const camera of ['still', 'push']) {
     const sample = { aspects: [aspect], beats: [{ kind, camera, text: 'Designed for motion', number: '312', sub: 'A clear next step', items: ['One', 'Two'] }] };
-    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample);
+    // Node has no WebGL: a Pack B stage beat mounts as the Blender overlay pass (no three.js), which still draws its type
+    // and reports the 3D pose Blender plays.
+    // Pack C's voxel beat the same way (its world is left transparent in the overlay pass).
+    // Pack C classic's story beat too (its avatar strip and scene are three.js; its border, divider and captions are 2D).
+    // The 2.5D World pack's world beat too (its set and people are three.js; its label and captions are 2D).
+    // A Cinematic film shot too (its picture is three.js; its words are a 2D wordmark that fades in at text_at, 0.4 s).
+    const mounted = E.mount({ ownerDocument: doc, getContext: () => context }, sample, kind === 'stage' || kind === 'voxel' || kind === 'story' || kind === 'shot' || kind === 'world' ? { layer: 'overlay' } : {});
     await mounted.ready;
+    if (kind === 'stage') { const pose = mounted.pose(.5); assert.ok(pose && pose.camera && pose.groups, 'a stage beat reports its pose'); }
+    else assert.equal(mounted.pose(.5), null);
     mounted.drawFrame(mounted.duration * .7);
     assert.ok(!rectangles.some(([x, y, w, h]) => h === 5), 'no persistent corner score mark');
     rectangles.length = 0;
-    assert.ok(mounted.layout(0).some(b => b.kind === 'text' && b.text.length), `${kind}/${aspect}/${camera}: frame zero has text`);
+    assert.ok(mounted.layout(kind === 'shot' ? 1.5 : 0).some(b => b.kind === 'text' && b.text.length), `${kind}/${aspect}/${camera}: frame zero has text`);
   }
   delete global.getComputedStyle;
   const portraitSafe = L.safeArea('9:16');
@@ -177,5 +187,88 @@ const path = require('node:path');
   // Long words stay whole when shrinking fits them (a Studio preview broke "opening" mid-word).
   const charWidth = (s, size) => Array.from(s).length * size * .55;
   assert.ok(L.fitText('Valid opening', { w: 500, h: 600 }, { min: 40, max: 200, measure: charWidth }).lines.every(l => !/^g$/.test(l) && !l.endsWith('openin')));
-  console.log(`Motion engine pure checks passed (${boxesChecked} fitted text boxes; all kinds/aspects/cameras/transitions).`);
+  // Pack A: the rig's timing is deterministic and the scene beat is normalized defensively.
+  const R = await import(moduleURL('rig.js')), S = await import(moduleURL('scene.js'));
+  const blinks = Array.from({ length: 300 }, (_, i) => R.blinkAt('pip:b1', i / 30));
+  assert.deepEqual(blinks, Array.from({ length: 300 }, (_, i) => R.blinkAt('pip:b1', i / 30)), 'blinks are seeded');
+  assert.ok(blinks.some(b => b === 1) && blinks.filter(b => b > 0).length < 40, 'a few short blinks in ten seconds');
+  assert.equal(R.mouthAt('XXXXXXXXAEOMF', 8 / 30), 'A');
+  assert.equal(R.mouthAt('XXXXXXXXAEOMF', 11 / 30), 'MBP');
+  assert.equal(R.mouthAt('XXXXXXXXAEOMF', 12 / 30), 'FV');
+  assert.equal(R.mouthAt('XA', 5), 'rest');
+  assert.equal(R.mouthAt('', 0), 'rest');
+  assert.deepEqual([0, .5, .6, .7].map(t => R.viewAt('front', 'side', t, .5)), ['front', 'front', 'three_quarter', 'side']);
+  assert.equal(R.viewAt('front', undefined, 9, 0), 'front');
+  const jump = Array.from({ length: 48 }, (_, i) => R.poseAt('jump', i / 30));
+  assert.ok(Math.min(...jump.map(p => p.sy)) < .9 && Math.max(...jump.map(p => p.sy)) > 1.1, 'squash and stretch on a hop');
+  assert.ok(Math.max(...jump.map(p => p.lift)) > .2, 'the hop leaves the ground');
+  assert.ok(R.poseAt('wave', 1).arm[1][0] > 2, 'a wave raises the arm');
+  const pip = { family: 'round', outline: 7, proportions: { head: .42, body_width: .62, limb_length: .26, limb_width: .055, eye_size: .036 }, palette: {} };
+  const geo = R.geometry(pip, 1000);
+  // core/character_checks.body_centre places the body's centre the same way.
+  assert.ok(Math.abs((geo.bodyTop + geo.bodyBottom) / 2 - (-1000 + 420 * .82 + -260 * .9) / 2) < 1e-9);
+  const box = R.figureBox(pip, 500, 900, 400, { pose: R.poseAt('idle', 0) });
+  assert.ok(box.y < 900 - 400 && box.body.cy < 900 && box.body.cy > 900 - 400 && Math.abs(box.outline - 2.8) < 1e-9);
+  const sc = L.normalizeScene({ setting: 'volcano', shot: 'huge', cast: [{ character: 'abc', action: 'dance', view: 'up', x: 9 }, null, { nope: 1 }],
+    props: Array(9).fill({ icon: 'sun', size: 9 }) });
+  assert.deepEqual([sc.setting, sc.shot, sc.cast.length, sc.cast[0].action, sc.cast[0].view, sc.cast[0].x, sc.props.length, sc.props[0].size],
+    ['meadow', 'medium', 1, 'idle', 'front', 1, 6, .35]);
+  const sp = L.normalizeProject({ palette: 'dusk', characters: { abcdefabcdef: { version: 1, spec: pip } }, beats: [
+    { id: 's', kind: 'scene', seconds: 3, text: 'A label', spoken: { mouth: 'XXAAO' }, scene: { shot: 'wide', cast: [{ character: 'abcdefabcdef', speaking: true }] } }] });
+  assert.equal(sp.beats[0].mouth, 'XXAAO');
+  assert.equal(L.normalizeProject({ beats: [{ id: 's', kind: 'scene', spoken: { mouth: '<script>' } }] }).beats[0].mouth, '');
+  const boxes = S.sceneBoxes(sp.beats[0], sp, 1920, 1080, 900, 1, .3);
+  const figure = boxes.find(b => b.kind === 'character');
+  assert.equal(figure.shot, 'wide');
+  assert.ok(Math.abs(figure.height / 1080 - .30) < .03, 'a wide shot is about 30% of the short side');
+  assert.equal(S.sceneBoxes({ ...sp.beats[0], scene: { cast: [{ character: 'unknown00000' }] } }, sp, 1920, 1080, 900, 1, .3).length, 0, 'no spec, nothing drawn');
+  const label = L.beatLayout(sp.beats[0], '16:9', charWidth, { captioned: true });
+  assert.equal(label.length, 1);
+  assert.ok(label[0].y + label[0].h <= 1080 * .25 && label[0].align === 'center', 'a scene label stays at the top');
+  // A close shot is cut at the near ground, so the caption band under the ground line never covers the figure.
+  const band = L.captionBand('16:9'), ground = S.groundLine(1080, band, true);
+  const close = { ...sp.beats[0], scene: { ...sp.beats[0].scene, shot: 'close' } };
+  for (const camera of ['still', 'push', 'pull', 'pan']) {
+    const fig = S.sceneBoxes({ ...close, camera }, sp, 1920, 1080, ground, 1, .5).find(b => b.kind === 'character');
+    assert.ok(fig.clip != null && fig.y + fig.h <= band.y, `${camera}: a close figure ends above the caption band`);
+    assert.ok(fig.height / 1080 > .58, 'still a close shot');
+  }
+  const medium = S.sceneBoxes({ ...sp.beats[0], camera: 'push', scene: { ...sp.beats[0].scene, shot: 'medium' } }, sp, 1920, 1080, ground, 1, 1).find(b => b.kind === 'character');
+  assert.ok(medium.y + medium.h < band.y + 8 && medium.clip === undefined, 'a medium figure stands clear of the band');
+  // A two-line caption fills the whole band: a medium figure pushing in still ends above the band's top (2026-11-10).
+  assert.ok(medium.y + medium.h <= band.y, `a medium figure ends above a full caption band (${medium.y + medium.h} > ${band.y})`);
+  // A user-made style pack reaches the engine as checked colours and names only.
+  const pack = L.normalizePack({ palette: { sky: ['#173d7a', '#3f7bc8'], far: '#6c8fd8', mid: '#4a6fc0', near: '#dfe6f5', ground: '#b9c6e4', prop: '#ffd166', ink: '#1b2a4a', glow: '#ffffff' },
+    lighting: 'glow', caption_case: 'upper', script: 'alert(1)' });
+  assert.deepEqual([pack.lighting, pack.captionCase, pack.palette.near, 'script' in pack], ['glow', 'upper', '#dfe6f5', false]);
+  assert.equal(L.normalizePack({ palette: { sky: ['red', 'blue'] }, lighting: 'laser' }).palette, null, 'a bad palette is dropped, never drawn');
+  assert.equal(L.normalizePack({ palette: { sky: ['red', 'blue'] }, lighting: 'laser' }).lighting, 'soft');
+  assert.equal(S.paletteOf({ palette: 'dusk', pack: pack }).near, '#dfe6f5');
+  assert.equal(S.paletteOf({ palette: 'dusk', pack: pack }).light, S.LIGHTING.glow);
+  assert.equal(S.paletteOf({ palette: 'dusk', pack: null }).near, S.PALETTES.dusk.near);
+  // One light per sky: the sky's own disc (or far planet in space) only when the scene brings no sun or moon of its own
+  // (the 2026-11-10 pack sample drew a pale disc beside its rayed sun).
+  assert.equal(S.skyBody('meadow', []), 'glow');
+  assert.equal(S.skyBody('space', [{ icon: 'planet' }]), 'planet');
+  assert.equal(S.skyBody('room', []), null);
+  for (const setting of ['meadow', 'city', 'ocean', 'space']) {
+    assert.equal(S.skyBody(setting, [{ icon: 'sun' }]), null, `${setting}: a sun prop is the only light`);
+    assert.equal(S.skyBody(setting, [{ icon: 'moon' }, { icon: 'star' }]), null, `${setting}: a moon prop is the only light`);
+  }
+  // A pack's cards (title, statement, end...) are drawn in its sky, light and ground, never the look's plain card, and
+  // every colour copy can sit on keeps 4.5:1 (the 2026-11-10 sample's end card was plain white).
+  const lit = S.packCard(pack);
+  assert.deepEqual([lit.bg, lit.palette.near, lit.rule, lit.text], ['#173d7a', '#dfe6f5', '#ffd166', '#ffffff']);
+  assert.ok(lit.glow > S.packCard({ ...pack, lighting: 'soft' }).glow * 1.5 && S.packCard({ ...pack, lighting: 'flat' }).glow === 0, 'lighting sets the light');
+  assert.deepEqual(S.packCard(pack), lit, 'deterministic');
+  for (const [name, palette] of Object.entries({ ...S.PALETTES, starter: pack.palette })) {
+    for (const lighting of ['flat', 'soft', 'glow']) {
+      const c = S.packCard({ palette, lighting });
+      const grounds = [c.bg, c.backdrop, c.worstBg];
+      for (const [role, color] of Object.entries({ text: c.text, dim: c.dim, accent: c.accent })) {
+        assert.ok(grounds.every(g => K.contrast(color, g) >= 4.5), `${name}/${lighting}: ${role} ${color} reads on its card`);
+      }
+    }
+  }
+  console.log(`Motion engine pure checks passed (${boxesChecked} fitted text boxes; all kinds/aspects/cameras/transitions; Pack A rig and scenes; style packs and close shots).`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

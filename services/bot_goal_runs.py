@@ -16,26 +16,24 @@ runner: `begin_custom` takes a runner whose `settle` runs one coordinator turn a
 the control line and `public` are shared, so a goal looks the same wherever it runs.
 """
 import asyncio
-import json
 import logging
-import re
 import time
 import uuid
 
 from fastapi import HTTPException
 
-from core import bot_chat_store as store, events, logs
+from core import bot_chat_store as store, events, goal_block, logs
 from core.session_manager import session_manager
 from services import chat_live
 
 logger = logging.getLogger(__name__)
 
-OPEN, CLOSE = "<kairos-goal>", "</kairos-goal>"
+OPEN, CLOSE = goal_block.OPEN, goal_block.CLOSE
 MAX_STEPS = 13
 REPEAT_LIMIT = 3
 FRAME_GAP = 0.4  # progress frames at most this often
 ADMISSION_WAIT = 60.0
-STATUSES = ("continue", "completed", "needs-input", "blocked")
+STATUSES = goal_block.STATUSES
 FINAL_LABELS = {"completed": "Done", "needs-input": "Needs your answer", "blocked": "Blocked",
                 "stopped": "Stopped", "failed": "Failed", "limit-reached": "Step limit reached"}
 NOTE = (
@@ -45,78 +43,30 @@ NOTE = (
     "completed (the goal is met), needs-input (you must ask the person something first), blocked (you cannot "
     "go on). The person never sees this line, so also say plainly in your reply what you did.]"
 )
-_ENVELOPE = re.compile(re.escape(OPEN) + r"(.*?)" + re.escape(CLOSE), re.DOTALL)
 
 _RUNS: dict[str, dict] = {}  # session id -> the newest goal there (kept after it ends)
 _TASKS: set = set()
 
 
-class EnvelopeFilter:
-    """Keeps the control line out of live text, even when its tags arrive split
-    across stream chunks. Anything that could still turn into the opening tag
-    is held until the next chunk shows what it is."""
+class EnvelopeFilter(goal_block.StreamFilter):
+    """Keeps the control line out of live text in a goal turn, even when its tags arrive split across stream chunks,
+    and when the model wrote it bare, without its tags (core/goal_block.py)."""
 
     def __init__(self):
-        self.held = ""
-        self.inside = False
-
-    def feed(self, chunk: str) -> str:
-        text, out = self.held + chunk, ""
-        self.held = ""
-        while text:
-            if self.inside:
-                end = text.find(CLOSE)
-                if end >= 0:
-                    text, self.inside = text[end + len(CLOSE):], False
-                    continue
-                keep = _tail_prefix(text, CLOSE)
-                self.held = text[len(text) - keep:] if keep else ""
-                break
-            start = text.find(OPEN)
-            if start >= 0:
-                out += text[:start]
-                text, self.inside = text[start + len(OPEN):], True
-                continue
-            keep = _tail_prefix(text, OPEN)
-            out += text[:len(text) - keep]
-            self.held = text[len(text) - keep:] if keep else ""
-            break
-        return out
-
-    def flush(self) -> str:
-        """Whatever is still held when the reply ends. An unfinished control line is dropped."""
-        held, self.held = ("" if self.inside else self.held), ""
-        return held
-
-
-def _tail_prefix(text: str, tag: str) -> int:
-    """Length of the longest tail of `text` that begins `tag` (but is not all of it)."""
-    for size in range(min(len(tag) - 1, len(text)), 0, -1):
-        if tag.startswith(text[-size:]):
-            return size
-    return 0
+        super().__init__(goal=True)
 
 
 def parse(text: str) -> tuple[str, dict | None]:
     """(visible text, the control line) of a finished reply. The last complete
-    line wins; None when it is missing or not valid."""
-    matches = list(_ENVELOPE.finditer(text or ""))
-    visible = _ENVELOPE.sub("", text or "")
-    cut = visible.find(OPEN)  # an opening tag that never closed
-    if cut >= 0:
-        visible = visible[:cut]
-    if not matches:
-        return visible.strip(), None
-    try:
-        data = json.loads(matches[-1].group(1))
-    except ValueError:
-        return visible.strip(), None
+    line wins, tagged or bare at the end; None when it is missing or not valid."""
+    visible, data = goal_block.split(text or "", goal=True)
+    visible = visible.strip()
     if not isinstance(data, dict) or data.get("status") not in STATUSES:
-        return visible.strip(), None
+        return visible, None
     instruction, detail = data.get("instruction"), data.get("detail")
-    return visible.strip(), {"status": data["status"],
-                             "instruction": instruction.strip()[:4000] if isinstance(instruction, str) else "",
-                             "detail": detail.strip()[:500] if isinstance(detail, str) else ""}
+    return visible, {"status": data["status"],
+                     "instruction": instruction.strip()[:4000] if isinstance(instruction, str) else "",
+                     "detail": detail.strip()[:500] if isinstance(detail, str) else ""}
 
 
 # -- public view ------------------------------------------------------------------
@@ -128,7 +78,7 @@ def public(run: dict) -> dict:
         turn = chat_live.current_turn(run["session_id"]) if run["status"] == "working" else None
         tail = logs.scrub_credentials(turn["text"][-400:]) if turn and turn["turn_id"] == run["current_turn_id"] else ""
     return {"root_id": run["root_id"], "status": run["status"], "label": FINAL_LABELS.get(run["status"], "Working"),
-            "goal": run["goal"], "turn": run["turn"], "max_turns": MAX_STEPS,
+            "goal": run["goal"], "turn": run["turn"], "max_turns": run.get("max_steps") or MAX_STEPS,
             "detail": logs.scrub_credentials(run["detail"])[:500], "tail": tail,
             "started_at": run["started_at"], "updated_at": run["updated_at"],
             "turn_id": run["current_turn_id"] if run["status"] == "working" else None}
@@ -171,16 +121,19 @@ def begin(owner: str, sid: str, bot_id: str, payload: dict, generation: str, mes
 
 
 def begin_custom(owner: str, key: str, bot_id: str, goal_text: str, runner, *, emit=None, on_finish=None,
-                 tail_fn=None, instruction: str | None = None) -> dict:
-    """A goal run by someone other than a bot's own thread (a room). `key` names it in _RUNS;
-    `runner` has settle(run), next_step(run, instruction), cancel(run) and optionally strip(run, visible)."""
+                 tail_fn=None, instruction: str | None = None, max_steps: int | None = None,
+                 quiet: bool = False) -> dict:
+    """A goal run by someone other than a bot's own thread (a room, or a routine). `key` names it in _RUNS;
+    `runner` has settle(run), next_step(run, instruction), cancel(run) and optionally strip(run, visible) and
+    `no_envelope`: the status to take when a reply has no readable control line (default: block the goal).
+    `max_steps` is this run's own step cap (default MAX_STEPS)."""
     now = time.time()
     run = {"root_id": uuid.uuid4().hex, "session_id": key, "owner": owner, "bot_id": bot_id,
            "goal": " ".join(goal_text.split())[:180], "status": "working", "turn": 1, "detail": "",
            "started_at": now, "updated_at": now, "current_turn_id": None, "cancelled": False,
            "retried": False, "seen": {}, "run_ids": [], "message_id": None, "outcome": None,
            "instruction": instruction or goal_text, "runner": runner, "emit": emit, "on_finish": on_finish,
-           "tail_fn": tail_fn}
+           "tail_fn": tail_fn, "max_steps": max_steps, "quiet": quiet}
     _RUNS[key] = run
     _frame(run, force=True)
     try:
@@ -243,6 +196,9 @@ def _finish(run: dict, status: str, detail: str) -> None:
                 extra={"display_only": True, "kind": "goal_digest", "digest": digest, "goal_root": run["root_id"]})
         except KeyError:
             pass  # the conversation was deleted while the goal ran
+    if run.get("quiet"):   # a routine's own run: its result is the routine's report, not a goal for the feed
+        _frame(run, force=True)
+        return
     events.emit("bot.goal_finished", f"Goal {status}", level="warn" if status in ("failed", "blocked") else "info",
                 agent_id=run["bot_id"], session_id=run["session_id"], owner=run["owner"],
                 root_id=run["root_id"], status=status, steps=run["turn"])
@@ -301,6 +257,8 @@ async def _drive(run: dict) -> None:
             visible, envelope = parse(content or "")
             if content is not None and visible != (content or "").strip() and hasattr(runner, "strip"):
                 runner.strip(run, visible)
+            if envelope is None and getattr(runner, "no_envelope", None):
+                envelope = {"status": runner.no_envelope, "instruction": "", "detail": ""}
             if envelope is None:
                 return _finish(run, "blocked", "The reply did not end with a readable control line, so the goal "
                                                 "stopped. Send a message to carry on.")
@@ -313,8 +271,9 @@ async def _drive(run: dict) -> None:
             run["seen"][key] = run["seen"].get(key, 0) + 1
             if run["seen"][key] >= REPEAT_LIMIT:
                 return _finish(run, "blocked", "The same step came up three times, so the goal stopped.")
-            if run["turn"] >= MAX_STEPS:
-                return _finish(run, "limit-reached", f"The goal used all {MAX_STEPS} steps.")
+            limit = run.get("max_steps") or MAX_STEPS
+            if run["turn"] >= limit:
+                return _finish(run, "limit-reached", f"The goal used all {limit} steps.")
             run["retried"] = False
             run["instruction"] = instruction
             step = await runner.next_step(run, instruction)

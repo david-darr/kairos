@@ -169,9 +169,10 @@ def _imagery_notes(root: Element, fmt: str, assets: Optional[set[str]], credits:
                 drawn = True
     notes = []
     if fmt in ("poster", "social", "banner") and not picture:
-        notes.append(f"This {fmt} has no picture. Add one: image_generate (if connected), image_search for a licensed photo, "
-                     "image_treat on the person's photo, or image_pattern for a texture. A finished "
-                     f"{fmt} has a picture or a texture; place it with design_edit.")
+        notes.append(f"This {fmt} has no picture. Add one: image_generate (if connected), image_treat on the person's photo, "
+                     "image_search for a licensed photo only if it matches the brief exactly, or draw one bold flat "
+                     "illustration in code (inline svg, the look's colours); image_pattern gives a texture. A finished "
+                     f"{fmt} has a picture, an illustration or a texture; place it with design_edit.")
     text = _board_text(root).casefold()
     for name in sorted(used):
         if assets is not None and name not in assets:
@@ -185,8 +186,11 @@ def _imagery_notes(root: Element, fmt: str, assets: Optional[set[str]], credits:
             notes.append(f'Photo by {creator} needs its credit on the board: "Photo: {credit.get("title") or ""} '
                          f'by {creator}, {label}" in small type.')
     if drawn:
-        notes.append("This board draws a picture in code; use a real image (image_generate, image_search, image_treat) "
-                     "or a pattern (image_pattern) instead.")
+        # Reworded 2026-12-04: a logo, an icon, a diagram or a flat illustration drawn with care belongs in code;
+        # a person, a place or a product drawn as clip art still does not.
+        notes.append("This board draws a picture in code. That suits a logo, icon, diagram, pattern or a flat "
+                     "illustration drawn with care; a person, place, food or product wants a real image "
+                     "(image_generate, image_search, image_treat). Look at it: if it reads as clip art, replace it.")
     return notes
 
 

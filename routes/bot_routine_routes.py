@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.auth import auth_manager
-from core.middleware import require_admin
+from core.middleware import require_user
 from services import bot_limit_resets, bot_routines
 from services.bot_routines import RoutineError
 from services.task_service import task_service
@@ -51,6 +51,7 @@ class RoutineBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
@@ -72,6 +73,7 @@ class PatchBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
@@ -121,14 +123,14 @@ def _fields(body: BaseModel) -> dict:
 
 @router.get("/api/bot-routines")
 async def list_routines(bot_id: Optional[str] = Query(default=None, max_length=80),
-                        start: Optional[float] = None, end: Optional[float] = None, user: str = Depends(require_admin)):
+                        start: Optional[float] = None, end: Optional[float] = None, user: str = Depends(require_user)):
     if (start is None) != (end is None) or (start is not None and (end < start or end - start > 70 * 86400)):
         return _fail(RoutineError("Give a start and an end, at most 70 days apart."))
     return {"routines": bot_routines.list_routines(user, _is_admin(user), bot_id, start, end)}
 
 
 @router.post("/api/bot-routines/preview")
-async def preview(body: PreviewBody, user: str = Depends(require_admin)):
+async def preview(body: PreviewBody, user: str = Depends(require_user)):
     try:
         return bot_routines.preview(body.schedule, body.count)
     except RoutineError as error:
@@ -136,15 +138,15 @@ async def preview(body: PreviewBody, user: str = Depends(require_admin)):
 
 
 @router.post("/api/bot-routines")
-async def create_routine(body: RoutineBody, user: str = Depends(require_admin)):
+async def create_routine(body: RoutineBody, user: str = Depends(require_user)):
     try:
-        return bot_routines.create_for_owner(user, body.bot_id, _fields(body))
+        return bot_routines.create_for_owner(user, body.bot_id, _fields(body), as_person=True)
     except RoutineError as error:
         return _fail(error)
 
 
 @router.get("/api/bot-routines/{routine_id}")
-async def get_routine(routine_id: str, user: str = Depends(require_admin)):
+async def get_routine(routine_id: str, user: str = Depends(require_user)):
     try:
         return bot_routines.get_routine(user, _is_admin(user), routine_id)
     except RoutineError as error:
@@ -152,7 +154,7 @@ async def get_routine(routine_id: str, user: str = Depends(require_admin)):
 
 
 @router.get("/api/bot-routines/{routine_id}/runs")
-async def routine_runs(routine_id: str, limit: int = Query(default=30, ge=1, le=50), user: str = Depends(require_admin)):
+async def routine_runs(routine_id: str, limit: int = Query(default=30, ge=1, le=50), user: str = Depends(require_user)):
     try:
         return {"runs": bot_routines.list_runs(user, _is_admin(user), routine_id, limit)}
     except RoutineError as error:
@@ -160,7 +162,7 @@ async def routine_runs(routine_id: str, limit: int = Query(default=30, ge=1, le=
 
 
 @router.patch("/api/bot-routines/{routine_id}")
-async def patch_routine(routine_id: str, body: PatchBody, user: str = Depends(require_admin)):
+async def patch_routine(routine_id: str, body: PatchBody, user: str = Depends(require_user)):
     try:
         return bot_routines.patch(user, _is_admin(user), routine_id, _fields(body), body.expected_revision)
     except RoutineError as error:
@@ -168,7 +170,7 @@ async def patch_routine(routine_id: str, body: PatchBody, user: str = Depends(re
 
 
 @router.delete("/api/bot-routines/{routine_id}")
-async def delete_routine(routine_id: str, body: Optional[DeleteBody] = None, user: str = Depends(require_admin)):
+async def delete_routine(routine_id: str, body: Optional[DeleteBody] = None, user: str = Depends(require_user)):
     try:
         return bot_routines.delete(user, _is_admin(user), routine_id, body.expected_revision if body else None)
     except RoutineError as error:
@@ -176,7 +178,7 @@ async def delete_routine(routine_id: str, body: Optional[DeleteBody] = None, use
 
 
 @router.post("/api/bot-routines/{routine_id}/restore")
-async def restore_routine(routine_id: str, user: str = Depends(require_admin)):
+async def restore_routine(routine_id: str, user: str = Depends(require_user)):
     try:
         return bot_routines.restore_deleted(user, _is_admin(user), routine_id)
     except RoutineError as error:
@@ -184,7 +186,7 @@ async def restore_routine(routine_id: str, user: str = Depends(require_admin)):
 
 
 @router.post("/api/bot-routines/{routine_id}/run")
-async def run_routine(routine_id: str, body: Optional[RunBody] = None, user: str = Depends(require_admin)):
+async def run_routine(routine_id: str, body: Optional[RunBody] = None, user: str = Depends(require_user)):
     try:
         return await bot_routines.run_now(user, _is_admin(user), routine_id, body.request_id if body else None)
     except RoutineError as error:
@@ -192,7 +194,7 @@ async def run_routine(routine_id: str, body: Optional[RunBody] = None, user: str
 
 
 @router.post("/api/bot-routines/{routine_id}/defer")
-async def defer_routine(routine_id: str, body: Optional[DeferBody] = None, user: str = Depends(require_admin)):
+async def defer_routine(routine_id: str, body: Optional[DeferBody] = None, user: str = Depends(require_user)):
     try:
         if body is not None:
             from datetime import datetime
@@ -212,12 +214,12 @@ async def defer_routine(routine_id: str, body: Optional[DeferBody] = None, user:
 # -- runs --------------------------------------------------------------------------------------
 
 @router.post("/api/bot-routine-runs/seen-all")
-async def seen_all(bot_id: Optional[str] = Query(default=None, max_length=80), user: str = Depends(require_admin)):
+async def seen_all(bot_id: Optional[str] = Query(default=None, max_length=80), user: str = Depends(require_user)):
     return bot_routines.seen_all(user, _is_admin(user), bot_id)
 
 
 @router.post("/api/bot-routine-runs/{run_id}/cancel")
-async def cancel_run(run_id: str, user: str = Depends(require_admin)):
+async def cancel_run(run_id: str, user: str = Depends(require_user)):
     try:
         return bot_routines.cancel_run(user, _is_admin(user), run_id)
     except RoutineError as error:
@@ -225,7 +227,7 @@ async def cancel_run(run_id: str, user: str = Depends(require_admin)):
 
 
 @router.post("/api/bot-routine-runs/{run_id}/seen")
-async def seen_run(run_id: str, user: str = Depends(require_admin)):
+async def seen_run(run_id: str, user: str = Depends(require_user)):
     try:
         return bot_routines.mark_seen(user, _is_admin(user), run_id)
     except RoutineError as error:
@@ -235,7 +237,7 @@ async def seen_run(run_id: str, user: str = Depends(require_admin)):
 # -- the unified list --------------------------------------------------------------------------
 
 @router.get("/api/bot-automations")
-async def automations(user: str = Depends(require_admin)):
+async def automations(user: str = Depends(require_user)):
     rows: list[dict] = list(bot_routines.routine_summaries(user, _is_admin(user)))
     for source in list(_summary_sources):
         try:
@@ -250,13 +252,13 @@ async def automations(user: str = Depends(require_admin)):
 # -- usage limits ----------------------------------------------------------------------------------
 
 @router.get("/api/bot-limit-resets")
-async def limit_resets(refresh: bool = False, user: str = Depends(require_admin)):
+async def limit_resets(refresh: bool = False, user: str = Depends(require_user)):
     import asyncio
     return {"limits": await asyncio.to_thread(bot_limit_resets.windows, refresh)}
 
 
 @router.post("/api/bot-limit-resets/after-reset")
-async def after_reset(body: AfterResetBody, user: str = Depends(require_admin)):
+async def after_reset(body: AfterResetBody, user: str = Depends(require_user)):
     """Move only this routine's next run to just after its account's limit resets."""
     from core import task_scheduler
     task = task_service.get_task(body.routine_id)
@@ -273,7 +275,7 @@ async def after_reset(body: AfterResetBody, user: str = Depends(require_admin)):
 
 
 @router.post("/api/bot-limit-resets/continue")
-async def continue_when_reset(body: ContinueBody, user: str = Depends(require_admin)):
+async def continue_when_reset(body: ContinueBody, user: str = Depends(require_user)):
     """One once-only routine in this conversation that runs after the limit resets."""
     from core.session_manager import session_manager
     from services.agent_service import agent_service

@@ -27,7 +27,12 @@ export function mountFrontDesk(host, options = {}) {
   let disposed = false, selected = tabFor(options.tab || 'chat'), needsCount = 0, pendingRefresh = false;
   let live = {}, draft = '', answeredAt = null, finishedAt = null, changedAt = Date.now(), stepKey = '', kipPose = '';
   const handles = new Map(), mounting = new Map(), offs = [], timers = new Set();
-  const kip = botKip(agent, { size: 54, beat: 'arrive' });
+  // 2026-11-17 (round 2): on a bot's page (options.embedded) the page draws the one hero and the one glass switch, so the front desk draws only
+  // its pages and the Today panel. Its face is the page's face (options.kip: setState and beat), its Chat, Tasks and Make are sections of the
+  // page's switch (the page calls selectTab), the Tasks count goes to that switch (options.onTasksBadge), and what Kip watches and the step line
+  // go under the hero's name (options.slots.status). Everything else is unchanged.
+  const embedded = !!options.embedded;
+  const kip = embedded ? (options.kip || { setState() {}, beat() {} }) : botKip(agent, { size: 54, beat: 'arrive' });
   const settings = h('button', { type: 'button', class: 'fd-identity', 'aria-label': `${agent.name}, settings and details`, onclick: () => toggleBotSettings(agent.id, settings) }, [kip, h('span', { class: 'fd-name', text: agent.name })]);
   // What Kip watches: under its name on a desktop, at the top of the composer on a phone.
   const watchHead = h('p', { class: 'fd-watching', hidden: true });
@@ -37,22 +42,28 @@ export function mountFrontDesk(host, options = {}) {
     onclick: () => import('./mobileSidebar.js').then(m => m.openDrawer(menu)) }, [glyph('menu')]);
   const account = h('button', { type: 'button', class: 'fd-float fd-account', 'aria-label': 'Account and settings', 'aria-haspopup': 'dialog',
     onclick: () => import('./mobileTabSheet.js').then(m => m.openMoreSheet(account)) }, [icon('user', { size: 20 })]);
-  const today = h('aside', { class: 'fd-today', 'aria-label': 'Today', hidden: true });
+  // Kip's companion page (2026-12-04) keeps Today behind its More menu: it hands over the node to draw into (options.todayHost) and asks for
+  // the read only while that node is on screen (handle.setTodayOpen). On the older page the aside shows itself beside the chat when it fits.
+  const today = options.todayHost || h('aside', { class: 'fd-today', 'aria-label': 'Today', hidden: true });
+  let todayOpen = !options.todayHost;
   const step = h('div', { class: 'fd-step', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   const tabs = h('div', { class: 'fd-tabs', role: 'tablist', 'aria-label': 'Kip' });
   const panels = new Map(), buttons = new Map();
   const pages = h('div', { class: 'fd-pages' });
   for (const tab of TABS) {
-    const button = h('button', { type: 'button', role: 'tab', id: `${id}-${tab}`, 'aria-controls': `${id}-${tab}-page`, 'data-fd-tab': tab,
+    const button = h('button', { type: 'button', role: 'tab', id: embedded ? `bots-sec-tab-${tab}` : `${id}-${tab}`, 'aria-controls': embedded ? `bots-sec-${tab}` : `${id}-${tab}-page`, 'data-fd-tab': tab,
       onclick: () => selectTab(tab) }, [TAB_ICONS[tab](), h('span', { class: 'fd-tab-label', text: tab[0].toUpperCase() + tab.slice(1) })]);
     if (tab === 'tasks') button.append(h('span', { class: 'fd-badge', hidden: true, 'aria-hidden': 'true' }));
-    const panel = h('section', { class: `fd-page fd-page-${tab}`, role: 'tabpanel', id: `${id}-${tab}-page`, 'aria-labelledby': button.id, tabindex: '0' });
+    const panel = h('section', { class: `fd-page fd-page-${tab}`, role: 'tabpanel', id: embedded ? `bots-sec-${tab}` : `${id}-${tab}-page`, 'aria-labelledby': button.id, tabindex: '0' });
     tabs.append(button); pages.append(panel); buttons.set(tab, button); panels.set(tab, panel);
   }
   const header = h('header', { class: 'fd-header' }, [
     h('button', { type: 'button', class: 'bots-btn fd-back', text: 'All bots', onclick: () => navigate({ tab: 'botsHome' }) }), menu,
     h('div', { class: 'fd-header-main' }, [settings, watchHead, step]), account]);
-  const root = h('div', { class: 'bots-shell bots-frontdesk', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [header, tabs, h('div', { class: 'fd-body' }, [pages, today])]);
+  const root = embedded
+    ? h('div', { class: 'bots-frontdesk fd-embedded', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [h('div', { class: 'fd-body' }, [pages, options.todayHost ? null : today])])
+    : h('div', { class: 'bots-shell bots-frontdesk', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [header, tabs, h('div', { class: 'fd-body' }, [pages, today])]);
+  if (embedded && options.slots?.status) options.slots.status.append(step, watchHead);
   withBotColor(root, agent.color); host.replaceChildren(root);
 
   const later = (fn, ms) => { const timer = setTimeout(() => { timers.delete(timer); if (!disposed) fn(); }, ms); timers.add(timer); return timer; };
@@ -78,6 +89,7 @@ export function mountFrontDesk(host, options = {}) {
     if (badge.textContent !== value) { badge.textContent = value; badge.dataset.change = String(Date.now()); badge.classList.remove('fd-pop'); void badge.offsetWidth; badge.classList.add('fd-pop'); }
     badge.hidden = !value;
     buttons.get('tasks').setAttribute('aria-label', needsCount ? `Tasks, ${needsCount} need input` : 'Tasks');
+    options.onTasksBadge?.(needsCount);
   }
   function notice(tab, retry) {
     panels.get(tab).replaceChildren(h('div', { class: 'fd-notice', role: 'alert' }, [h('p', { text: `Could not load ${tab}.` }),
@@ -98,7 +110,7 @@ export function mountFrontDesk(host, options = {}) {
           onWorkChanged: setBadge, onNeedsInputCount: n => setBadge({ needs_input_count: n }),
           onFinished: finish, onThreadChanged: (...args) => { refresh(); options.onThreadChanged?.(...args); } });
         if (disposed) dispose(handle); else handles.set(tab, handle || {});
-        if (tab === 'chat') panel.querySelector('.bots-composer')?.prepend(watchDock);
+        if (tab === 'chat') { panel.querySelector('.bots-composer')?.prepend(watchDock); options.onChatReady?.(); }
       } catch { if (!disposed) notice(tab, () => { mounting.delete(tab); mountTab(tab); }); }
       finally { mounting.delete(tab); }
     })();
@@ -158,11 +170,11 @@ export function mountFrontDesk(host, options = {}) {
       node.hidden = !line; node.dataset.on = String(watching?.state === 'working');
       // Not connected: the line is the way to Connections.
       node.replaceChildren(connect ? h('button', { type: 'button', class: 'fd-watching-link', text: line,
-        onclick: () => navigate({ tab: 'settings', section: 'integrations' }) }) : document.createTextNode(line));
+        onclick: () => navigate({ tab: 'settings', section: 'connections' }) }) : document.createTextNode(line));
     }
   }
   async function loadToday() {
-    if (disposed || !wide.matches) { today.hidden = true; return; }
+    if (disposed || !todayOpen || (!options.todayHost && !wide.matches)) { if (!options.todayHost) today.hidden = true; return; }
     let brief;
     try { brief = await call('/api/front-desk/today'); } catch { return; }  // A failed read keeps what is drawn.
     if (disposed) return;
@@ -175,7 +187,7 @@ export function mountFrontDesk(host, options = {}) {
     today.replaceChildren(...[h('h2', { class: 'fd-today-title', text: 'Today' }), view.date ? h('p', { class: 'fd-caption', text: view.date }) : null,
       ...view.sections.map(block), ...view.tabs.map(block),
       h('button', { type: 'button', class: 'bots-btn fd-today-add', text: 'Add a tab for Kip to watch', onclick: () => navigate({ tab: 'tool-store' }) })].filter(Boolean));
-    today.hidden = false;
+    if (!options.todayHost) today.hidden = false;
   }
   const onWide = () => { loadToday(); };
   wide.addEventListener('change', onWide); offs.push(() => wide.removeEventListener('change', onWide));
@@ -195,6 +207,6 @@ export function mountFrontDesk(host, options = {}) {
     const current = stream.getInFlight(sessionId); if (current) setLive(current);
   }).catch(() => {});
   selectTab(selected);
-  return { selectTab, refresh, setLive, setBadge, finish,
-    dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); closeBotSettings({ restoreFocus: false }); root.remove(); } };
+  return { selectTab, refresh, setLive, chat: () => handles.get('chat') || null, setTodayOpen(open) { todayOpen = !!open; if (todayOpen) loadToday(); }, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); }, returningToCall: () => !!handles.get('chat')?.returningToCall?.(),
+    dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); if (embedded) { step.remove(); watchHead.remove(); } else closeBotSettings({ restoreFocus: false }); root.remove(); } };
 }

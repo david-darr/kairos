@@ -25,6 +25,7 @@ import { mountChatPane } from './chatPaneLayout.js';
 // same space.
 
 import { el } from './api.js';
+import { panelHead, iconButton } from './popupKit.js';
 
 const bridge = () => (window.jarvis && window.jarvis.browser) || null;
 
@@ -34,6 +35,31 @@ let pane = null;
 let suppressDepth = 0;
 
 export function isBrowserOpen() { return !!pane; }
+
+// Where a link goes (David, 2026-11-03): in a Kairos chat, this pane; anywhere
+// else in the desktop app, a new Browse tab. Returns the open result, or null
+// where there is no Browse (the web and phone clients).
+export async function openInBrowse(url) {
+  const browse = window.jarvis && window.jarvis.browse;
+  if (!browse) return null;
+  const result = await browse.open(url);
+  if (result && result.ok) {
+    const { switchMode } = await import('./app.js');
+    await switchMode('browse');
+  }
+  return result;
+}
+
+// Sign-in pages that send the browser back to Kairos's own address leave
+// Kairos: Browse and this pane never open Kairos's ports, so the sign-in
+// could not finish inside. The system browser takes them (https only, checked
+// in the main process), as Google sign-in already does.
+export function openOutside(url) {
+  const shell = window.jarvis && window.jarvis.browser;
+  if (shell && shell.openExternal) return shell.openExternal(url);
+  window.open(url, '_blank', 'noopener');
+  return Promise.resolve({ ok: true });
+}
 
 // Called by anything that renders HTML over the chat area. Only meaningful
 // for the native view; the iframe path obeys normal stacking and ignores it.
@@ -71,21 +97,26 @@ export function openBrowser(initialUrl) {
   const native = !!bridge();
   const cleanups = [];
 
-  const back = el('button', { type: 'button', class: 'btn quiet', text: '←', 'aria-label': 'Back', disabled: true });
-  const forward = el('button', { type: 'button', class: 'btn quiet', text: '→', 'aria-label': 'Forward', disabled: true });
-  const reload = el('button', { type: 'button', class: 'btn quiet', text: '⟳', 'aria-label': 'Reload' });
+  const back = iconButton({ label: 'Back', text: '\u2190' }); back.disabled = true;
+  const forward = iconButton({ label: 'Forward', text: '\u2192' }); forward.disabled = true;
+  const reload = iconButton({ label: 'Reload', text: '\u27F3' });
   const address = el('input', {
     type: 'text', class: 'browser-address', spellcheck: 'false', autocomplete: 'off',
     'aria-label': 'Address', placeholder: 'Search or enter address',
   });
-  const external = el('button', { type: 'button', class: 'btn quiet', text: 'Open externally', title: 'Open this page in your default browser' });
-  const close = el('button', { type: 'button', class: 'btn quiet', text: '×', 'aria-label': 'Close browser' });
+  const external = el('button', { type: 'button', class: 'rd-pill rd-pill-quiet browser-pill', text: 'Open externally', title: 'Open this page in your default browser' });
+  // Kairos Browser U4: the pane shares Browse's profile (same sign-ins, D10),
+  // and this moves the page into a Browse tab. Desktop app only.
+  const toBrowse = el('button', { type: 'button', class: 'rd-pill rd-pill-quiet browser-pill', text: 'Open in Browse', title: 'Open this page as a tab in Browse', hidden: true });
   const status = el('p', { class: 'browser-status', role: 'status' });
   const viewport = el('div', { class: 'browser-viewport' });
 
   const form = el('form', { class: 'browser-address-form', onsubmit: e => { e.preventDefault(); go(address.value); } }, [address]);
+  // The popup family's header (popupKit.js): the title with the page's name under it, then close. The address row sits below it.
+  const head = panelHead({ title: 'Browser', actions: [toBrowse, external], onClose: () => closeBrowser(), closeLabel: 'Close browser' });
   const panel = el('aside', { class: 'artifact-panel browser-panel', role: 'region', 'aria-label': 'Web browser' }, [
-    el('div', { class: 'browser-toolbar' }, [back, forward, reload, form, external, close]),
+    head.head,
+    el('div', { class: 'browser-toolbar' }, [back, forward, reload, form]),
     status, viewport,
   ]);
 
@@ -126,20 +157,39 @@ export function openBrowser(initialUrl) {
     }
     cleanups.push(api.onHostResized(syncBounds));
 
+    const browse = window.jarvis && window.jarvis.browse;
+    let currentUrl = '';
+    if (browse) {
+      toBrowse.hidden = false;
+      toBrowse.onclick = async () => {
+        if (!currentUrl) return;
+        const url = currentUrl;
+        const result = await browse.open(url);
+        if (result && !result.ok) { status.textContent = result.reason || "That address can't be opened in Browse."; return; }
+        const { switchMode } = await import('./app.js');
+        await switchMode('browse');
+      };
+    }
     cleanups.push(api.onState(state => {
       if (!pane) return;
+      currentUrl = state.open ? state.url || '' : '';
       back.disabled = !state.canGoBack;
       forward.disabled = !state.canGoForward;
       if (document.activeElement !== address) address.value = normalizeForDisplay(state.url);
       status.textContent = state.loading ? 'Loading…' : '';
       panel.setAttribute('aria-label', state.title ? `Web browser: ${state.title}` : 'Web browser');
+      head.setSub(state.title || '');
     }));
     cleanups.push(api.onError(err => {
       if (pane) status.textContent = `This page didn't load. ${err.description || ''}`.trim();
     }));
 
+    // An address submitted before the pane's own open() has reached the main process would be refused ("not open")
+    // and lost (2026-12-02): every navigation waits for that open first.
+    let opened = null;
     go = async value => {
       status.textContent = '';
+      if (opened) await opened;
       const result = await api.navigate(value);
       if (result && !result.ok && result.reason) status.textContent = result.reason;
     };
@@ -164,11 +214,12 @@ export function openBrowser(initialUrl) {
     watchOverlays();
 
     syncBounds();
-    api.open(initialUrl, viewport.getBoundingClientRect()).then(result => {
+    opened = api.open(initialUrl, viewport.getBoundingClientRect()).then(result => {
       if (pane && result && !result.ok && result.reason) status.textContent = result.reason;
-      else if (pane && result && result.ok) address.value = normalizeForDisplay(result.url);
+      // A blank pane (Browse the web) leaves whatever the person has typed meanwhile.
+      else if (pane && result && result.ok && (result.url || !address.value)) address.value = normalizeForDisplay(result.url);
       syncBounds();
-    });
+    }).catch(() => {});
     if (suppressDepth) api.setVisible(false);
   } else {
     // -- plain-browser fallback. Same chrome, an iframe underneath, and no
@@ -234,7 +285,6 @@ export function openBrowser(initialUrl) {
     go(initialUrl);
   }
 
-  close.onclick = closeBrowser;
   address.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); address.blur(); } });
   return panel;
 }

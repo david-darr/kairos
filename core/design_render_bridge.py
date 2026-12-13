@@ -23,7 +23,7 @@ import secrets
 import time
 from typing import Optional
 
-from core import design_formats, design_html, design_render, design_store
+from core import accounts, design_formats, design_html, design_render, design_store
 
 TOKEN = os.environ.pop("KAIROS_RENDER_TOKEN", None) or None
 JOB_SECONDS = 45
@@ -136,6 +136,64 @@ async def render(design_id: str, slug: str, kind: str = "png", *, scale: int = 1
     return result
 
 
+async def sheet(path: str, w: int, h: int) -> bytes:
+    """A character's reference sheet PNG (core/character_sheet.py): the same offscreen PNG capture as a board, on
+    the sheet page's signed path (electron/designRender.js SHEET_PATH allows only it and the rig modules)."""
+    if not available():
+        raise Unavailable(NEEDS_APP)
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, "kind": "png", "path": path, "w": int(w), "h": int(h), "scale": 1, "grow": False,
+                    "paged": False, "min_h": 0, "hide": []})
+    try:
+        result = await asyncio.wait_for(future, timeout=JOB_SECONDS)
+    except asyncio.TimeoutError:
+        raise Unavailable("The desktop app did not finish the character sheet in time. Try again.") from None
+    finally:
+        _pending.pop(job_id, None)
+    if not result.startswith(b"\x89PNG"):
+        raise RuntimeError("The render window returned something other than a PNG.")
+    return result
+
+
+_web_busy = False      # one page capture at a time: it shares the render queue with the person's own boards and videos
+WEB_SECONDS = 40       # the worker gives up on a page after 25 s (electron/designRender.js WEB_DEADLINE_MS)
+
+
+async def web(url: str, w: int = 1440, h: int = 900, max_h: int = 3000) -> bytes:
+    """A public web page's PNG (design_reference url=). The address was checked by core/design_web.check_url; the worker
+    checks it again for the page and every request it makes, in a fresh partition with no sign-in."""
+    global _web_busy
+    if not available():
+        raise Unavailable(NEEDS_APP)
+    if _web_busy:
+        raise Unavailable("Another page is being captured. Try again in a moment.")
+    _web_busy = True
+    try:
+        return await _web(url, w, h, max_h)
+    finally:
+        _web_busy = False
+
+
+async def _web(url: str, w: int, h: int, max_h: int) -> bytes:
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, "kind": "web", "url": url, "w": int(w), "h": int(h), "max_h": int(max_h),
+                    "deadline_ms": (WEB_SECONDS - 15) * 1000})
+    try:
+        result = await asyncio.wait_for(future, timeout=WEB_SECONDS)
+    except asyncio.TimeoutError:
+        await _q().put({"id": job_id, "kind": "cancel"})
+        raise Unavailable("The page did not finish loading in time.") from None
+    finally:
+        _pending.pop(job_id, None)
+    if not result.startswith(b"\x89PNG"):
+        raise RuntimeError("The render window returned something other than a PNG.")
+    return result
+
+
 def _keep_height(design_id: str, slug: str, png: bytes, scale: int) -> None:
     """A website or email board's page, measured by the render window: the
     PNG is as tall as the page (electron/designRender.js), so the board takes
@@ -222,6 +280,94 @@ async def thumbnail(design_id: str, slug: str) -> Optional[bytes]:
     return png
 
 
+MAKE_THUMB_SIZE = (960, 600)
+MAKE_JOB_SECONDS = 25   # the worker gives up on an app's picture after 15 s (electron/designRender.js MAKE_DEADLINE_MS)
+
+
+def make_job(make_id: str, version: int) -> dict:
+    """The render job for an app's card picture (Makes unit D): its own frame route at one version, with a fixed channel
+    name. electron/designRender.js loads it only in the make partition, under every guard an app has in the Makes pane
+    (electron/makesFrameGuard.js), with the desktop window's sign-in, so the route's owner check holds as for the pane."""
+    from core import chat_makes
+    if not chat_makes.MAKE_ID.fullmatch(make_id or "") or isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ValueError("Not a make version.")
+    w, h = MAKE_THUMB_SIZE
+    return {"kind": "png", "make": True, "path": f"/api/makes/{make_id}/frame?v={version}&channel=kthumb{make_id[:6]}",
+            "w": w, "h": h, "scale": 1, "grow": False, "paged": False, "min_h": 0, "hide": []}
+
+
+def _failed_path(make_id: str):
+    from core import chat_makes
+    return chat_makes.thumb_path(make_id).with_name("thumb-failed.json")
+
+
+def _remember_failure(make_id: str, version: str) -> None:
+    """This version's picture failed (an app that hangs, throws its window away or never paints): it is not asked for
+    again on every gallery visit, only when the app has a new version (fix pass, review M2)."""
+    try:
+        _failed_path(make_id).write_text(version)
+    except OSError:
+        pass
+
+
+async def make_thumbnail(make_id: str) -> Optional[bytes]:
+    """An app's card picture at its latest version: cached beside the make, rendered again when the version changes.
+    Without the desktop app it is the cached one, or None (the gallery shows a placeholder). A version whose picture
+    failed is not tried again. A job that runs too long is cancelled, so the worker's window for it is destroyed."""
+    from core import chat_makes
+    data = chat_makes.get(make_id)
+    if data["type"] != "app":
+        return None
+    path = chat_makes.thumb_path(make_id)
+    stamp = path.with_suffix(".json")
+    current = str(data["latest"])
+    if path.is_file() and stamp.is_file() and stamp.read_text() == current:
+        return path.read_bytes()
+    failed = _failed_path(make_id)
+    if failed.is_file() and failed.read_text() == current:
+        return path.read_bytes() if path.is_file() else None
+    if not available():
+        return path.read_bytes() if path.is_file() else None
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, **make_job(make_id, data["latest"])})
+    try:
+        png = await asyncio.wait_for(future, timeout=MAKE_JOB_SECONDS)
+    except asyncio.TimeoutError:
+        await _q().put({"id": job_id, "kind": "cancel"})     # the worker destroys the window and moves on
+        _remember_failure(make_id, current)
+        raise Unavailable("The desktop app did not finish the app's picture in time.") from None
+    except RuntimeError:
+        _remember_failure(make_id, current)                 # the worker gave up on it (its own deadline, a crash)
+        raise
+    finally:
+        _pending.pop(job_id, None)
+    if not png.startswith(b"\x89PNG"):
+        _remember_failure(make_id, current)
+        raise RuntimeError("The render window returned something other than a PNG.")
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(png))
+        if image.width > THUMB_WIDTH:
+            image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
+        out = io.BytesIO()
+        image.save(out, "PNG", optimize=True)
+        png = out.getvalue()
+    except Exception:
+        pass
+    # The make may have gone to the trash meanwhile (its folder moved): then the picture is returned but not kept (L4).
+    try:
+        with chat_makes._lock(make_id):
+            if chat_makes.exists(make_id):
+                path.write_bytes(png)
+                stamp.write_text(current)
+                failed.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return png
+
+
 def _refresh(packet: dict) -> None:
     """After a change, re-render the changed boards' thumbnails (background)."""
     if not available() or _loop is None:
@@ -260,6 +406,14 @@ design_store.on_change(_refresh)
 _video_parts: dict[str, dict] = {}
 
 
+FRAME_SECONDS = .2   # the slowest capture rate allowed before a render counts as stuck (5 frames a second)
+
+
+def video_seconds(job: dict) -> float:
+    """How long one video job may take: ten minutes, or longer for a long narrated video."""
+    return 600. if job.get("preview") else max(600., 60 + job.get("count", job["frames"]) * FRAME_SECONDS)
+
+
 async def video(job: dict, consumer) -> dict:
     """Queue one signed player job and consume each acknowledged part in order."""
     if not available():
@@ -267,14 +421,17 @@ async def video(job: dict, consumer) -> dict:
     job_id = job["id"]
     future = asyncio.get_running_loop().create_future()
     _pending[job_id] = future
-    state = {"next": 0, "count": 0, "consumer": consumer, "expected": len(job.get("times", [])) if job.get("preview") else job["frames"],
-             "layouts": 0, "lock": asyncio.Lock()}
+    # An overlay job (the Blender renderer's 2D pass, core/video_blender.py) sends PNG frames with alpha, each frame's 3D
+    # pose, and the stage models once; its consumer takes them as consumer(frames, layouts, poses, stage).
+    state = {"next": 0, "count": 0, "consumer": consumer, "expected": len(job.get("times", [])) if job.get("preview") else job.get("count", job["frames"]),
+             "layouts": 0, "lock": asyncio.Lock(), "account": accounts.effective_account(), "alpha": job.get("alpha") is True}
     _video_parts[job_id] = state
     await _q().put({**job, "kind": "video"})
+    limit = video_seconds(job)
     try:
-        return await asyncio.wait_for(future, timeout=600)
+        return await asyncio.wait_for(future, timeout=limit)
     except asyncio.TimeoutError:
-        raise Unavailable("The desktop app did not finish the video within 10 minutes. Try a shorter video.") from None
+        raise Unavailable(f"The desktop app did not finish the video within {round(limit / 60)} minutes. Try a shorter video.") from None
     finally:
         _pending.pop(job_id, None)
         _video_parts.pop(job_id, None)
@@ -308,15 +465,27 @@ async def complete_video(job_id: str, data: bytes, part=None, error=None) -> boo
             if not isinstance(encoded, list) or not 1 <= len(encoded) <= 15 or state["count"] + len(encoded) > state["expected"]:
                 raise ValueError("Video parts hold 1 to 15 requested JPEG frames.")
             frames = [base64.b64decode(value, validate=True) for value in encoded]
-            if any(not frame.startswith(b"\xff\xd8") or len(frame) > 8 * 1024 * 1024 for frame in frames):
-                raise ValueError("Video frames must be JPEGs under 8 MB.")
+            magic = b"\x89PNG" if state["alpha"] else b"\xff\xd8"
+            if any(not frame.startswith(magic) or len(frame) > 12 * 1024 * 1024 for frame in frames):
+                raise ValueError("Overlay frames must be PNGs under 12 MB." if state["alpha"] else "Video frames must be JPEGs under 8 MB.")
+            extra = []
+            if state["alpha"]:
+                poses = packet.get("poses")
+                if not isinstance(poses, list) or len(poses) != len(frames) or any(p is not None and not isinstance(p, dict) for p in poses):
+                    raise ValueError("Overlay parts carry one pose (or null) per frame.")
+                stage = packet.get("stage")
+                if state["next"] == 0 and not isinstance(stage, str):
+                    raise ValueError("The first overlay part carries the stage models.")
+                extra = [poses, json.loads(stage) if state["next"] == 0 else None]
             layouts = packet.get("layouts", [])
             if not isinstance(layouts, list) or state["layouts"] + len(layouts) > 120:
                 raise ValueError("Video layout samples must be a list of at most 120 samples.")
             for sample in layouts:
                 if not isinstance(sample, dict) or not isinstance(sample.get("elements"), list) or len(sample["elements"]) > 500:
                     raise ValueError("Each video sample needs an elements list.")
-            await state["consumer"](frames, layouts)
+            # The worker's result request has no sign-in: the consumer runs as the account that started the job.
+            with accounts.as_account(state["account"]):
+                await state["consumer"](frames, layouts, *extra)
             state["count"] += len(frames)
             state["layouts"] += len(layouts)
             state["next"] += 1

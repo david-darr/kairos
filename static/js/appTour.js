@@ -17,8 +17,8 @@ const settingsOpen = () => document.querySelector('.modal-backdrop:not(.hidden) 
 // a step whose target is not on screen is skipped, so the tour never points at nothing.
 export const STOPS = [
   { id: 'around', label: 'Getting around', tab: 'home', steps: [
-    { anchor: () => document.querySelector('#sidebar .segmented-tab')?.parentElement, admin: true, title: 'Three modes',
-      text: 'Kairos is for your day: chats, notes, calendar and more. Forge works on software projects. Bots are helpers that keep working for you.' },
+    { anchor: '#app-switcher', admin: true, title: 'Your apps',
+      text: 'The logo switches apps: Kairos for your day, Forge for software projects, Browse for the web. Your bots sit first in the pinned tabs.' },
     { anchor: '#rd-all-tabs-btn', title: 'Every tab', text: 'Your pinned tabs sit in the sidebar. Open the rest from All tabs, and pin the ones you use most.' },
     { anchor: '#rd-search', title: 'Search everything', text: 'Find chats, notes, documents and tabs from one place.' },
   ] },
@@ -32,7 +32,7 @@ export const STOPS = [
     { anchor: '#overflow-plus-btn', title: 'Attach and more', text: 'Attach files and open more options for this message.' },
     { anchor: '#chat-permission-pill', title: 'What Kairos may do', text: 'Choose how freely Kairos acts in this chat. It asks first for anything you have not allowed.' },
     { anchor: '.chat-pane-icon', title: 'Side panes', text: 'Open documents and a browser next to the chat.' },
-    { anchor: '#sidebar .rd-history-trigger', title: 'Your chats', text: 'Open earlier chats here. New chat starts a fresh one.' },
+    { anchor: '#sidebar .rd-history-trigger', title: 'Your chats', text: 'Your earlier chats open from here. Home starts a fresh one.' },
   ] },
   { id: 'notes', label: 'Notes', tab: 'notes', steps: [
     { anchor: 'input[aria-label="New note"]', title: 'Quick notes', text: 'Jot down a to-do. Give it a due time and it shows on your Calendar too.' },
@@ -49,7 +49,7 @@ export const STOPS = [
   { id: 'email', label: 'Email', tab: 'email', steps: [
     { anchor: '.email-accounts-trigger', title: 'Your inbox', text: 'Connect Gmail or any mail account. Read and write mail here, and ask Kairos to draft replies for you to check.' },
   ] },
-  { id: 'tasks', label: 'Tasks', tab: 'tasks', steps: [
+  { id: 'tasks', label: 'Automations', tab: 'tasks', steps: [
     { anchor: '.tasks-build-button', title: 'Hand Kairos a job', text: 'Describe a task and Kairos works through it. Schedule repeats too, like a morning summary.' },
   ] },
   { id: 'store', label: 'Tool Store', tab: 'tool-store', steps: [
@@ -67,7 +67,7 @@ export const STOPS = [
     { anchor: '.forge-icon-button', title: 'Your projects', text: 'Add a project folder so agents can work on it.' },
   ] },
   { id: 'bots', label: 'Bots', tab: 'botsHome', admin: true, steps: [
-    { anchor: '.bots-rail-desk', title: 'Kip', text: 'Kip is your assistant. It keeps an eye on your day and hands work to your other bots.' },
+    { anchor: '.bots-rail-desk', title: 'Kip', text: 'Kip is your assistant. Name it and choose its look in its panel, up to 40 characters. It keeps an eye on your day and hands work to your other bots.' },
     { anchor: byText('button', 'New bot'), title: 'Make a bot', text: 'Make a bot for ongoing work, or start from a ready-made one.' },
   ] },
 ];
@@ -98,7 +98,7 @@ export function tourText({ admin = false } = {}) {
     '- Library: your documents, chat files and designs in one place.',
     '- Calendar: your events and due dates together.',
     '- Email: connect an account to read mail and have Kairos draft replies.',
-    '- Tasks: hand Kairos a job, once or on a schedule.',
+    '- Automations: hand Kairos a job, once or on a schedule.',
     '- Tool Store: add skills, tools, tabs (like Studio for videos) and automations.',
     '- Cookbook: download a model and run it on this computer.',
     '- Settings: appearance, models, connections and shortcuts. Type /settings.'];
@@ -238,7 +238,9 @@ export async function startTour({ isAdmin = false, sessionId = null } = {}) {
     }
   }
   function intro() {
-    stops = planStops(STOPS, { admin: isAdmin, added: addedTabs() });
+    // A business install (businessBrand.js marks the page) has no Cookbook or Forge, so the tour skips them.
+    const business = !!document.documentElement.dataset.business;
+    stops = planStops(STOPS, { admin: isAdmin, added: addedTabs() }).filter(stop => !business || !(stop.tab === 'cookbook' || stop.tab?.startsWith('forge')));
     target = null; anchor = null;
     const boxes = stops.map(stop => {
       const box = el('input', { type: 'checkbox', 'data-stop': stop.id, checked: true });
@@ -284,7 +286,7 @@ export async function startTour({ isAdmin = false, sessionId = null } = {}) {
       // Back to the chat the tour started from. A chat with only commands in it is not
       // saved yet, so then Kairos opens with a fresh chat, wherever the tour ended.
       if (sessionId) navigate({ tab: 'chat', sessionId });
-      else { navigate({ tab: 'home' }); returning = setTimeout(() => document.querySelector('#sidebar .rd-new-chat')?.click(), 400); }
+      else navigate({ tab: 'home' });   // Home is the New chat screen (2026-11-17)
     }
     if (!silent && opener?.isConnected) setTimeout(() => opener.isConnected && opener.focus({ preventScroll: true }), moved ? 600 : 0);
   }

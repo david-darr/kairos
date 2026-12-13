@@ -41,7 +41,9 @@ class ExternalBrain:
                  project_id: str | None = None, endpoint_id: str | None = None,
                  integration_ids: list[str] | None = None, allow_user_tab_source: bool = False,
                  supports_images: bool = False, agent_id: str | None = None, agent_prompt: str = "",
-                 window: int | None = None, helper: bool = False, read_only: bool = False):
+                 window: int | None = None, helper: bool = False, read_only: bool = False,
+                 reply_style: bool | None = None):
+        self.reply_style = None if helper else reply_style
         self.base_url = base_url
         self.model = model
         self.api_key = api_key
@@ -102,14 +104,18 @@ class ExternalBrain:
         seeded = self._seed(history or [], endpoint_id, supports_images)
         if helper:
             seeded.insert(0, {"role": "system", "content": system_prompt.HELPER_PROMPT})
-        elif not seeded or seeded[0].get("role") != "system":
+        elif seeded and seeded[0].get("role") == "system":
+            if self.reply_style is not None:
+                seeded[0]["content"] += system_prompt.reply_guidance(self.reply_style)
+        else:
             # Projects (David's ask 2026-09-12) appended the same way as
             # core/brain.py/core/codex_brain.py — see core/projects.py's
             # project_addendum().
             seeded.insert(0, {"role": "system", "content": system_prompt.for_external(is_admin, allow_user_tab_source, computer_available=bool(session_id or agent_id))
                              + (system_prompt.DEFERRED_TOOLS_ADDENDUM if self._deferred else "")
                              + projects.project_addendum(project_id)
-                             + (f"\n\n{agent_prompt}" if agent_prompt else "")})
+                             + (f"\n\n{agent_prompt}" if agent_prompt else "")
+                             + system_prompt.reply_guidance(self.reply_style)})
         self._messages: list[dict] = seeded
         self._computer_prompt = system_prompt._computer_addendum(is_admin, bool(session_id or agent_id) and not helper)
         # Set on every completed turn that reported usage (David's ask
@@ -124,6 +130,9 @@ class ExternalBrain:
         self.last_tool_rounds: list[dict] = []
         # The tool that was running when this turn was stopped, if one was.
         self.interrupted_tool: str | None = None
+        # Streamed tool rounds (core/providers/tool_stream.py): "ok" turns False for the rest of this brain's life,
+        # which is this chat's session with this one model, once the endpoint fails to stream a tool round.
+        self._tool_stream: dict = {"ok": True}
 
     @staticmethod
     def _seed(history: list[dict], endpoint_id: str | None, supports_images: bool = False) -> list[dict]:
@@ -140,6 +149,9 @@ class ExternalBrain:
         rejected by another; the reply text alone still carries over."""
         seeded = []
         for m in history:
+            if m.get("native_compaction"):
+                seeded.append(m["native_compaction"])
+                continue
             rounds = m.get("tool_rounds") or {}
             if endpoint_id and rounds.get("endpoint_id") == endpoint_id:
                 seeded.extend(rounds.get("messages") or [])
@@ -176,9 +188,11 @@ class ExternalBrain:
         return await hook_service.around_tool(real, real_args, run, **self._context().hook_context())
 
     def _catalog(self) -> dict[str, dict]:
-        """What the bridge searches: Kairos's deferred tools, then this
-        chat's MCP tools."""
-        return {**self._deferred, **self._mcp_tools}
+        """What the bridge searches: this chat's MCP tools and Kairos's
+        deferred tools. Kairos's own win a name they share (MCP names are
+        mcp__<server>__<tool>, so they should never meet; Makes unit C
+        review L2)."""
+        return {**self._mcp_tools, **self._deferred}
 
     async def _run_tool(self, name: str, args: dict) -> str:
         if name == tool_search.SEARCH:
@@ -199,7 +213,7 @@ class ExternalBrain:
                 return "Tool not available in this chat. Search again for an enabled tool."
             if not isinstance(args.get("arguments"), dict):
                 return f"Tool arguments must be an object. Call {tool_search.DESCRIBE} to see its schema."
-            if selected in self._mcp_tools:
+            if selected in self._mcp_tools and selected not in self._deferred:
                 return await self._call_mcp(selected, args["arguments"])
             return await self._call_registry(selected, args["arguments"])
         if name in self._mcp_tools:
@@ -230,7 +244,8 @@ class ExternalBrain:
         from core import task_scope
         return tool_registry.ToolContext(self.session_id, self.is_admin, self.allow_user_tab_source,
                                          self.turn_taint, self.agent_id, model=self.model, helper=self.helper, read_only=self.read_only,
-                                         owner_user=task_scope.current_owner(self.agent_id))
+                                         owner_user=task_scope.current_owner(self.agent_id),
+                                         task_id=task_scope.current_task_id())
 
     async def _call_mcp(self, name: str, args: dict) -> str:
         """A third-party tool: asked about first, like Claude's MCP calls,
@@ -256,7 +271,7 @@ class ExternalBrain:
                 await self._rea_client.start()
                 tools = await self._rea_client.list_tools()
                 integrations.record_check(name="REA", tools=tools)
-                held = integrations.held_tools(self.integration_ids).get("REA", set())
+                held = integrations.hidden_tools(self.integration_ids).get("REA", set())
                 for tool in tools:
                     if tool["name"] in held:
                         continue
@@ -285,6 +300,7 @@ class ExternalBrain:
                                  else "selected reference")
             self.pending_reference_taint = False
         self._messages.append({"role": "user", "content": user_text})
+        self.last_usage = None
         self.last_tool_rounds = []
         reply = await openai_compatible.run_turn(
             self.base_url, self.model, self.api_key, self._messages,
@@ -297,7 +313,7 @@ class ExternalBrain:
         return reply
 
     def run_turn_stream(self, user_text: str | list[dict]) -> AsyncIterator[str]:
-        """The reply's text: the text of events()."""
+        """Yield the final text segment from events()."""
         return runs.text_only(self.events(user_text))
 
     async def events(self, user_text: str | list[dict], stream: bool = True) -> AsyncIterator[runs.RunEvent]:
@@ -325,15 +341,21 @@ class ExternalBrain:
             self.base_url, self.model, self.api_key, self._messages,
             tools=self.tools, tool_executor=self._execute_tool, supports_images=self.supports_images,
             on_usage=lambda u: setattr(self, "last_usage", u), num_ctx=self.num_ctx,
-            rounds=self.last_tool_rounds, stream=stream,
+            rounds=self.last_tool_rounds, stream=stream, tool_stream=self._streamed_rounds(stream),
         )) as items:
             async for item in items:
                 if item.kind is runs.EventKind.TEXT:
                     parts.append(item.data["text"])
+                elif item.kind is runs.EventKind.INTERIM:
+                    parts.clear()
                 elif item.kind is runs.EventKind.RESULT:
                     self._messages.extend(self.last_tool_rounds)
                     self._messages.append({"role": "assistant", "content": "".join(parts)})
                 yield item
+
+    def _streamed_rounds(self, stream: bool) -> dict | None:
+        """Use streamed tool rounds on the live chat feed, which carries text and drafts."""
+        return self._tool_stream if stream and runs.DRAFTS_WATCHED.get() else None
 
     async def cancel(self) -> runs.StopResult:
         """Nothing of this brain runs on its own once its turn is closed, so

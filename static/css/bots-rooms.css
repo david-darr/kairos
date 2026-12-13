@@ -1,5 +1,5 @@
 /* Room surfaces use only Bots tokens, including native dialogs in the top layer. */
-[data-app-mode="bots"] .bots-room { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; color: var(--bots-ink); background: var(--bots-app); font: var(--bots-text-row)/1.5 var(--bots-font-sans); }
+[data-app-mode="bots"] .bots-room { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; color: var(--bots-ink); font: var(--bots-text-row)/1.5 var(--bots-font-sans); }
 [data-app-mode="bots"] .bots-room-title { display: block; max-width: min(100%, 360px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-app-mode="bots"] .bots-room-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--bots-hairline); }
 /* The room's group call button (agentCall.js): a pill with the phone glyph; on a phone only the glyph, 44 px round. */

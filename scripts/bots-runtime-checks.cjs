@@ -22,7 +22,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState }) 
     assert.ok(control, 'the runtime fixture is installed');
     control.reset();
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const first = control.seed(botId, 2), second = control.thread(botId), third = control.thread(botId);
 
     // A send is accepted at once; a lost-response retry gets the same answer and adds no second message.
@@ -38,7 +38,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState }) 
     assert.deepEqual([queuedA.queued, queuedA.reason, queuedB.queued], [true, 'busy', true]);
     await navigate('home');
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     let queue = (await api('GET', `/api/bot-chat/${first}/queue`)).body;
     assert.deepEqual(queue.items.map(item => item.text), ['Then check the totals', 'And the dates']);
     assert.equal((await api('GET', `/api/bot-chat/${first}/state`)).body.turn.status, 'running', 'the turn outlived the reload');

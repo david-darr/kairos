@@ -18,6 +18,7 @@ Prompts it understands (the first word decides):
     edit NAME TEXT   write NAME in a Forge session's folder (checkpointed)
     slow N           stream for N seconds, so a test can stop it
     fail             end the turn with an error
+    makebot NAME | ROLE   call the real create_bot tool, as a model asked for a bot would
     anything else    echo it back
 """
 import asyncio
@@ -37,6 +38,21 @@ from services import chat_service  # noqa: E402
 # The live tests pair many terminals in a minute; the limit itself is
 # covered by scripts/test_cli_access.py.
 cli_access.PAIRS_PER_MINUTE = int(os.environ.get("KAIROS_TEST_PAIRS_PER_MINUTE", cli_access.PAIRS_PER_MINUTE))
+
+# A real turn also checkpoints the app's own source when it is a Git checkout (core/file_checkpoints._roots). Here
+# that source is the checkout the tests run from, which no scripted turn touches, and this backend's data folder is
+# new, so its first checkpoint read and stored every file of it: 5 s with the files in cache, 41 s in a fresh clone,
+# longer than the live tests wait for a turn (test_kairos_cli_live's Forge test, measured 2026-12-01). Scripted
+# turns checkpoint what they can change: the vault and the session's folder.
+_app_roots = file_checkpoints._roots
+_app_source = Path(file_checkpoints.BASE_DIR).resolve()
+
+
+def _roots_without_app_source(workspace=None, bot=False):
+    return [root for root in _app_roots(workspace, bot) if root != _app_source]
+
+
+file_checkpoints._roots = _roots_without_app_source
 
 FAKE_NAME = "Scripted model"
 if not any(e.get("name") == FAKE_NAME for e in model_endpoints.list_endpoints()):
@@ -167,9 +183,9 @@ async def fake_stream(session_id, text, attachment_ids=None, is_admin=False, ref
             yield await say(f"Wrote {words[1]}.\n")
     elif command == "file" and len(words) >= 3:
         from core import image_gen
-        os.makedirs(image_gen.GENERATED_FILES_DIR, exist_ok=True)
+        os.makedirs(image_gen.generated_files_dir(), exist_ok=True)
         stored = f"{secrets.token_hex(6)}_{os.path.basename(words[1])}"
-        with open(os.path.join(image_gen.GENERATED_FILES_DIR, stored), "w", encoding="utf-8") as handle:
+        with open(os.path.join(image_gen.generated_files_dir(), stored), "w", encoding="utf-8") as handle:
             handle.write(" ".join(words[2:]) + "\n")
         url = f"/generated-files/{stored}"
         session_manager.register_artifact(session_id, url)
@@ -181,6 +197,22 @@ async def fake_stream(session_id, text, attachment_ids=None, is_admin=False, ref
         while time.monotonic() < deadline:
             number += 1
             yield await say(f"tick {number}\n", 0.2)
+    elif command == "makebot":
+        from core import tool_registry
+        name, _, role = text.partition(" ", )[2].partition("|")
+        session = session_manager.get_session(session_id) or {}
+        ctx = tool_registry.ToolContext(session_id=session_id, is_admin=is_admin, agent_id=session.get("agent_id"),
+                                        owner_user=session.get("owner_user"))
+        now = time.time()
+        step_id = f"t{secrets.token_hex(3)}"
+        yield {"tool_step": {"phase": "started", "id": step_id, "name": "create_bot", "summary": name.strip(),
+                             "ok": None, "output": "", "at": now, "seconds": 0}}
+        result = await tool_registry.dispatch("create_bot", {"name": name.strip(), "role": role.strip() or "Helper",
+                                                             "color": "sage", "instructions": "Keep answers short."},
+                                              ctx, tool_registry.OPENAI)
+        yield {"tool_step": {"phase": "finished", "id": step_id, "name": "create_bot", "summary": name.strip(),
+                             "ok": not str(result).startswith("Not"), "output": str(result), "at": now, "seconds": 0.1}}
+        yield await say(("I made it. " if str(result).startswith("Made") else "") + str(result).split(". ")[0] + ".\n")
     elif command == "fail":
         yield await say("Starting, then failing.\n")
         raise RuntimeError("scripted failure")

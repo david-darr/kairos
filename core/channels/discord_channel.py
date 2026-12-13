@@ -96,8 +96,8 @@ def _extract_generated_attachments(text: str) -> tuple[str, list[str]]:
             return ""
         return _inner
 
-    cleaned = GENERATED_IMAGE_RE.sub(_strip(image_gen.GENERATED_DIR), text)
-    cleaned = GENERATED_FILE_RE.sub(_strip(image_gen.GENERATED_FILES_DIR), cleaned)
+    cleaned = GENERATED_IMAGE_RE.sub(_strip(image_gen.generated_dir()), text)
+    cleaned = GENERATED_FILE_RE.sub(_strip(image_gen.generated_files_dir()), cleaned)
     # Collapse the whitespace a stripped-out inline link leaves behind
     # ("Two:  and" from "Two: ![x](...) and") into something that reads
     # naturally, without touching intentional paragraph breaks.
@@ -174,7 +174,23 @@ def _build_client(discord, bot: dict):
         events.emit("channel.connected", f"Discord bot {bot['name']} connected", bot_id=bot["id"])
 
     @client.event
+    async def on_voice_state_update(member, before, after):
+        # Voice calls (services/discord_voice.py): the linked person joining or leaving the bot's channel.
+        try:
+            from services import discord_voice
+            discord_voice.notify_voice_state(bot["id"], str(member.id), getattr(before.channel, "id", None),
+                                             getattr(after.channel, "id", None))
+        except Exception:
+            logger.exception("discord_channel: voice state dispatch failed")
+
+    @client.event
     async def on_message(message):
+        # Everything a message starts runs as the account that set this bot up (Multi-Account group 6).
+        from core import accounts
+        with accounts.as_account(discord_bots_store.account_of(bot)):
+            await _on_message(message)
+
+    async def _on_message(message):
         if message.author == client.user:
             return
         if not _should_respond(str(message.channel.id), str(message.author.id), channel_modes, allowed_user_id):
@@ -184,6 +200,13 @@ def _build_client(discord, bot: dict):
         # chat_service.send_message() as a blank turn.
         if not message.content.strip() and not message.attachments:
             return
+        # The one STOP (core/reach_me.py): the bot's own allowed user replying STOP or START, anywhere it is heard.
+        if allowed_user_id and str(message.author.id) == str(allowed_user_id) and not message.attachments:
+            from core import reach_me
+            answer = reach_me.handle_reply(message.content, "discord")
+            if answer is not None:
+                await _send_reply(discord, message, answer, bot)
+                return
 
         try:
             from core import tab_hooks
@@ -206,6 +229,19 @@ def _build_client(discord, bot: dict):
             answered = await _answer_agent_reply(client, message)
             if answered is not None:
                 await _send_reply(discord, message, answered, bot)
+                return
+        # "call me" / "/kairos call" from the bot's own allowed user (never in an open channel): join its voice channel.
+        if trusted and not message.attachments:
+            from services import discord_voice
+            fresh = discord_bots_store.get_bot(bot["id"]) if discord_voice.is_call_request(message.content) else None
+            if fresh and fresh.get("voice_channel_id"):
+                refusal = await discord_voice.handle_call_request(discord_bots_store.account_of(fresh), fresh)
+                if refusal:
+                    await _send_reply(discord, message, refusal, bot)
+                return
+            # In a voice call with this bot right now: what they type is answered in the call.
+            if message.content.strip() and discord_voice.typed_into_call(bot["id"], message.content):
+                await _send_reply(discord, message, "Reading that into our call.", bot)
                 return
         addressed = agent_routing.match_agent(message.content) if trusted else None
         if addressed:
@@ -344,7 +380,8 @@ async def send_direct_message(text: str) -> bool:
     for bot in discord_bots_store.list_bots():
         client = _clients.get(bot["id"])
         allowed_user_id = bot.get("allowed_user_id")
-        if not client or not allowed_user_id:
+        # Only this account's own bots (Multi-Account group 6): one account's task never DMs through another's.
+        if not client or not allowed_user_id or not discord_bots_store.mine(bot):
             continue
         try:
             user = await client.fetch_user(int(allowed_user_id))
@@ -366,7 +403,7 @@ async def send_to_named_channel(bot_id: str, entry_id: str, text: str) -> bool:
     if not client:
         return False
     bot = discord_bots_store.get_bot(bot_id)
-    if not bot:
+    if not bot or not discord_bots_store.mine(bot):  # another account's bot (Multi-Account group 6)
         return False
     entry = next((c for c in bot.get("channels", []) if c["id"] == entry_id), None)
     if not entry:
@@ -382,12 +419,16 @@ async def send_to_named_channel(bot_id: str, entry_id: str, text: str) -> bool:
         return False
 
 
-def connected_bots() -> list[str]:
+def connected_bots(mine_only: bool = False) -> list[str]:
     """Names of bots with a live client whose gateway connection is actually
     up (not just a supervisor task that exists) — /api/system/status's live
-    Discord health, distinct from diagnostics' static "configured" bool."""
+    Discord health, distinct from diagnostics' static "configured" bool.
+    `mine_only` keeps the bots of the account this work runs as: a signed-in
+    person never sees another account's bot names."""
     live = []
     for bot in discord_bots_store.list_bots():
+        if mine_only and not discord_bots_store.mine(bot):
+            continue
         client = _clients.get(bot["id"])
         # is_ready(), not is_closed() — is_closed() is False from construction
         # onward, so it would report "connected" while still logging in or
@@ -399,6 +440,11 @@ def connected_bots() -> list[str]:
 
 
 async def stop() -> None:
+    try:
+        from services import discord_voice
+        await discord_voice.leave_all()
+    except Exception:
+        logger.exception("discord_channel: leaving voice channels failed")
     # Cancel the supervisor tasks first — otherwise a deliberate stop just
     # looks like a crash to _run_supervised and it restarts the bot right
     # back up.

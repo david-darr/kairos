@@ -51,7 +51,7 @@ export async function mount(root, ctx) {
           h('span', { class: 'bots-attn-row-top' }, [h('span', { class: 'bots-attn-subject', text: line.title }), h('span', { class: 'bots-attn-age', text: formatAge(entry.at) })]),
           line.detail ? h('span', { class: 'bots-attn-snippet', text: line.detail }) : null,
           h('span', { class: 'bots-attn-source', text: line.source }),
-        ])])) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No events recorded.' : 'Loading...' })]),
+        ])])) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No events recorded.' : 'Loading…' })]),
       view.total > view.entries.length ? h('p', { class: 'bots-attn-note', text: `Showing the newest ${view.entries.length} of ${view.total}.` }) : null,
     );
   }

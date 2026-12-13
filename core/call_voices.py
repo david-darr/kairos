@@ -1,17 +1,37 @@
-"""Independent adapters to installed local voice servers. No engine installs."""
+"""The account's Voice: the one place every speaker goes through (calls, Open Mic, bots reading aloud, voice notes,
+phone calls to the person and to others, Discord voice). Settings > Models and voice > Speech and voice offers one choice (Locked shape,
+David 2026-11-10): Kairos Voice (the default: Kokoro on this computer, or the device voice until Kokoro is ready),
+GPT-Live (a realtime call mode; anything read aloud uses Kairos Voice), ElevenLabs (the person's own key,
+core/elevenlabs_voice.py), and under More options a Voicebox the person runs (core/voicebox_voice.py) or another local
+OpenAI-compatible server. When ElevenLabs, Voicebox or HD voice fails before any audio, Kokoro speaks the sentence
+instead if it is set up; past that the caller's own fallback (the device voice) applies.
+
+Kairos Voice has two quality levels (David, 2026-11-10): Standard (Kokoro, the default for everyone) and, on a PC with
+a capable NVIDIA card where the person installed it, HD (Qwen3-TTS through core/hd_voice.py). HD falls back to Kokoro
+sentence by sentence while it loads or if it fails.
+
+Stored per account in call_voice.json as {version: 2, choice, quality, hd_voice, voicebox_url, compatible_url,
+compatible_voices, notice}.
+An older file ({url, protocol}) is migrated on first read so nobody loses a configured engine; a saved VoiceStudio
+(removed 2026-11-10) becomes Kairos Voice with a one-line notice.
+"""
 import asyncio
-import json
+import logging
 from urllib.parse import urlsplit
 import httpx
-from websockets.asyncio.client import connect
 from core.atomic_io import read_json, write_json_atomic
-from core.constants import DATA_DIR
-from pathlib import Path
+from core import accounts
+from typing import Optional
 
-SETTINGS = Path(DATA_DIR) / 'call_voice.json'
+SETTINGS: Optional[str] = None  # a test can point it at its own file
+logger = logging.getLogger(__name__)
+CHOICES = ('kairos', 'gpt_live', 'elevenlabs', 'voicebox', 'compatible')
+PROTOCOLS = ('compatible', 'kokoro', 'elevenlabs', 'voicebox')
+QUALITIES = ('standard', 'hd')
+VOICESTUDIO_NOTICE = 'VoiceStudio is no longer supported, so your voice is now Kairos Voice. Voicebox is under More options.'
 
-def configuration():
-    return read_json(str(SETTINGS), {'url':'','protocol':'voicestudio'})
+def settings_file():
+    return SETTINGS or accounts.path('call_voice.json')
 
 def validate_url(value):
     parsed = urlsplit(value)
@@ -21,61 +41,259 @@ def validate_url(value):
     if not parsed.port: raise ValueError('Include the voice server port.')
     return value.rstrip('/')
 
-def configure(url, protocol):
-    value = {'url':validate_url(url), 'protocol':protocol}
-    write_json_atomic(str(SETTINGS), value)
+# The built-in Kokoro engine has no server, so it carries a fixed marker where a server address would be. Callers that
+# only check "is a voice engine configured" (voice notes) keep working unchanged. ElevenLabs carries its own address.
+KOKORO_URL = 'kokoro://local'
+HD_URL = 'hd://local'
+ELEVENLABS_URL = 'https://api.elevenlabs.io'
+
+def _clean(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    voices = raw.get('compatible_voices')
+    from core.hd_voice import VOICE_IDS
+    return {'version': 2, 'choice': raw.get('choice') if raw.get('choice') in CHOICES else 'kairos',
+            'quality': raw.get('quality') if raw.get('quality') in QUALITIES else 'standard',
+            'hd_voice': raw.get('hd_voice') if raw.get('hd_voice') in VOICE_IDS else '',
+            'voicebox_url': str(raw.get('voicebox_url') or ''), 'compatible_url': str(raw.get('compatible_url') or ''),
+            'compatible_voices': [str(v)[:160] for v in voices[:50] if str(v).strip()] if isinstance(voices, list) else [],
+            'notice': str(raw.get('notice') or '')[:300]}
+
+def migrate(raw):
+    """An older {url, protocol} file in the new shape. Keeps every engine that still exists; VoiceStudio is gone."""
+    protocol, url = raw.get('protocol'), str(raw.get('url') or '')
+    value = _clean({})
+    if protocol == 'elevenlabs':
+        from core import voice_keys
+        if voice_keys.has('elevenlabs'): value['choice'] = 'elevenlabs'
+    elif protocol == 'compatible' and url:
+        value.update(choice='compatible', compatible_url=url)
+    elif protocol == 'voicestudio':
+        from core import voice_keys
+        voice_keys.clear('voicestudio')          # its OMNIVOICE_API_KEY is no use to anything now
+        if url: value['notice'] = VOICESTUDIO_NOTICE
     return value
 
-async def catalog():
-    config = configuration()
-    if not config['url']: return {**config, 'voices':[], 'models':[]}
-    validate_url(config['url'])
+def stored():
+    raw = read_json(str(settings_file()), None)
+    if raw is None: return _clean({})
+    if isinstance(raw, dict) and raw.get('version') == 2: return _clean(raw)
+    value = migrate(raw if isinstance(raw, dict) else {})
+    write_json_atomic(str(settings_file()), value)
+    return value
+
+def _save(**changes):
+    value = _clean({**stored(), **changes})
+    write_json_atomic(str(settings_file()), value)
+    return value
+
+def choice():
+    return stored()['choice']
+
+def set_choice(value, url=''):
+    """Make `value` the account's Voice. Checks only what this module knows (keys, addresses); the route checks GPT-Live."""
+    if value not in CHOICES: raise ValueError('Unknown voice.')
+    if value == 'elevenlabs':
+        from core import voice_keys
+        if not voice_keys.has('elevenlabs'): raise ValueError('Save an ElevenLabs key in Settings > Models and voice > Speech and voice first.')
+    changes = {'choice': value, 'notice': ''}
+    if value == 'voicebox':
+        from core import voicebox_voice
+        changes['voicebox_url'] = validate_url(url or stored()['voicebox_url'] or voicebox_voice.DEFAULT_URL)
+    if value == 'compatible':
+        address = url or stored()['compatible_url']
+        if not address: raise ValueError('Type the voice server address first.')
+        changes['compatible_url'] = validate_url(address)
+    _save(**changes)
+    return configuration()
+
+def set_quality(value):
+    """Standard (Kokoro) or HD (Qwen3-TTS on an NVIDIA card). HD only once it is installed and the card can run it."""
+    if value not in QUALITIES: raise ValueError('Unknown voice quality.')
+    if value == 'hd':
+        from core import hd_voice
+        ok, reason = hd_voice.ready()
+        if not ok: raise ValueError(f'{reason}.' if reason and not reason.endswith('.') else (reason or 'HD voice is not ready.'))
+    _save(quality=value)
+    return configuration()
+
+def set_hd_voice(value):
+    from core import hd_voice
+    if value not in hd_voice.VOICE_IDS: raise ValueError('Unknown HD voice.')
+    _save(hd_voice=value)
+
+def set_compatible_voices(names):
+    _save(compatible_voices=[n.strip() for n in names if n.strip()])
+
+def dismiss_notice():
+    _save(notice='')
+
+def configuration():
+    """The engine behind the Voice, in the shape every speaker uses: {'choice', 'url', 'protocol'} (url '' = no engine)."""
+    value = stored()
+    current = value['choice']
+    if current == 'elevenlabs': return {'choice':current, 'url':ELEVENLABS_URL, 'protocol':'elevenlabs'}
+    if current == 'voicebox':
+        from core import voicebox_voice
+        return {'choice':current, 'url':value['voicebox_url'] or voicebox_voice.DEFAULT_URL, 'protocol':'voicebox'}
+    if current == 'compatible': return {'choice':current, 'url':value['compatible_url'], 'protocol':'compatible'}
+    # Kairos Voice and GPT-Live: HD when chosen and usable, else Kokoro when it is ready, else no engine (each caller
+    # then uses the device voice). GPT-Live speaks for itself in calls; everything read aloud outside a call uses Kairos Voice.
+    if value['quality'] == 'hd':
+        from core import hd_voice
+        if hd_voice.ready()[0]: return {'choice':current, 'url':HD_URL, 'protocol':'hd'}
+    from core import kokoro_voice
+    return {'choice':current, 'url':KOKORO_URL if kokoro_voice.ready()[0] else '', 'protocol':'kokoro'}
+
+def configure(url, protocol):
+    """The older per-engine call (PUT /api/agent-calls/voices): the matching Voice choice."""
+    if protocol not in PROTOCOLS: raise ValueError('Unknown voice engine.')
+    if protocol == 'kokoro':
+        from core import kokoro_voice
+        ok, reason = kokoro_voice.ready()
+        if not ok: raise ValueError(f'Kokoro is not ready yet. {reason}. Use Settings > Models and voice > Speech and voice, or keep the device voice.')
+        return set_choice('kairos')
+    return set_choice(protocol, url)
+
+async def _compatible_catalog(config):
+    """A local OpenAI-compatible server. One that does not list its voices (GET /v1/audio/voices answers 404, as
+    Voicebox's own OpenAI-compatible router does) uses the voice names typed in More options instead of failing."""
+    typed = [{'id':name, 'name':name} for name in stored()['compatible_voices']]
     async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False) as client:
         models = await client.get(config['url']+'/v1/models'); models.raise_for_status()
-        voices = await client.get(config['url']+'/v1/audio/voices'); voices.raise_for_status()
+        voices = await client.get(config['url']+'/v1/audio/voices')
+    engines = [str(m['id']) for m in models.json().get('data',[])[:150] if isinstance(m, dict) and m.get('id')]
+    if voices.status_code in (404, 405):
+        if not typed:
+            return {**config, 'voices':[], 'models':engines, 'error':'This voice server does not list its voices. Type a voice name in Settings > Models and voice > Speech and voice > More options.'}
+        return {**config, 'voices':typed, 'models':engines}
+    voices.raise_for_status()
     raw = voices.json(); values = raw.get('voices',raw.get('data',[])) if isinstance(raw,dict) else raw
-    result = [{'id':'default','name':'Engine default'}] if config['protocol']=='voicestudio' else []
+    result = []
     for item in values[:500]:
         if isinstance(item,str): result.append({'id':item,'name':item})
         elif isinstance(item,dict):
-            if config['protocol']=='voicestudio' and item.get('type')=='openai_alias': continue
             ident = item.get('id') or item.get('voice_id') or item.get('name')
             if ident: result.append({'id':str(ident), 'name':str(item.get('name') or ident)})
-    engines = [str(m['id']) for m in raw.get('engines',[]) if m.get('available') and m.get('routing_status')!='unavailable'] if config['protocol']=='voicestudio' and isinstance(raw,dict) else [str(m['id']) for m in models.json().get('data',[])[:150] if m.get('id')]
-    return {**config,'voices':result,'models':engines}
+    return {**config,'voices':result or typed,'models':engines}
+
+async def catalog():
+    config = configuration()
+    if config.get('protocol') == 'hd':
+        # The account's chosen HD voice leads, so a caller that falls back to "the first voice" gets it.
+        from core import hd_voice
+        first = stored()['hd_voice'] or hd_voice.DEFAULT_VOICE
+        found = sorted(({'id': v['id'], 'name': v['name']} for v in hd_voice.VOICES), key=lambda v: v['id'] != first)
+        return {**config, 'voices': found, 'models': [hd_voice.NAME]}
+    if config.get('protocol') == 'kokoro':
+        # Unavailable is an answer, not a failure: no voices and the reason, so the dialog falls back to the device voice.
+        from core import kokoro_voice
+        ok, reason = kokoro_voice.ready()
+        found = await asyncio.to_thread(kokoro_voice.voices) if ok else []
+        if ok and not found: ok, reason = False, 'Kokoro could not list its voices'
+        return {**config, 'voices':found, 'models':[kokoro_voice.NAME] if ok else [], **({} if ok else {'error':f'{reason}. The device voice is used instead.'})}
+    if config.get('protocol') == 'elevenlabs':
+        from core import elevenlabs_voice, voice_keys
+        key = voice_keys.get('elevenlabs')
+        if not key: return {**config, 'voices':[], 'models':[], 'error':'No ElevenLabs key is saved. Add one in Settings > Models and voice > Speech and voice.'}
+        try: found = await elevenlabs_voice.voices(key)
+        except elevenlabs_voice.ElevenLabsError as error: return {**config, 'voices':[], 'models':[], 'error':str(error)}
+        return {**config, 'voices':found, 'models':list(elevenlabs_voice.MODELS)}
+    if not config['url']: return {**config, 'voices':[], 'models':[]}
+    validate_url(config['url'])
+    if config.get('protocol') == 'voicebox':
+        from core import voicebox_voice
+        try: found = await voicebox_voice.catalog(config['url'])
+        except voicebox_voice.VoiceboxError as error: return {**config, 'voices':[], 'models':[], 'error':str(error)}
+        return {**config, **found}
+    return await _compatible_catalog(config)
+
+FALLS_BACK = ('elevenlabs', 'voicebox', 'hd')
+
+
+def sweep_old_filler_cache() -> int:
+    """Calls no longer play thinking fillers ("Mm, let me think.", removed 2026-11-11), so the clips they cached per voice
+    are dead weight. Deletes only the .pcm files (and half-written .pcm.tmp) directly inside this account's
+    voice_fillers folder, then the folder if it is left empty. Never anything else. Returns how many files went."""
+    import os
+    folder = accounts.path('voice_fillers')
+    if not os.path.isdir(folder) or os.path.islink(folder):
+        return 0
+    removed = 0
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return 0
+    for entry in entries:
+        if entry.name.endswith(('.pcm', '.pcm.tmp')) and entry.is_file(follow_symlinks=False):
+            try:
+                os.remove(entry.path); removed += 1
+            except OSError:
+                pass
+    try:
+        os.rmdir(folder)            # only succeeds when nothing else is in it
+    except OSError:
+        pass
+    return removed
 
 async def pcm(text, model, voice):
-    config = configuration(); origin = validate_url(config['url'])
-    if config['protocol'] == 'voicestudio':
-        # VoiceStudio's WebSocket supplies the real engine rate, unlike its
-        # compatible endpoint which buffers a whole render before delivery.
-        url = origin.replace('https://','wss://').replace('http://','ws://')+'/ws/tts'
-        async with connect(url, open_timeout=8, max_size=2**21, proxy=None) as socket:
-            await socket.send(json.dumps({'text':text,'engine':model,'voice':None if voice=='default' else voice}))
+    # Whatever reaches a voice engine is plain words: markdown that slipped past the model is stripped here, once, for
+    # every caller (calls, bots, voice notes).
+    from core import voice_style
+    text = voice_style.strip_for_speech(text)
+    if not text: return
+    config = configuration()
+    if config.get('protocol') not in FALLS_BACK:
+        async for item in _engine(config, text, model, voice): yield item
+        return
+    # A cloud or self-run engine can be down, out of credits or busy. If it fails before any audio, Kokoro (when it is
+    # set up) speaks the sentence instead, so a call does not go silent; once audio has started, the error goes up.
+    started = False
+    try:
+        async for item in _engine(config, text, model, voice):
+            started = started or 'audio' in item
+            yield item
+    except Exception as error:
+        if started: raise
+        from core import kokoro_voice
+        if not kokoro_voice.ready()[0]:
+            raise ValueError(str(error) if isinstance(error, ValueError) else 'The voice engine could not speak.') from error
+        logger.info('voice engine %s failed (%s); Kokoro speaks instead', config.get('protocol'), type(error).__name__)
+        async for item in _engine({'url':KOKORO_URL, 'protocol':'kokoro'}, text, kokoro_voice.NAME, kokoro_voice.DEFAULT_VOICE):
+            yield item
+
+async def _engine(config, text, model, voice):
+    if config.get('protocol') == 'hd':
+        from core import hd_voice
+        async for item in hd_voice.stream(text, voice): yield item
+        return
+    if config.get('protocol') == 'elevenlabs':
+        from core import elevenlabs_voice, voice_keys
+        key = voice_keys.get('elevenlabs')
+        if not key: raise ValueError('No ElevenLabs key is saved. Add one in Settings > Models and voice > Speech and voice.')
+        async for item in elevenlabs_voice.stream(text, model, voice, key): yield item
+        return
+    if config.get('protocol') == 'kokoro':
+        from core import kokoro_voice
+        # One sentence per call (the speaker already cuts text into sentences and prefetches the next while one plays).
+        # Rendered in a worker thread, then handed out in ~100 ms pieces so playback can start on the first piece.
+        try: data = await asyncio.to_thread(kokoro_voice.synthesize, text, voice)
+        except kokoro_voice.KokoroUnavailable as error: raise ValueError(str(error)) from error
+        yield {'sample_rate':kokoro_voice.SAMPLE_RATE}
+        for at in range(0, len(data), 4800): yield {'audio':data[at:at+4800]}
+        return
+    origin = validate_url(config['url'])
+    if config['protocol'] == 'voicebox':
+        # Whole-clip renders, one sentence per request; the caller fetches the next sentence while one plays.
+        from core import voicebox_voice
+        async for item in voicebox_voice.stream(origin, text, model, voice): yield item
+        return
+    # Kokoro/OpenAI-compatible local engines specify 24 kHz PCM16 mono.
+    async with httpx.AsyncClient(timeout=60, trust_env=False, follow_redirects=False) as client:
+        async with client.stream('POST',origin+'/v1/audio/speech',json={'input':text,'model':model,'voice':voice,'response_format':'pcm'}) as response:
+            response.raise_for_status()
+            yield {'sample_rate':24000}
             total = 0
-            while True:
-                message = await asyncio.wait_for(socket.recv(), timeout=60)
-                if isinstance(message,bytes):
-                    total += len(message)
-                    if total > 24000*2*180: raise ValueError('Voice response exceeded its limit.')
-                    yield {'audio':message}
-                else:
-                    item = json.loads(message)
-                    if item.get('type') == 'error': raise ValueError('Voice engine could not speak. Check its installation and selected voice.')
-                    if item.get('type') == 'start':
-                        rate = item.get('sample_rate')
-                        if item.get('channels') != 1 or item.get('format') != 'pcm16' or not isinstance(rate,int) or not 8000<=rate<=96000:
-                            raise ValueError('Unsupported voice audio format.')
-                        yield {'sample_rate':rate}
-                    if item.get('type') == 'done': break
-    else:
-        # Kokoro/OpenAI-compatible local engines specify 24 kHz PCM16 mono.
-        async with httpx.AsyncClient(timeout=60, trust_env=False, follow_redirects=False) as client:
-            async with client.stream('POST',origin+'/v1/audio/speech',json={'input':text,'model':model,'voice':voice,'response_format':'pcm'}) as response:
-                response.raise_for_status()
-                yield {'sample_rate':24000}
-                total = 0
-                async for data in response.aiter_bytes():
-                    total += len(data)
-                    if total > 8640000: raise ValueError('Voice response exceeded its limit.')
-                    yield {'audio':data}
+            async for data in response.aiter_bytes():
+                total += len(data)
+                if total > 8640000: raise ValueError('Voice response exceeded its limit.')
+                yield {'audio':data}

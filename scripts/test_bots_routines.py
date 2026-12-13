@@ -10,7 +10,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bots_routine_test_support as support  # noqa: E402,F401
@@ -148,24 +148,24 @@ class LegacyTranslation(RoutineCase):
     async def test_an_old_goal_is_read_as_a_routine_without_a_write_until_it_is_edited(self):
         goal = task_service.create_task("Old goal", "check things", "daily", run_time="06:00", agent_id=self.bot["id"],
                                         time_zone="America/New_York", weekdays=[0, 2], owner_user="local")
-        if os.path.exists(bot_routines.BACKUP_FILE):
-            os.remove(bot_routines.BACKUP_FILE)
-        before = Path(task_module.TASKS_FILE).read_bytes()
+        if os.path.exists(bot_routines.backup_file()):
+            os.remove(bot_routines.backup_file())
+        before = Path(task_module.tasks_file()).read_bytes()
         view = bot_routines.get_routine("local", True, goal["id"])
         self.assertTrue(view["legacy"])
         self.assertEqual(view["schedule"], {"kind": "daily", "time": "06:00", "time_zone": "America/New_York",
                                             "weekdays": [0, 2]})
-        self.assertEqual(Path(task_module.TASKS_FILE).read_bytes(), before, "reading writes nothing")
+        self.assertEqual(Path(task_module.tasks_file()).read_bytes(), before, "reading writes nothing")
         self.assertNotIn("routine", task_service.get_task(goal["id"]))
-        self.assertFalse(os.path.exists(bot_routines.BACKUP_FILE), "no backup until the first write")
+        self.assertFalse(os.path.exists(bot_routines.backup_file()), "no backup until the first write")
         edited = bot_routines.patch("local", True, goal["id"], {"overlap": "queue"}, view["revision"])
         self.assertFalse(edited["legacy"])
         self.assertEqual(edited["overlap"], "queue")
         self.assertEqual(task_service.get_task(goal["id"])["id"], goal["id"], "the id survives")
-        self.assertEqual(Path(bot_routines.BACKUP_FILE).read_bytes(), before, "one backup, taken first")
+        self.assertEqual(Path(bot_routines.backup_file()).read_bytes(), before, "one backup, taken first")
         second = bot_routines.patch("local", True, goal["id"], {"name": "Old goal again"}, edited["revision"])
         self.assertEqual(second["name"], "Old goal again")
-        self.assertEqual(Path(bot_routines.BACKUP_FILE).read_bytes(), before, "the backup is never overwritten")
+        self.assertEqual(Path(bot_routines.backup_file()).read_bytes(), before, "the backup is never overwritten")
 
     async def test_legacy_revision_changes_when_the_goal_does(self):
         goal = task_service.create_task("Rev goal", "x", "interval", interval_seconds=3600, agent_id=self.bot["id"],
@@ -206,6 +206,71 @@ class RunsThroughTheScheduler(RoutineCase):
         roles = [m["role"] for m in session["messages"]]
         self.assertEqual(roles, ["user", "assistant"])
         self.assertIn('[Scheduled routine "Brief" - do this now:]', session["messages"][0]["content"])
+
+    async def test_content_producer_delegates_from_a_routine_and_resumes_in_its_thread(self):
+        from core import bot_assignments, runs
+        from core.codex_app_turn import Broker
+        from core.tool_search import CALL
+        from services import agent_handoff, bot_departments, chat_service
+        from services.content_studio import setup, studio
+
+        producer = self.bot["id"]
+        researcher = self.make_bot("Studio Researcher")["id"]
+        department = bot_departments.create("Routine Content Team", [producer, researcher], "local")
+        self.addCleanup(bot_departments.delete, department["id"], "local")
+        settings = studio.settings()
+        self.addCleanup(studio.update_settings, hands_off=settings["hands_off"], team_roles=settings["team_roles"])
+        studio.update_settings(hands_off=True, team_roles={producer: "producer", researcher: "researcher"})
+
+        class ProducerBrain(FakeBrain):
+            is_admin = False
+            read_only = False
+            model = "test"
+            integration_ids = []
+            agent_id = producer
+
+            def __init__(self, session_id):
+                self.session_id = session_id
+
+            async def events(self, prompt, stream=True):
+                reply = await Broker(self).call(CALL, {
+                    "name": "coordinate_bots", "arguments": {
+                        "bot_ids": [researcher], "message": "Find a sourced topic", "reply": "resume",
+                    },
+                })
+                if not reply.startswith("Assigned to Studio Researcher"):
+                    raise AssertionError(reply)
+                yield runs.text("NO_UPDATE")
+                yield runs.result(True)
+
+        niche = studio.create_niche("Routine test")
+        channel = studio.create_channel(niche["id"], "youtube", "@routinetest")
+        with patch.object(agent_handoff, "schedule_wake"), patch.object(
+                task_scheduler, "_task_brain", lambda task, *, session_id=None: ProducerBrain(session_id)):
+            started = await setup.run_cycle(studio, "local", channel["id"])
+            self.assertTrue(started["started"])
+            await self.settle(task_id=started["routine_id"])
+            execution = self.runs_of(started["routine_id"])[0]
+            thread_id = execution["execution_thread_id"]
+            self.assertTrue(thread_id)
+            self.assertEqual(session_manager.get_session(thread_id)["agent_id"], producer)
+            card, = [item for item in task_service.list_tasks() if item.get("agent_id") == researcher]
+            self.assertEqual(card["requester"]["session_id"], thread_id)
+            self.assertTrue(card.get("batch_closed_at"))
+            self.assertEqual(bot_assignments.get(card["assignment_id"])["origin"], "routine")
+            with patch.object(agent_handoff, "schedule_review"):
+                task_service.finish_card(card["id"], "Saved candidate 42.")
+                agent_handoff.finished(card, "Saved candidate 42.")
+            # The Producer reviews the Researcher's result first (services/agent_handoff.py); accepted, the batch resumes.
+            self.assertEqual(bot_assignments.get(card["assignment_id"])["status"], "reviewing")
+            agent_handoff.apply_verdict(card["assignment_id"], "ACCEPT")
+            with patch.object(chat_service, "send_message", new_callable=AsyncMock) as send:
+                await agent_handoff.wake_batches()
+                send.assert_awaited_once()
+                self.assertEqual(send.call_args.args[0], thread_id)
+                self.assertIn("Saved candidate 42.", send.call_args.args[1])
+                self.assertFalse(send.call_args.kwargs["is_admin"])
+                self.assertTrue(card.get("batch_resumed_at"))
 
     async def test_the_run_knows_it_is_unattended_and_its_owner_comes_from_the_task(self):
         task = self.routine("Context", access="read-and-draft")
@@ -349,7 +414,7 @@ class ChecksBeforeTheModel(RoutineCase):
         self.assertIn("UNTRUSTED", prompt)
         self.assertIn("calendar: Meeting moved to 3 PM", prompt)
         # The owner's instructions sit outside the fence.
-        self.assertLess(prompt.index("Do the Watch."), prompt.index("UNTRUSTED"))
+        self.assertLess(prompt.index("Do the Watch."), prompt.index("what the checks found"))
         self.assertTrue(bot_routines.run_view(self.runs_of(task["id"])[0])["model_ran"])
 
     async def test_a_failing_check_backs_off_and_is_not_asked_again(self):
@@ -469,6 +534,80 @@ class OverlapPolicies(RoutineCase):
         self.assertEqual(FakeBrain.started, 2, "one successor, not three")
         await self.tick(task_id=task["id"])
         self.assertEqual(FakeBrain.started, 2)
+
+
+class BurstPacing(RoutineCase):
+    """100-bot scale test, 2026-11-10: 100 routines due in one minute all started at once and froze the app for
+    up to 45 s. Starts are now paced: a few at a time, each until its model call begins."""
+
+    async def test_a_burst_starts_a_few_at_a_time_and_runs_every_routine_exactly_once(self):
+        from core import bot_routine_runner as runner
+        tasks = []
+        for n in range(10):
+            bot = self.make_bot()
+            made = bot_routines.create_for_owner("local", bot["id"], {
+                "name": f"Burst {n}", "instructions": "Check in.", "schedule": {"kind": "interval", "every_minutes": 60}})
+            tasks.append(self.make_due(made["id"]))
+        starting, peak = set(), [0]
+        real_run = task_scheduler._run_task
+
+        async def run_task(task, source="manual"):
+            starting.add(task["id"])
+            peak[0] = max(peak[0], len(starting))
+            try:
+                await asyncio.sleep(0.1)  # the run is "in progress" but has not claimed its occurrence yet
+                return await real_run(task, source)
+            finally:
+                starting.discard(task["id"])
+
+        class Brain(FakeBrain):
+            async def events(self, prompt, stream=True):
+                starting.discard(runner.current_run()["routine_id"])  # its start is over: the model call began
+                async for item in FakeBrain.events(self, prompt, stream):
+                    yield item
+
+        FakeBrain.gate = asyncio.Event()  # every reply waits, so started runs pile up behind the model call
+        with patch.object(runner, "START_CONCURRENCY", 3), patch.object(runner, "START_JITTER_SECONDS", 0.05), \
+                patch.object(task_scheduler, "_run_task", run_task), \
+                patch.object(task_scheduler, "_task_brain", lambda task: Brain()):
+            runner._gates.clear()
+            for _ in range(12):  # later passes while the burst starts must neither repeat nor skip an occurrence
+                await runner.tick()
+                await asyncio.sleep(0.05)
+            await self.until(lambda: FakeBrain.started == 10)
+            self.assertLessEqual(peak[0], 3, "never more than three routines starting at once")
+            FakeBrain.gate.set()
+            await self.settle()
+            await runner.tick()
+            await self.settle()
+        runner._gates.clear()
+        self.assertEqual(FakeBrain.started, 10)
+        for task in tasks:
+            self.assertEqual(len(self.runs_of(task["id"])), 1, task["name"])
+            self.assertNotIn("skipped", task_service.get_task(task["id"])["routine"].get("status") or {})
+
+
+class DurableClaim(RoutineCase):
+    async def test_the_claim_and_the_run_record_are_on_disk_before_the_model_starts(self):
+        # Saves are coalesced off the loop now (core/store_writer.py); a crash once the model has started must
+        # still lose the occurrence rather than run it twice, so the claim lands first (2026-11-10).
+        import json as _json
+        task = self.routine("Durable", {"kind": "interval", "every_minutes": 60})
+        due = self.make_due(task["id"])["next_run_at"]
+        seen = {}
+
+        class Brain(FakeBrain):
+            async def events(self, prompt, stream=True):
+                with open(task_service._file, encoding="utf-8") as handle:
+                    seen["task"] = _json.load(handle)[task["id"]]
+                with open(task_service._runs_file, encoding="utf-8") as handle:
+                    seen["runs"] = [r for r in _json.load(handle) if r["task_id"] == task["id"]]
+                async for item in FakeBrain.events(self, prompt, stream):
+                    yield item
+        with patch.object(task_scheduler, "_task_brain", lambda t: Brain()):
+            await self.tick(task_id=task["id"])
+        self.assertNotEqual(seen["task"]["next_run_at"], due, "the occurrence was claimed on disk")
+        self.assertEqual([r["outcome"] for r in seen["runs"]], ["running"], "its run record was on disk")
 
 
 async def runner_tick_only():

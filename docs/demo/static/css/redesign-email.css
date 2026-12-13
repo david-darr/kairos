@@ -86,7 +86,7 @@
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary:hover { background: transparent; }
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary::after {
   content: ""; flex: none; width: 8px; height: 8px; margin-right: 4px; border-right: 1.5px solid var(--rd-ink-dim); border-bottom: 1.5px solid var(--rd-ink-dim);
-  transform: rotate(45deg); transition: transform 160ms var(--ease-out);
+  transform: rotate(45deg); transition: transform var(--rd-dur-menu) var(--rd-ease);
 }
 .kairos-redesign .email-view.email-view > details.disclosure-panel[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }

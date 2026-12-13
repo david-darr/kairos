@@ -8,7 +8,7 @@ from typing import Optional
 
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
-from core.secret_storage import decrypt, encrypt
+from core.secret_storage import decrypt_for, encrypt_for
 
 CONNECTORS_FILE = os.path.join(DATA_DIR, "connectors.json")
 
@@ -30,7 +30,8 @@ def get_record(connector_id: str) -> Optional[dict]:
 
 
 def secrets_of(record: dict) -> dict:
-    return {key: decrypt(value) for key, value in (record.get("secrets") or {}).items() if value}
+    account = account_of(record)
+    return {key: decrypt_for(account, value) for key, value in (record.get("secrets") or {}).items() if value}
 
 
 def public(record: dict, fields: tuple) -> dict:
@@ -51,6 +52,21 @@ def _split(values: dict, fields: tuple) -> tuple[dict, dict]:
     return settings, secrets
 
 
+def account_of(record: dict) -> str:
+    """The account a connector answers as (Multi-Account group 6). One made before accounts had folders is the
+    first admin's. The listeners themselves stay one per connector for the whole install (core/connectors/hub.py)."""
+    from core import accounts
+    return record.get("account") or accounts.local_account()
+
+
+def mine(record: dict) -> bool:
+    from core import accounts
+    try:
+        return account_of(record) == accounts.effective_account()
+    except accounts.NoAccount:
+        return False
+
+
 def create(kind: str, name: str, values: dict, fields: tuple, allowed_senders: list, open_to_anyone: bool,
            model_endpoint_id: Optional[str]) -> dict:
     name = " ".join((name or "").split())
@@ -60,16 +76,23 @@ def create(kind: str, name: str, values: dict, fields: tuple, allowed_senders: l
     missing = [f.label for f in fields if f.required and not (settings.get(f.key) or secrets.get(f.key))]
     if missing:
         raise ValueError(f"missing: {', '.join(missing)}")
+    account = _current_account()
     record = {
         "id": uuid.uuid4().hex[:10], "kind": kind, "name": name, "enabled": True,
-        "settings": settings, "secrets": {k: encrypt(v) for k, v in secrets.items() if v},
+        "settings": settings, "secrets": {k: encrypt_for(account, v) for k, v in secrets.items() if v},
         "allowed_senders": _senders(allowed_senders), "open": bool(open_to_anyone),
         "model_endpoint_id": model_endpoint_id or None, "created_at": time.time(),
+        "account": account,
     }
     data = _load()
     data[record["id"]] = record
     _save(data)
     return record
+
+
+def _current_account() -> str:
+    from core import accounts
+    return accounts.effective_account()
 
 
 def update(connector_id: str, fields: tuple, *, name=None, values=None, allowed_senders=None,
@@ -87,7 +110,7 @@ def update(connector_id: str, fields: tuple, *, name=None, values=None, allowed_
         record["settings"].update(settings)
         for key, value in secrets.items():
             if value:  # an empty secret field means "keep the saved one"
-                record["secrets"][key] = encrypt(value)
+                record["secrets"][key] = encrypt_for(account_of(record), value)
     if allowed_senders is not None:
         record["allowed_senders"] = _senders(allowed_senders)
     if open_to_anyone is not None:

@@ -3,8 +3,11 @@ import { workspaceConfirm as confirmDialog, workspaceEmpty as emptyState, worksp
 import { ICONS } from "../icons.js";
 import { phoneDetails } from '../phoneRowDetails.js';
 
-export async function render(container) {
+export async function render(container, _tabId, options = {}) {
   container.innerHTML = "";
+  const lifetime = new AbortController();
+  let listForCleanup = null;
+  options.registerCleanup?.(() => { lifetime.abort(); listForCleanup?.clampObserver?.disconnect(); });
 
   const wrap = el("div", { class: "view-constrained" });
 
@@ -38,6 +41,7 @@ export async function render(container) {
   form.querySelector('.form-grid').insertBefore(dueToggle, dueField);
 
   const list = el("div", { id: "notes-list", class: 'rd-stagger', style: "margin-top:14px;" });
+  listForCleanup = list;
   const stats = el('div', { class: 'notes-overview', hidden: false });
   list.overview = stats;
   if (window.matchMedia('(max-width: 768px)').matches) textInput.placeholder = 'Capture a thought…';
@@ -67,20 +71,14 @@ export async function render(container) {
     heading.append(sortButton);
     const phone = window.matchMedia('(max-width: 768px)');
     const placeSort = () => { if (phone.matches) heading.append(sort); else sortHome.append(sort); };
-    placeSort(); phone.addEventListener('change', placeSort);
-    const observer = new MutationObserver(() => { if (!wrap.isConnected) { phone.removeEventListener('change', placeSort); observer.disconnect(); } });
-    // Start observing after the wrapper is attached below.
-    queueMicrotask(() => observer.observe(document.body, { childList: true, subtree: true }));
+    placeSort(); phone.addEventListener('change', placeSort, { signal: lifetime.signal });
     list.beforeHeading = heading;
   }
   wrap.append(header, stats, form, list);
   if (list.beforeHeading) list.before(list.beforeHeading);
   container.append(wrap);
-  const onAppearance = () => {
-    if (!wrap.isConnected) { document.removeEventListener("kairos:appearance", onAppearance); return; }
-    refresh(list, textInput);
-  };
-  document.addEventListener("kairos:appearance", onAppearance);
+  // (The list no longer reads the notes again on every appearance change: nothing it draws depends on the look, and a slider sends
+  // that event many times a second. The look reaches it through CSS.)
 
   const submit = async () => {
     const text = textInput.value.trim();
@@ -236,8 +234,14 @@ async function refresh(list, focusTarget) {
 }
 
 function syncNoteMore(list) {
+  // Read every title first, then write every button: a button that appears changes its card's height,
+  // so reading the next card between writes would force a fresh layout per card.
+  const changes = [];
   for (const card of list.querySelectorAll(':scope > .card:not(.is-expanded)')) {
     const title = card.querySelector('.note-title'), more = card.querySelector('.note-more');
-    if (title && more) more.hidden = title.scrollHeight <= title.clientHeight + 1;
+    if (!title || !more) continue;
+    const hidden = title.scrollHeight <= title.clientHeight + 1;
+    if (more.hidden !== hidden) changes.push([more, hidden]);
   }
+  for (const [more, hidden] of changes) more.hidden = hidden;
 }

@@ -22,7 +22,7 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
   const clickText = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify('#fdwork-host ' + selector)})].find(n => n.textContent.trim() === ${JSON.stringify(text)}).click()`);
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { try { localStorage.removeItem('kairos:bots-tasks-view'); } catch {}
       const box = document.createElement('div'); box.id = 'fdwork-host'; box.dataset.appMode = 'bots';
       box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:360px;height:100vh;overflow:auto;z-index:9999;background:var(--bots-app, #fff)';

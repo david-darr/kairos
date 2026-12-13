@@ -14,7 +14,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   const originalSize = win.getContentSize();
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     for (const [name, section] of [[`Reader ${stamp}`, research], [`Writer ${stamp}`, research], [`Runner ${stamp}`, ops]]) {
       assert.equal((await call('/api/agents', 'POST', { name })).status, 200, 'the check makes its own bot');
       const bot = (await call('/api/agents', 'GET')).body.find(a => a.name === name);

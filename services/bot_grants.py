@@ -34,7 +34,13 @@ from core import bot_tool_catalog as catalog
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 
-STATE_FILE = os.path.join(DATA_DIR, "bot-grants-state.json")
+STATE_FILE: Optional[str] = None  # a test can point it at its own file
+
+
+def state_file() -> str:
+    from core import accounts
+    return STATE_FILE or accounts.path("bot-grants-state.json")
+
 RECEIPT_SECONDS = 600
 _LOCK = threading.RLock()
 _receipts: dict = {}
@@ -145,21 +151,21 @@ def revision(scope) -> int:
         raise ScopeError("no such bot")
     digest = _fingerprint(record)
     with _LOCK:
-        state = read_json(STATE_FILE, {})
+        state = read_json(state_file(), {})
         state = state if isinstance(state, dict) else {}
         entry = state.get(scope.bot_id) or {"rev": 0, "hash": None}
         if entry["hash"] != digest:
             entry = {"rev": int(entry["rev"]) + 1, "hash": digest}
             state[scope.bot_id] = entry
-            write_json_atomic(STATE_FILE, state)
+            write_json_atomic(state_file(), state)
     return int(entry["rev"])
 
 
 def remove_bot(bot_id: str) -> None:
     with _LOCK:
-        state = read_json(STATE_FILE, {})
+        state = read_json(state_file(), {})
         if isinstance(state, dict) and state.pop(bot_id, None) is not None:
-            write_json_atomic(STATE_FILE, state)
+            write_json_atomic(state_file(), state)
         for key in [k for k in _receipts if k[0] == bot_id]:
             _receipts.pop(key, None)
 
@@ -258,6 +264,13 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         if level == "read" and effect != catalog.READ:
             why = "it is not known to be read-only" if effect == catalog.UNKNOWN else "this app is read-only for this bot"
             return _refuse("read_only", f"{name} is blocked because {why}.", rev, app, effect)
+    # The Google tools are opt-in only where they are newly unlocked (2026-12-02): unattended runs and non-admin chats.
+    # In an admin's chat a bot keeps exactly what it had before ("all tools" still covers them); nothing is migrated.
+    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin):
+        picked = (record.get("connector_tools") or {}).get(app) if mode_explicit else None
+        tools = (picked or {}).get("tools")
+        if not (isinstance(tools, list) and name in tools):
+            return _refuse("not_selected", f"{name} is off until you turn it on for this bot in Access.", rev, app, effect)
     if mode_explicit and (app or kind == "mcp"):
         grants = record["connector_tools"].get(app)
         if grants is None:
@@ -268,9 +281,44 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         accounts = grants.get("accounts")
         if accounts and kind == "native":
             chosen = args.get("account") or args.get("from_account")
+            if name in catalog.OPT_IN and isinstance(chosen, str):
+                chosen = (_google_account_id(chosen) if app == "google" else _microsoft_account_id(chosen)
+                          if app == "microsoft" else _mailbox_id(chosen)) or chosen
             if not isinstance(chosen, str) or chosen not in accounts:
                 return _refuse("account", "name one of the accounts this bot may use.", rev, app, effect)
     return Verdict(True, "", "ok", rev, app, effect)
+
+
+def _mailbox_id(address: str):
+    """The Email tab account id for an address, for a bot's mailbox pick (the read tools name inboxes by address)."""
+    try:
+        from services.email_service import email_service
+        wanted = address.strip().lower()
+        return next((a["id"] for a in email_service.list_accounts() if (a.get("email") or "").lower() == wanted), None)             or _microsoft_account_id(address)   # an Outlook mailbox (Microsoft 365, 2026-12-03)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
+
+
+def _microsoft_account_id(address: str):
+    """The Microsoft account id for an address, for a bot's account pick (the Microsoft tools name accounts by address)."""
+    try:
+        from core import microsoft_graph
+        wanted = address.strip().lower()
+        return next((ident for ident, item in (microsoft_graph._load().get("accounts") or {}).items()
+                     if (item.get("email") or "").lower() == wanted), None)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
+
+
+def _google_account_id(address: str):
+    """The Google account id for an address, for a bot's account pick (the Google tools name accounts by address)."""
+    try:
+        from core import google_workspace
+        wanted = address.strip().lower()
+        return next((ident for ident, item in (google_workspace._state().get("accounts") or {}).items()
+                     if (item.get("email") or "").lower() == wanted), None)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
 
 
 def _named(selector: str, row: dict, name: str) -> bool:
@@ -382,8 +430,26 @@ def native_hidden(scope, names, surface: Optional[str] = None) -> set:
         scope = scope_from(scope)
     except ScopeError:
         return set(names)
-    return {n for n in names if not verdict(scope, n, {}).allowed
-            and verdict(scope, n, {}).code in ("denied", "not_selected", "unavailable", "unknown")}
+    # The bot and its grant revision once for the whole list, then one judgement a name: verdict() re-reads the
+    # bot, its grants state file and the settings for every name, and every bot turn's tool list asks this for
+    # some 200 tools, twice (100-bot scale test, 2026-11-10: 0.15 s of each routine start). Same verdicts: a
+    # missing bot or an unreadable revision hides nothing, as verdict()'s "scope" refusal never did.
+    try:
+        record = _bot(scope.bot_id)
+        if record is None:
+            return set()
+        rev = revision(scope)
+    except Exception:
+        return set()
+    hidden = set()
+    for n in names:
+        try:
+            judged = _evaluate(scope, record, identify(n), {}, rev)
+        except Exception:
+            continue  # verdict()'s "error" refusal, which never hid a tool
+        if not judged.allowed and judged.code in ("denied", "not_selected", "unavailable", "unknown"):
+            hidden.add(n)
+    return hidden
 
 
 def claude_disallowed(scope) -> list:

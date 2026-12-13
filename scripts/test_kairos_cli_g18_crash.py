@@ -129,6 +129,8 @@ class Crash(T.Interactive):
         self.launch("render-raise")
         self.send("\x1b[5~", 2)
         self.assertIn("forced render crash", self.screen().text(), "a drawing error is not readable on screen")
+        self.assertIn("Press ENTER to continue", self.screen().text(), "the error screen does not hold for the person")
+        self.assertEqual(self.raw().count("Unhandled exception"), 1, "the error screen crashed and the view came back")
         self.assertFalse(self.screen().alternate, "a drawing error is hidden behind the alternate screen")
         self.assert_terminal_restored(self.raw(), "while the drawing error is shown", paste=False)
 

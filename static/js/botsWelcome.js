@@ -19,7 +19,7 @@ registerOnboardingBeat({ id: 'meet', order: 10, async mount(host, ctx) {
   const demo = h('p', { class: 'bots-welcome-composer', 'aria-label': 'Example message', 'aria-hidden': 'true' });
   let timer = null, position = 0;
   host.replaceChildren(botKip({}, { size: 96, state: 'idle' }), h('h1', { text: 'Meet your bots', tabindex: '-1' }),
-    h('p', { text: 'Give each bot a job. Talk, share files, and follow its work here.' }), demo,
+    h('p', { text: 'Give each bot a job. Talk, share files, and follow its work here. Kip is already in the sidebar: name it and pick its look from its panel.' }), demo,
     Button({ label: 'Ready-made bots', onClick: async () => {
       try { const { openReadyGallery } = await import('./botsGallery.js'); await openReadyGallery(); ctx.close(); }
       catch { host.append(h('p', { role: 'status', text: 'Ready-made bots could not load. Try again.' })); }
@@ -71,7 +71,7 @@ export async function openWelcome({ force = false, state, signal } = {}) {
     step = index; const mine = ++version; handle?.destroy?.(); handle = null;
     dashes.replaceChildren(...stepDashes(step, list.length).map((dash, i) => h('button', { type: 'button', class: 'bots-welcome-dash', 'aria-label': dash.label, 'aria-current': dash.current ? 'step' : undefined, onclick: () => show(i) })));
     const beatHost = h('div');
-    pane.replaceChildren(beatHost); beatHost.append(h('p', { text: 'Loading...' })); primary.disabled = true;
+    pane.replaceChildren(beatHost); beatHost.append(h('p', { text: 'Loading…' })); primary.disabled = true;
     try {
       const mounted = await list[step].mount(beatHost, { signal: abort.signal, modelReady, navigate, close,
         primary({ label, run }) { if (dead || mine !== version) return; primary.textContent = label; primaryRun = run; } });
@@ -101,8 +101,9 @@ export async function enterBots({ signal } = {}) {
   if (signal?.aborted) return;
   const handles = [];
   await maybeWelcome({ state, signal });
-  for (const [path, name] of [['./botsHints.js', 'Hints'], ['./botsNotices.js', 'Notices']]) {
-    try { const module = await import(path); if (!signal?.aborted) handles.push(module.mount(document.body, { state, signal, save: saveOnboarding })); }
+  // Literal imports, so the website demo's bundle includes both (a path in a variable was left out of docs/demo).
+  for (const [load, name] of [[() => import('./botsHints.js'), 'Hints'], [() => import('./botsNotices.js'), 'Notices']]) {
+    try { const module = await load(); if (!signal?.aborted) handles.push(module.mount(document.body, { state, signal, save: saveOnboarding })); }
     catch { if (!signal?.aborted) document.body.append(h('p', { class: 'bots-onboarding-error', role: 'status', text: `${name} could not load. Reopen Bots to try again.` })); }
   }
   let tourStarted = !!state.tour?.done;

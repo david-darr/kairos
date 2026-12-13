@@ -40,7 +40,7 @@ def __getattr__(name):
 # A tab with a name colliding with an app store must not adopt credentials.
 _APP_STORES = {"auth.json", "sessions.json", "password_resets.json", "settings.json",
     "model_endpoints.json", "email_accounts.json", "connectors.json", "discord_bots.json",
-    "integrations.json", "google_workspace.json"}
+    "integrations.json", "google_workspace.json", ".secret_key"}
 
 
 def wrap_untrusted(label, text):
@@ -90,12 +90,12 @@ async def complete(endpoint_id, system, prompt, timeout=180, model=None):
             if model is not None and not _MODEL_ID.fullmatch(model):
                 raise ValueError("Choose a model this connection offers")
             from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
-            from core import claude_cli
+            from core import claude_cli, cli_env
             directory = tempfile.TemporaryDirectory(prefix="kairos-tab-reader-", ignore_cleanup_errors=True)
             try:
                 options = ClaudeAgentOptions(tools=[], mcp_servers={}, strict_mcp_config=True,
                     setting_sources=[], skills=[], plugins=[], cwd=directory.name, max_turns=1,
-                    cli_path=claude_cli.preferred_cli_path(),
+                    cli_path=claude_cli.preferred_cli_path(), env=cli_env.homes(cli_env.account_for_endpoint(endpoint)),
                     model=model if model is not None else endpoint.get("model") or None, system_prompt=system,
                     extra_args={"no-session-persistence": None, "disable-slash-commands": None})
                 result = None
@@ -147,6 +147,8 @@ def send_email(user, account_id, to, subject, body, in_reply_to=None):
     address = parseaddr(to)[1]
     if "@" not in address or address != to.strip():
         raise ValueError("Enter one recipient address")
+    from core import safety_controls
+    safety_controls.check_recipients([address], user=user)   # the blocked-recipient list (Chris item 41)
     if not body.strip() or len(body) > 50_000:
         raise ValueError("The message must be 1 to 50,000 characters")
     email_service.send_message(account_id, address, subject[:300], body, in_reply_to=in_reply_to or None)
@@ -302,9 +304,9 @@ def message_connections():
     from core.connectors import store
     from core import discord_bots_store
     choices = [{"kind": "connector", "id": c["id"], "label": c["name"] + " · " + c["kind"]}
-               for c in store.list_records() if c["kind"] in ("slack", "telegram", "email")]
+               for c in store.list_records() if c["kind"] in ("slack", "telegram", "email") and store.mine(c)]
     return choices + [{"kind": "discord", "id": b["id"], "label": b["name"] + " · Discord"}
-                      for b in discord_bots_store.list_bots()]
+                      for b in discord_bots_store.list_bots() if discord_bots_store.mine(b)]
 
 
 def documents():
@@ -345,6 +347,32 @@ def delete_backlog_card(card_id):
     task_service.delete_task(card_id)
 
 
+TAB_DATA_DIR = None  # override (tests); else the current account's tab-data folder
+
+
+def _tab_data_dir():
+    from core import accounts
+    return TAB_DATA_DIR or accounts.path("tab-data")
+
+
+def per_account(factory, path_for):
+    """A tab service kept once per account: factory(path) builds it, path_for() names its store."""
+    from core import accounts
+    return accounts.PerAccount(factory, path_for)
+
+
+def all_accounts():
+    """Every account, for a tab's background pass (run each under as_account)."""
+    from core import accounts
+    return accounts.all_accounts()
+
+
+def as_account(account_id):
+    """Run a tab's background work as one account."""
+    from core import accounts
+    return accounts.as_account(account_id)
+
+
 class TabAPI:
     def __init__(self, slug, entry):
         self.slug, self._entry = slug, entry
@@ -356,7 +384,7 @@ class TabAPI:
 
     @property
     def data_dir(self):
-        parent = os.path.join(DATA_DIR, "tab-data")
+        parent = _tab_data_dir()
         directory = os.path.join(parent, self.slug)
         if tab_folders.is_link(parent) or tab_folders.is_link(directory):
             raise ValueError("Tab data directories cannot be links")
@@ -508,19 +536,75 @@ def video_design_source(design_id, user):
                              if p.is_file() and video_store.ASSET.fullmatch("assets/" + p.name))}
 
 
-def video_resources(video_id, user):
+def video_projects(user):
+    """This person's visible videos, newest first: id, title, beat count and when each was last saved.
+    Read only and cheap (project files only), for a tab's Home card."""
+    from core import video_store
+    return [{"id": p["id"], "title": p.get("title", ""), "beats": len(p.get("beats") or []), "updated": p.get("updated")}
+            for p in video_store.list_for_user(user, is_admin(user))]
+
+
+def video_render_jobs(user):
+    """The renders still in progress for this person's videos (not ready, paused or failed): video id and status."""
     from core import video_render, video_store
+    out = []
+    for p in video_store.list_for_user(user, is_admin(user)):
+        for job in video_render.jobs_for(p["id"]):
+            if job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:"):
+                out.append({"video_id": p["id"], "status": job["status"]})
+    return out
+
+
+def video_resources(video_id, user):
+    from core import video_delivery, video_render, video_store
     video_store.require_user_access(video_id, user, is_admin(user))
     folder = video_store._folder(video_id)
-    pattern = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.mp4|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
+    pattern = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:16-9|9-16|1-1)-w[1-9][0-9]*\.mp4|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
     files = sorted((p for p in (folder / "renders").iterdir() if p.is_file() and pattern.fullmatch(p.name)),
                    key=lambda p: (p.stat().st_mtime_ns, p.name))
     thumbs = [p.name for p in files if p.name.startswith("thumb-")]
     return {"assets": sorted("assets/" + p.name for p in (folder / "assets").iterdir()
                              if p.is_file() and video_store.ASSET.fullmatch("assets/" + p.name)),
             "renders": [p.name for p in files], "thumbnail": thumbs[-1] if thumbs else None,
-            "jobs": [{k: v for k, v in job.items() if k != "path"} for job in list(video_render._jobs.values())
-                     if job["video_id"] == video_id]}
+            # Each finished file's delivery report (core/video_delivery.py): what was checked, what failed, its sheets and stills.
+            "delivery": {p.name: report for p in files
+                         for report in [video_delivery.public(video_delivery.load(p), video_id)] if report},
+            # Whether Content may post each finished MP4 (video_delivery.publish_block): None when it may, else why not.
+            "publish": {p.name: video_delivery.publish_block(p) for p in files if p.suffix == ".mp4"},
+            "jobs": [{k: v for k, v in job.items() if k != "path"} for job in video_render.jobs_for(video_id)],
+            # A long video (Video Styles unit 4): its stored renders (Resume after a restart), parts on disk, plan approval.
+            **_long_video(video_id)}
+
+
+def video_narration_peaks(video_id, user, per_second=40):
+    """Peak levels of each narrated beat's cached line, for Studio's timeline (read only: nothing is spoken or
+    written). Each beat's peaks start at the line's start, LEAD seconds into the beat; 0 to 255 at per_second."""
+    import wave
+    from core import video_narration, video_store
+    video_store.require_user_access(video_id, user, is_admin(user))
+    project, out = video_store.get(video_id), {}
+    step = video_narration.RATE // per_second
+    for b in project["beats"]:
+        key = (b.get("spoken") or {}).get("key")
+        try:
+            samples = video_narration.read_clip(video_id, key)
+        except (OSError, LookupError, ValueError, EOFError, wave.Error):
+            continue
+        n = len(samples) // step
+        if n:
+            peak = abs(samples[:n * step].astype("int32")).reshape(n, step).max(axis=1)
+            out[b["id"]] = {"key": key, "rate": per_second, "offset": video_store.LEAD,
+                            "peaks": [min(255, int(v) * 255 // 32767) for v in peak]}
+    return {"beats": out}
+
+
+def _long_video(video_id):
+    from core import video_longform, video_plan, video_store
+    project = video_store.get(video_id)
+    if not video_store.chaptered(project) and not video_longform.describe(video_id):
+        return {}
+    return {"long_renders": video_longform.describe(video_id), "disk": video_longform.disk(video_id),
+            "plan": {k: v for k, v in video_plan.state(project).items() if k != "text"} if video_store.chaptered(project) else None}
 
 
 def video_create_project(user, project):

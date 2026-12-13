@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from core import cli_env
 from services import bot_skill_library, bot_skills
 from services.bot_skills import MAX_SKILL, SkillError
 
@@ -242,7 +243,15 @@ CREDENTIAL_NAME = re.compile(r"(?i)(^\.env|\.pem\Z|\.key\Z|\.p12\Z|\.pfx\Z|id_rs
 
 
 def _linked(path):
-    return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & 0x400)
+    """A symlink or a Windows junction/reparse point. A path that is not there is not a link: a skills folder
+    without a SKILL.md made the setup preview answer 500 (100-bot scale test, 2026-11-10)."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # unreadable: treated as a link, so it is skipped, never followed
+    return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
 
 def _skip_reason(path, relative):
@@ -287,10 +296,14 @@ def scan_setup_skills(home=None, *, seconds=2, clock=time.monotonic, locations=N
     """Preview the skills other AI tools left on this computer. Reads only; copies nothing.
 
     A skill the scanner flags is listed with its warnings and comes in switched off, like every import."""
-    home = Path(home or Path.home()).resolve()
+    home = Path(home or cli_env.import_root() or Path.home()).resolve()
     deadline, total, limited, found = clock() + seconds, 0, False, []
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
-    for tool, root in locations or [("Claude Code", home / ".claude" / "skills"), ("Codex", codex / "skills")]:
+    defaults = [("Claude Code", home / ".claude" / "skills"), ("Codex", codex / "skills")]
+    own = cli_env.import_root()
+    if own and home == Path(own).resolve():  # an account with its own sign-ins reads only its own folders
+        defaults = [("Claude Code", Path(cli_env.claude_dir()) / "skills"), ("Codex", Path(cli_env.codex_dir()) / "skills")]
+    for tool, root in locations or defaults:
         if not root.is_dir() or _linked(root):
             continue
         for folder in sorted(p for p in root.iterdir() if p.is_dir()):
@@ -306,12 +319,12 @@ def scan_setup_skills(home=None, *, seconds=2, clock=time.monotonic, locations=N
     return {"skills": found, "limited": limited}
 
 
-def apply_setup_skills(bot_id, selections, *, home=None):
+def apply_setup_skills(bot_id, selections, *, home=None, locations=None):
     """Import the chosen folders (by folder name and tool) as disabled skills. Re-scans first."""
     wanted = {(s.get("tool"), s.get("folder")) for s in selections} if isinstance(selections, list) else set()
     if not wanted or len(wanted) > MAX_SKILLS:
         raise SkillError("Choose between 1 and 30 skills to import.")
-    scan = scan_setup_skills(home, seconds=10)
+    scan = scan_setup_skills(home, seconds=10, locations=locations)
     candidates = []
     for item in scan["skills"]:
         if (item["tool"], item["folder"]) not in wanted or item["status"] != "ready":

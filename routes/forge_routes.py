@@ -8,7 +8,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from typing import Literal
 
-from core.middleware import require_admin
+from core import phone_devices
+from core.middleware import phone_device, require_admin, require_recent_auth
 from services import forge_git
 from services.forge_projects import forge_projects, forge_root, set_root, vet_project
 from services.forge_sessions import forge_sessions, ReviewConflict, NoCommits
@@ -70,6 +71,26 @@ def read_summary(item):
         return dict(state='error', message=str(error))
 
 
+def _still_unlocked(request: Request) -> bool:
+    """On the public address, a stream opened while Forge was unlocked ends when the unlock does."""
+    from core import remote_tunnel
+    from core.auth import SESSION_COOKIE_NAME, auth_manager
+    if not remote_tunnel.is_tunnel(request.scope):
+        return True
+    return auth_manager.remote_forge_unlocked(request.cookies.get(SESSION_COOKIE_NAME) or '', extend=False)
+
+
+@router.post('/remote-unlock')
+def remote_unlock(request: Request, user: str = Depends(require_admin)):
+    """Opens the Forge on the public address for this browser session (core/remote_tunnel.py FORGE_LOCKED)."""
+    from core.auth import SESSION_COOKIE_NAME, auth_manager
+    require_recent_auth(request, user)
+    seconds = auth_manager.unlock_remote_forge(user, request.cookies.get(SESSION_COOKIE_NAME) or "")
+    if not seconds:
+        raise HTTPException(403, 'Sign in again to use Forge from here.')
+    return {'unlocked_for_seconds': int(seconds)}
+
+
 @router.get('/root')
 def root():
     return {'path': str(call(forge_root))}
@@ -128,7 +149,10 @@ def opened(project_id: str):
 
 @router.delete('/projects/{project_id}')
 def remove(project_id: str):
-    forge_projects.remove(project_id)
+    try:
+        forge_projects.remove(project_id)
+    except KeyError:
+        raise HTTPException(404, 'project not found')  # this account has no such project
     return {'ok': True}
 
 
@@ -449,6 +473,9 @@ async def terminal_output(session_id: str, terminal_id: str, request: Request, a
         while not await request.is_disconnected():
             # Check the setting on reconnect and during a long-lived remote stream.
             terminal_access(request, '')
+            if not _still_unlocked(request):
+                # The shell keeps running; the pane asks to unlock and reconnects at the same cursor.
+                yield 'event: locked\ndata: {}\n\n'; break
             try:
                 packet = forge_terminals.output(session_id, terminal_id, cursor)
             except (KeyError, ValueError):
@@ -491,7 +518,11 @@ def terminal_settings():
 
 
 @router.put('/terminal/settings')
-def save_terminal_settings(body: TerminalRemoteRequest):
+def save_terminal_settings(body: TerminalRemoteRequest, request: Request):
+    # A paired phone may turn the terminal off over Remote Access, never on: turning it on is how a
+    # shell becomes reachable from outside this computer, so that choice is made at the desktop.
+    if body.enabled and phone_device(request) is not None:
+        raise HTTPException(403, phone_devices.DESKTOP_ONLY_MESSAGE)
     settings_store.update_settings(forge_terminal_remote=body.enabled)
     if not body.enabled:
         forge_terminals.stop_remote()

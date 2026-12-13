@@ -1,4 +1,5 @@
 import { collectActivity } from "./activityModel.js";
+import { settingsOpen } from "./settingsOpen.js";
 // The app shell's "need you" row.
 //
 // The floating chat pill (floatingProgress.js) is hidden by
@@ -20,6 +21,7 @@ import { collectActivity } from "./activityModel.js";
 import * as chatStream from "./chatStream.js";
 import { api } from "./api.js";
 import { openSession } from "./floatingProgress.js";
+import { isSnoozed } from "./needsSnooze.js";
 
 const root = document.documentElement;
 const phone = matchMedia("(max-width: 768px)");
@@ -65,7 +67,7 @@ function onChat(sessionId, entry) {
   refresh();
 }
 
-const viewingChats = () => ["chat", "forgeShell"].includes(root.dataset.view) && document.hasFocus();
+const viewingChats = () => ["chat", "home", "forgeShell"].includes(root.dataset.view) && document.hasFocus();
 
 function clearFinishedChats() {
   let changed = false;
@@ -83,7 +85,8 @@ async function poll() {
   clearTimeout(timer);
   if (!started) return;
   timer = setTimeout(poll, POLL_MS);
-  if (document.hidden) return;
+  // Paused while the page is hidden or Settings covers it; both resume with one immediate poll.
+  if (document.hidden || settingsOpen()) return;
   await Promise.all([
     read("inbox", "/api/agents/inbox", data => { remote.inbox = { items: data?.items || [], reviews: data?.reviews || [] }; }),
     read("agents", "/api/agents", data => { remote.agents = Array.isArray(data) ? data : []; }),
@@ -97,15 +100,20 @@ async function poll() {
 // remembers it, so it leaves this list, the badges and the Inbox's Needs you.
 async function fileDone(ident) {
   const [lane, id] = ident.split(":");
+  // The run count this list showed: a report whose routine ran again since is refused (409) and comes back with the newer text.
+  const runs = lane === "item" ? remote.inbox.items.find(item => item.id === id)?.run_count : undefined;
   if (lane === "item") remote.inbox.items = remote.inbox.items.filter(item => item.id !== id);
   else remote.inbox.reviews = remote.inbox.reviews.filter(card => card.id !== id);
   refresh();
   // A refused filing comes back on the next read; api() already says why.
-  try { await api(`/api/bot-attention/inbox/${encodeURIComponent(ident)}/done`, { method: "POST" }); } catch {}
+  try { await api(`/api/bot-attention/inbox/${encodeURIComponent(ident)}/done`, { method: "POST", ...(runs ? { body: JSON.stringify({ expected_runs: runs }) } : {}) }); } catch {}
   poll();
 }
 
 function collect() { return collectActivity({ chats, remote, dismissed, chatStream, openSession, go, refresh, fileDone }); }
+// What the pill and the flyout show: the same items Home does, less the ones set aside with Not now (needsSnooze.js).
+// Home subscribes to the whole list and applies the same filter itself.
+function visible() { const all = collect(); return { need: all.need.filter(item => !isSnoozed(item)), work: all.work }; }
 
 // -- view ---------------------------------------------------------------------
 
@@ -178,7 +186,10 @@ function mount() {
   scrim.className = "rd-flyout-scrim"; scrim.hidden = true;
   scrim.addEventListener("click", () => closeFlyout(true));
 
-  nav.before(jump, row);
+  // The card sits at the foot, just above Search (the mock's needs-you card); Jump to stays above the nav,
+  // hidden on desktop where Search replaces it.
+  nav.before(jump);
+  (document.getElementById("rd-search-row") || document.getElementById("sidebar-footer") || nav).before(row);
   document.body.append(scrim, flyout);
   ui = { row, jump, flyout, scrim, body: flyout.querySelector(".rd-flyout-body") };
 }
@@ -193,7 +204,7 @@ function unmount() {
 function refresh() {
   for (const listener of activityListeners) listener(collect());
   if (!ui || !started) return;
-  const { need, work } = collect();
+  const { need, work } = visible();
   const n = need.length, w = work.length;
   const needText = `${n} ${n === 1 ? "needs" : "need"} you`;
   const workText = w ? `${w} working` : "";
@@ -237,22 +248,24 @@ function place() {
   flyout.classList.toggle("rd-flyout-sheet", sheet);
   ui.scrim.hidden = !sheet;
   if (sheet) {
-    flyout.style.left = flyout.style.top = flyout.style.maxHeight = "";
+    flyout.style.left = flyout.style.top = flyout.style.bottom = flyout.style.maxHeight = "";
     return;
   }
   const side = document.getElementById("sidebar").getBoundingClientRect();
   const rect = row.getBoundingClientRect();
-  const top = Math.max(8, Math.min(rect.top, innerHeight - 160));
+  // The card sits at the foot of the sidebar, so the list opens upward from the card's bottom edge, with most of the window.
+  const bottom = Math.max(8, innerHeight - rect.bottom);
   flyout.style.left = `${Math.round(side.right + 8)}px`;
-  flyout.style.top = `${Math.round(top)}px`;
-  flyout.style.maxHeight = `${Math.round(innerHeight - top - 12)}px`;
+  flyout.style.top = "auto";
+  flyout.style.bottom = `${Math.round(bottom)}px`;
+  flyout.style.maxHeight = `${Math.round(innerHeight - bottom - 12)}px`;
 }
 
 function openFlyout() {
   if (!ui || open) return;
   open = true;
   lastFocus = document.activeElement;
-  const { need, work } = collect();
+  const { need, work } = visible();
   ui.flyout.hidden = false;
   ui.row.setAttribute("aria-expanded", "true");
   if (phone.matches) {
@@ -302,7 +315,9 @@ document.addEventListener("pointerdown", event => {
 addEventListener("resize", () => place());
 phone.addEventListener("change", () => { if (open) closeFlyout(false); });
 document.addEventListener("jarvis:agents-changed", () => { if (started) poll(); });
+document.addEventListener("kairos:not-now", () => { if (started) refresh(); });
 document.addEventListener("visibilitychange", () => { if (started && !document.hidden) poll(); });
+document.addEventListener("kairos:settings-visibility", event => { if (started && !event.detail.open) poll(); });
 document.addEventListener("transitionend", event => { if (open && event.target?.id === "sidebar") place(); });
 
 function start() {
@@ -310,7 +325,7 @@ function start() {
   started = true;
   mount();
   if (!ui) { started = false; return; }
-  chatStream.subscribeAll(onChat);
+  chatStream.subscribeState(onChat);
   for (const { sessionId, ...entry } of chatStream.listInFlight()) if (entry.status === "processing") onChat(sessionId, entry);
   refresh();
   poll();
@@ -321,7 +336,7 @@ function sync() { start(); }
 export function init() {
   new MutationObserver(records => {
     for (const record of records) {
-      if (record.attributeName === "data-view" && started && ["chat", "forgeShell"].includes(root.dataset.view)) clearFinishedChats();
+      if (record.attributeName === "data-view" && started && ["chat", "home", "forgeShell"].includes(root.dataset.view)) clearFinishedChats();
     }
     sync();
   }).observe(root, { attributes: true, attributeFilter: ["class", "data-view"] });

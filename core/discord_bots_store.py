@@ -12,7 +12,7 @@ from typing import Optional
 
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
-from core.secret_storage import decrypt, encrypt
+from core.secret_storage import decrypt_for, encrypt_for
 
 BOTS_FILE = os.path.join(DATA_DIR, "discord_bots.json")
 
@@ -62,6 +62,23 @@ def _load() -> dict:
 CHANNEL_MODES = {"normal", "open", "silent"}
 
 
+def account_of(bot: dict) -> str:
+    """The account a Discord bot answers as (Multi-Account group 6: "channel bots answer as the account
+    that set them up"). One made before accounts had folders is the first admin's, where it always ran.
+    The gateways themselves stay one per bot for the whole install."""
+    from core import accounts
+    return bot.get("account") or accounts.local_account()
+
+
+def mine(bot: dict) -> bool:
+    """Whether a bot belongs to the account this work runs as."""
+    from core import accounts
+    try:
+        return account_of(bot) == accounts.effective_account()
+    except accounts.NoAccount:
+        return False
+
+
 def _masked(bot: dict) -> dict:
     return {
         "id": bot["id"],
@@ -69,6 +86,7 @@ def _masked(bot: dict) -> dict:
         "allowed_user_id": bot.get("allowed_user_id"),
         "model_endpoint_id": bot.get("model_endpoint_id"),
         "has_token": bool(bot.get("token_encrypted")),
+        "account": account_of(bot),
         # Per-Discord-channel overrides (David's ask 2026-09-10): "open"
         # answers anyone in that channel regardless of allowed_user_id;
         # "silent" never answers there at all, no matter who; anything not
@@ -79,6 +97,9 @@ def _masked(bot: dict) -> dict:
         # entry can be both "never talks back" and "where the daily brief
         # gets posted."
         "channels": bot.get("channels", []),
+        # The voice channel (in a server the bot is in) this bot may join to talk with its one allowed user. Off
+        # (None) until set; see services/discord_voice.py.
+        "voice_channel_id": bot.get("voice_channel_id"),
     }
 
 
@@ -94,10 +115,13 @@ def create_bot(name: str, token: str, allowed_user_id: Optional[str] = None,
                 model_endpoint_id: Optional[str] = None) -> dict:
     data = _load()
     bot_id = uuid.uuid4().hex[:12]
+    from core import accounts
+    account = accounts.effective_account()
     data[bot_id] = {
         "id": bot_id,
         "name": name,
-        "token_encrypted": encrypt(token),
+        "account": account,
+        "token_encrypted": encrypt_for(account, token),
         "allowed_user_id": allowed_user_id or None,
         "model_endpoint_id": model_endpoint_id or None,
     }
@@ -114,11 +138,25 @@ def update_bot(bot_id: str, name: Optional[str] = None, token: Optional[str] = N
     if name is not None:
         bot["name"] = name
     if token:
-        bot["token_encrypted"] = encrypt(token)
+        bot["token_encrypted"] = encrypt_for(account_of(bot), token)
     if allowed_user_id is not None:
         bot["allowed_user_id"] = allowed_user_id or None
     if model_endpoint_id is not None:
         bot["model_endpoint_id"] = model_endpoint_id or None
+    write_json_atomic(BOTS_FILE, data)
+    return _masked(bot)
+
+
+def set_voice_channel(bot_id: str, channel_id: Optional[str]) -> dict:
+    """Allow this bot to join one voice channel (its Discord ID, digits only), or turn voice off with an empty value."""
+    cleaned = str(channel_id or "").strip()
+    if cleaned and not cleaned.isdigit():
+        raise ValueError("A Discord channel ID is digits only.")
+    data = _load()
+    bot = data.get(bot_id)
+    if bot is None:
+        raise KeyError(f"no such bot: {bot_id}")
+    bot["voice_channel_id"] = cleaned or None
     write_json_atomic(BOTS_FILE, data)
     return _masked(bot)
 
@@ -183,4 +221,4 @@ def resolve_token(bot_id: str) -> Optional[str]:
     bot = get_bot(bot_id)
     if bot is None or not bot.get("token_encrypted"):
         return None
-    return decrypt(bot["token_encrypted"])
+    return decrypt_for(account_of(bot), bot["token_encrypted"])

@@ -1,0 +1,2 @@
+.own-view .own-card { padding: 16px; border: 1px dashed var(--text-faint); background: var(--bg); }
+.own-view .btn { padding: 4px 10px; border: 1px solid var(--text); background: transparent; color: var(--text); }

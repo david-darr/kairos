@@ -270,13 +270,14 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
   function kipDetails() {
     if (!kipHolder) {
       kipHolder = el('details', { class: 'bots-avatar-kip' }, [el('summary', { text: 'Kip look' })]);
-      mod().then(({ avatarPicker }) => {
+      // 2026-11-17: the Make a bot look picker (botsLookPicker.js), the same eight shapes and live preview as creation.
+      import('./botsLookPicker.js').then(({ lookPicker }) => {
         if (destroyed) return;
-        const picker = avatarPicker(state.agent.avatar || { id: state.agent.id, color: state.agent.color }, spec => {
+        const picker = lookPicker(state.agent.avatar || { id: state.agent.id, color: state.agent.color }, spec => {
           state.agent.avatar = spec;
           if (draft) host.dispatchEvent(new CustomEvent('bots-avatar-draft', { bubbles: true, detail: { avatar: spec } }));
           else ctx.update({ avatar: spec });
-        });
+        }, { size: 150, kip: state.agent.builtin === 'front_desk' });
         kipHolder.append(picker.root);
       });
     }
@@ -314,7 +315,7 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
     // App Settings sits outside the Bots shell, so this goes through the app's navigator, not ctx.navigate.
     const navigate = target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target }));
     const make = el('details', { class: 'bots-avatar-make' }, [el('summary', { text: 'Make a picture' }),
-      el('p', { class: 'bots-hint', text: 'Picture generation uses the image connection in Settings > Connections > Image generation.' }),
+      el('p', { class: 'bots-hint', text: 'Picture generation uses the image connection in Settings > Models and voice > Image generation.' }),
       button('Image generation settings', () => navigate({ tab: 'settings', section: 'images' }), { name: 'image-settings' }),
       state.provider === null ? el('p', { class: 'bots-hint', text: 'Checking...' })
         : state.provider.configured ? el('div', {}, [generateForm(), el('p', { class: 'bots-hint', text: `Using ${PROVIDER_KINDS.find(p => p.value === state.provider.kind)?.label || 'your image service'}, ${state.provider.model}.` })])

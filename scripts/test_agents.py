@@ -132,27 +132,28 @@ class ProfileAndSoulTests(AgentTestCase):
     def test_existing_bots_switch_to_ajar_on_upgrade(self):
         from services import agent_service as module
         from core.atomic_io import read_json, write_json_atomic
-        before = read_json(module.AGENTS_FILE, {})
-        self.addCleanup(write_json_atomic, module.AGENTS_FILE, before)
+        before = read_json(module.agents_file(), {})
+        self.addCleanup(write_json_atomic, module.agents_file(), before)
         stored = dict(before)
+        # Real bot ids (10 hex, bot_memory_store.BOT_ID since e3a1bf0c), so loading them does not log a failed memory migration.
         face = {'form': 'heart', 'color': '#4778FF', 'finish': 'matte', 'face': 'wink', 'accessory': 'bow'}
-        stored['old1'] = {'id': 'old1', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
-        stored['old2'] = {'id': 'old2', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
-        write_json_atomic(module.AGENTS_FILE, stored)
+        stored['01d0000001'] = {'id': '01d0000001', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
+        stored['01d0000002'] = {'id': '01d0000002', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
+        write_json_atomic(module.agents_file(), stored)
         upgraded = module.AgentService()
-        first, second = upgraded.get('old1'), upgraded.get('old2')
+        first, second = upgraded.get('01d0000001'), upgraded.get('01d0000002')
         self.assertEqual(first['avatar']['color'], '#B9D2E3', 'the dot face colour maps to the nearest pastel')
         self.assertEqual(first['avatar_legacy'], face, 'the old face is kept, unused')
         self.assertEqual(first['color'], '#b9d2e3', "the bot's colour follows its face")
         self.assertEqual(second['avatar']['color'], '#D99A92', 'a bot with no face keeps its own colour')
         self.assertNotIn('avatar_legacy', second)
-        self.assertTrue(all(module.is_ajar(agent['avatar']) for agent in read_json(module.AGENTS_FILE, {}).values()))
+        self.assertTrue(all(module.is_ajar(agent['avatar']) for agent in read_json(module.agents_file(), {}).values()))
         again = module.AgentService()
-        self.assertEqual(again.get('old1')['avatar'], first['avatar'], 'the migration runs once and is stable')
+        self.assertEqual(again.get('01d0000001')['avatar'], first['avatar'], 'the migration runs once and is stable')
 
     def soul_path(self):
-        from services.agent_service import AGENTS_DIR
-        return Path(AGENTS_DIR) / self.agent["id"] / "SOUL.md"
+        from services.agent_service import agents_dir
+        return Path(agents_dir()) / self.agent["id"] / "SOUL.md"
 
     def test_name_limit_and_existing_name(self):
         self.assertEqual(agent_service.update(self.agent["id"], name="N" * 40)["name"], "N" * 40)
@@ -197,8 +198,8 @@ class ProfileAndSoulTests(AgentTestCase):
         self.assertEqual(created.status_code, 200, created.text)
         self.addCleanup(self._remove, created.json()["id"])
         self.assertEqual(created.json()["soul"], "Start here.\n")
-        from services.agent_service import AGENTS_DIR
-        self.assertEqual((Path(AGENTS_DIR) / created.json()["id"] / "SOUL.md").read_bytes(), b"Start here.\n")
+        from services.agent_service import agents_dir
+        self.assertEqual((Path(agents_dir()) / created.json()["id"] / "SOUL.md").read_bytes(), b"Start here.\n")
 
     def test_soul_limit_counts_complete_utf8_bytes(self):
         text = "é" * 12000
@@ -507,6 +508,10 @@ class RunTests(AgentTestCase):
                              "stopped" if outcome == "cancelled" else outcome)
             await task_scheduler.start_run(goal)
             self.assertEqual(agent_service.runs_today(self.agent["id"]), 2)
+            # Counted from the stored records: list_runs() decorates every run in the install, and the bot
+            # list asks this twice a bot (100-bot scale test, 2026-11-10).
+            with patch.object(task_service, "list_runs", side_effect=AssertionError("counted through list_runs")):
+                self.assertEqual(agent_service.runs_today(self.agent["id"]), 2)
             self.assertEqual(agent_service._reservations, {})
             self.assertFalse(agent_service.can_run(self.agent["id"])[0], "the cap keeps its meaning")
 
@@ -843,7 +848,8 @@ class RunTests(AgentTestCase):
         prompt = FakeBrain.prompts[0]
         for part in ("You are Scout", "Watches job postings", "Be brief.", "remote roles only", "do Find postings"):
             self.assertIn(part, prompt)
-        self.assertIn("<agent_notes>", prompt, "notes are fenced as data")
+        self.assertIn("your own notebook", prompt, "notes are fenced as data")
+        self.assertNotIn("<agent_notes>", prompt, "the notes are read once, as the notebook, not twice")
 
     def test_a_turned_off_agent_neither_runs_cards_nor_goals(self):
         card = self.card()
@@ -874,8 +880,10 @@ class RunTests(AgentTestCase):
         self.assertEqual(agent_service.inbox(self.agent["id"]), [], "silence: no inbox item")
         self.run_goal(goal)
         self.run_goal(goal)
-        reports = [i["body"] for i in agent_service.inbox(self.agent["id"])]
-        self.assertEqual(len(reports), 2, "a real report, and a reply only quoting the marker")
+        # 2026-11-17: the same routine's second report updates its unopened one instead of adding a row.
+        items = agent_service.inbox(self.agent["id"])
+        self.assertEqual([(i["body"], i["run_count"]) for i in items], [("I found nothing; I would normally say [SILENT] here.", 2)],
+                         "a real report, then a reply only quoting the marker, as one report that ran twice")
         self.assertEqual(len(task_service.list_runs(goal["id"])), 3, "every check is in the history")
         self.assertIn("reply with exactly [SILENT]", FakeBrain.prompts[0])
 
@@ -966,18 +974,22 @@ class AutoModeTests(AgentTestCase):
 
         def not_admin():
             raise HTTPException(status_code=403, detail="admin only")
+        def signed_out():
+            raise HTTPException(status_code=401, detail="authentication required")
+        # Phase 4c: every account has its own bots, so a signed-in non-admin may make one (held at Ask without
+        # machine access); nobody signed in may not, and the install's avatar image provider stays admin.
+        locked.dependency_overrides[require_user] = signed_out
         locked.dependency_overrides[require_admin] = not_admin
         client = TestClient(locked)
-        self.assertEqual(client.post("/api/agents", json={"name": "Rogue"}).status_code, 403)
-        self.assertEqual(client.post(f"/api/agents/{self.agent['id']}/cards", json={"name": "x", "prompt": "y"}).status_code, 403)
+        self.assertEqual(client.post("/api/agents", json={"name": "Rogue"}).status_code, 401)
+        self.assertEqual(client.post(f"/api/agents/{self.agent['id']}/cards", json={"name": "x", "prompt": "y"}).status_code, 401)
+        self.assertEqual(client.put("/api/agents/avatar-provider", json={"provider": "x", "api_key": "y"}).status_code, 403)
 
-    def test_only_an_admin_can_direct_an_agents_work_through_tasks(self):
-        """Regression, 2026-10-13. /api/agents is admin-only because agents
-        run in Auto, so whoever directs them approves everything they do. The
-        generic /api/tasks routes took only require_user and never checked
-        admin, and an agent's goals and cards carry no owner or admin_only, so
-        a non-admin could run, stop, edit, re-status or delete an agent's work
-        through them and have it self-approve."""
+    def test_a_member_directs_their_own_bots_work_through_tasks(self):
+        """Was admin-only (regression of 2026-10-13: bots ran in Auto and tasks were shared). Since
+        multi-account phase 4 every task lives in its owner's account, so the task routes no longer ask
+        for admin: a member reaches only their own bots' work, and a bot in an account without machine
+        access is capped at "ask" (core/bot_policy.py, covered in scripts/test_accounts.py)."""
         from fastapi import HTTPException
         from routes import task_routes
         mine = task_service.create_task("Mine", "ordinary work", "card")
@@ -993,23 +1005,14 @@ class AutoModeTests(AgentTestCase):
         def not_admin(request):
             raise HTTPException(status_code=403, detail="admin privileges required")
 
-        # Patched at the guard's own boundary rather than through
-        # dependency_overrides: the guard calls require_admin directly (a
-        # FastAPI override only intercepts Depends), and this suite runs with
-        # no accounts configured, where require_admin passes for everyone.
-        # Who counts as an admin is covered by the auth tests; what is under
-        # test here is that agent-owned work consults that check at all.
         with patch.object(task_routes, "require_admin", not_admin):
             for method, path, body in (
-                ("post", f"/api/tasks/{agents['id']}/run", None),
-                ("post", f"/api/tasks/{agents['id']}/stop", None),
                 ("post", f"/api/tasks/{agents['id']}/status", {"status": "ready"}),
-                ("patch", f"/api/tasks/{agents['id']}", {"name": "hijacked"}),
-                ("delete", f"/api/tasks/{agents['id']}", None),
+                ("patch", f"/api/tasks/{agents['id']}", {"name": "renamed by its owner"}),
             ):
                 response = getattr(client, method)(path, **({"json": body} if body else {}))
-                self.assertEqual(response.status_code, 403, f"{method} {path} -> {response.status_code}")
-        self.assertEqual(task_service.get_task(agents["id"])["name"], "Theirs", "nothing was changed")
+                self.assertNotEqual(response.status_code, 403, f"{method} {path} -> {response.status_code}")
+        self.assertEqual(task_service.get_task(agents["id"])["name"], "renamed by its owner")
 
         # An ordinary task is untouched by this: a non-admin still owns it.
         self.assertEqual(client.patch(f"/api/tasks/{mine['id']}", json={"name": "Renamed"}).status_code, 200)
@@ -1304,8 +1307,9 @@ class TopicAndRecallTests(AgentTestCase):
                 self.assertIn("hiring: Hiring process", prompt)
                 self.assertIn("other thread statement", prompt)
             else:
-                self.assertNotIn("hiring: Hiring process", prompt, kind)
                 self.assertNotIn("other thread statement", prompt, kind)
+                # An unattended run reads the topic list as part of its notebook, as a chat does (kind "background").
+                self.assertEqual("hiring: Hiring process" in prompt, kind in ("scheduled", "webhook"), kind)
 
     def test_linked_teammate_can_open_a_named_topic_without_automatic_recall(self):
         from core.swarm.tools import ToolService

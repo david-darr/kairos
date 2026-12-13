@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_home_week as base  # noqa: E402  (sets up the isolated data dir)
 from core import session_manager_store as store  # noqa: E402
 from core.atomic_io import write_json_atomic  # noqa: E402
-from services.task_service import TASKS_FILE, TASK_RUNS_FILE  # noqa: E402
+from services.task_service import tasks_file, runs_file  # noqa: E402
 
 stamp = base.stamp
 
@@ -31,39 +31,39 @@ class DstWeek(base.unittest.IsolatedAsyncioTestCase):
     async def test_fall_back_week_keeps_seven_days_and_am_pm_edges(self):
         if round(local_day_hours('2026-11-01')) != 25:
             self.skipTest('local zone has no fall-back on 2026-11-01')
-        # Week of Mon 2026-10-26 .. Sun 2026-11-01 holds the 25-hour Sunday.
-        self.session('a', 'alice', [('user', stamp('2026-10-25', 23, 59)), ('user', stamp('2026-10-26', 0, 0)),
-                                    ('user', stamp('2026-11-01', 0, 30)), ('user', stamp('2026-11-01', 11, 59)),
-                                    ('user', stamp('2026-11-01', 12, 0)), ('user', stamp('2026-11-01', 23, 59)),
-                                    ('user', stamp('2026-11-02', 0, 0))])
-        data = await self.week('2026-10-28')
-        self.assertEqual((data['start'], data['end']), ('2026-10-26', '2026-11-01'))
+        # Week of Sun 2026-11-01 .. Sat 2026-11-07: the 25-hour Sunday is its first day.
+        self.session('a', 'alice', [('user', stamp('2026-10-31', 23, 59)), ('user', stamp('2026-11-01', 0, 30)),
+                                    ('user', stamp('2026-11-01', 11, 59)), ('user', stamp('2026-11-01', 12, 0)),
+                                    ('user', stamp('2026-11-01', 23, 59)), ('user', stamp('2026-11-07', 23, 59)),
+                                    ('user', stamp('2026-11-08', 0, 0))])
+        data = await self.week('2026-11-04')
+        self.assertEqual((data['start'], data['end']), ('2026-11-01', '2026-11-07'))
         self.assertEqual([s['date'] for s in data['slots'][::2]],
-                         ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01'])
+                         ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'])
         # One session counts once per half day: 00:30 and 11:59 are one morning, 12:00 and 23:59 one afternoon.
-        self.assertEqual([data['slots'][i]['chats'] for i in (0, 12, 13)], [1, 1, 1])
-        self.assertEqual(data['totals']['chats'], 3)  # excludes the Sunday before and Monday after
+        self.assertEqual([data['slots'][i]['chats'] for i in (0, 1, 13)], [1, 1, 1])
+        self.assertEqual(data['totals']['chats'], 3)  # excludes the Saturday before and Sunday after
 
     async def test_spring_forward_week_skips_no_slot(self):
         if round(local_day_hours('2026-03-08')) != 23:
             self.skipTest('local zone has no spring-forward on 2026-03-08')
         self.session('a', 'alice', [('user', stamp('2026-03-08', 1, 59)), ('user', stamp('2026-03-08', 3, 30)),
-                                    ('user', stamp('2026-03-08', 12, 0)), ('user', stamp('2026-03-09', 0, 0)),
-                                    ('user', stamp('2026-03-01', 23, 59))])
-        data = await self.week('2026-03-04')
-        self.assertEqual((data['start'], data['end']), ('2026-03-02', '2026-03-08'))
+                                    ('user', stamp('2026-03-08', 12, 0)), ('user', stamp('2026-03-15', 0, 0)),
+                                    ('user', stamp('2026-03-07', 23, 59))])
+        data = await self.week('2026-03-11')
+        self.assertEqual((data['start'], data['end']), ('2026-03-08', '2026-03-14'))
         self.assertEqual(len(data['slots']), 14)
-        self.assertEqual([data['slots'][i]['chats'] for i in (12, 13)], [1, 1])
-        self.assertEqual(data['totals']['chats'], 2)  # excludes Mar 1 and Mar 9
+        self.assertEqual([data['slots'][i]['chats'] for i in (0, 1)], [1, 1])
+        self.assertEqual(data['totals']['chats'], 2)  # excludes Mar 7 and Mar 15
 
     async def test_run_on_the_dst_sunday_lands_in_its_half_day(self):
         if round(local_day_hours('2026-11-01')) != 25:
             self.skipTest('local zone has no fall-back on 2026-11-01')
-        write_json_atomic(TASKS_FILE, {'a': {'owner_user': 'alice'}})
-        write_json_atomic(TASK_RUNS_FILE, [{'task_id': 'a', 'started_at': stamp('2026-11-01', 5)},
+        write_json_atomic(tasks_file(), {'a': {'owner_user': 'alice'}})
+        write_json_atomic(runs_file(), [{'task_id': 'a', 'started_at': stamp('2026-11-01', 5)},
                                          {'task_id': 'a', 'started_at': stamp('2026-11-01', 18)}])
         data = await self.week('2026-11-01')
-        self.assertEqual([data['slots'][i]['agent_runs'] for i in (12, 13)], [1, 1])
+        self.assertEqual([data['slots'][i]['agent_runs'] for i in (0, 1)], [1, 1])
         self.assertEqual(data['busiest'], 'Sun')
 
     async def test_totals_always_match_the_slots(self):
@@ -84,8 +84,8 @@ class DstWeek(base.unittest.IsolatedAsyncioTestCase):
         import time
         for i in range(1500):
             self.session(f'bulk-{i}', 'alice', [('user', stamp('2026-10-19', 8) + k * 3600 * 7) for k in range(12)])
-        write_json_atomic(TASKS_FILE, {'a': {'owner_user': 'alice'}})
-        write_json_atomic(TASK_RUNS_FILE, [{'task_id': 'a', 'started_at': stamp('2026-10-19', 9) + k * 120} for k in range(3000)])
+        write_json_atomic(tasks_file(), {'a': {'owner_user': 'alice'}})
+        write_json_atomic(runs_file(), [{'task_id': 'a', 'started_at': stamp('2026-10-19', 9) + k * 120} for k in range(3000)])
         started = time.perf_counter()
         data = await self.week()
         elapsed = time.perf_counter() - started

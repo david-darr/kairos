@@ -66,7 +66,8 @@ async def main():
         row(f"OpenAI-format, {name}: small window core + bridge ({len(small)})", small)
     claude = [(s.name, s.description, s.schema) for s in tool_registry.specs(tool_registry.CLAUDE, True)]
     row(f"Claude hive-mind MCP list (admin), {len(claude)} tools, listed once by Claude Code's own deferral", claude)
-    row("Codex command list in its system prompt (admin)", system_prompt._codex_commands(True, False))
+    row("Codex developer instructions (admin, Base; commands via --help)",
+        system_prompt.for_codex(sys.executable, "hive_mind_cli.py", True, integration_ids=[]))
     row("bridge schemas alone (3 tools, byte-stable, cached)", tool_search.bridge_schemas())
 
     print("\n== system prompts")
@@ -94,7 +95,7 @@ async def main():
 
     print("\n== skills: what reaches the model")
     for count in (10, 100, 300):
-        os.makedirs(skills_service.SKILLS_DIR, exist_ok=True)
+        os.makedirs(skills_service.skills_dir(), exist_ok=True)
         existing = len(skills_service.list_skills())
         for i in range(existing, count):
             skills_service.create_skill(f"bench-skill-{i}", f"Procedure number {i} for bench topic {i % 7}", "## When to Use\nWhen the bench asks.\n\n" + ("Step. " * 400))

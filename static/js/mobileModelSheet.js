@@ -31,7 +31,9 @@ export function renderMobileCatalogMenu(menu, { endpoints, endpointId, model, ef
   const fragment = document.createDocumentFragment();
   const connections = el('div', { class: 'model-connection-list' });
   for (const endpoint of endpoints) {
-    const row = button(endpoint.name, () => onConnection(endpoint.id), `model-picker-item model-connection-item${endpoint.id === endpointId ? ' active' : ''}`);
+    // The sign-in, when the profile has more than one and the name does not already say it (Settings > Models and connections).
+    const signIn = endpoint.sign_in && !String(endpoint.name || '').includes(endpoint.sign_in) ? ` · ${endpoint.sign_in}` : '';
+    const row = button(endpoint.name + signIn, () => onConnection(endpoint.id), `model-picker-item model-connection-item${endpoint.id === endpointId ? ' active' : ''}`);
     row.dataset.endpointId = endpoint.id;
     row.dataset.endpointName = endpoint.name;
     row.dataset.provider = endpoint.provider || ({ claude_cli: 'Claude', codex_cli: 'Codex', antigravity_cli: 'Antigravity', api: 'API connections' }[endpoint.kind] || endpoint.kind);
@@ -111,6 +113,14 @@ async function loadAccount(card) {
 // The live desktop picker remains the source of truth. Its buttons still run
 // refreshModelPicker/save and server validation; options click real effort
 // buttons, and the permission select itself moves into the pushed page.
+// The control focus goes back to when the sheet closes: what had focus when it opened (the chat tools button, say) or the trigger, whichever has a
+// box on screen; the model button itself is hidden on phones, so the chat's visible tools button is the last resort.
+function visibleOpener(trigger) {
+  const shown = node => !!node && node.isConnected && node !== document.body && node.getClientRects().length > 0 && node.offsetWidth > 1 && node.offsetHeight > 1 && getComputedStyle(node).visibility !== 'hidden';
+  return [document.activeElement, trigger, trigger.closest('.chat-header-model, .model-pill')?.querySelector('button'),
+    document.querySelector('.chat-phone-tools > button')].find(shown) || trigger;
+}
+
 export function mountMobileModelSheet({ trigger, menu, permission }) {
   const menuRole = menu.getAttribute('role'), originalControls = trigger.getAttribute('aria-controls');
   const originallyHidden = menu.hidden;
@@ -357,7 +367,7 @@ export function mountMobileModelSheet({ trigger, menu, permission }) {
     menu.removeAttribute('role');
     trigger.setAttribute('aria-expanded', 'true');
     arming = true; setTimeout(() => { arming = false; }, 0);
-    sheet = openMobileSheet({ title: 'Model', content: root, opener: trigger, onClose: () => {
+    sheet = openMobileSheet({ title: 'Model', content: root, opener: visibleOpener(trigger), onClose: () => {
       restoreOptions();
       menu.querySelectorAll('[hidden]').forEach(node => { if (node.matches('.model-connection-item, .model-catalog-item')) node.hidden = false; });
       menu.querySelectorAll('.ms-provider-heading, .ms-default-badge').forEach(node => node.remove());

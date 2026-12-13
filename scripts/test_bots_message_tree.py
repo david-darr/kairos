@@ -64,6 +64,19 @@ class LegacyUpgradeTests(unittest.TestCase):
         self.assertIsNone(stored["messages"][0]["parent_id"])
         self.assertEqual(stored["thread"]["active_leaf_id"], stored["messages"][0]["bot_message_id"])
 
+    def test_a_lost_or_empty_leaf_points_at_the_newest_message_again(self):
+        # 2026-11-17: a bot thread whose leaf was empty or named a missing message came up blank.
+        sid = self.make(3)
+        newest = tree.ensure(sid)["messages"][-1]["bot_message_id"]
+        for broken in (None, "gone"):
+            with sstore.transaction():
+                session = sstore.get_session(sid)
+                session["thread"]["active_leaf_id"] = broken
+                sstore.save_session(session)
+            healed = tree.ensure(sid)
+            self.assertEqual(healed["thread"]["active_leaf_id"], newest, broken)
+            self.assertEqual(len(tree.ancestry(healed)), 3, broken)
+
     def test_an_invalid_ancestry_is_refused(self):
         sid = self.make(2)
         session = tree.ensure(sid)

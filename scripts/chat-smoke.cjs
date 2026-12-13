@@ -99,6 +99,7 @@ function liveStream(sid, text) {
   };
   return { write, end(raw = '') { if (raw) write(raw); if (!ended) finish('failed', 'Connection ended early.'); }, stop() { finish('stopped'); } };
 }
+const mermaidLoads = { failing: 0, asked: [] };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/') {
@@ -106,8 +107,8 @@ const server = http.createServer(async (req, res) => {
     // Mirrors core/middleware.py's real header, frame-src included — the
     // whole point of reproducing it here is that a CSP difference between
     // fixture and product hides exactly this class of bug.
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https:");
-    res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/chat.css"><link rel="stylesheet" href="/static/css/mascot.css"><link rel="stylesheet" href="/static/css/redesign-chat.css"><link rel="stylesheet" href="/static/css/redesign-sidebar.css"></head><body><div id="view-content" class="view active" style="height:100vh"></div></body></html>'); return;
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-src 'self' https:");  // img-src as core/middleware.py
+    res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/chat.css"><link rel="stylesheet" href="/static/css/mascot.css"><link rel="stylesheet" href="/static/css/redesign-chat.css"><link rel="stylesheet" href="/static/css/redesign-sidebar.css"><link rel="stylesheet" href="/static/css/media-viewer.css"></head><body><div id="view-content" class="view active" style="height:100vh"></div></body></html>'); return;
   }
   if (url.pathname.startsWith('/api/')) {
     let body = ''; for await (const chunk of req) body += chunk;
@@ -133,6 +134,15 @@ const server = http.createServer(async (req, res) => {
       return json(id === 'openai' ? apiCatalog : catalog[models.find(m => m.id === id)?.kind] || []);
     }
     if (url.pathname === '/api/models') return json(models);
+    if (url.pathname === '/api/models/quotas') {
+      // Every model has a row (the Model usage button under the prompt needs one to show); the CLIs have a quota too.
+      const at = Date.now() / 1000, windows = [{ name: '5-hour', used_percent: 34, resets_at: at + 3600 }, { name: 'Weekly', used_percent: 61, resets_at: at + 86400 * 3 }];
+      return json({ providers: [], models: models.map(m => {
+        const provider = { claude_cli: 'claude', codex_cli: 'codex' }[m.kind] || null;
+        return { ...m, provider, status: 'connected', account: null, quota: provider ? { provider, status: 'ok', windows, updated_at: at, note: '' } : null,
+          recorded: { today_tokens: 0, week_tokens: 0, total_tokens: 1200 } };
+      }) });
+    }
     if (url.pathname.endsWith('/permission-mode')) return json({ mode: data.mode });
     if (url.pathname === '/api/auth/status') return json({ auth_enabled: false, setup_required: false, username: 'Alex', is_admin: true });
     if (url.pathname === '/api/models/choices') return json(models.map(m => ({ ...m, supports_images: m.kind !== 'local' })));
@@ -159,7 +169,7 @@ const server = http.createServer(async (req, res) => {
       }
       return json(Object.values(chats));
     }
-    const match = url.pathname.match(/^\/api\/sessions\/([^/]+)(\/model|\/context|\/open-mic|\/rewind)?$/);
+    const match = url.pathname.match(/^\/api\/sessions\/([^/]+)(\/model|\/context|\/usage|\/open-mic|\/rewind)?$/);
     if (match) {
       const chat = chats[match[1]];
       if (match[2] === '/rewind') {
@@ -181,6 +191,11 @@ const server = http.createServer(async (req, res) => {
         return json(data.active ? { open_mic: true } : { open_mic: false, summarised: false, reason: 'too short to summarise' });
       }
       if (match[2] === '/context') return json(chat.context_state ? { available: true, ...chat.context_state } : { available: false });
+      // The usage meter (Session Usage and Model Tracking, unit 1): sums from the chat's runs.
+      if (match[2] === '/usage') {
+        if (!chat.usage) { res.statusCode = 404; return json({ detail: 'session not found' }); }
+        return json({ ...chat.usage, context: chat.context_state || null });
+      }
       return json(chat);
     }
     // Structured Office contents, shaped exactly like core/office_preview.py's
@@ -244,22 +259,28 @@ const server = http.createServer(async (req, res) => {
   }
   const target = path.resolve(root, '.' + url.pathname);
   if (!target.startsWith(path.join(root, 'static') + path.sep)) { res.writeHead(404); res.end(); return; }
+  if (url.pathname === '/static/js/vendor/mermaid-vendor.js') {
+    mermaidLoads.asked.push(url.search);
+    if (mermaidLoads.failing-- > 0) { res.writeHead(503); res.end(); return; }   // a load that fails, for the retry check
+  }
   try {
     res.setHeader('Content-Type', { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(target)] || 'application/octet-stream');
     res.end(fs.readFileSync(target));
   } catch { res.writeHead(404); res.end(); }
 });
 const delay = ms => new Promise(r => setTimeout(r, ms));
-app.setPath('userData', path.join(root, 'data', 'chat-smoke-profile'));
+app.setPath('userData', require('./run-isolation.cjs').perRunDir(path.join(root, 'data', 'chat-smoke-profile'), { removeAtExit: true }));  // per run (2026-12-10)
 app.whenReady().then(async () => {
   fs.mkdirSync(output, { recursive: true });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !details.url.startsWith(base + '/') && !details.url.startsWith('about:') && !details.url.startsWith('data:') }));
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
-  win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message); });
+  // Each error names the step that was running (2026-12-07: a rare ResizeObserver loop, seen only on a busy machine, gave no clue where).
+  let step = '';
+  win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message + (step ? ' (during: ' + step.slice(0, 160) + ')' : '')); });
   const js = async code => {
-    let timer;
+    step = code; let timer;
     try { return await Promise.race([win.webContents.executeJavaScript(code), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Renderer timeout: ' + code)), 10000); })]); }
     catch (error) { throw new Error(error.message + '\nRenderer expression: ' + code); }
     finally { clearTimeout(timer); }
@@ -318,12 +339,13 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelectorAll('.chat-file-row').length===3");
     assert.equal(await js("document.querySelectorAll('.artifact-panel:not(.chat-files-panel)').length"), 0);
     await js("document.querySelector('[aria-label=\"Close chat files\"]').click()");
-    await js("(async () => { const host=document.createElement('div'); host.id='library-smoke'; host.hidden=true; document.body.append(host); await import('/static/js/views/library.js').then(m=>m.render(host)); })()");
+    await js("(async () => { const host=document.createElement('div'); host.id='library-smoke'; host.hidden=true; document.body.append(host); await import('/static/js/views/library.js').then(m=>m.render(host, null, { section: 'documents' })); })()");
     await waitFor("document.querySelectorAll('#library-smoke .library-chat-files .document-card').length===3");
     assert.equal(await js("document.querySelector('#library-smoke .library-chat-heading').textContent"), 'A focused workspace');
     await js("{ const input=document.querySelector('#library-smoke input[placeholder^=\"Search documents\"]'); input.value='notes.md'; input.dispatchEvent(new Event('input')); }");
     await waitFor("document.querySelectorAll('#library-smoke .library-chat-files .document-card').length===1");
-    assert.ok(await js("document.querySelector('#library-smoke #library-grid').textContent.includes('No documents match')"));
+    // The documents grid searches the server (refreshGrid); the chat files above filter at once. Wait for the grid.
+    await waitFor("document.querySelector('#library-smoke #library-grid').textContent.includes('No documents match')");
     await js("document.querySelector('#library-smoke').remove()");
     await js("document.querySelector('#chat-messages').scrollTop=0");
     await capture('desktop-chat');
@@ -350,10 +372,10 @@ app.whenReady().then(async () => {
     // The popout opens over the header button, so it closes from its own × (or Escape, or outside).
     await click('#rd-history [aria-label="Close chat history"]');
     await waitFor("!document.querySelector('#rd-history') && document.querySelector('#chat-sessions').inert && document.querySelector('#chat-history-toggle').getAttribute('aria-expanded') === 'false'");
-    // Header pane toggles (desktop redesign): Documents and Browser always, Design, Background tasks
+    // Header pane toggles (desktop redesign): Makes (designs and files in one pane) and Browser always, Background tasks
     // and Computer only when there is something to open; each reflects its pane being open.
     const paneButtons = () => js("[...document.querySelectorAll('.chat-pane-toolbar .chat-pane-icon')].filter(b => !b.hidden).map(b => b.getAttribute('aria-label') + ':' + b.getAttribute('aria-pressed'))");
-    assert.ok((await paneButtons()).includes('Documents:false') && (await paneButtons()).includes('Browser:false'), 'Documents and Browser toggles show in the header');
+    assert.ok((await paneButtons()).includes('Makes:false') && (await paneButtons()).includes('Browser:false'), 'Makes and Browser toggles show in the header: ' + JSON.stringify(await paneButtons()));
     await js("document.querySelector('.chat-pane-icon[aria-label=Browser]').click()");
     await waitFor("document.querySelector('.chat-pane-icon[aria-label=Browser]').getAttribute('aria-pressed') === 'true'");
     await js("document.querySelector('.chat-pane-icon[aria-label=Browser]').click()");
@@ -423,31 +445,149 @@ app.whenReady().then(async () => {
     await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='CLI default'");
 
     // -- context meter --------------------------------------------------
-    // Hidden entirely until the server reports a real measurement.
-    assert.ok(await js("document.querySelector('#context-pill').hidden"));
+    // The context reading is one line in the Model usage popover (the Context pill under the prompt is gone, 2026-12-04):
+    // absent until the server reports a real measurement.
+    const withRing = async (fn) => {
+      await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
+      await js("document.querySelector('.usage-ring-pop').hidden && document.querySelector('.usage-ring').click()");
+      await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+      try { return await fn(); } finally { await js("document.querySelector('.usage-ring-pop').hidden || document.querySelector('.usage-ring').click()"); }
+    };
+    const ctx = "document.querySelector('.usage-ring-pop .usage-ring-context')";
+    assert.equal(await js("document.querySelector('#context-pill')"), null, 'there is no Context pill');
+    await withRing(async () => assert.equal(await js(ctx), null, 'no reading, no context line'));
     chats.s1.context_state = { used_tokens: 45000, capacity_tokens: 90000, percent: 50, estimated_capacity: false, capacity_source: 'cli_cache', model: 'catalog-astra' };
     await win.loadURL(base); await mount();
-    await waitFor("!document.querySelector('#context-pill').hidden");
-    assert.equal(await js("document.querySelector('.context-text').textContent"), '50%');
-    assert.equal(await js("document.querySelector('#context-pill').dataset.level"), 'ok');
-    assert.equal(await js("document.querySelector('.context-ring-fill').getAttribute('stroke-dasharray')"), '50 100');
-    assert.ok(await js("document.querySelector('#context-pill').title.includes('reported by the provider')"));
+    await withRing(async () => {
+      await waitFor(`!!${ctx}`);
+      assert.equal(await js(`${ctx}.querySelector('.usage-ring-ctx-value').textContent`), '50%');
+      assert.equal(await js(`${ctx}.dataset.level`), 'ok');
+      assert.equal(await js(`${ctx}.querySelector('.usage-ring-ctx-detail').textContent`), '45,000 of 90,000 tokens');
+      assert.equal(await js(`${ctx}.querySelector('.usage-ring-ctx-bar i').style.width`), '50%');
+      assert.ok(await js(`${ctx}.title.includes('reported by the provider')`));
+    });
     // A real reading with no published capacity shows the token count and
     // deliberately no percentage.
     chats.s1.context_state = { used_tokens: 4200, capacity_tokens: null, percent: null, estimated_capacity: false, capacity_source: null, model: 'unlisted' };
     await win.loadURL(base); await mount();
-    await waitFor("document.querySelector('.context-text').textContent==='4.2k ctx'");
-    assert.equal(await js("document.querySelector('.context-ring')"), null);
-    assert.ok(await js("document.querySelector('#context-pill').title.includes('No context capacity is published')"));
+    await withRing(async () => {
+      await waitFor(`!!${ctx} && ${ctx}.querySelector('.usage-ring-ctx-value').textContent==='4.2k'`);
+      assert.equal(await js(`${ctx}.querySelector('.usage-ring-ctx-bar')`), null);
+      assert.ok(await js(`${ctx}.title.includes('No context capacity is published')`));
+    });
     // A high reading is flagged visually without changing the number.
     chats.s1.context_state = { used_tokens: 87000, capacity_tokens: 90000, percent: 96.7, estimated_capacity: true, capacity_source: 'curated', model: 'catalog-astra' };
     await win.loadURL(base); await mount();
-    await waitFor("document.querySelector('#context-pill').dataset.level==='high'");
-    assert.equal(await js("document.querySelector('.context-text').textContent"), '96.7%');
-    assert.ok(await js("document.querySelector('#context-pill').title.includes('estimated capacity')"));
+    await withRing(async () => {
+      await waitFor(`!!${ctx} && ${ctx}.dataset.level==='high'`);
+      assert.equal(await js(`${ctx}.querySelector('.usage-ring-ctx-value').textContent`), '96.7%');
+      assert.ok(await js(`${ctx}.title.includes('estimated capacity')`));
+    });
+    // Chat details (the popover's button) opens the usage meter: the chat's recorded figures, n/a where a provider reported nothing.
+    chats.s1.context_state = { used_tokens: 45000, capacity_tokens: 90000, percent: 50, estimated_capacity: false, capacity_source: 'cli_cache', model: 'catalog-astra' };
+    chats.s1.usage = { session_id: 's1', source: 'runs', turns: 4, runs: 5, reported_runs: 4, input_tokens: 120000, fresh_input_tokens: 24000, output_tokens: 3400,
+      cache_read_tokens: 96000, cache_write_tokens: null, total_tokens: 123400, cache_hit_percent: 80, tool_calls: 6, compactions: 1,
+      helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: 'r9', ttft_seconds: 0.84, tokens_per_second: null, fresh_input_tokens: 134, cache_write_tokens: 503, cache_read_tokens: 44400, output_tokens: 900 },
+      model: { model: 'catalog-astra', provider: 'Claude', kind: 'claude_cli', context_window: 90000, context_window_estimated: false } };
+    await win.loadURL(base); await mount();
+    await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
+    const openDetails = async () => {
+      await js("document.querySelector('.usage-ring-pop').hidden && document.querySelector('.usage-ring').click()");
+      await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+      await js("document.querySelector('.usage-ring-details').click()");
+    };
+    await openDetails();
+    await waitFor("!!document.querySelector('#usage-meter .usage-meter-rows')");
+    const meter = await js("Object.fromEntries([...document.querySelectorAll('#usage-meter .usage-meter-row')].map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent]))");
+    assert.equal(meter['Fresh input'], '24,000');
+    assert.deepEqual(await js("[...document.querySelectorAll('.usage-reply-rows dd')].map(n => n.textContent)"), ['134', '503', '44,400', '900']);
+    assert.equal(meter['Cache write'], 'n/a', 'unreported is n/a, never 0');
+    assert.equal(meter['Cache hit'], '80%');
+    assert.equal(meter['Speed'], 'n/a', 'a whole-piece reply has no rate');
+    assert.equal(meter['First output'], '0.84 s');
+    assert.equal(meter['Model'], 'catalog-astra');
+    assert.equal(meter['Context window'], '90K');
+    assert.ok(await js("document.querySelector('#usage-meter .usage-meter-note').textContent.includes('4 of 5')"));
+    assert.equal(await js("document.querySelector('#usage-meter .usage-context-used').textContent"), '45K');
+    assert.equal(await js("document.querySelector('#usage-meter .usage-context-percent').textContent"), '50%');
+    assert.equal(await js("document.querySelectorAll('#usage-meter .usage-context-segment').length"), 1);
+    assert.ok(await js("!!document.querySelector('#usage-meter .usage-meter-compact')"), 'Compact is offered in the meter');
+    assert.equal(await js("document.querySelector('.usage-ring').getAttribute('aria-expanded')"), 'true');
+    assert.ok(await js("(() => { const r=document.querySelector('#usage-meter').getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth+1 && r.bottom <= innerHeight+1; })()"), 'meter stays on screen');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+    await waitFor("!document.querySelector('#usage-meter')");
+    // A local/API chat's window split by part (unit 5): one bar, a row per part, estimates marked.
+    // (A Claude Code or Codex chat builds its own requests, so it shows only the engine's parts: see the CLI case below, b43a0b20.)
+    const cliModel = chats.s1.usage.model;
+    chats.s1.usage.model = { ...cliModel, provider: 'Local', kind: 'local' };
+    chats.s1.context_state = { ...chats.s1.context_state, parts: [
+      { key: 'system', label: 'System prompt', tokens: 2100, estimated: true }, { key: 'tools', label: 'Tool definitions', tokens: 3600, estimated: true },
+      { key: 'memory', label: 'Memory and skills', tokens: 900, estimated: true }, { key: 'conversation', label: 'Conversation', tokens: 38400, estimated: true }] };
+    await openDetails();
+    await waitFor("document.querySelectorAll('#usage-meter .usage-context-segment').length===4");
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-context-part')].map(p => p.querySelector('.usage-context-label').textContent + ' ' + p.querySelector('.usage-context-tokens').textContent)"),
+      ['System prompt ~2.1K', 'Tool definitions ~3.6K', 'Memory and skills ~900', 'Conversation ~38K']);
+    await capture('chat-details-breakdown');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+    await waitFor("!document.querySelector('#usage-meter')");
+    // A Claude Code chat: the bar and rows are the engine's own parts; what Kairos sends is listed beside them, never in the bar;
+    // the Kairos estimate (`parts`) is ignored because the engine builds its own requests.
+    chats.s1.usage.model = cliModel;
+    chats.s1.context_state = { ...chats.s1.context_state,
+      engine_parts: [{ key: 'system', label: 'System prompt', tokens: 8000 }, { key: 'messages', label: 'Messages', tokens: 30000 }],
+      kairos_parts: [{ key: 'instructions', label: 'Kairos instructions', tokens: 1200, estimated: false }] };
+    await openDetails();
+    await waitFor("document.querySelectorAll('#usage-meter .usage-context-segment').length===2");
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-context-part')].map(p => p.querySelector('.usage-context-label').textContent + ' ' + p.querySelector('.usage-context-tokens').textContent)"),
+      ['System prompt 8.0K', 'Messages 30K', 'Kairos instructions 1.2K']);
+    assert.ok(await js("document.querySelector('#usage-meter .usage-meter-source').textContent.includes('Parts as the engine reports them')"), 'the card says the parts come from the engine');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+    await waitFor("!document.querySelector('#usage-meter')");
+    // No context reading, but recorded runs: the popover's line says n/a and Chat details still shows the stored usage.
     chats.s1.context_state = null;
     await win.loadURL(base); await mount();
-    await waitFor("document.querySelector('#context-pill').hidden");
+    await withRing(async () => {
+      await waitFor(`!!${ctx} && ${ctx}.querySelector('.usage-ring-ctx-value').textContent==='n/a'`);
+      await js("document.querySelector('.usage-ring-details').click()");
+    });
+    await waitFor("!!document.querySelector('#usage-meter .usage-meter-rows')");
+    assert.ok(await js("[...document.querySelectorAll('#usage-meter .usage-card')][0].textContent.includes('Context unavailable')"));
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+    delete chats.s1.usage;
+    chats.s1.context_state = null;
+    await win.loadURL(base); await mount();
+    await withRing(async () => assert.equal(await js(ctx), null, 'no reading and no runs: no context line'));
+
+    // Seamless compaction (David, 2026-11-07): a local chat the server compacted on its own looks exactly as it
+    // did. Every message stays on screen (the folded ones included, each still editable), nothing says
+    // "compacted", and the next message goes straight out: no Compact call, no wait, no notice, no toast.
+    chats.cmp = { id: 'cmp', title: 'Long local chat', model_endpoint_id: 'local',
+      compactions: [{ through_index: 4, summary: 'SUMMARY of the earlier part', created_at: Date.now() / 1000 }],
+      context_state: { used_tokens: 7200, capacity_tokens: 8192, percent: 87.9, estimated_capacity: false, capacity_source: 'endpoint_num_ctx', model: 'local-model' },
+      messages: [{ role: 'user', content: 'Earliest question about the vendor', archived: true }, { role: 'assistant', content: 'Earliest answer', archived: true },
+        { role: 'user', content: 'Second question', archived: true }, { role: 'assistant', content: 'Second answer', archived: true },
+        { role: 'user', content: 'Latest question' }, { role: 'assistant', content: 'Latest answer' }] };
+    await open('cmp');
+    await waitFor("document.querySelectorAll('#chat-messages > .msg').length === 6");
+    const transcript = () => js("document.querySelector('#chat-messages').innerText");
+    assert.ok((await transcript()).includes('Earliest question about the vendor'), 'the folded messages are still on screen');
+    assert.ok(!/compact/i.test(await transcript()), 'no compaction notice in the transcript');
+    await waitFor("document.querySelectorAll('#chat-messages .msg-edit').length === 3");
+    const beforeCompactedSend = requests.length;
+    await js("document.querySelector('#chat-input').value='Next question'; document.querySelector('#chat-input').dispatchEvent(new Event('input')); document.querySelector('#chat-send').click()");
+    await waitFor("document.querySelector('#chat-send').dataset.mode==='stop'");
+    while (!pending) await delay(20);
+    assert.equal(pending.sid, 'cmp', 'the message went straight out');
+    await waitFor("document.querySelector('#chat-messages').innerText.includes('Working on your request')");
+    chats.cmp.messages.push({ role: 'assistant', content: pending.text });
+    pending.res.end('data: {"done":true}\n\n'); pending = null;
+    await waitFor("document.querySelector('#chat-send').dataset.mode!=='stop'");
+    const sent = requests.slice(beforeCompactedSend).map(r => r.path);
+    assert.ok(!sent.includes('/api/chat/compact'), 'the page never asked for a compaction');
+    assert.ok((await transcript()).includes('Earliest question about the vendor') && !/compact/i.test(await transcript()), 'still the whole chat, still no notice');
+    assert.ok(await js("[...document.querySelectorAll('#toast-host .toast')].every(t => !/compact/i.test(t.textContent))"), 'no toast either');
+    delete chats.cmp;
+    await open('s1');
 
     // -- side browser, web fallback (David's ask 2026-09-15). This suite has
     // no preload bridge, so window.jarvis is undefined and browserPane.js
@@ -459,7 +599,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.browser-frame')"), 'web client falls back to an iframe');
     // Always offered, because whether a site refuses framing cannot be
     // detected from JavaScript — the control must not depend on guessing.
-    assert.ok(await js("[...document.querySelectorAll('.browser-toolbar .btn')].some(b=>b.textContent==='Open in new tab')"));
+    assert.ok(await js("[...document.querySelectorAll('.browser-panel button, .browser-panel a')].some(b=>b.textContent==='Open in new tab')"));
     // A bare host becomes https; only http/https are ever accepted.
     await js("{ const f=document.querySelector('.browser-address-form'); f.querySelector('input').value='example.test/docs'; f.requestSubmit(); }");
     await waitFor("document.querySelector('.browser-frame').getAttribute('src')==='https://example.test/docs'");
@@ -469,10 +609,10 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.browser-frame').getAttribute('src')"), 'https://example.test/docs', 'a refused address must not navigate the frame');
     // One right-hand pane at a time: in the desktop app the browser's page is
     // a native layer that would paint straight over a file preview.
-    await js("document.querySelector('.artifact-card').click()");
+    await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-panel:not(.browser-panel)')");
     assert.equal(await js("document.querySelectorAll('.browser-panel').length"), 0, 'opening a file preview closes the browser');
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");
     await js("document.querySelector('#overflow-plus-btn').click(); [...document.querySelectorAll('.overflow-menu-item')].find(b=>b.textContent.includes('Browse the web')).click()");
     await waitFor("!!document.querySelector('.browser-panel')");
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
@@ -484,13 +624,13 @@ app.whenReady().then(async () => {
     await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='CLI default'");
     await waitFor("fetch('/api/sessions/s1').then(r=>r.json()).then(s=>s.model_override==='')");
     assert.equal(chats.s1.model_override, '');
-    await js("document.querySelector('.artifact-card').click()");
+    await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-document h1')");
     await capture('desktop-artifact');
-    await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-toolbar button')].find(b=>b.textContent==='Source').click()");
+    await js("document.querySelector('.artifact-tab-panel:not([hidden]) [aria-label=\"Code\"]').click()");
     // Source view is line-numbered now; read the code text without the numbers.
     assert.ok(await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-source .artifact-line')].map(l => l.lastChild.textContent).join('\\n').startsWith('# Project brief')"));
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[1].click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[1]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame')");
     // Same-origin so Select mode can read the static DOM; never scripts.
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame').getAttribute('sandbox')"), 'allow-same-origin');
@@ -500,13 +640,13 @@ app.whenReady().then(async () => {
     // Card 7 is the macro-enabled .docm — deliberately never previewed, so
     // the download-only fallback still has a real subject now that .docx is
     // a structured preview.
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[7].click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[7]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-fallback')");
-    assert.ok(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-toolbar a').href.includes('download=true')"));
+    assert.ok(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .makes-download').href.includes('download=true')"));
 
     // -- Office previews (David's ask 2026-09-15). Every string below comes
     // from the document, so these also confirm content is inserted as text.
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[2].click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[2]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc h1').textContent"), 'Project brief');
     // Reading order: the table sits between the two paragraphs, not after
@@ -515,7 +655,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid th').textContent"), 'Area');
     await capture('desktop-office-docx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[4].click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[4]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-tab').length===2");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Budget');
     // Sheets carry column letters and row numbers; read cell A1 itself.
@@ -527,7 +667,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Notes');
     await capture('desktop-office-xlsx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[5].click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[5]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide [data-pick=\"pptx:slide=1;shape=2\"]').textContent"), 'Quarterly review');
     assert.equal(await js("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-slide [data-pick]').length"), 3);
@@ -539,8 +679,9 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide .office-grid')"), 'slide tables render');
     await capture('desktop-office-pptx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); document.querySelectorAll('.artifact-card')[6].click()");
-    await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid')");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[6]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    // Wait for the CSV's own cell: the deck's slide table is also an .office-grid until its tab gives way.
+    await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid td[data-pick$=\"cell=A2\"]')");
     // Parsed server-side precisely so a quoted separator survives (row 1 is the header row, so A2).
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid td[data-pick$=\"cell=A2\"]').textContent"), 'Smith, John');
     await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-toolbar button')].find(b=>b.textContent==='Source').click()");
@@ -726,8 +867,8 @@ app.whenReady().then(async () => {
     // through live speech synthesis would be slow and machine-dependent.
     assert.deepEqual(
       await js("import('/static/js/voiceOutput.js').then(m=>m._chunk('First one. Second one. Third one. Fourth one.'))"),
-      ['First one.', 'Second one. Third one.', 'Fourth one.'],
-      'First sentence ships alone, then two-sentence breaths',
+      ['First one.', 'Second one.', 'Third one.', 'Fourth one.'],
+      'Every completed sentence is released at once',
     );
     // A trailing sentence with no terminal punctuation must still be spoken;
     // that is the case voice-line's chunker exists for.
@@ -738,7 +879,7 @@ app.whenReady().then(async () => {
     // Markdown is written to be read, not heard.
     assert.equal(
       await js("import('/static/js/voiceOutput.js').then(m=>m._forSpeech(['## Title','','**bold** and `code` and [a link](http://x.test)','- item'].join(String.fromCharCode(10))))"),
-      'Title bold and code and a link item',
+      'Title. bold and code and a link. item.',
     );
 
     // Open Mic's loop, driven end to end with a fake microphone and a fake
@@ -860,6 +1001,106 @@ app.whenReady().then(async () => {
     await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='security-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(attack)}, 's1'); })`);
     assert.equal(await js("document.querySelectorAll('#security-test img, #security-test iframe, #security-test script, #security-test .artifact-panel, #security-test a').length"), 0);
     await js("document.querySelector('#security-test').remove()");
+    // Mermaid diagrams in replies (2026-12-07): drawn as an image, scripts and clicks inert, broken ones stay code,
+    // and a block still streaming in (fence not closed) is not drawn yet.
+    const fence = '```';
+    const diagrams = `${fence}mermaid\nflowchart LR\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n${fence}\n\n`
+      + `${fence}mermaid\nflowchart LR\n  X["<img src=x onerror=window.__xss=1>"] --> Y\n  click X call alert()\n  click Y "javascript:window.__xss=1"\n${fence}\n\n`
+      + `${fence}mermaid\nflowchart LR\n  A -->\n${fence}\n`;
+    // A library load that fails is not kept as the diagram's result: the block says so, asks again by itself after
+    // a short wait under a new address, and then draws (review S5).
+    assert.deepEqual(mermaidLoads.asked, [], 'The diagram library is not loaded before a reply has a diagram');
+    mermaidLoads.failing = 1;
+    const first = `${fence}mermaid\nflowchart LR\n  First --> Load\n${fence}\n`;
+    await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='mermaid-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(first)}, 's1'); })`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid-note')")); i++) {
+      if (i > 100) throw Error('Timed out waiting for the failed diagram library load to show');
+      await delay(20);
+    }
+    assert.match(await js("document.querySelector('#mermaid-test .chat-mermaid-note').textContent"), /library could not load/);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 300) throw Error('Timed out waiting for the diagram to draw after its library load was retried');
+      await delay(100);
+    }
+    assert.deepEqual(mermaidLoads.asked, ['', '?retry=1'], 'A failed library load is asked for once more, under a new address');
+    assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid-note').length"), 0, 'The load failure note goes once the diagram has drawn');
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(diagrams)}, 's1'))`);
+    for (let i = 0; !(await js("document.querySelectorAll('#mermaid-test .chat-mermaid:not(.is-pending)').length===3")); i++) {
+      if (i > 300) throw Error('Timed out drawing Mermaid diagrams');   // the library is 5.6 MB; first load can take a few seconds
+      await delay(100);
+    }
+    const [good, hostile, broken] = ['0', '1', '2'].map(i => `document.querySelectorAll('#mermaid-test .chat-mermaid')[${i}]`);
+    assert.ok(await js(`${good}.classList.contains('is-diagram') && /^blob:/.test(${good}.querySelector('img.chat-mermaid-image').src) && getComputedStyle(${good}.querySelector('pre')).display==='none'`), 'A Mermaid block shows its diagram');
+    const svgOf = block => `import('/static/js/chatMermaid.js').then(m => m.drawnSvg(${block}.querySelector('img')?.src) || '')`;
+    assert.ok(await js(`${svgOf(good)}.then(t => t.includes('<svg') && t.includes('Start'))`), 'The diagram is the drawn SVG');
+    assert.ok(await js(`${good}.querySelector('img').decode().then(() => ${good}.querySelector('img').naturalWidth > 0)`), 'The diagram image loads');
+    assert.ok(await js(`${svgOf(hostile)}.then(t => !/<script|<img|onerror|javascript:/i.test(t))`), 'A hostile diagram carries no script, image, handler or javascript: link');
+    assert.ok(await js(`!${broken}.classList.contains('is-diagram') && !!${broken}.querySelector('.chat-mermaid-note') && getComputedStyle(${broken}.querySelector('pre')).display!=='none'`), 'A broken diagram stays as code with a note');
+    await js(`${good}.querySelector('.chat-mermaid-toggle').click()`);
+    assert.ok(await js(`!${good}.classList.contains('is-diagram') && getComputedStyle(${good}.querySelector('pre')).display!=='none' && ${good}.querySelector('.chat-mermaid-toggle').textContent==='Diagram'`), 'Code shows the source');
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(fence + 'mermaid\nflowchart LR\n  A --> B\n')}, 's1', true, { live: true }))`);
+    assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length"), 0, 'A diagram still streaming in stays as code');
+    // The shapes a count of fence lines got wrong (review S2): "still open" is marked's own reading of the reply.
+    const body = 'flowchart LR\n  A --> B\n';
+    const indent = (text, by) => text.split('\n').map(line => line && by + line).join('\n');
+    const streaming = {
+      'in a nested list': `- a\n  - b\n\n${indent(fence + 'mermaid\n' + body, '    ')}`,
+      'under a "10." item': `10. step\n\n${indent(fence + 'mermaid\n' + body, '    ')}`,
+      'in a quote': indent(fence + 'mermaid\n' + body, '> '),
+      'after a block holding a ~~~ line': `${fence}text\n~~~\n${fence}\n\n${fence}mermaid\n${body}`,
+      'after a ~~~ block holding a fence line': `~~~text\n${fence}\n~~~\n\n~~~mermaid\n${body}`,
+      'with a longer fence than the line inside it': `${fence}${fence}mermaid\n${body}${fence}\n`,
+    };
+    for (const [shape, text] of Object.entries(streaming)) {
+      await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(text)}, 's1', true, { live: true }))`);
+      assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length + '/' + document.querySelectorAll('#mermaid-test pre code.language-mermaid').length"), '0/1', `A diagram still streaming in ${shape} stays as code`);
+    }
+    const closed = {
+      'in a nested list': `- a\n  - b\n\n${indent(fence + 'mermaid\n' + body + fence, '    ')}\n`,
+      'under a "10." item': `10. step\n\n${indent(fence + 'mermaid\n' + body + fence, '    ')}\n`,
+      'in a quote': indent(fence + 'mermaid\n' + body + fence, '> ') + '\n',
+      'after a block holding a ~~~ line': `${fence}text\n~~~\n${fence}\n\n${fence}mermaid\n${body}${fence}\n`,
+    };
+    for (const [shape, text] of Object.entries(closed)) {
+      await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(text)}, 's1', true, { live: true }))`);
+      assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length"), 1, `A finished diagram ${shape} draws while the rest of the reply streams`);
+    }
+    // The image cannot use the page's web fonts, so labels are measured and drawn in the system's (review S3).
+    await js(`(async () => { const style=document.createElement('style'); style.id='mermaid-font'; style.textContent='@font-face{font-family:"Jost";src:url("/static/fonts/Jost-Variable.woff2") format("woff2")}'; document.head.append(style); document.body.style.fontFamily='"Jost", "Segoe UI", sans-serif'; await document.fonts.load('16px "Jost"'); })()`);
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(fence + 'mermaid\nflowchart LR\n  Font[A label measured in a system font] --> Fits\n' + fence + '\n')}, 's1'))`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the font diagram');
+      await delay(100);
+    }
+    const fonts = await js(`${svgOf("document.querySelector('#mermaid-test .chat-mermaid')")}.then(t => [...t.matchAll(/font-family:([^;}]+)/g)].map(m => m[1]).join('|'))`);
+    assert.ok(fonts.includes('Segoe UI') && !/Jost/i.test(fonts), `A diagram names only fonts its image can use, got ${fonts}`);
+    await js("document.querySelector('#mermaid-font').remove(); document.body.style.fontFamily='';");
+    // A diagram that draws after the paint keeps a transcript that was at its end there, and leaves a reader who
+    // had scrolled up where they were (review S4).
+    await js(`(async () => { const anchor = await import('/static/js/chatScrollAnchor.js'), content = await import('/static/js/chatContent.js');
+      const scroller=document.createElement('div'); scroller.id='mermaid-scroll'; scroller.style.cssText='position:fixed;left:0;top:0;width:520px;height:300px;overflow:auto;z-index:99999;background:#fff';
+      const filler=document.createElement('div'); filler.style.height='900px'; const reply=document.createElement('div'); reply.className='msg-body';
+      scroller.append(filler, reply); document.body.append(scroller); window.__mermaidAnchor = anchor.keepReadingPosition(scroller);
+      content.renderMessageBody(reply, ${JSON.stringify(fence + 'mermaid\nflowchart TD\n  P1 --> P2 --> P3 --> P4 --> P5 --> P6\n' + fence + '\n')}, 's1');
+      scroller.scrollTop = scroller.scrollHeight; window.__mermaidBefore = scroller.scrollHeight; })()`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-scroll .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the end-of-transcript diagram');
+      await delay(100);
+    }
+    const pinned = await js("(async () => { const s=document.querySelector('#mermaid-scroll'), image=s.querySelector('img'); const early=s.scrollHeight; await image.decode(); return { grew: s.scrollHeight - window.__mermaidBefore, afterLoad: s.scrollHeight - early, gap: s.scrollHeight - s.scrollTop - s.clientHeight }; })()");
+    assert.ok(pinned.grew > 100, `The drawn diagram is taller than its code, got ${JSON.stringify(pinned)}`);
+    assert.equal(pinned.afterLoad, 0, 'The diagram block has its final height before its image has loaded');
+    assert.ok(pinned.gap < 2, `A transcript at its end stays there when a diagram draws, got ${JSON.stringify(pinned)}`);
+    await js(`import('/static/js/chatContent.js').then(m => { const s=document.querySelector('#mermaid-scroll'); m.renderMessageBody(s.querySelector('.msg-body'), ${JSON.stringify(fence + 'mermaid\nflowchart TD\n  Q1 --> Q2 --> Q3 --> Q4 --> Q5 --> Q6\n' + fence + '\n')}, 's1'); s.scrollTop = 40; })`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-scroll .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the scrolled-up diagram');
+      await delay(100);
+    }
+    assert.equal(await js("document.querySelector('#mermaid-scroll').scrollTop"), 40, 'A reader who scrolled up is not moved when a diagram draws');
+    await js("window.__mermaidAnchor(); delete window.__mermaidAnchor; delete window.__mermaidBefore; document.querySelector('#mermaid-scroll').remove()");
+    await delay(300);
+    assert.equal(await js("window.__xss || 0"), 0, 'Nothing in a diagram ran');
+    await js("document.querySelector('#mermaid-test').remove()");
     // Set here rather than earlier because the "Use CLI default" step above
     // legitimately clears it (a model change invalidates the reading). The
     // composer-overflow assertion below is only meaningful with the meter
@@ -867,11 +1108,31 @@ app.whenReady().then(async () => {
     chats.s1.context_state = { used_tokens: 45000, capacity_tokens: 90000, percent: 50, estimated_capacity: false, capacity_source: 'cli_cache', model: 'catalog-astra' };
     for (const width of [390, 320]) {
       win.setContentSize(width, 844); await open('s1'); await delay(100);
-      await waitFor("!document.querySelector('#context-pill').hidden");
+      await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
       assert.ok(await js("document.querySelector('.chat-input-bar').scrollWidth <= document.querySelector('.chat-input-bar').clientWidth+2"), 'Composer fits mobile ' + width);
+      // On a phone the pill opens chat details as a full sheet, inside the screen.
+      chats.s1.usage = { session_id: 's1', source: 'runs', turns: 1, runs: 1, reported_runs: 1, input_tokens: 900, output_tokens: 90,
+        cache_read_tokens: null, cache_write_tokens: null, cache_hit_percent: null, tool_calls: 0, compactions: 0, helper_runs: 0,
+        last_reply: { fresh_input_tokens: 900, output_tokens: 90 }, model: { model: 'catalog-astra', provider: 'Claude', context_window: 90000 } };
+      await js("document.querySelector('.usage-ring').click()");
+      await waitFor("!document.querySelector('.usage-ring-pop').hidden && !!document.querySelector('.usage-ring-pop .usage-ring-context')");
+      assert.equal(await js("document.querySelector('.usage-ring-pop .usage-ring-ctx-value').textContent"), '50%');
+      await js("document.querySelector('.usage-ring-details').click()");
+      await waitFor("!!document.querySelector('#usage-meter.is-sheet .usage-meter-rows')");
+      assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-card-title')].map(n => n.textContent)"), ['Context', 'Model', 'This reply', 'Session total']);
+      // Anchored to the screen's edges, full width, and no taller than the screen. (This test page itself scrolls
+      // sideways at phone width, so its measured bottom sits a few pixels past clientHeight; the CSS anchor is what
+      // a phone uses.)
+      const sheet = await js("(() => { const m=document.querySelector('#usage-meter'), s=getComputedStyle(m), r=m.getBoundingClientRect(); return { position: s.position, left: s.left, right: s.right, bottom: s.bottom, top: r.top, height: r.height, w: r.width, vw: document.documentElement.clientWidth, vh: innerHeight }; })()");
+      assert.ok(sheet.position === 'fixed' && sheet.left === '0px' && sheet.right === '0px' && sheet.bottom === '0px' && sheet.top >= 0
+        && sheet.height <= sheet.vh && Math.abs(sheet.w - sheet.vw) <= 1, 'sheet fits mobile ' + width + ': ' + JSON.stringify(sheet));
+      await capture('mobile-chat-details-' + width);
+      await js("document.querySelector('#usage-meter .usage-meter-close').click()");
+      await waitFor("!document.querySelector('#usage-meter')");
+      delete chats.s1.usage;
       await js("document.querySelector('#chat-messages').scrollTop=0");
       await capture('mobile-chat-' + width);
-      await js("document.querySelector('.artifact-card').click()");
+      await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
       await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-document')");
       await delay(250); // let the deliberate slide-in animation settle
       assert.ok(await js("document.querySelector('.artifact-panel').getBoundingClientRect().right <= innerWidth+1"));

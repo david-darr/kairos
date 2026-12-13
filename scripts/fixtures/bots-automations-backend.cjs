@@ -83,7 +83,7 @@ module.exports = ({ state }) => {
     const run = (id, routine, agent, status, ago, extra = {}) => ({ id, routine_id: routine, agent_id: agent, automation_status: status, trigger_type: 'schedule',
       started_at: iso(now - ago), finished_at: ['running', 'waiting', 'queued'].includes(status) ? null : iso(now - ago + 60000), thread_id: `auto-t-${id}`, output: extra.output || '', error: extra.error || '', ...extra });
     const base = (id, agent, name, schedule, extra = {}) => refresh({ id, agent_id: agent, name, prompt: extra.prompt || `Do the ${name.toLowerCase()} task.`, enabled: true, revision: 1, schedule,
-      duration_minutes: 30, timeout_minutes: null, overlap: 'skip', continuity: false, run_on_startup: false, results_thread_id: null, access: 'normal', call: false, recent_runs: [], ...extra });
+      duration_minutes: 30, timeout_minutes: null, overlap: 'skip', continuity: false, multi_step: false, run_on_startup: false, results_thread_id: null, access: 'normal', call: false, recent_runs: [], ...extra });
     const standup = hh(now + 70 * 60000);
     store.routines = [
       base('r1', a, 'Morning summary', { kind: 'daily', time: '09:00', time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, { prompt: 'Summarize my inbox and calendar for the day.',
@@ -107,7 +107,8 @@ module.exports = ({ state }) => {
     store.app = [{ id: 'p1', agent_id: b, name: 'Email from the boss', enabled: true, app: 'gmail', app_name: 'Gmail', event: 'new_email', delivery: 'poll', interval_minutes: 15, filters: { text: 'boss' },
       prompt_template: 'Tell me what the boss wants.', account_id: 'g1', account_label: 'work@example.com', revision: 1, problem: 'Gmail needs to be connected again.', last_event_at: now / 1000 - 3600,
       attempts: [{ id: 'ap1', at: iso(now - 3600000), outcome: 'started' }, { id: 'ap2', at: iso(now - 7200000), outcome: 'filtered' }] }];
-    store.limit = [{ endpoint_id: 'claude', name: 'Claude', used_percent: 92, blocked: false, resets_at: iso(now + 3 * 3600000) }];
+    // The reset is tomorrow at 15:00, so the calendar's marker and a daily routine's coming blocks fall in the same week at any hour of any day (3 hours from now crossed into another week late on a Sunday).
+    store.limit = [{ endpoint_id: 'claude', name: 'Claude', used_percent: 92, blocked: false, resets_at: iso(wall(now + DAY, 15, 0)) }];
     store.catalog = { apps: [{ app: 'gmail', name: 'Gmail', connected: true, accounts: [{ id: 'g1', label: 'work@example.com' }, { id: 'g2', label: 'home@example.com' }],
       events: [{ event: 'new_email', name: 'A new email arrives', delivery: 'poll', config_fields: [] }] },
       { app: 'github', name: 'GitHub', connected: true, accounts: [], events: [{ event: 'push', name: 'Someone pushes', delivery: 'instant', config_fields: [{ key: 'repo', label: 'Repository', required: true }] }] }],
@@ -148,14 +149,17 @@ module.exports = ({ state }) => {
     if (route === '/api/bot-routines') {
       const s = seeded();
       const list = s.routines.filter(r => !query.bot_id || r.agent_id === query.bot_id).map(withStatus);
-      const from = query.from ? Date.parse(query.from) : null, to = query.to ? Date.parse(query.to) : null;
+      // The real route takes the range as `start` and `end` (epoch seconds) and lists a routine's occurrences inside its own row.
+      const from = query.start !== undefined ? Number(query.start) * 1000 : null, to = query.end !== undefined ? Number(query.end) * 1000 : null;
       // The engine's own occurrences for a cron routine: the calendar must prefer these to anything it would project.
-      const occurrences = [];
-      if (from !== null) for (const r of list.filter(x => x.schedule.kind === 'cron')) for (let i = 0; i < 8; i++) {
-        const at = wall(from + i * DAY, 9, 0);
-        if (at >= from && at < to) occurrences.push({ routine_id: r.id, at: iso(at) });
+      if (from !== null) for (const r of list.filter(x => x.schedule.kind === 'cron')) {
+        r.occurrences = [];
+        for (let i = 0; i < 8; i++) {
+          const at = wall(from + i * DAY, 9, 0);
+          if (at >= from && at < to) r.occurrences.push(iso(at));
+        }
       }
-      return { routines: list, occurrences: from === null ? null : occurrences, runs: [] };
+      return { routines: list, runs: [] };
     }
     if (route === '/api/bot-limit-resets') return { endpoints: seeded().limit };
     if ((m = route.match(/^\/api\/bot-webhooks\/([^/]+)\/address$/))) {
@@ -189,7 +193,7 @@ module.exports = ({ state }) => {
       if (!name) throw bad('A routine needs a name.'); if (!prompt) throw bad('A routine needs instructions.');
       validateSchedule(body.schedule);
       const r = refresh({ id: `r${++s.counter}`, agent_id: body.bot_id, name, prompt, enabled: body.enabled !== false, revision: 1, schedule: body.schedule, duration_minutes: body.duration_minutes || 30,
-        timeout_minutes: body.timeout_minutes ?? null, overlap: body.overlap || 'skip', continuity: !!body.continuity, run_on_startup: !!body.run_on_startup, results_thread_id: body.results_thread_id || null,
+        timeout_minutes: body.timeout_minutes ?? null, overlap: body.overlap || 'skip', continuity: !!body.continuity, multi_step: body.multi_step !== false, run_on_startup: !!body.run_on_startup, results_thread_id: body.results_thread_id || null,
         access: body.access || 'normal', call: !!body.call, recent_runs: [] });
       s.routines.push(r);
       return withStatus(r);
@@ -205,7 +209,7 @@ module.exports = ({ state }) => {
       }
       requireRevision(r, body);
       if (body.instructions !== undefined) r.prompt = body.instructions;
-      for (const key of ['name', 'prompt', 'enabled', 'duration_minutes', 'timeout_minutes', 'overlap', 'continuity', 'run_on_startup', 'results_thread_id', 'access', 'call']) if (body[key] !== undefined) r[key] = body[key];
+      for (const key of ['name', 'prompt', 'enabled', 'duration_minutes', 'timeout_minutes', 'overlap', 'continuity', 'multi_step', 'run_on_startup', 'results_thread_id', 'access', 'call']) if (body[key] !== undefined) r[key] = body[key];
       if (body.schedule) { validateSchedule(body.schedule); r.schedule = body.schedule; }
       if (!String(r.name).trim()) throw bad('A routine needs a name.');
       r.revision += 1; refresh(r);

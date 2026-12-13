@@ -416,5 +416,36 @@ class FollowModelTests(ThreadTestCase):
             self.assertEqual(web.post(self.url(tail="/follow-model")).status_code, 400)
 
 
+class KipModelFollowTests(ThreadTestCase):
+    """Kip's own model (David, 2026-12-12): picking one in Details or Kip settings (PATCH /api/agents/{id}) also moves Kip's threads
+    that were following the old model, so its next reply uses it. A thread switched to another model on purpose stays."""
+
+    def make_kip(self, endpoint):
+        agent_service.update(self.bot["id"], endpoint_id=endpoint)
+        agent_service.mutate_bot(self.bot["id"], lambda a: a.update(builtin="front_desk"))
+
+    def test_changing_kips_model_moves_the_threads_that_followed_the_old_one(self):
+        self.make_kip("claude")
+        main = self.session_for(self.bot, "Kip")
+        also = self.session_for(self.bot, "Another")
+        pinned = self.session_for(self.bot, "Pinned")
+        session_manager.set_model_endpoint(pinned, "api1")  # deliberately on another model
+        self.assertEqual(web.patch(f"/api/agents/{self.bot['id']}", json={"endpoint_id": "api1"}).status_code, 200)
+        for sid in (main, also, pinned):
+            self.assertEqual(session_manager.get_session(sid)["model_endpoint_id"], "api1", sid)
+        # Back to the first model: a thread that was on that model with its own version, not Kip's, is not following and stays as it is.
+        pinned2 = self.session_for(self.bot, "Pinned again")
+        session_manager.set_model_endpoint(pinned2, "claude", "m-other")  # not on the old model's version
+        self.assertEqual(web.patch(f"/api/agents/{self.bot['id']}", json={"endpoint_id": "claude"}).status_code, 200)
+        self.assertEqual(session_manager.get_session(main)["model_endpoint_id"], "claude")
+        self.assertEqual(session_manager.get_session(pinned2)["model_override"], "m-other", "a thread switched on purpose keeps its choice")
+
+    def test_another_bots_model_change_does_not_move_its_threads(self):
+        agent_service.update(self.bot["id"], endpoint_id="claude")
+        sid = self.session_for(self.bot, "Chat")
+        self.assertEqual(web.patch(f"/api/agents/{self.bot['id']}", json={"endpoint_id": "api1"}).status_code, 200)
+        self.assertEqual(session_manager.get_session(sid)["model_endpoint_id"], "claude", "the other bots ask first (threads/follow-model)")
+
+
 if __name__ == "__main__":
     unittest.main()

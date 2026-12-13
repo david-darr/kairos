@@ -20,6 +20,7 @@ What this module owns:
   runs quiet unless they found something (Hermes cron's convention).
 """
 import copy
+import logging
 import os
 import re
 import shutil
@@ -36,9 +37,27 @@ from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from services import bot_memory, bot_memory_entries, bot_memory_store, bot_record
 
-AGENTS_FILE = os.path.join(DATA_DIR, "agents.json")
-AGENTS_DIR = os.path.join(DATA_DIR, "agents")
-INBOX_FILE = os.path.join(AGENTS_DIR, "inbox.json")
+logger = logging.getLogger(__name__)
+
+# Overrides a test can point at its own files; otherwise each account has its own bots (Multi-Account
+# group 4): agents.json and agents/ in the account folder.
+AGENTS_FILE: Optional[str] = None
+AGENTS_DIR: Optional[str] = None
+INBOX_FILE: Optional[str] = None
+
+
+def agents_file() -> str:
+    from core import accounts
+    return AGENTS_FILE or accounts.path("agents.json")
+
+
+def _dir_for(file: str) -> str:
+    return AGENTS_DIR or os.path.join(os.path.dirname(file), "agents")
+
+
+def agents_dir() -> str:
+    """The current account's bot folders (SOUL.md, profile history, inbox)."""
+    return _dir_for(agents_file())
 
 # The notebook (Bots Phase 2): a turn loads at most 24,576 UTF-8 bytes of the index, and a topic holds
 # 64 KiB. Whole documents may be stored up to 512 KiB (services/bot_memory_store.py).
@@ -73,10 +92,27 @@ AVATAR_CATALOGUE = {"form": AVATAR_FORMS, "finish": AVATAR_FINISHES,
 # Spec version 3: Ajar. The body is one of the six agent pastels (COLORS),
 # never Kairos's own ink; the gold point, the bite and the eyes are not
 # customisable, so they are not in the spec. static/js/mascot.js mirrors this.
-AJAR_SHAPES = ("round", "squircle", "tall")
+# 2026-11-17: the five iPhone shapes (kairos-ios Mascot.swift) join the original three.
+# The ORIGINAL three stay first and LEGACY_SEED_SHAPES stays fixed: an old avatar's
+# shape is picked by seed over those three, never over the grown list, so no stored
+# bot changes shape. The old v1 forms "scallop" and "hexagon" (AVATAR_FORMS) are NOT
+# mapped to the new Scallop and Hex (David, 2026-11-16): they keep their seed shape.
+LEGACY_SEED_SHAPES = ("round", "squircle", "tall")
+AJAR_SHAPES = LEGACY_SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
 AJAR_ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
 AJAR_FINISHES = ("flat", "halftone")
 AJAR_COLORS = tuple(color.upper() for color in COLORS)
+# Look spec v4 (Kip companion update K0, 2026-12-03; static/js/kipParts.js mirrors this): the look is
+# drawn from parts, {version: 4, character, shape, color, eyes, glasses, extra, texture}. The bite and
+# the gold point are Kairos's signature and are not parts, so no field can turn them off. The three
+# muted colours and Kairos's own ink body are Kip's (the front desk), never a bot's: a bot's colour is
+# also its chip colour (COLORS).
+AJAR_EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small")
+AJAR_GLASSES = ("none", "round", "half", "frames", "visor")
+AJAR_EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig")
+AJAR_TEXTURES = ("flat", "halftone", "pixel", "engraved", "grain")
+KIP_EXTRA_COLORS = ("#A9C9C2", "#C9A08A", "#A7A3C9")
+KIP_COLORS = AJAR_COLORS + KIP_EXTRA_COLORS
 _LEGACY_SHAPES = {"round": "round", "squircle": "squircle", "pill": "tall", "bean": "tall"}
 
 
@@ -128,12 +164,15 @@ def ajar_from_legacy(avatar: Optional[dict], agent_id: str = "", color: Optional
     extra = legacy.get("accessories") if isinstance(legacy.get("accessories"), list) else []
     accessories = [legacy.get("accessory"), *extra]
     return {"version": 3, "character": "ajar",
-            "shape": _LEGACY_SHAPES.get(legacy.get("form"), AJAR_SHAPES[seed % 3]),
+            "shape": _LEGACY_SHAPES.get(legacy.get("form"), LEGACY_SEED_SHAPES[seed % 3]),
             "color": nearest_ajar_color(legacy.get("color")) or nearest_ajar_color(color) or AJAR_COLORS[seed % 6],
             "acc": "spectacles" if "glasses" in accessories else "none", "finish": "flat"}
 
 
-def _validate_ajar(value: dict) -> dict:
+def _validate_ajar(value: dict, kip: bool = False) -> dict:
+    version = value.get("version")
+    if version == 4:
+        return _validate_kip_look(value, kip)
     allowed = {"version", "character", "shape", "color", "acc", "finish"}
     if set(value) - allowed or not {"version", "shape", "color"}.issubset(value):
         raise ValueError("avatar needs version, shape and color, with supported mascot fields only")
@@ -152,11 +191,60 @@ def _validate_ajar(value: dict) -> dict:
             "acc": value.get("acc", "none"), "finish": value.get("finish", "flat")}
 
 
-def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] = None) -> dict:
-    """A clean v3 (Ajar) spec. A v3 spec is checked against the closed
-    vocabulary; a valid v2 dot-face spec is still accepted and converted."""
-    if isinstance(value, dict) and value.get("version") == 3:
-        return _validate_ajar(value)
+def _validate_kip_look(value: dict, kip: bool) -> dict:
+    """A v4 look, checked against the closed vocabulary. One that a v3 record can say is stored as v3
+    (so the iPhone app and older readers keep working); one that cannot (new eyes, glasses with an
+    extra, a new texture, Kip's colours) is stored as v4. Unknown or extra fields, including anything
+    that would hide the bite or the point, are refused."""
+    allowed = {"version", "character", "shape", "color", "eyes", "glasses", "extra", "texture"}
+    if set(value) - allowed or not {"version", "shape", "color"}.issubset(value):
+        raise ValueError("avatar needs version, shape and color, with supported mascot fields only")
+    if value.get("character", "ajar") != "ajar":
+        raise ValueError("unknown avatar character")
+    if value["shape"] not in AJAR_SHAPES:
+        raise ValueError("unknown avatar shape")
+    parts = {"eyes": ("pill", AJAR_EYES), "glasses": ("none", AJAR_GLASSES), "extra": ("none", AJAR_EXTRAS),
+             "texture": ("flat", AJAR_TEXTURES)}
+    clean = {}
+    for key, (default, offered) in parts.items():
+        clean[key] = value.get(key, default)
+        if not isinstance(clean[key], str) or clean[key] not in offered:
+            raise ValueError(f"unknown avatar {key}")
+    color = value["color"]
+    if color == "ink" and kip:
+        clean_color = "ink"
+    elif isinstance(color, str) and color.upper() in (KIP_COLORS if kip else AJAR_COLORS):
+        clean_color = color.upper()
+    else:
+        raise ValueError("avatar color must be one of the offered colors")
+    glasses, extra = clean["glasses"], clean["extra"]
+    one_accessory = (glasses == "none" and extra in AJAR_ACCESSORIES) or (glasses == "round" and extra == "none")
+    if (clean["eyes"] == "pill" and clean_color in AJAR_COLORS and one_accessory
+            and clean["texture"] in AJAR_FINISHES):
+        return {"version": 3, "character": "ajar", "shape": value["shape"], "color": clean_color,
+                "acc": "spectacles" if glasses == "round" else extra, "finish": clean["texture"]}
+    return {"version": 4, "character": "ajar", "shape": value["shape"], "color": clean_color, **clean}
+
+
+def avatar_as_v4(avatar: Optional[dict]) -> Optional[dict]:
+    """Any stored Ajar look as a v4 look (a v3 record reads as v4: spectacles become the round glasses,
+    the other accessories extras, the finish the texture)."""
+    if not is_ajar(avatar):
+        return None
+    if avatar.get("version") == 4:
+        return dict(avatar)
+    acc = avatar.get("acc", "none")
+    return {"version": 4, "character": "ajar", "shape": avatar["shape"], "color": avatar["color"], "eyes": "pill",
+            "glasses": "round" if acc == "spectacles" else "none", "extra": acc if acc in AJAR_EXTRAS else "none",
+            "texture": avatar.get("finish", "flat")}
+
+
+def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] = None, kip: bool = False) -> dict:
+    """A clean Ajar spec: v3, or v4 when the look needs it. A v3 or v4 spec is checked against the
+    closed vocabulary; a valid v2 dot-face spec is still accepted and converted. `kip` is for the front
+    desk's own look only: it may use Kairos's ink body and the three muted Kip colours."""
+    if isinstance(value, dict) and value.get("version") in (3, 4):
+        return _validate_ajar(value, kip)
     required = {"form", "color", "finish", "face", "accessory"}
     extra = {"version", "eyes", "mouth", "accent", "accessories", "style"}
     if not isinstance(value, dict) or not required.issubset(value) or set(value) - required - extra:
@@ -184,7 +272,7 @@ def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] 
 
 
 def is_ajar(avatar) -> bool:
-    return isinstance(avatar, dict) and avatar.get("version") == 3 and avatar.get("character") == "ajar"
+    return isinstance(avatar, dict) and avatar.get("version") in (3, 4) and avatar.get("character") == "ajar"
 
 
 # The palette before the Kairos rebrand (2026-10-06); an agent saved with one
@@ -235,17 +323,43 @@ def _check_model(endpoint_id: Optional[str], override: Optional[str], effort: Op
     return override, effort
 
 
+
+def _reach_paused() -> bool:
+    """The one STOP (core/reach_me.py) for the current account."""
+    try:
+        from core import reach_me
+        return bool(reach_me.paused())
+    except Exception:
+        return False
+
 class AdmissionDenied(ValueError):
     """Background work was refused; its message is safe to show the caller."""
 
 
+# Shared by every account's AgentService: hooks are registered once at import, and a turn's work slot
+# is per asyncio task whichever account it belongs to.
+_DELETE_HOOKS: list = []
+_CURRENT_WORK: ContextVar = ContextVar("agent_work", default=None)
+
+
+def on_delete(hook):
+    """Register hook(agent_id) for every account's bots without loading any account's registry (callers
+    register at import, before anyone is signed in). See AgentService.on_delete."""
+    if hook not in _DELETE_HOOKS:
+        _DELETE_HOOKS.append(hook)
+    return lambda: _DELETE_HOOKS.remove(hook) if hook in _DELETE_HOOKS else None
+
+
 class AgentService:
-    def __init__(self) -> None:
-        self._agents: dict = read_json(AGENTS_FILE, {})
+    def __init__(self, file: Optional[str] = None) -> None:
+        self._file = file or agents_file()
+        self._dir = _dir_for(self._file)
+        self._inbox_file = INBOX_FILE or os.path.join(self._dir, "inbox.json")
+        self._agents: dict = read_json(self._file, {})
         # Bots redesign (2026-10-28): the copy of the file as it was before the
         # first Bots-mode change, taken before any of the migrations below writes.
         if bot_record.pending(self._agents):
-            bot_record.backup(AGENTS_FILE)
+            bot_record.backup(self._file)
         dirty = False
         if any(agent.get("color") in LEGACY_COLORS for agent in self._agents.values()):
             for agent in self._agents.values():
@@ -264,11 +378,13 @@ class AgentService:
         # redesign, 2026-10-28; services/bot_record.py). One write in all.
         if bot_record.upgrade_all(self._agents, self._mirror_soul) or stale or dirty:
             self._save()
-        self._inbox: list = read_json(INBOX_FILE, [])
+        self._inbox: list = read_json(self._inbox_file, [])
         # Each asyncio task carries its own work (Agents 2.0, 2026-10-13):
         # an agent's card and goal can overlap, so its identity cannot be a
         # shared slot. No run context means an ordinary, unattached chat item.
-        self._current: ContextVar[Optional[dict]] = ContextVar("agent_work", default=None)
+        self._current = _CURRENT_WORK
+        self._prefetch_dropped: set = set()   # runs cancelled while their prefetch thread was still working
+        self._prefetched: dict = {}   # (agent id, run key) -> (owner, notebook stamp, Prepared): see prefetch_context
         # The app runs one scheduler process (Agents 2.0, 2026-10-13).
         # Holds are process-local so a crash cannot strand one forever;
         # task_service's durable claims still recover interrupted work as
@@ -276,7 +392,9 @@ class AgentService:
         self._admission_lock = threading.RLock()
         self._profile_lock = threading.RLock()
         self._reservations: dict[str, dict] = {}
-        self._delete_hooks: list = []
+        # The asyncio task of each admitted background run, so the kill switch can stop it (review S1, 2026-12-02).
+        self._run_tasks: dict[str, tuple] = {}
+        self._delete_hooks = _DELETE_HOOKS
         # Notebook migration (Bots Phase 2): copy each bot's old memory files into its workspace once.
         bot_memory.migrate_all(list(self._agents))
 
@@ -291,7 +409,7 @@ class AgentService:
     # -- identities -------------------------------------------------------------
 
     def _save(self) -> None:
-        write_json_atomic(AGENTS_FILE, self._agents)
+        write_json_atomic(self._file, self._agents)
 
     def _mirror_soul(self, agent_id, soul: str) -> None:
         """Keep SOUL.md in step with a soul the load-time upgrade just set. A
@@ -313,13 +431,14 @@ class AgentService:
                keep_signed_in: bool = False, memory_upkeep: bool = False,
                blurb: str = "", soul: Optional[str] = None, peers: Optional[list[str]] = None,
                avatar: Optional[dict] = None, model_override: Optional[str] = None,
-               model_effort: Optional[str] = None, **extra) -> dict:
+               model_effort: Optional[str] = None, front_desk: bool = False, **extra) -> dict:
         """extra: the Bots-mode fields (services/bot_record.py BOT_EDITABLE),
         checked there. `instructions` is a synonym of `soul` (the one standing-
-        instruction field, 2026-10-28): `soul` wins when both arrive."""
+        instruction field, 2026-10-28): `soul` wins when both arrive.
+        front_desk: Kip being made (services/front_desk.py), which sits outside the bot cap."""
         name = _clean_name(name)
         self._check_unique(name, None)
-        if len(self._agents) >= bot_record.MAX_BOTS:
+        if not front_desk and bot_record.capped_count(self._agents.values()) >= bot_record.MAX_BOTS:
             raise bot_record.BotConflict(f"you can have up to {bot_record.MAX_BOTS} bots; delete or archive one first")
         unknown = sorted(set(extra) - set(bot_record.BOT_EDITABLE))
         if unknown:
@@ -413,10 +532,12 @@ class AgentService:
                 elif key == "peers":
                     value = self._check_peers(value, agent_id)
                 elif key == "avatar":
-                    value = validate_avatar(value, agent_id, agent.get("color"))
+                    # Kip (the front desk) may use Kairos's ink body and the muted Kip colours; a bot may not.
+                    value = validate_avatar(value, agent_id, agent.get("color"), kip=agent.get("builtin") == "front_desk")
                 changes[key] = value
-            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22).
-            if "avatar" in changes and "color" not in changes:
+            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22). Kip's ink body and
+            # muted colours are not chip colours (COLORS), so Kip's colour field stays as it was.
+            if "avatar" in changes and "color" not in changes and changes["avatar"]["color"].lower() in COLORS:
                 changes["color"] = changes["avatar"]["color"].lower()
             # 2026-10-14: validate the complete selection before mutating the
             # identity. A connection switch without an explicit new version
@@ -574,7 +695,7 @@ class AgentService:
         """SOUL.md stays in agents/<id>/, beside the profile history, whatever the notebook does."""
         if not re.fullmatch(r"[0-9a-f]{10}", agent_id or ""):
             raise ValueError("bad agent id")
-        return os.path.join(AGENTS_DIR, agent_id, "SOUL.md")
+        return os.path.join(self._dir, agent_id, "SOUL.md")
 
     def _file_soul(self, agent_id: str) -> Optional[str]:
         try:
@@ -702,7 +823,7 @@ class AgentService:
         self._inbox = [i for i in self._inbox if i["agent_id"] != agent_id]
         self._save_inbox()
         bot_memory.remove_bot(agent_id)
-        legacy = Path(AGENTS_DIR) / agent_id
+        legacy = Path(self._dir) / agent_id
         for name in ("memory.md", "memory-archive.md", "memory-upkeep.json", "memory-upkeep.json.upkeep-tmp"):
             (legacy / name).unlink(missing_ok=True)
         for item in legacy.glob("memory-*-archive.md"):
@@ -728,13 +849,13 @@ class AgentService:
     def forget_logins(self, agent_id: str) -> None:
         """Remove a kept browser profile only after its container has stopped."""
         self._require(agent_id)
-        from core.computer import PROFILES, manager
+        from core.computer import profiles_dir, manager
         if manager.is_running(f"agent:{agent_id}"):
             raise ValueError("stop this agent's computer before forgetting logins")
         if not re.fullmatch(r"[0-9a-f]{10}", agent_id or ""):
             raise ValueError("bad agent id")
-        root = PROFILES.resolve()
-        target = (PROFILES / agent_id).resolve()
+        root = profiles_dir().resolve()
+        target = (profiles_dir() / agent_id).resolve()
         if Path(DATA_DIR).resolve() not in root.parents or root not in target.parents:
             raise ValueError("profile path is outside Kairos data")
         shutil.rmtree(target, ignore_errors=True)
@@ -824,7 +945,7 @@ class AgentService:
     # -- inbox ------------------------------------------------------------------
 
     def _save_inbox(self) -> None:
-        write_json_atomic(INBOX_FILE, self._inbox)
+        write_json_atomic(self._inbox_file, self._inbox)
 
     def inbox(self, agent_id: Optional[str] = None, status: Optional[str] = "open") -> list[dict]:
         items = [i for i in self._inbox if (agent_id is None or i["agent_id"] == agent_id)
@@ -834,12 +955,21 @@ class AgentService:
     def get_item(self, item_id: str) -> Optional[dict]:
         return next((i for i in self._inbox if i["id"] == item_id), None)
 
-    def add_item(self, agent_id: str, kind: str, title: str, body: str = "", team_id: Optional[str] = None) -> dict:
+    def add_item(self, agent_id: str, kind: str, title: str, body: str = "", team_id: Optional[str] = None,
+                 routine_id: Optional[str] = None) -> dict:
         """team_id: the item is about a team the agent is on (phase 5), not
-        about whatever card the agent itself may be running right now."""
+        about whatever card the agent itself may be running right now.
+        routine_id: the routine (task id) a report comes from. A routine that runs again while its last report
+        is still unopened updates that report (newest text and time, run_count + 1) instead of adding a row
+        (2026-11-17: a 5-minute routine filled the inbox). Opening a report files it done, so an opened one is
+        never merged into. A merged item has run_count > 1: its caller should not announce it a second time."""
         if kind not in INBOX_KINDS:
             raise ValueError(f"kind must be one of {INBOX_KINDS}")
         self._require(agent_id)
+        if routine_id and kind == "report":
+            merged = self._merge_report(agent_id, routine_id, title, body)
+            if merged is not None:
+                return merged
         current = self._current.get() or {}
         if team_id or current.get("agent_id") != agent_id or not current.get("active"):
             current = {}
@@ -848,6 +978,8 @@ class AgentService:
                 "task_id": current.get("task_id"), "answer": None}
         if team_id:
             item["team_id"] = team_id
+        if routine_id and kind == "report":
+            item.update(routine_id=routine_id, run_count=1)
         self._inbox.append(item)
         self._save_inbox()
         if current:
@@ -855,6 +987,27 @@ class AgentService:
         from services.agent_handoff import mirror_question
         mirror_question(item)
         return item
+
+    def _merge_report(self, agent_id: str, routine_id: str, title: str, body: str) -> Optional[dict]:
+        """The routine's open report nobody has filed, brought up to date; None when there is no such report.
+        Taken under the inbox lock that filing a report holds, and re-checked inside it, so a run never lands its
+        text on a row the person has just closed. Reading a report does not stop the merge: it goes unread again."""
+        from core import bot_attention_store
+        from services import bot_attention
+        with bot_attention._RESPOND_LOCK:
+            for item in self._inbox:
+                if (item["kind"] == "report" and item["status"] == "open" and item["agent_id"] == agent_id
+                        and item.get("routine_id") == routine_id):
+                    ident = "item:" + item["id"]
+                    if bot_attention_store.filed_by_anyone(ident):
+                        continue
+                    now = time.time()
+                    item.update(title=title[:200], body=body, created_at=now,
+                                run_count=int(item.get("run_count") or 1) + 1)
+                    self._save_inbox()
+                    bot_attention_store.report_updated(ident, title=item["title"], body=body, at=now)
+                    return item
+        return None
 
     def resolve(self, item_id: str, status: str, answer: Optional[str] = None) -> dict:
         item = self.get_item(item_id)
@@ -876,32 +1029,50 @@ class AgentService:
 
     @contextmanager
     def run(self, agent_id: str, card_id: Optional[str] = None,
-            task_id: Optional[str] = None) -> Iterator[list[dict]]:
+            task_id: Optional[str] = None, count_slot: bool = True) -> Iterator[list[dict]]:
         """Admit background work and hold its slot through every exit.
 
         AdmissionDenied carries the off/capped reason. This is the only
         enforcing entry point; can_run is an informative snapshot.
         Attribute inbox items during the run; on exit, fill its questions.
         """
+        # The kill switch (core/safety_controls.py, Chris item 41) holds every background start while it is on.
+        from core import safety_controls
+        held = safety_controls.halted()
+        if held:
+            raise AdmissionDenied(held)
         # The monthly spend cap (Bots Phase 6) refuses every background start, whoever asks for it.
         from services import bot_spend
         try:
             bot_spend.check(agent_id)
         except bot_spend.SpendCap as cap:
             raise AdmissionDenied(cap.detail) from None
+        reservation = None
         with self._admission_lock:
-            may_run, reason = self._can_run(agent_id, claimed_work_id=card_id or task_id)
+            # A team review turn (count_slot False) is part of a delegated card that already counted once: it must
+            # find the bot on, but takes no daily run slot. The spend cap above applies to it like any run.
+            may_run, reason = self._can_run(agent_id, claimed_work_id=card_id or task_id, count=count_slot)
             if not may_run:
                 raise AdmissionDenied(reason)
-            reservation = uuid.uuid4().hex
-            self._reservations[reservation] = {"agent_id": agent_id, "work_id": card_id or task_id,
-                                               "started_at": time.time()}
+            if count_slot:
+                reservation = uuid.uuid4().hex
+                self._reservations[reservation] = {"agent_id": agent_id, "work_id": card_id or task_id,
+                                                   "started_at": time.time()}
         current = {"agent_id": agent_id, "card_id": card_id, "task_id": task_id, "raised": [], "active": True}
         questions: list[dict] = []
         token = self._current.set(current)
+        run_key = uuid.uuid4().hex
+        try:
+            import asyncio
+            running = asyncio.current_task()
+        except RuntimeError:
+            running = None
+        if running is not None:
+            self._run_tasks[run_key] = (agent_id, running)
         try:
             yield questions
         finally:
+            self._run_tasks.pop(run_key, None)
             # Reset even on cancellation; restore an outer run if nested.
             # Child tasks inherit context, so a finished run must also stop
             # attributing items from a child that outlives it.
@@ -912,10 +1083,21 @@ class AgentService:
                                  if i and i["kind"] != "report")
             finally:
                 with self._admission_lock:
-                    self._reservations.pop(reservation, None)
+                    if reservation:
+                        self._reservations.pop(reservation, None)
                 if card_id:
                     from services.agent_handoff import close_batch
                     close_batch(agent_id, source_card_id=card_id)
+
+    def stop_background_runs(self, *, every_bot: bool = False) -> int:
+        """Cancel the admitted background runs of this account's bots (or of every bot): the kill switch."""
+        stopped = 0
+        for key, (agent_id, task) in list(self._run_tasks.items()):
+            if task.done() or (not every_bot and self.get(agent_id) is None):
+                continue
+            task.cancel()
+            stopped += 1
+        return stopped
 
     def runs_today(self, agent_id: str) -> int:
         return self._runs_today(agent_id)
@@ -926,12 +1108,17 @@ class AgentService:
             work = [t for t in task_service.list_tasks() if t.get("agent_id") == agent_id]
             owned = {t["id"] for t in work}
             midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-            history = task_service.list_runs()
+            # The stored records, not list_runs(): that sorts, copies and looks up the delivery of every run in
+            # the install, and the bot list asks this twice a bot (100-bot scale test, 2026-11-10). A record with
+            # no outcome reads as succeeded or failed there, so it is never queued or running here either.
+            history = task_service.run_records()
+            # A revision run (the delegator sent a delegated card back with notes) is part of the card's first run:
+            # it takes no slot of its own. Retries, Blocked -> Ready and re-runs after an answer count like any run.
             completed = sum(1 for r in history if r["task_id"] in owned
                             # Missed receipts did no work and must not spend
                             # tomorrow's cap on startup (phase 2-i, 2026-10-13).
-                            and not r.get("missed_reason")
-                            and not (r["task_id"] == claimed_work_id and r["outcome"] in ("queued", "running"))
+                            and not r.get("missed_reason") and not r.get("revision")
+                            and not (r["task_id"] == claimed_work_id and r.get("outcome") in ("queued", "running"))
                             and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight)
             # Durable starts bridge a restart until lost-work recovery runs.
             # This matters for cards still waiting for their lease to expire:
@@ -962,30 +1149,70 @@ class AgentService:
             questions = sum(1 for item in self._inbox if (item.get("bot_delivered_at") or 0) >= midnight
                             and (card := task_service.get_task(item.get("card_id")))
                             and (card.get("requester") or {}).get("agent_id") == agent_id)
-            return completed + len(unfinished) + reserved + len(resumed) + questions
+            notes = 0
+            if (self.get(agent_id) or {}).get("builtin") == "front_desk":
+                from core.session_manager_store import find_runs
+                from services.front_desk_proactive import JOB
+                notes = sum(row["started_at"] >= midnight for row in find_runs(agent_id=agent_id, purpose=JOB, limit=10))
+            return completed + len(unfinished) + reserved + len(resumed) + questions + notes
 
-    def can_run(self, agent_id: str) -> tuple[bool, str]:
-        """Informative only; run() makes this decision while reserving a slot."""
-        return self._can_run(agent_id)
+    def can_run(self, agent_id: str, work_id: Optional[str] = None) -> tuple[bool, str]:
+        """Informative only; run() makes this decision while reserving a slot. work_id: the card about to start, so a
+        revision of an already counted delegated card is seen as free, as run() will see it."""
+        return self._can_run(agent_id, work_id)
 
-    def _can_run(self, agent_id: str, claimed_work_id: Optional[str] = None) -> tuple[bool, str]:
+    def _counted_delegated_card(self, agent_id: str, work_id: Optional[str]) -> bool:
+        """A delegated card waiting for a revision run, whose first run is already counted today: no new slot."""
+        from services.task_service import task_service
+        card = task_service.get_task(work_id) if work_id else None
+        if (not card or card.get("agent_id") != agent_id or (card.get("requester") or {}).get("kind") != "bot"
+                or not card.get("revision_pending")):
+            return False
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        return any(r["task_id"] == work_id and not r.get("missed_reason") and r.get("outcome") not in ("queued", "running")
+                   and not r.get("revision")
+                   and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight
+                   for r in task_service.run_records())
+
+    def _can_run(self, agent_id: str, claimed_work_id: Optional[str] = None, count: bool = True) -> tuple[bool, str]:
         agent = self.get(agent_id)
         if agent is None:
             return False, "its agent was deleted"
         if not agent["enabled"]:
             return False, f"{agent['name']} is turned off"
-        if self._runs_today(agent_id, claimed_work_id) >= agent["daily_run_cap"]:
+        if count and not self._counted_delegated_card(agent_id, claimed_work_id) and \
+                self._runs_today(agent_id, claimed_work_id) >= agent["daily_run_cap"]:
             return False, f"{agent['name']} reached its {agent['daily_run_cap']} runs for today"
         return True, ""
 
-    def run_prompt(self, agent: dict, work: str, goal: Optional[dict] = None) -> str:
+    def run_prompt(self, agent: dict, work: str, goal: Optional[dict] = None,
+                   owner: Optional[str] = None) -> "BackgroundPrompt":
         """What one agent run is asked. Built fresh every run (a run is a new
-        conversation, so this never disturbs a cached chat prompt)."""
+        conversation, so this never disturbs a cached chat prompt). The bot
+        gets the same resources a chat turn gets (notebook, About you,
+        skills, logins; services/bot_turn_context.py, kind "background"),
+        and the returned text carries the run's scope so task_scheduler.complete
+        can finish the turn the way a chat does (memory capture, skill counter)."""
+        from core import task_scope
+        from core.auth import SINGLE_USER, owner_or_default
+        from services import bot_turn_context
         replies = [i for i in self.inbox(agent["id"], status=None) if i.get("answer")][:REPLIES_IN_PROMPT]
-        parts = [identity_block(agent, self.read_memory(agent["id"]))]
+        owner = owner or task_scope.current_owner(agent["id"]) or owner_or_default(None) or SINGLE_USER
+        scope = {"bot_id": agent["id"], "owner": owner, "session_id": None}
+        # This run's own prefetch, used once and only if the notebook is still as it was read: an edit made since is
+        # seen by a fresh prepare (begin_turn credits it to the person), never carried into the bot's turn.
+        ready = self._prefetched.pop(self._run_key(agent["id"]), None)
+        if ready and ready[0] == owner and ready[1] == bot_turn_context.notebook_stamp(agent["id"]):
+            prepared = ready[2]
+        else:
+            prepared = self._background_context(scope, work)
+        # The notes are resource context now, read the way a chat reads them and left out when memory is off.
+        parts = [identity_block(agent, "", unattended=True, access=self._run_access())]
         if replies:
             parts.append("[What the person told you recently, newest first:]\n" + "\n".join(
                 f"- On \"{i['title']}\": {i['answer']}" for i in replies))
+        if prepared.context:
+            parts.append(prepared.context)
         if goal is not None:
             quiet = goal.get("report_when", "notable") != "always"
             parts.append(f"[This is your standing goal \"{goal['name']}\", checked on its schedule.]\n{work}")
@@ -994,16 +1221,68 @@ class AgentService:
                             if quiet else "Always report what you found, even if it is little.]"))
         else:
             parts.append(work)
-        return "\n\n".join(parts)
+        prompt = BackgroundPrompt("\n\n".join(parts))
+        prompt.scope, prompt.work = scope, work
+        prompt.taint, prompt.taint_sources = prepared.taint, list(prepared.taint_sources)
+        return prompt
 
-    def notify(self, item: dict) -> None:
+    def _background_context(self, scope: dict, work: str):
+        from services import bot_turn_context
+        try:
+            return bot_turn_context.prepare(scope, work, kind="background")
+        except Exception:
+            logger.exception("the resource context of a background run of %s could not be built", scope["bot_id"])
+            return bot_turn_context.Prepared()
+
+    def _run_key(self, agent_id: str):
+        """The admitted run this call belongs to (its card or task), or None outside one."""
+        current = self._current.get() or {}
+        work = current.get("card_id") or current.get("task_id")
+        return (agent_id, work) if work else None
+
+    def _run_access(self) -> str:
+        """A routine run's access ("normal" or "read-and-draft"), from its trusted record."""
+        task_id = (self._current.get() or {}).get("task_id")
+        from services.task_service import task_service
+        return ((task_service.get_task(task_id) or {}).get("routine") or {}).get("access") or "normal" if task_id else "normal"
+
+    def prefetch_context(self, agent_id: str, key=None) -> None:
+        """Build one run's resource context ahead of run_prompt, run in a thread because it reads and hashes the
+        notebook. Kept for that run only (key: its agent and card or task) and used once; never across runs."""
+        from core import task_scope
+        from core.auth import SINGLE_USER, owner_or_default
+        from services import bot_turn_context
+        if key is None:
+            return
+        owner = task_scope.current_owner(agent_id) or owner_or_default(None) or SINGLE_USER
+        scope = {"bot_id": agent_id, "owner": owner, "session_id": None}
+        prepared = self._background_context(scope, "")
+        if key in self._prefetch_dropped:   # its run was cancelled while this ran: leave nothing behind
+            self._prefetch_dropped.discard(key)
+            return
+        self._prefetched[key] = (owner, bot_turn_context.notebook_stamp(agent_id), prepared)
+
+    async def aprefetch_context(self, agent_id: str) -> None:
+        """prefetch_context off the event loop, for the run in progress. Call it right before run_prompt."""
+        import asyncio
+        key = self._run_key(agent_id)
+        self._prefetch_dropped.discard(key)
+        try:
+            await asyncio.to_thread(self.prefetch_context, agent_id, key)
+        except asyncio.CancelledError:
+            if self._prefetched.pop(key, None) is None and key is not None:
+                self._prefetch_dropped.add(key)
+            raise
+
+    def notify(self, item: dict, skip_channel: Optional[str] = None) -> None:
         """A new inbox item: the activity feed always, the agent's channel
-        when it has one."""
+        when it has one. skip_channel: a channel that is already sent this item in full (a routine's own delivery
+        to the same channel), so it is not messaged twice."""
         verb = {"question": "has a question", "report": "has a report"}[item["kind"]]
         how = "Reply to this message to answer." if item["kind"] == "question" else "Reply to this message to answer it."
         self._announce(item["agent_id"], "agent.inbox", verb, item["title"], item.get("body") or "",
-                       f"{how} {code_for(self.get(item['agent_id']), item['id'])}", item_id=item["id"],
-                       item_kind=item["kind"])
+                       f"{how} {code_for(self.get(item['agent_id']), item['id'])}", skip_channel=skip_channel,
+                       item_id=item["id"], item_kind=item["kind"])
         from services.hook_service import hook_service
         hook_service.emit("agent.inbox", {"source": "agent", "agent_id": item["agent_id"],
                                           "agent": (self.get(item["agent_id"]) or {}).get("name", ""),
@@ -1016,11 +1295,16 @@ class AgentService:
                        f"Reply 'approve', or say what should change. {code_for(self.get(agent_id), card['id'])}",
                        task_id=card["id"])
 
-    def _announce(self, agent_id: str, event: str, verb: str, title: str, body: str, footer: str = "", **extra) -> None:
+    def _announce(self, agent_id: str, event: str, verb: str, title: str, body: str, footer: str = "",
+                  skip_channel: Optional[str] = None, **extra) -> None:
         from core import events
         agent = self.get(agent_id) or {"name": "An agent"}
         events.emit(event, f"{agent['name']} {verb}: {title}", agent_id=agent_id, **extra)
         channel = agent.get("deliver_to_channel")
+        if channel and channel == skip_channel:
+            channel = None
+        if channel and _reach_paused():
+            channel = None      # the person replied STOP (Settings > Reach me): the feed keeps it, no channel message
         if channel:
             from core import outbox
             text = (f"**{agent['name']}** {verb}: {title}" + (f"\n{body[:1500]}" if body else "")
@@ -1058,6 +1342,12 @@ class AgentService:
             if original and original["status"] == "open":
                 self.answer_item(original["id"], "reply", wrap_untrusted("person's answer relayed by a bot", text))
             return "the answer was sent to the peer bot"
+        if item.get("resume"):
+            # A routine run that stopped to ask: the answer carries it on (core/bot_routine_resume.py).
+            from core import bot_routine_resume
+            carried = bot_routine_resume.answered(item, text)
+            if carried:
+                return carried
         if item["kind"] == "report":
             return "it will see your reply on its next run"
         return self._continue(item)
@@ -1163,7 +1453,8 @@ class AgentService:
         session_manager.set_permission_mode(session_id, "auto")
         made = session_manager.set_agent(session_id, agent["id"],
                                          identity_block(agent, self.read_memory(agent["id"]),
-                                                        chat=attended, session_id=session_id),
+                                                        chat=attended, session_id=session_id,
+                                                        unattended=not attended),
                                          unattended=not attended)
         if attended:
             # The bot's first chat with the person is its main thread (Bots
@@ -1230,13 +1521,108 @@ class AgentService:
         return "\n".join(lines)
 
 
+class BackgroundPrompt(str):
+    """A background run's prompt, plus what finishing the run needs: its trusted scope (bot, owner), the bare work
+    it was given, and the taint its own resources carry (task_scheduler.complete reads these)."""
+    scope: Optional[dict] = None
+    work: str = ""
+    taint: str = ""
+    taint_sources: list = []
+
+
+WORKING_METHOD = (
+    "How you work: first understand the goal and what done looks like. For work with several steps, make a short "
+    "plan and follow it. Use your tools to find out and to do the work, and read what they return. If a step "
+    "fails, work out why and try another way before you stop. Before you finish, check the result against what "
+    "was asked. Then say plainly how it ended: done (what changed, and where), blocked (what you need, and from "
+    "whom), or needs input (one specific question). If your instructions give an exact reply for a case, such "
+    "as nothing new, use that reply exactly.")
+
+_LEVEL_NAMES = {"ask": "Ask", "edits": "Edits", "auto": "Auto", "full": "Full", "custom": "Custom"}
+
+
+OUTSIDE_ASKS = ("Once you have read outside content such as an email or a web page, sending email, posting to a room, "
+                "handing work to a bot outside your team and a few other steps ask first, even where they would "
+                "otherwise go ahead. Phoning someone always asks.")
+
+
+def _approval_sentence(mode: str, unattended: bool, outbound: dict, access: str = "normal") -> str:
+    """The prompt's account of what may be done without asking, built from core/bot_policy.approval_facts so the
+    words and the gate read one table."""
+    from core import bot_policy
+    cap = int((outbound or {}).get("daily_cap") or 25)
+    facts = bot_policy.approval_facts(mode, unattended, (outbound or {}).get("policy") or "ask", access)
+    head = f"You work at the {_LEVEL_NAMES[mode]} level. "
+    if facts["read_and_draft"]:
+        text = ("This run can only read and save drafts, whatever your level. Sending, changing things, running "
+                "commands and deleting are refused, so do not try them: report what you would have done.")
+    elif mode == "full":
+        text = ("Authorized actions go ahead without asking, so take care with anything that sends, deletes or "
+                "spends, and report what you did. One exception: once you have read outside content such as an "
+                "email or a web page, sending email, posting to a room, handing work to a bot outside your team and "
+                "a few other steps ask first, even here. Phoning someone always asks.")
+    elif mode == "auto" and facts["reviewer"]:
+        sends = f"Sends go ahead up to {cap} a day, then ask." if facts["send"] == "allowance" else "Sends ask."
+        text = ("A reviewer lets safe steps go ahead and asks the person about anything it doubts. Reading, saving "
+                f"drafts and messages that only reach the person go ahead. {sends} Deletions and steps it cannot "
+                "classify always ask. A command the person approved before, exactly as it is, goes ahead. ") + OUTSIDE_ASKS
+    else:
+        go = ["reading"]
+        if facts["draft"]:
+            go.append("saving drafts")
+        if facts["own_data_and_folders"]:
+            go.append("changes to Kairos's own data and edits in your own folders")
+        if facts["send"] == "allowance":
+            go.append(f"sends, up to {cap} a day")
+        go.append("messages that only reach the person")
+        ask = ["edits outside your folders" if facts["own_data_and_folders"] else "changes", "running commands",
+               "deletions"]
+        if facts["send"] == "ask":
+            ask.append("sends")
+        text = f"These go ahead: {', '.join(go)}. These ask for the person's approval first: {', '.join(ask)}"
+        if facts["send"] == "allowance":
+            text += f" (and sends past {cap} a day)"
+        text += "."
+        if mode == "auto":
+            text += " Auto's reviewer works only while the person is here, so the steps that ask do not go ahead."
+        if facts["command_rules"]:
+            text += " A command the person approved before, exactly as it is, goes ahead."
+        text += " " + OUTSIDE_ASKS
+    if unattended:
+        text += (" Nobody is here to answer while you run on your own, so a step that asks may not run. Do the parts "
+                 "that go ahead, do not work around a refusal, and say in your report what is waiting for the person.")
+    else:
+        text += " Say what you want to do and why when something asks, and do not work around a refusal."
+    return head + text
+
+
+def approval_rule(agent: dict, session_id: Optional[str] = None, unattended: bool = False,
+                  access: str = "normal") -> str:
+    """The sentence that tells a bot how much it may do without asking: the approval level in force for this
+    bot and conversation (core/bot_policy.py effective_policy), so the prompt says what the gate will do."""
+    mode = None
+    try:
+        from core import bot_policy
+        policy = bot_policy.effective_policy(agent["id"], session_id)
+        if policy.source != "missing":
+            mode = policy.mode
+    except Exception:
+        logger.exception("could not read the approval level of %s", agent.get("id"))
+    if mode is None:  # a bot that is not on the roster (a draft or a test fixture): its own record, as stored
+        stored = agent.get("approval_mode")
+        mode = stored if stored in _LEVEL_NAMES else "full"
+    if mode not in _LEVEL_NAMES:
+        mode = "ask"
+    return _approval_sentence(mode, unattended, agent.get("outbound") or {}, access)
+
+
 def code_for(agent: Optional[dict], ident: str) -> str:
     initial = next((c for c in ((agent or {}).get("name") or "") if c.isalnum()), "A").upper()
     return f"[{initial if initial.isascii() else 'A'}-{ident[:6]}]"
 
 
 def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = False,
-                   session_id: Optional[str] = None) -> list[dict]:
+                   session_id: Optional[str] = None, unattended: bool = False, access: str = "normal") -> list[dict]:
     """identity_block as labelled parts (the "what the model sees" view, F8).
     Each part is {id, label, sep, text}; "".join(sep + text) is exactly the
     block, byte for byte, because the cached prompt must never change
@@ -1247,20 +1633,24 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
     parts = [{"id": "identity", "label": "Who it is", "sep": "", "text": first}]
     if agent.get("role"):
         parts.append({"id": "role", "label": "Its job", "sep": "\n", "text": f"Your role: {agent['role']}"})
+    if not team:
+        parts.append({"id": "method", "label": "How it works", "sep": "\n", "text": WORKING_METHOD})
     # Soul takes this one standing-instruction slot; old agents still see
     # their original instructions (Agents 2.0 unit 4-0, 2026-10-13).
     standing = agent.get("soul") or agent.get("instructions")
     if standing:
         parts.append({"id": "soul", "label": "Standing instructions", "sep": "\n",
                       "text": f"How to work: {standing}"})
+    from services.content_studio.team import authoring_guidance
+    if studio_guidance := authoring_guidance(agent.get("id")):
+        parts.append({"id": "studio_cast", "label": "Content Studio workflow", "sep": "\n",
+                      "text": studio_guidance})
     if team:
-        rules = ("On this team you have only the team's tools: you cannot save notes or contact the person "
-                 "directly. Your reviewer's notes are kept for you, and report_blocker is how you ask for "
-                 "something only the person can give.]")
+        rules = ("In this Swarm company you work only with the company's tools. Use report_blocker to ask for "
+                 "something only the person can give. Your reviewer's notes are kept for you.]")
     else:
         rules = ("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
-                 "need a decision from the person. You run without asking permission for each action, so "
-                 "take care with anything that sends, deletes or spends: when in doubt, ask first.]")
+                 "need a decision from the person. " + approval_rule(agent, session_id, unattended, access) + "]")
     parts.append({"id": "rules", "label": "Tool rules", "sep": "\n", "text": rules})
     # Expiry affects every prompt surface, never the hand-edited file
     # itself; malformed expiry stays permanent (Agents 2.0, 2026-10-13).
@@ -1288,12 +1678,12 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
 
 
 def identity_block(agent: dict, memory: str, chat: bool = False, team: bool = False,
-                   session_id: Optional[str] = None) -> str:
+                   session_id: Optional[str] = None, unattended: bool = False, access: str = "normal") -> str:
     """Who the agent is, and its notes. The notes are its own and the
     person's, but parts came from web pages and tool results, so they are
     fenced as data. chat: the person is talking to it directly. team: it is
     working as a teammate (agents phase 5), with only the team's tools."""
-    return "".join(part["sep"] + part["text"] for part in identity_parts(agent, memory, chat, team, session_id))
+    return "".join(part["sep"] + part["text"] for part in identity_parts(agent, memory, chat, team, session_id, unattended, access))
 
 
 def _memory_date(value: str) -> date:
@@ -1373,7 +1763,9 @@ def _memory_template(agent: dict) -> str:
             "## Corrections\n\n## Notes\n")
 
 
-agent_service = AgentService()
+from core import accounts as _accounts
+
+agent_service = _accounts.PerAccount(AgentService, agents_file)
 
 # Resolve stores only at deletion time: several of them depend on this singleton.
 def _resource_cleanup(module, name):
@@ -1386,4 +1778,4 @@ def _resource_cleanup(module, name):
 for _module, _cleanup in (("bot_skills", "remove_bot"), ("bot_grants", "remove_bot"),
                           ("bot_logins", "forget_bot"), ("bot_routines", "delete_for_bot"),
                           ("bot_app_triggers", "on_bot_deleted"), ("bot_turn_context", "remove_bot")):
-    agent_service.on_delete(_resource_cleanup(_module, _cleanup))
+    on_delete(_resource_cleanup(_module, _cleanup))

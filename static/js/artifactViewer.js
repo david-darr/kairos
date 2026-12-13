@@ -26,6 +26,26 @@ export function columnLetter(index) {
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + (n - 1) % 26) + name;
   return name;
 }
+// A big source is drawn in slices: the first screenful at once, the rest a few milliseconds a frame, so opening a large
+// file never holds the window for the whole build (a 2 MB source was tens of thousands of elements in one go).
+export const BIG = { lines: 1500, firstLines: 250, sliceMs: 6, batch: 40 };
+// work(from, to) draws lines [from, to); alive() says the result is still wanted; done() runs after the last slice.
+function drawInSlices(from, total, work, alive, done) {
+  let frame = 0;
+  const step = () => {
+    frame = 0;
+    if (!alive()) return;
+    const started = performance.now();
+    while (from < total) {
+      const to = Math.min(total, from + BIG.batch);
+      work(from, to); from = to;
+      if (performance.now() - started >= BIG.sliceMs) break;
+    }
+    if (from < total) frame = requestAnimationFrame(step); else done?.();
+  };
+  frame = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(frame);
+}
 export function officeGrid(rows = [], { sheet = null } = {}) {
   const table = el('table', { class: 'office-grid' });
   const width = Math.max(0, ...rows.map(row => row.length));
@@ -70,6 +90,7 @@ export function renderSheets(content, actions, data) {
   };
   sheets.forEach((sheet, index) => tabs.append(el('button', { type: 'button', class: 'office-tab', role: 'tab', text: sheet.name, onclick: () => show(index) })));
   root.append(tabs, body);
+  content.pageCount = { count: sheets.length, unit: 'sheets' };
   if (data.truncated_sheets) root.append(note('Only the first sheets are shown.'));
   if (sheets.length) show(0); else body.append(note('This workbook has no readable sheets.'));
   content.replaceChildren(root);
@@ -189,12 +210,14 @@ export function renderDeck(content, actions, data, controller) {
   const pane = content.closest('.artifact-tab-panel') || root;
   pane.addEventListener('keydown', key, { signal: controller.signal });
   actions.append(prev, label, next);
+  content.pageCount = { count: slides.length, unit: 'slides' };
   content.replaceChildren(root, note('Approximate layout. Download for the exact slides.'));
   if (!slides.length) body.append(note('This presentation has no readable slides.')); else show(0);
   if (data.truncated) content.append(note('Only the first slides are shown.'));
   return exposeRoot(content, root);
 }
-export function renderImage(content, actions, meta, contentURL, controller, onError) {
+// wheelZoom: the media viewer zooms on a plain wheel; the pane keeps Ctrl+wheel.
+export function renderImage(content, actions, meta, contentURL, controller, onError, { wheelZoom = false } = {}) {
   const root = el('div', { class: 'artifact-image-viewport', tabindex: '0', 'data-pick': 'image' });
   const img = el('img', { src: contentURL, alt: meta.filename, draggable: 'false', hidden: true });
   const skeleton = el('div');
@@ -212,14 +235,46 @@ export function renderImage(content, actions, meta, contentURL, controller, onEr
     fitBtn.setAttribute('aria-pressed', String(fit)); actualBtn.setAttribute('aria-pressed', String(!fit && zoom === 1));
   };
   const change = factor => { fit = false; zoom = Math.min(8, Math.max(.05, zoom * factor)); paint(); };
+  // Zoom about a point (the cursor, a double-tap or a pinch's middle) so it stays put.
+  const zoomAt = (next, x, y) => {
+    const box = root.getBoundingClientRect();
+    const px = x - box.left, py = y - box.top;
+    const fx = (root.scrollLeft + px) / Math.max(1, root.scrollWidth), fy = (root.scrollTop + py) / Math.max(1, root.scrollHeight);
+    fit = false; zoom = Math.min(8, Math.max(.05, next)); paint();
+    root.scrollLeft = fx * root.scrollWidth - px; root.scrollTop = fy * root.scrollHeight - py;
+  };
+  const fitScale = () => Math.min(1, Math.max(1, root.clientWidth - 24) / (img.naturalWidth || 1), Math.max(1, root.clientHeight - 24) / (img.naturalHeight || 1));
   const fitBtn = button('Fit', () => { fit = true; paint(); root.scrollTo(0, 0); });
   const actualBtn = button('100%', () => { fit = false; zoom = 1; paint(); });
   actions.append(fitBtn, actualBtn, button('−', () => change(1 / 1.25), 'Zoom out'), button('+', () => change(1.25), 'Zoom in'), label);
-  root.addEventListener('wheel', event => { if (event.ctrlKey) { event.preventDefault(); change(event.deltaY < 0 ? 1.15 : 1 / 1.15); } }, { passive: false, signal: controller.signal });
-  root.addEventListener('pointerdown', event => { if (root.classList.contains('is-zoomed') && event.button === 0 && !content.closest('[data-selecting="true"]')) { drag = { x: event.clientX, y: event.clientY, left: root.scrollLeft, top: root.scrollTop }; root.setPointerCapture(event.pointerId); event.preventDefault(); } }, { signal: controller.signal });
-  root.addEventListener('pointermove', event => { if (drag) { root.scrollLeft = drag.left - event.clientX + drag.x; root.scrollTop = drag.top - event.clientY + drag.y; } }, { signal: controller.signal });
-  root.addEventListener('pointerup', () => { drag = null; }, { signal: controller.signal });
-  root.addEventListener('pointercancel', () => { drag = null; }, { signal: controller.signal });
+  root.addEventListener('wheel', event => {
+    if (!event.ctrlKey && !wheelZoom) return;
+    event.preventDefault(); zoomAt(zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY);
+  }, { passive: false, signal: controller.signal });
+  // Double-click or double-tap: fill in, or back to Fit.
+  root.addEventListener('dblclick', event => {
+    if (content.closest('[data-selecting="true"]') || !img.naturalWidth) return;
+    event.preventDefault();
+    if (root.classList.contains('is-zoomed')) { fit = true; paint(); root.scrollTo(0, 0); }
+    else zoomAt(Math.max(1, fitScale() * 2.5), event.clientX, event.clientY);
+  }, { signal: controller.signal });
+  // Pinch with two fingers; drag to pan once zoomed.
+  const touches = new Map();
+  let pinch = null;
+  const spread = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  root.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse') touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touches.size === 2) { drag = null; pinch = { ...spread(), zoom }; event.preventDefault(); return; }
+    if (root.classList.contains('is-zoomed') && event.button === 0 && !content.closest('[data-selecting="true"]')) { drag = { x: event.clientX, y: event.clientY, left: root.scrollLeft, top: root.scrollTop }; root.setPointerCapture(event.pointerId); event.preventDefault(); }
+  }, { signal: controller.signal });
+  root.addEventListener('pointermove', event => {
+    if (touches.has(event.pointerId)) touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch && touches.size === 2) { const now = spread(); zoomAt(pinch.zoom * now.d / pinch.d, now.x, now.y); return; }
+    if (drag) { root.scrollLeft = drag.left - event.clientX + drag.x; root.scrollTop = drag.top - event.clientY + drag.y; }
+  }, { signal: controller.signal });
+  const release = event => { touches.delete(event.pointerId); if (touches.size < 2) pinch = null; drag = null; };
+  root.addEventListener('pointerup', release, { signal: controller.signal });
+  root.addEventListener('pointercancel', release, { signal: controller.signal });
   // Paint on the next frame, not inside the observer: painting can change the
   // size being observed, which Chromium reports as a ResizeObserver loop (and
   // ui-smoke counts as a renderer error). artifactReview.js does the same.
@@ -239,19 +294,57 @@ export function renderImage(content, actions, meta, contentURL, controller, onEr
   root.append(skeleton, img); content.replaceChildren(root);
   return exposeRoot(content, root);
 }
+// Video and audio (2026-11-07, the media viewer): the browser's own player,
+// served by the same chat- and owner-checked content route.
+export function renderMedia(content, meta, contentURL, controller) {
+  const kind = meta.kind === 'audio' ? 'audio' : 'video';
+  const media = el(kind, { src: contentURL, controls: true, preload: 'metadata', playsinline: true, 'aria-label': meta.filename });
+  const root = el('div', { class: `artifact-media-viewport is-${kind}` }, kind === 'audio'
+    ? [el('div', { class: 'artifact-audio-title', text: meta.filename }), media] : [media]);
+  media.addEventListener('error', () => {
+    if (controller.signal.aborted) return;
+    root.replaceChildren(note(`This ${kind} could not be played here. Download the original.`));
+  });
+  controller.signal.addEventListener('abort', () => { media.pause(); media.removeAttribute('src'); media.load(); }, { once: true });
+  content.replaceChildren(root);
+  return exposeRoot(content, root);
+}
+// An SVG shows as a picture only through <img>, where its scripts never run.
+function renderSVG(content, text, name, controller) {
+  content._disposeRenderer?.();
+  const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+  const root = el('div', { class: 'artifact-svg-viewport' }, [el('img', { class: 'artifact-svg-image', src: url, alt: name, draggable: 'false' })]);
+  const dispose = () => { URL.revokeObjectURL(url); controller.signal.removeEventListener('abort', dispose); content._disposeRenderer = null; };
+  content._disposeRenderer = dispose;
+  controller.signal.addEventListener('abort', dispose, { once: true });
+  content.replaceChildren(root);
+  return exposeRoot(content, root);
+}
 export function renderSource(content, text, language = 'text') {
   text = text.replace(/\r\n?/g, '\n');
   content._disposeRenderer?.(); content._disposeRenderer = null;
   const root = el('pre', { class: 'artifact-source artifact-lines' });
   const lines = text.split('\n');
-  const codes = lines.map((line, i) => {
-    const code = el('code', { text: line || '\u200b' });
-    root.append(el('span', { class: 'artifact-line', 'data-pick': `text:line=${i + 1}` }, [el('span', { class: 'artifact-line-number', text: String(i + 1), 'aria-hidden': 'true' }), code]));
-    return code;
-  });
+  const long = lines.length > BIG.lines;
+  if (long) root.classList.add('is-long');
+  const codes = [];
+  const addLines = (from, to) => {
+    const fragment = document.createDocumentFragment();
+    for (let i = from; i < to; i++) {
+      const code = el('code', { text: lines[i] || '\u200b' });
+      fragment.append(el('span', { class: 'artifact-line', 'data-pick': `text:line=${i + 1}` }, [el('span', { class: 'artifact-line-number', text: String(i + 1), 'aria-hidden': 'true' }), code]));
+      codes[i] = code;
+    }
+    root.append(fragment);
+  };
+  const first = long ? BIG.firstLines : lines.length;
+  addLines(0, first);
   const aliases = { js: 'javascript', ts: 'typescript', py: 'python', md: 'markdown', ps1: 'powershell', sh: 'bash', htm: 'html' };
   language = aliases[language] || language;
-  if (text.length < 100000 && hljs.getLanguage(language)) {
+  // Colour is added once every line exists. A long file's lines come in slices first, then the colour, one top-level piece
+  // of the highlighted text at a time.
+  const highlight = sliced => {
+    if (text.length >= 100000 || !hljs.getLanguage(language)) return;
     try {
       const fragment = DOMPurify.sanitize(hljs.highlight(text, { language, ignoreIllegals: true }).value, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], RETURN_DOM_FRAGMENT: true });
       codes.forEach(code => code.replaceChildren());
@@ -266,10 +359,21 @@ export function renderSource(content, text, language = 'text') {
         });
         else for (const child of node.childNodes) walk(child, node.nodeType === Node.ELEMENT_NODE ? [...ancestors, node] : ancestors);
       };
-      walk(fragment);
-    } catch { codes.forEach((code, i) => { code.textContent = lines[i] || '\u200b'; }); }
-  }
+      if (!sliced) { walk(fragment); return; }
+      const pieces = [...fragment.childNodes];
+      let failed = false;
+      const stop = drawInSlices(0, pieces.length, (from, to) => { try { for (let i = from; i < to; i++) walk(pieces[i]); } catch { failed = true; restorePlain(); } }, () => root.isConnected && !failed);
+      content._disposeRenderer = () => { stop(); content._disposeRenderer = null; };
+    } catch { restorePlain(); }
+  };
+  const restorePlain = () => codes.forEach((code, i) => { code.textContent = lines[i] || '\u200b'; });
+  if (!long) highlight(false);
   content.replaceChildren(root);
+  if (long) {
+    let waited = 0;
+    const stop = drawInSlices(first, lines.length, addLines, () => root.isConnected || ++waited < 4, () => highlight(true));
+    content._disposeRenderer = () => { stop(); content._disposeRenderer = null; };
+  }
   return exposeRoot(content, root);
 }
 export function renderMarkdown(content, text) {
@@ -340,14 +444,27 @@ export function renderHTML(content, actions, text, name, controller) {
   resize();
   return exposeRoot(content, root);
 }
-async function renderTextFile(content, actions, meta, contentURL, controller) {
+// hostViews (the Makes pane, 2026-11-25): the pane's header owns Preview/Code and Copy, so this renderer registers what they
+// need on `content` (views, copyText) instead of drawing its own buttons. The media viewer has no such header and keeps its buttons.
+function offerViews(content, modes, initial = 'preview') {
+  const views = content.views = { mode: initial, can: modes, set(mode) { if (!modes[mode]) return; views.mode = mode; modes[mode](); content.dispatchEvent(new CustomEvent('artifact-views', { bubbles: true })); } };
+  content.dispatchEvent(new CustomEvent('artifact-views', { bubbles: true }));
+  return views;
+}
+async function renderTextFile(content, actions, meta, contentURL, controller, hostViews = false) {
   const res = await fetch(contentURL, { signal: controller.signal });
   if (!res.ok) throw new Error(`${res.status}: The file could not be loaded`);
   const text = await res.text();
   if (controller.signal.aborted) return;
   const source = () => renderSource(content, text, meta.extension);
-  const preview = () => meta.kind === 'html' ? renderHTML(content, actions, text, meta.filename, controller) : meta.kind === 'markdown' ? renderMarkdown(content, text) : source();
-  if (meta.kind !== 'text') {
+  const svg = meta.extension === 'svg';
+  const preview = () => meta.kind === 'html' ? renderHTML(content, actions, text, meta.filename, controller) : meta.kind === 'markdown' ? renderMarkdown(content, text) : svg ? renderSVG(content, text, meta.filename, controller) : source();
+  if (hostViews) {
+    content.copyText = () => text;
+    if (meta.kind !== 'text' || svg) offerViews(content, { preview, code: source });
+    return preview();
+  }
+  if (meta.kind !== 'text' || svg) {
     const previewBtn = button('Preview', () => { preview(); previewBtn.setAttribute('aria-pressed', 'true'); sourceBtn.setAttribute('aria-pressed', 'false'); });
     const sourceBtn = button('Source', () => { source(); previewBtn.setAttribute('aria-pressed', 'false'); sourceBtn.setAttribute('aria-pressed', 'true'); });
     previewBtn.setAttribute('aria-pressed', 'true'); sourceBtn.setAttribute('aria-pressed', 'false'); actions.append(previewBtn, sourceBtn);
@@ -389,12 +506,12 @@ export function renderCSV(content, actions, data, contentURL, controller) {
   gridBtn.setAttribute('aria-pressed', 'true'); rawBtn.setAttribute('aria-pressed', 'false'); actions.append(gridBtn, rawBtn);
   return grid();
 }
-async function renderOffice(content, actions, query, contentURL, controller) {
+async function renderOffice(content, actions, query, contentURL, controller, hostViews = false) {
   const data = await api(`/api/chat/artifacts/office?${query}`, { signal: controller.signal });
   if (controller.signal.aborted) return;
   content.artifact.kind = data.kind;
   const text = officeText(data);
-  if (text) actions.append(button('Copy', () => copyText(text)));
+  if (text) { if (hostViews) content.copyText = () => text; else actions.append(button('Copy', () => copyText(text))); }
   if (data.kind === 'xlsx') return renderSheets(content, actions, data);
   if (data.kind === 'docx') return renderDoc(content, data);
   if (data.kind === 'pptx') return renderDeck(content, actions, data, controller);
@@ -403,7 +520,9 @@ async function renderOffice(content, actions, query, contentURL, controller) {
   return exposeRoot(content, root);
 }
 
-export async function renderArtifact({ sessionId, url, controller, content, actions, detail, onError }) {
+// download: false when the host shows its own Save (the media viewer, the Makes pane). hostViews: the host draws Preview/Code and Copy
+// (the Makes pane). onMeta(meta): called once the file's details are known, so the host can show its type and Download.
+export async function renderArtifact({ sessionId, url, controller, content, actions, detail, onError }, { download = true, wheelZoom = false, hostViews = false, onMeta = null } = {}) {
   const query = new URLSearchParams({ session_id: sessionId, url }), contentURL = `/api/chat/artifacts/content?${query}`;
   loadingSkeleton(content);
   try {
@@ -411,11 +530,13 @@ export async function renderArtifact({ sessionId, url, controller, content, acti
     if (controller.signal.aborted) return;
     detail.textContent = `${meta.extension.toUpperCase() || 'FILE'} · ${fileSize(meta.size)}`;
     content.artifact = { sessionId, url, ...meta };
-    actions.append(el('a', { class: 'btn', text: 'Download', href: `${contentURL}&download=true`, download: meta.filename }));
-    if (meta.kind === 'image') renderImage(content, actions, meta, contentURL, controller, onError);
+    onMeta?.(content.artifact, `${contentURL}&download=true`);
+    if (download) actions.append(el('a', { class: 'btn', text: 'Download', href: `${contentURL}&download=true`, download: meta.filename }));
+    if (meta.kind === 'image') renderImage(content, actions, meta, contentURL, controller, onError, { wheelZoom });
+    else if (meta.kind === 'video' || meta.kind === 'audio') renderMedia(content, meta, contentURL, controller);
     else if (meta.kind === 'pdf') { const root = await renderPDF(content, actions, contentURL, meta.filename, controller, { artifacts: true }); if (root && !controller.signal.aborted) exposeRoot(content, root); }
-    else if (meta.kind === 'office') await renderOffice(content, actions, query, contentURL, controller);
-    else if (['text', 'markdown', 'html'].includes(meta.kind)) await renderTextFile(content, actions, meta, contentURL, controller);
+    else if (meta.kind === 'office') await renderOffice(content, actions, query, contentURL, controller, hostViews);
+    else if (['text', 'markdown', 'html'].includes(meta.kind)) await renderTextFile(content, actions, meta, contentURL, controller, hostViews);
     else { const root = el('div', { class: 'artifact-fallback' }, [el('h3', { text: 'Your file is ready' }), el('p', { text: 'This format or file size has no in-app preview. Download the original to open it in its own application.' })]); content.replaceChildren(root); exposeRoot(content, root); }
     return content.viewerRoot;
   } catch (error) {

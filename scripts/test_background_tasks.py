@@ -41,7 +41,8 @@ class ScriptedClient:
             started.task_id = 'agent-one'
             started.description = 'Survey'
             started.data = {'is_backgrounded': True, 'task_type': 'local_agent', 'tool_use_id': 'agent-tool'}
-            messages = [AssistantMessage([ToolUseBlock('agent-tool', 'Agent', {'description': 'Survey', 'prompt': 'Inspect', 'run_in_background': True})], 'fake'),
+            messages = [AssistantMessage([TextBlock('Starting the survey now.')], 'fake'),
+                        AssistantMessage([ToolUseBlock('agent-tool', 'Agent', {'description': 'Survey', 'prompt': 'Inspect', 'run_in_background': True})], 'fake'),
                         started, AssistantMessage([TextBlock('started')], 'fake'), result()]
             self.jobs.append(asyncio.create_task(self.finish()))
         for message in messages:
@@ -188,7 +189,9 @@ class BackgroundStreamTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(chat_service, '_reply_hook'), \
                  patch.object(chat_service, '_record_turn_telemetry'):
                 async with chat_service.session_operation(sid):
-                    self.assertEqual(''.join([s async for s in chat_service._stream_message(sid, 'start') if isinstance(s, str)]), 'started')
+                    items = [s async for s in chat_service._stream_message(sid, 'start')]
+                    self.assertEqual(items, ['Starting the survey now.', {'type': 'interim'}, 'started'])
+                    self.assertEqual(session_manager.get_session(sid)['messages'][-1]['content'], 'started')
                 async with chat_service.session_operation(sid):
                     await asyncio.sleep(.08)
                     self.assertEqual(''.join([s async for s in chat_service._stream_message(sid, 'next') if isinstance(s, str)]), 'real reply')
@@ -411,12 +414,15 @@ class DerivedTests(unittest.TestCase):
 
     def test_reopened_computer_and_restarted_app_notes(self):
         from services import background_tasks as bg
+        from core import accounts
         from core.computer import manager
         from services.forge_apps import forge_apps
         base = time.time() - 100
         computer = {'owner': 'chat:' + self.sid, 'started_at': base}
-        app = {'running': True, 'started_at': base, 'command': 'npm start'}
-        with patch.object(manager, 'running', return_value=[computer]) as running, patch.object(forge_apps, 'records', {self.sid: {}}), patch.object(forge_apps, 'status', return_value=app):
+        app = {'session_id': self.sid, 'running': True, 'started_at': base, 'command': 'npm start'}
+        records = {self.sid: {'project_id': 'forge', 'account_id': accounts.effective_account()}}
+        with patch.object(manager, 'running', return_value=[computer]) as running, \
+             patch.object(forge_apps, 'records', records), patch.object(forge_apps, 'status', return_value=app):
             for offset in (0, 10):
                 computer['started_at'] = app['started_at'] = base + offset
                 running.return_value = [computer]; app.update(running=True, exit_code=None)
@@ -472,7 +478,9 @@ class DerivedTests(unittest.TestCase):
                 chat_tasks.sweep.side_effect = lambda sid=None: bg._broadcast(self.sid) if sid is None else None
                 with self.assertRaises(asyncio.CancelledError):
                     await bg._watch()
-                self.assertEqual(sources.call_count, 1)
+                # One source pass per account (Multi-Account group 3), each shared with its own sweep.
+                from core import accounts
+                self.assertEqual(sources.call_count, len(accounts.all_accounts()))
         asyncio.run(tick())
 
     def test_chat_deletion_and_bulk_wipe_forget_persistence(self):
@@ -522,11 +530,13 @@ class DerivedTests(unittest.TestCase):
 
     def test_computer_transitions_and_forge(self):
         from services.background_tasks import list_items
+        from core import accounts
         from core.computer import manager
         from services.forge_apps import forge_apps
         computer = {'owner': 'chat:' + self.sid, 'started_at': time.time(), 'url': 'https://example.test/', 'title': 'Example', 'steps': [{'label': 'Read page'}]}
-        app = {'running': True, 'command': 'npm start', 'url': 'http://127.0.0.1:9989/', 'started_at': time.time()}
-        with patch.object(manager, 'running', return_value=[computer]), patch.object(forge_apps, 'records', {self.sid: {}}), \
+        app = {'session_id': self.sid, 'running': True, 'command': 'npm start', 'url': 'http://127.0.0.1:9989/', 'started_at': time.time()}
+        records = {self.sid: {'project_id': 'forge', 'account_id': accounts.effective_account()}}
+        with patch.object(manager, 'running', return_value=[computer]), patch.object(forge_apps, 'records', records), \
              patch.object(forge_apps, 'status', return_value=app), patch.object(forge_apps, 'logs', return_value={'lines': ['ready']}):
             self.assertEqual(next(i for i in list_items(self.sid) if i['kind'] == 'computer')['activity'], 'Read page')
             computer['taken_over'] = True

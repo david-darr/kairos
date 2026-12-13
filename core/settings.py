@@ -43,6 +43,14 @@ DEFAULTS: dict[str, Any] = {
     # Compact a local/API chat near a full context window before its next
     # message (roadmap phase 3, 2026-10-05; services/chat_service.py).
     "auto_compact": True,
+    "auto_compact_tokens": None,
+    # How an ordinary chat's replies are written (chat workspace unit A1, 2026-12-03; core/system_prompt.py REPLY_STYLE):
+    # "direct" (the default) leads with the answer and does not narrate steps, "detailed" leaves that block out. Per account.
+    "chat_reply_style": "direct",
+    # Which model a chat that is designing runs on (2026-12-04; core/design_turns.py): "strongest" (the default) moves
+    # it to the connection's strongest model at high effort unless the person picked a model for the chat; "chat"
+    # leaves the chat's own model alone. Per account.
+    "design_model": "chat",
     # A local/API chat on any window gets the core tools and finds the rest
     # through the tool search (2026-10-28): the whole list resent every turn
     # was about 11,000 tokens. Off restores the full list on a large window.
@@ -89,12 +97,37 @@ DEFAULTS: dict[str, Any] = {
     # systems > Use as default). None: models pick a look per brief with
     # creative_direction; a design made by hand starts in Kairos.
     "design_default_look": None,
+    # Before Settings > Reach me: which way bot calls tried first ("app", "discord" or "phone"). Now only the seed of a
+    # call order that was never saved, moved into reach_me.json the first time it is read (core/reach_me.py). Nothing
+    # writes it any more; "When a bot calls you" reads and sets Reach me's first call way.
+    "ring_preference": "app",
+    # Where native push for paired iPhones is sent: the Kairos push relay's address (core/phone_push.py). None:
+    # no phone push is queued or sent. Set in Settings > Connections > Remote access by an admin; this whole Kairos shares it.
+    "phone_push_relay_url": None,
 }
+
+
+def _other_account():
+    """The current account when it is not the first admin's (whose personal settings stay in the install's
+    settings.json, as before accounts), else None. Nobody signed in reads the install's file, as before."""
+    from core import accounts
+    try:
+        account_id = accounts.effective_account()
+    except accounts.NoAccount:
+        return None
+    return None if account_id == accounts.local_account() else account_id
 
 
 def load_settings() -> dict:
     stored = read_json(SETTINGS_FILE, {})
-    return {**DEFAULTS, **stored}
+    merged = {**DEFAULTS, **stored}
+    other = _other_account()
+    if other:
+        # "My account" keys come from the account's own file, defaulting fresh, never from the first admin's.
+        mine = read_json(_account_file(other), {})
+        for key in ACCOUNT_KEYS:
+            merged[key] = mine[key] if key in mine else DEFAULTS.get(key)
+    return merged
 
 
 def get_setting(key: str) -> Any:
@@ -102,10 +135,48 @@ def get_setting(key: str) -> Any:
 
 
 def update_settings(**fields) -> dict:
-    current = load_settings()
-    for key, value in fields.items():
+    for key in fields:
         if key not in DEFAULTS:
             raise ValueError(f"unknown setting: {key}")
+    other = _other_account()
+    personal = {k: v for k, v in fields.items() if other and k in ACCOUNT_KEYS}
+    install = {k: v for k, v in fields.items() if k not in personal}
+    if personal:
+        update_account_settings(other, **personal)
+    if install or not personal:
+        current = {**DEFAULTS, **read_json(SETTINGS_FILE, {})}
+        current.update(install)
+        write_json_atomic(SETTINGS_FILE, current)
+    return load_settings()
+
+
+# "My account" settings (Multi-Account groups 2 and 8b, 2026-11-06): for every account but the first
+# admin's they live in the account's own settings.json, and get_setting/update_settings route them there.
+# The first admin keeps them in the install's settings.json, as before. Everything else is "This Kairos".
+ACCOUNT_KEYS = {"vault_dir", "auto_enabled_builtins", "seeded_skills", "seeded_skill_hashes",
+                "vault_pins", "vault_daily_folder", "vault_daily_template", "forge_root", "design_default_look",
+                "onboarding_complete", "auto_compact", "auto_compact_tokens", "helper_endpoint_id", "computer_steps_days",
+                "ring_preference", "chat_reply_style", "design_model"}
+
+
+def _account_file(account_id=None) -> str:
+    from core import accounts
+    return os.path.join(accounts.account_dir(account_id), "settings.json")
+
+
+def get_account_setting(key: str, account_id=None) -> Any:
+    return read_json(_account_file(account_id), {}).get(key)
+
+
+def update_account_settings(account_id=None, **fields) -> dict:
+    if fields.get("vault_dir"):
+        from core import vault
+        vault.check_vault_dir(fields["vault_dir"], account_id)
+    path = _account_file(account_id)
+    current = read_json(path, {})
+    for key, value in fields.items():
+        if key not in ACCOUNT_KEYS:
+            raise ValueError(f"not an account setting: {key}")
         current[key] = value
-    write_json_atomic(SETTINGS_FILE, current)
+    write_json_atomic(path, current)
     return current

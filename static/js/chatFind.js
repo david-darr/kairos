@@ -56,12 +56,14 @@ export function mountChatFind(main, messages) {
 
   function open() {
     bar.hidden = false;
+    main.classList.add('is-finding');  // hides the Summary button (chat.css)
     input.focus(); input.select();
     if (input.value) search();
   }
 
   function hide() {
     bar.hidden = true;
+    main.classList.remove('is-finding');
     clear();
     document.getElementById('chat-input')?.focus();
   }

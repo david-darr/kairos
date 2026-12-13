@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 CALLBACK_PATH = "/integrations/oauth/callback"  # under local_api_base(), which ends in /api
 SIGN_IN_TIMEOUT_SECONDS = 300
 START_TIMEOUT_SECONDS = 30
+# How long the server may take to answer its first MCP message once the browser sign-in is done. A server that never
+# answers (Atlassian's retired /v1/mcp/authv2 address held the request open, 2026-12-02) fails with a plain sentence
+# within this, instead of the sign-in looking stuck.
+INITIALIZE_TIMEOUT_SECONDS = 20
 REFRESH_MARGIN_SECONDS = 300
 CLIENT_NAME = "Kairos"
 
@@ -75,7 +79,7 @@ def _save_oauth(item_id: str, oauth: Optional[dict]) -> None:
         data[item_id].pop("oauth", None)
     else:
         data[item_id]["oauth"] = oauth
-    write_json_atomic(integrations.INTEGRATIONS_FILE, data)
+    write_json_atomic(integrations.integrations_file(), data)
 
 
 def _oauth(item_id: str) -> dict:
@@ -137,6 +141,7 @@ class _SignIn:
     code: asyncio.Future
     task: Optional[asyncio.Task] = None
     started: float = field(default_factory=time.time)
+    account: Optional[str] = None  # who started it: the browser that comes back has no sign-in of its own
 
 
 # state -> the sign-in waiting for the browser to come back.
@@ -156,12 +161,22 @@ def _client_metadata(redirect_uri: str):
 async def _connect_signed_in(url: str, provider) -> None:
     """Open the MCP server with the provider as its auth: the server's 401
     starts the SDK's flow, and a successful tool listing proves the token."""
-    import httpx2
     from mcp.client import Client
     from mcp.client.streamable_http import streamable_http_client
-    async with httpx2.AsyncClient(auth=provider, timeout=30) as http:
-        async with Client(streamable_http_client(url, http_client=http), read_timeout_seconds=30) as client:
+    from core import net_guard   # for an account without machine access: resolve once, check, connect to that address
+    async with net_guard.client(auth=provider, timeout=30) as http:
+        async with Client(streamable_http_client(url, http_client=http), read_timeout_seconds=INITIALIZE_TIMEOUT_SECONDS) as client:
             await client.list_tools()
+
+
+def plain_failure(error: BaseException, url: str) -> str:
+    """What a person reads when a sign-in fails: a timeout says the server did not answer at its address."""
+    text = _describe(error)
+    if re.search(r"(?i)timed? ?out|timeout", text):
+        host = urlparse(url or "").hostname or "the server"
+        return (f"the sign-in finished, but {host} did not answer at {url} within {INITIALIZE_TIMEOUT_SECONDS} seconds. "
+                "Its address may have changed: remove it and add it again from the list, or check the provider's MCP page.")
+    return text
 
 
 def _remember_endpoints(item_id: str, context) -> None:
@@ -175,19 +190,43 @@ def _remember_endpoints(item_id: str, context) -> None:
     _save_oauth(item_id, oauth)
 
 
+# Sign-in pages that let a person pick another account when asked (feat/connector-accounts): the documented OpenID
+# Connect value each one supports. Another provider gets the page unchanged, since an unknown prompt value can be
+# refused there; the Add account form says to sign out of the other account in the browser first.
+ACCOUNT_PROMPTS = {"accounts.google.com": "select_account", "login.microsoftonline.com": "select_account",
+                   "login.live.com": "select_account"}
+
+
+def choose_account_url(url: str, label: Optional[str] = None) -> str:
+    """The provider's sign-in address with prompt=select_account (and login_hint when the account's name is an email
+    address) for a provider in ACCOUNT_PROMPTS; any other address unchanged. An existing prompt is left alone."""
+    from urllib.parse import urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url)
+    prompt = ACCOUNT_PROMPTS.get((parts.hostname or "").lower())
+    query = parse_qs(parts.query)
+    if not prompt or "prompt" in query:
+        return url
+    extra = {"prompt": prompt}
+    if label and re.fullmatch(r"[^@\s]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}", label) and "login_hint" not in query:
+        extra["login_hint"] = label
+    return urlunsplit(parts._replace(query=(parts.query + "&" if parts.query else "") + urlencode(extra)))
+
+
 async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     """Begin signing in to one MCP server. Returns {"url": ...} for the
     browser, or {"signed_in": True} when stored tokens already work."""
     from mcp.client.auth import OAuthClientProvider
+    integrations.follow_moved(item_id)   # a catalog address the provider retired (Atlassian's /v1/mcp/authv2)
     item = _item(item_id)
     if item.get("mcp_type") != "http" or not item.get("url"):
         raise ValueError("only an http MCP server can be signed in to")
     secure_url(item["url"], "The server address")
+    integrations.refuse_private_mcp(item["url"], "sign in to a server")   # review S1: as written and as resolved now
     secure_url(redirect_uri, "The sign-in return address")
     if item.get("auth") != "oauth":
         data = integrations._load()
         data[item_id]["auth"] = "oauth"
-        write_json_atomic(integrations.INTEGRATIONS_FILE, data)
+        write_json_atomic(integrations.integrations_file(), data)
     _last_error.pop(item_id, None)
     for state, pending in list(_pending.items()):
         if pending.item_id == item_id:  # a new attempt replaces an abandoned one
@@ -197,11 +236,14 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
 
     loop = asyncio.get_running_loop()
     url_ready: asyncio.Future = loop.create_future()
-    sign_in = _SignIn(item_id=item_id, code=loop.create_future())
+    from core import accounts
+    sign_in = _SignIn(item_id=item_id, code=loop.create_future(), account=accounts.current_account())
 
     async def redirect_handler(authorization_url: str) -> None:
         if url_ready.done():
             return
+        if item.get("added_account"):   # another account of a connector: let the provider ask which account
+            authorization_url = choose_account_url(authorization_url, item.get("account_label"))
         try:  # the provider's own sign-in page is shown to a person, so it must be a safe address
             secure_url(authorization_url, "The provider's sign-in address")
             url_ready.set_result(authorization_url)
@@ -223,7 +265,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            _last_error[item_id] = _describe(e)
+            _last_error[item_id] = plain_failure(e, item["url"])
             logger.warning("MCP sign-in to %s failed: %s", item["name"], _last_error[item_id])
             raise
         finally:
@@ -232,6 +274,8 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
                     _pending.pop(state, None)
 
     sign_in.task = asyncio.create_task(run())
+    # Its failure is kept in _last_error for the page to show; nothing else may be left with an unread exception.
+    sign_in.task.add_done_callback(lambda task: task.cancelled() or task.exception())
     done, _ = await asyncio.wait({url_ready, sign_in.task}, timeout=START_TIMEOUT_SECONDS,
                                  return_when=asyncio.FIRST_COMPLETED)
     if url_ready in done:
@@ -245,7 +289,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
         error = sign_in.task.exception()
         if error is None:
             return {"signed_in": True}
-        raise ValueError(_describe(error))
+        raise ValueError(_last_error.get(item_id) or _describe(error))
     sign_in.task.cancel()
     raise ValueError("the server did not answer the sign-in request in time")
 
@@ -269,7 +313,9 @@ async def finish_sign_in(state: str, code: Optional[str], iss: Optional[str], er
             sign_in = _pending.pop(known)  # popped, so a state is single-use
     if sign_in is None:
         return False, "This sign-in link is not one Kairos is waiting for. Start again from Settings."
-    name = (integrations.get_integration(sign_in.item_id) or {}).get("name", "the server")
+    from core import accounts
+    with accounts.as_account(sign_in.account or accounts.local_account()):
+        name = (integrations.get_integration(sign_in.item_id) or {}).get("name", "the server")
     if error or not code:
         _last_error[sign_in.item_id] = f"the provider refused: {error or 'no code returned'}"
         sign_in.task.cancel()
@@ -317,10 +363,10 @@ def _token_request(oauth: dict, tokens: dict) -> tuple[dict, dict]:
 
 
 async def _refresh(item_id: str, oauth: dict) -> None:
-    import httpx2
     tokens = _secret(oauth, "tokens") or {}
     data, headers = _token_request(oauth, tokens)
-    async with httpx2.AsyncClient(timeout=20) as http:
+    from core import net_guard
+    async with net_guard.client(timeout=20) as http:
         response = await http.post(oauth["token_endpoint"], data=data, headers=headers)
     if response.status_code in (400, 401):
         # invalid_grant and friends: the refresh token is dead. Keep the

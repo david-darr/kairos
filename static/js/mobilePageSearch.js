@@ -60,7 +60,8 @@ export function mountPageSearch(container, tab) {
       }
       filter();
     }
-    observer.observe(container, { childList: true, subtree: true });
+    // Only a phone's page is watched: wider, there is nothing to place or filter, and the observer stays off until the layout changes.
+    if (mobileOn()) observer.observe(container, { childList: true, subtree: true });
   };
   const observer = new MutationObserver(update);
   phone.addEventListener('change', update); document.addEventListener('kairos:appearance', update); update();

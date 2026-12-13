@@ -28,7 +28,7 @@ import zipfile
 import httpx
 import claude_agent_sdk
 
-from core import antigravity_cli, claude_cli, model_discovery, model_endpoints, permissions
+from core import antigravity_cli, claude_cli, cli_env, model_discovery, model_endpoints, permissions
 from core.codex_cli import find_codex, managed_bin
 from core.providers import openai_compatible
 from services.forge_apps import child_env, command_args, resolve_command, CHOICES
@@ -56,7 +56,7 @@ def _claude_path():
 
 
 def _codex_signed_in():
-    path = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'auth.json'
+    path = Path(cli_env.codex_dir()) / 'auth.json'  # the current account's own Codex sign-in
     try:
         if path.stat().st_size > 1024 * 1024:
             return False
@@ -95,6 +95,8 @@ def status():
             pass
     connections = {kind: [] for kind in ('claude_cli', 'codex_cli', 'antigravity_cli', 'api', 'local')}
     for ep in model_endpoints.list_endpoints():
+        if ep.get('shared'):
+            continue  # another account's connection is not this account's own setup
         connections.setdefault(ep['kind'], []).append({k: ep[k] for k in ('id', 'name', 'kind', 'model')})
     return {'claude': {'available': bool(claude), 'source': source,
                        'signed_in': bool(model_discovery._claude_cli_token())},
@@ -356,7 +358,7 @@ def cancel_install(job_id):
     return {'ok': True}
 
 
-def _mac_launcher(args):
+def _mac_launcher(args, extra_env=None):
     # Terminal opens executable files, but does not forward CLI arguments.
     # A short Python .command executable preserves `codex login` as argv.
     # Its contents are Python, never a shell command or AppleScript string.
@@ -364,9 +366,9 @@ def _mac_launcher(args):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ('sign-in-' + uuid.uuid4().hex + '.command')
     source = (f'#!/usr/bin/env -S {shlex.quote(sys.executable)}\n'
-              'import pathlib, subprocess\n'
+              'import os, pathlib, subprocess\n'
               'try:\n'
-              f'    subprocess.run({args!r}, shell=False)\n'
+              f'    subprocess.run({args!r}, shell=False, env={{**os.environ, **{dict(extra_env or {})!r}}})\n'
               'finally:\n'
               '    pathlib.Path(__file__).unlink(missing_ok=True)\n')
     path.write_text(source, encoding='utf-8')
@@ -374,7 +376,9 @@ def _mac_launcher(args):
     return str(path)
 
 
-def open_sign_in(kind):
+def open_sign_in(kind, sign_in=None):
+    """Open the CLI's own sign-in in a console window. `sign_in` names one of the profile's added sign-ins
+    (core/cli_sign_ins.py): the window then signs in to that sign-in's own folder, and no other."""
     if kind == 'claude':
         path, _ = _claude_path()
         args = [path] if path else []
@@ -386,27 +390,40 @@ def open_sign_in(kind):
     if not args:
         raise ValueError('The sign-in app is not installed on this computer.')
     system = platform.system()
-    kwargs = {'shell': False, 'env': child_env(0)}
+    # The account's own Claude and Codex folders, so the console signs in to THIS account's login (the first
+    # admin's is the machine default and adds nothing). child_env strips them, so they are added back here.
+    from core import cli_sign_ins
+    homes = cli_env.homes(cli_sign_ins.who(kind, sign_in) if sign_in else None)
+    kwargs = {'shell': False, 'env': {**child_env(0), **homes}}
     if system == 'Windows':
         kwargs['creationflags'] = subprocess.CREATE_NEW_CONSOLE
     elif system == 'Darwin':
-        args = ['open', '-a', 'Terminal', _mac_launcher(args)]
+        # Terminal does not inherit this environment, so the launcher carries the folders itself.
+        args = ['open', '-a', 'Terminal', _mac_launcher(args, homes) if homes else _mac_launcher(args)]
     else:
         terminal = next((shutil.which(t) for t in ('x-terminal-emulator', 'gnome-terminal', 'xterm') if shutil.which(t)), None)
         if not terminal:
             raise ValueError('No terminal app was found. Install a terminal, then try sign-in again.')
+        if homes:  # a terminal server (gnome-terminal) ignores our environment: set it inside the window
+            args = ['env', *(f'{key}={value}' for key, value in homes.items()), *args]
         args = [terminal, *(['--'] if Path(terminal).name == 'gnome-terminal' else ['-e']), *args]
     subprocess.Popen(args, **kwargs)
     return {'ok': True, 'message': 'Finish signing in in the window that opened.'}
 
 
-async def wait_signed_in(kind, timeout=120):
+async def wait_signed_in(kind, timeout=120, sign_in=None):
     if kind not in ('claude', 'codex'):
         raise ValueError('Choose Claude or Codex.')
     deadline = time.monotonic() + max(0, min(timeout, 300))
     while True:
-        current = await asyncio.to_thread(status)
-        if current[kind]['signed_in']:
+        if sign_in:
+            from core import cli_sign_ins
+            if (await asyncio.to_thread(cli_sign_ins.details, kind, sign_in))['signed_in']:
+                return {'signed_in': True}
+            current = None
+        else:
+            current = await asyncio.to_thread(status)
+        if current and current[kind]['signed_in']:
             return {'signed_in': True, 'account': current[kind].get('account')}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -444,7 +461,9 @@ async def create_connection(kind, **fields):
         if not current[kind]['signed_in'] or not current[kind].get('available', current[kind].get('installed')):
             raise ValueError(antigravity_cli.SIGN_IN if kind == 'antigravity' else 'Finish signing in before connecting.')
         endpoint_kind = kind + '_cli'
-        existing = current['connections'].get(endpoint_kind) or []
+        # The first sign-in's own connection; one pinned to an added sign-in is that sign-in's (cli_sign_ins.py).
+        pinned = {e['id'] for e in model_endpoints.list_endpoints() if e.get('cli_sign_in')}
+        existing = [e for e in current['connections'].get(endpoint_kind) or [] if e['id'] not in pinned]
         endpoint = existing[0] if existing else model_endpoints.create_endpoint(
             name={'claude': 'Claude Code', 'codex': 'ChatGPT with Codex', 'antigravity': 'Antigravity (Gemini)'}[kind], kind=endpoint_kind)
     elif kind == 'api':

@@ -7,9 +7,20 @@
 <style>
   .demo-badge { position: fixed; z-index: 10200; right: 14px; bottom: 14px; padding: 6px 12px; border-radius: 999px;
     background: #2A1F18; color: #F3EADB; font: 500 11px/1.4 Jost, "Segoe UI", sans-serif; pointer-events: none; opacity: .92; }
+  /* Back to the website: a small pill in the top centre, above the app's own header row. */
+  .demo-back { position: fixed; z-index: 10200; top: 5px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center;
+    height: 20px; padding: 0 11px; border-radius: 999px; background: #12142A; color: #E7BA6C; border: 1px solid #E7BA6C66;
+    font: 500 11px/1 Jost, "Segoe UI", sans-serif; letter-spacing: .02em; text-decoration: none; white-space: nowrap; }
+  .demo-back:hover, .demo-back:focus-visible { background: #1B1E3F; border-color: #E7BA6C; color: #FFE5AB; outline: none; }
+  .demo-back .short { display: none; }
+  @media (max-width: 600px) { .demo-back { top: 2px; height: 16px; padding: 0 9px; font-size: 10px; } .demo-back .long { display: none; } .demo-back .short { display: inline; } }
 </style>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Kairos demo</title>
+<!-- Studio's editor previews 3D shots with the vendored three.js, whose modules import it by its bare name. This map
+     is the page's only inline script; the app's Content-Security-Policy allows exactly its hash on this page
+     (core/middleware.py, core/three_vendor.py IMPORT_MAP). Keep it byte for byte. -->
+<script type="importmap">{"imports":{"three":"static/vendor/three/three.module.js"}}</script>
 <link rel="manifest" href="static/manifest.webmanifest">
 <meta name="theme-color" content="#F3EADB">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -30,6 +41,7 @@
 <link rel="stylesheet" href="static/css/settings.css">
 <link rel="stylesheet" href="static/css/interface.css">
 <link rel="stylesheet" href="static/css/agents-messages.css">
+<link rel="stylesheet" href="static/css/ring.css">
 <link rel="stylesheet" href="static/css/redesign.css">
 <link rel="stylesheet" href="static/css/redesign-motion.css">
 <link rel="stylesheet" href="static/css/redesign-parts.css">
@@ -42,28 +54,47 @@
 <link rel="stylesheet" href="static/css/redesign-tasks.css">
 <link rel="stylesheet" href="static/css/redesign-cookbook.css">
 <link rel="stylesheet" href="static/css/redesign-forge.css">
-<link rel="stylesheet" href="static/css/redesign-home.css">
+<link rel="stylesheet" href="static/css/redesign-newchat.css">
 <link rel="stylesheet" href="static/css/redesign-shell.css">
 <link rel="stylesheet" href="static/css/redesign-sidebar.css">
+<link rel="stylesheet" href="static/css/app-marks.css">
 <link rel="stylesheet" href="static/css/redesign-chat.css">
+<link rel="stylesheet" href="static/css/top-blur.css">
+<link rel="stylesheet" href="static/css/window-tabs.css">
+<link rel="stylesheet" href="static/css/side-panel.css">
 <link rel="stylesheet" href="static/css/redesign-toolstore.css">
 <link rel="stylesheet" href="static/css/redesign-welcome.css">
 <link rel="stylesheet" href="static/css/redesign-overlays.css">
+<link rel="stylesheet" href="static/css/library-controls.css">
 <link rel="stylesheet" href="static/css/redesign-agents.css">
 <link rel="stylesheet" href="static/css/design-canvas.css">
+<link rel="stylesheet" href="static/css/makes-pane.css">
+<link rel="stylesheet" href="static/css/makes-gallery.css">
+<link rel="stylesheet" href="static/css/library.css">
+<link rel="stylesheet" href="static/css/library-make.css">
 <link rel="stylesheet" href="static/css/redesign-mobile.css">
 <link rel="stylesheet" href="static/css/redesign-tabbar.css">
 <link rel="stylesheet" href="static/css/mobile-sidebar.css">
 <link rel="stylesheet" href="static/css/redesign-workspaces.css">
 <link rel="stylesheet" href="static/css/mascot.css">
 <link rel="stylesheet" href="static/css/bots.css">
+<link rel="stylesheet" href="static/css/bots-look-picker.css">
+<link rel="stylesheet" href="static/css/browse.css">
+<link rel="stylesheet" href="static/css/media-viewer.css">
+<link rel="stylesheet" href="static/css/account-switcher.css">
+<link rel="stylesheet" href="static/css/settings-desk.css">
+<link rel="stylesheet" href="static/css/text-controls.css">
+<link rel="stylesheet" href="static/css/chat-family.css">
+<link rel="stylesheet" href="static/css/chat-workspace.css">
+<link rel="stylesheet" href="static/css/connectors.css">
+<link rel="stylesheet" href="static/css/chat-work.css">
 </head>
 <body>
-  <!-- The desktop window's title bar (style.css .titlebar): drag anywhere on
-       it; Windows draws its window controls over the right end in the bar's
-       colour (electron/main.js, appearance.js syncTitleBar). Hidden in a
-       browser tab. -->
-  <header id="titlebar" class="titlebar"><div class="titlebar-brand" id="titlebar-brand"></div><span class="titlebar-tab" id="titlebar-tab"></span></header>
+  <!-- The desktop window's top edge (style.css .window-drag, 2026-11-24): there is no title bar any more. This empty,
+       transparent strip along the top of the window is the part you drag it by (Windows draws its own buttons over the
+       right end). It is the first thing in the page, because a control marked no-drag only cuts a hole in a drag region
+       that comes before it. Hidden in a browser tab. -->
+  <div id="window-drag" class="window-drag" aria-hidden="true"></div>
   <div id="app">
     <!-- Phone navigation is the sliding sidebar (static/js/mobileSidebar.js,
          2026-11-02), built apart from this desktop sidebar. The backdrop

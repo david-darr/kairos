@@ -125,6 +125,9 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         await self.service.start()
         self.assertIsNone(self.service.fault)
         swarm_module.current = self.service
+        # "alice" is not a registered user here: her companies run as the local account the agents live in.
+        from core import accounts as app_accounts
+        patch.object(app_accounts, "account_for_user", lambda user: app_accounts.local_account() if user else None).start()
         self.notify = patch.object(agent_service, "notify", Mock()).start()
 
     async def asyncTearDown(self):
@@ -177,6 +180,11 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(team["Bo"]["jarvis_agent_id"], self.writer["id"])
         self.assertIsNone(team["Checker"]["jarvis_agent_id"], "an ordinary teammate stays ordinary")
         self.assertEqual([t["id"] for t in self.service.store.teams_for_agent(self.writer["id"])], [system_id])
+        # the same agent id in another account's company is not ours: helpers filter by the owner
+        self.assertEqual([t["id"] for t in self.service.store.teams_for_agent(self.writer["id"], "alice")], [system_id])
+        self.assertEqual(self.service.store.teams_for_agent(self.writer["id"], "mallory"), [])
+        self.assertEqual(self.service.store.agent_renamed(self.writer["id"], "X", "Y", "mallory"), 0)
+        self.assertEqual(self.service.store.unlink_agent(self.writer["id"], "mallory"), 0)
 
     async def test_bad_rosters_are_refused(self):
         self.serve(lambda body: reply([]))
@@ -404,17 +412,12 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(NotFound):
             await self.service.message("alice", system_id, "Wrong team", "m4", to=self.team(other["id"])["Lee"]["id"])
 
-    def test_only_an_admin_seats_agents(self):
-        body = swarm_routes.Create(**payload(member("Lee", "Lead", agent_id=self.lead_agent["id"]), []),
-                                   command_id="x")
-        with patch.object(swarm_routes.auth_manager, "is_admin", lambda user: False):
-            with self.assertRaises(HTTPException) as refused:
-                swarm_routes.agents_allowed("guest", body)
-            self.assertEqual(refused.exception.status_code, 403)
-            swarm_routes.agents_allowed("guest", swarm_routes.Create(**payload(member("Lee", "Lead"), []),
-                                                                     command_id="y"))
-        with patch.object(swarm_routes.auth_manager, "is_admin", lambda user: True):
-            swarm_routes.agents_allowed("admin", body)
+    def test_any_account_seats_its_own_agents(self):
+        """Phase 4c: bots are per account and capped, so any account may seat one of its own on a team; an
+        agent that is not in the caller's account is refused by the service, not by an admin check."""
+        self.assertFalse(hasattr(swarm_routes, "agents_allowed"))
+        with self.assertRaises(ValueError):
+            self.service._link({"name": "Lee", "role": "Lead", "agent_id": "not-this-accounts"}, True)
 
 
 if __name__ == "__main__":

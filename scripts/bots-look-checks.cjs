@@ -17,7 +17,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     '--bots-inset', '--bots-control', '--bots-composer-ring', '--bots-hairline', '--bots-ink', '--bots-ink-secondary', '--bots-ink-tertiary',
     '--bots-accent', '--bots-accent-ink', '--bots-focus', '--bots-success', '--bots-danger', '--bots-warning', '--bots-bubble-user',
     '--bots-bubble-bot', '--bots-radius-card', '--bots-radius-bubble', '--bots-radius-menu', '--bots-radius-pill', '--bots-shadow-float',
-    '--bots-ease', '--bots-dur-tap', '--bots-dur-pop', '--bots-dur-panel', '--bots-text-row', '--bots-text-bubble',
+    '--rd-spring-snappy', '--rd-dur-spring-snappy', '--rd-dur-spring-sheet', '--rd-dur-tap', '--bots-text-row', '--bots-text-bubble',
     '--bots-font-sans', '--bots-font-prose', '--bots-font-mono'];
   const reduce = value => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
   const savedAppearance = await js("import('/static/js/appearance.js').then(m => { const a = m.getAppearance(); return { mode: a.mode, color: a.color }; })");
@@ -25,7 +25,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__botsLookMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots'; return true; })()`);
 
     // -- Tokens and fonts -----------------------------------------------------
@@ -35,7 +35,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(tokens['--bots-font-sans'].startsWith('"Geist"'), `interface stack starts with Geist: ${tokens['--bots-font-sans']}`);
     assert.ok(tokens['--bots-font-prose'].startsWith('"Inter"'), 'prose stack starts with Inter');
     assert.ok(tokens['--bots-font-mono'].startsWith('"Geist Mono"'), 'code stack starts with Geist Mono');
-    assert.equal(tokens['--bots-radius-card'], '14px');
+    // 2026-11-17: Bots cards take the shared card radius (was 14px); 2026-12-10 its number comes from the corner scale.
+    const cardRole = await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-r-card').trim()");
+    assert.equal(tokens['--bots-radius-card'], cardRole);
     assert.equal(await js("getComputedStyle(document.documentElement).fontFamily.startsWith('Geist') || getComputedStyle(document.documentElement).fontFamily.startsWith('\"Geist\"')"), true, 'Bots text computes to Geist');
     // The three font files load from the app's own files (no network, no 404).
     const fonts = await js(`(async () => {
@@ -90,7 +92,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("!!document.querySelector('#bots-look-scratch .bots-kip kairos-mascot')");
     await capture('bots-look-kit');
 
-    // Layout and type from the design: rows at least 46 px, titles 14 px, card radius 14.
+    // Layout and type from the design: rows at least 46 px, titles 14 px, card radius 20.
     const rows = await js(`(() => {
       const q = s => document.querySelector('#bots-look-scratch ' + s);
       const cs = (n, p) => getComputedStyle(n)[p];
@@ -101,7 +103,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(rows.rowH >= 46, `row height ${rows.rowH}`);
     assert.equal(rows.title, '14px');
     assert.ok(rows.titleFont.includes('Geist'), `row font ${rows.titleFont}`);
-    assert.equal(rows.card, '14px');
+    assert.equal(rows.card, cardRole);   // the shared card radius (above)
     assert.equal(rows.pageTitle, '18px');
     assert.ok(rows.icons >= 3 && rows.iconStroke === 'currentColor', 'Lucide icons draw in currentColor');
     assert.equal(rows.caps, 'uppercase');

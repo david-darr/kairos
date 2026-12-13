@@ -142,6 +142,26 @@ class LiveChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session_manager.get_session(self.session_id)["messages"][-1]["content"], "First half")
         self.assertTrue(self.brain.cancelled)
 
+    async def test_provider_wait_is_visible_on_live_feed_and_stop_still_works(self):
+        async def events(prompt):
+            yield runs.text("First half")
+            yield runs.event(runs.EventKind.PROVIDER_WAIT, waiting=True)
+            await self.brain.continue_reply.wait()
+
+        self.brain.events = events
+        subscriber, _ = chat_live.subscribe()
+        result = await self.client.post("/api/chat/live", json={"session_id": self.session_id, "message": "Wait"})
+        self.assertEqual(result.status_code, 200, result.text)
+        await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id].get("waitingOnOpenAI"))
+        self.assertTrue(any(item.get("changes", {}).get("waitingOnOpenAI") for item in subscriber._queue))
+        stopped = await self.client.post("/api/chat/live/stop", json={
+            "session_id": self.session_id, "turn_id": result.json()["turn_id"],
+        })
+        self.assertEqual(stopped.json(), {"stopping": True})
+        await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "stopped")
+        self.assertFalse(chat_live.snapshot()["runs"][self.session_id]["waitingOnOpenAI"])
+        self.assertTrue(self.brain.cancelled)
+
     async def test_immediate_stop_releases_session_reservation(self):
         chat_live.start(self.session_id, "Stop before start", [], True, "", [])
         self.assertTrue(chat_service.is_busy(self.session_id))
@@ -337,6 +357,22 @@ class LiveChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(target("http://192.168.1.5:11434"))
         self.assertIsNone(target("http://localhost:8000/v1"), "not Ollama")
         self.assertIsNone(target("http://localhost:11434", kind="api"))
+
+
+class PhonePushNameTests(unittest.TestCase):
+    """A phone push's title for a model chat is the model's name as the picker shows it, never a provider id."""
+
+    def name(self, endpoint, session=None):
+        with patch.object(chat_service, "_resolve_endpoint", return_value=endpoint),                 patch.object(chat_service.session_manager, "get_session", return_value=session or {}):
+            return chat_live._model_display_name("s1")
+
+    def test_the_catalog_name_then_the_model_id_then_kairos(self):
+        claude = {"kind": "claude_cli", "name": "anthropic", "model": "claude-opus-5-5"}
+        self.assertEqual(self.name(claude), "Opus 5.5")
+        self.assertEqual(self.name(claude, {"model_override": "sonnet"}), "Sonnet 5.5", "the chat's own pick wins")
+        self.assertEqual(self.name({"kind": "api", "name": "openai", "model": "gpt-test"}), "gpt-test")
+        self.assertEqual(self.name({"kind": "claude_cli", "name": "anthropic", "model": ""}), "Kairos")
+        self.assertEqual(self.name(None), "Kairos")
 
 
 if __name__ == "__main__":

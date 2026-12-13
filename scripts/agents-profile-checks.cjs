@@ -47,7 +47,7 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     const stamp = Date.now() % 100000;
     const bot = (await call('/api/agents', 'POST', { name: `Profile Probe ${stamp}`, role: 'Original job', soul: 'Be brief and kind.' })).body;
@@ -62,7 +62,7 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     await capture?.('desktop-bots-profile-panel');
     await pressEscape();
     await waitFor(`!document.querySelector('${panel}')`);
-    assert.ok(await js("document.activeElement?.classList.contains('bots-head-pill') || document.activeElement === document.body"), 'focus returns to the header when the panel closes');
+    assert.ok(await js("document.activeElement?.classList.contains('bots-hero-more') || document.activeElement === document.body"), 'focus returns to the header when the panel closes');
     await openPanelFor(bot.id);
 
     // 2. A Memory draft survives a real poll, keeps focus and caret, and is saved only by choice.
@@ -89,7 +89,11 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     assert.ok(await js(`[...document.querySelector('${card('model')} select[aria-label="Model version"]').options].some(o => o.textContent === 'Workspace Fast')`), 'versions show the catalog names');
     await choose(`${card('model')} select[aria-label="Model version"]`, 'workspace-fast');
     await choose(`${card('model')} select[aria-label="Reasoning"]`, 'high');
-    assert.ok(await js(`document.querySelector('${card('model')} .agent-model-summary').textContent.includes('Codex · Workspace Fast · high')`), 'the summary shows connection, version and effort');
+    // The summary is redrawn after the select's change handler runs (2026-12-02: read at once, this failed once in a
+    // test_changed run and passed in two others). Wait for it, then assert the same text.
+    const summary = `document.querySelector('${card('model')} .agent-model-summary').textContent.includes('Codex · Workspace Fast · high')`;
+    await waitFor(summary, 3000).catch(() => {});
+    assert.ok(await js(summary), 'the summary shows connection, version and effort: ' + await js(`document.querySelector('${card('model')} .agent-model-summary').textContent`));
     await waitPatch(mark, bot.id, p => p.endpoint_id === 'm2' && p.model_override === 'workspace-fast' && p.model_effort === 'high', 'the full model selection');
     await js(`document.querySelector('${card('model')} select[aria-label="Reasoning"]').focus()`);
 
@@ -171,7 +175,10 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     // (The page remembers a look it already drew, so measure from a fresh load.)
     const loaded = async () => {
       await win.loadURL(base);
-      await waitFor(`document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')`);
+      // A desktop's Bots rail is in the Bots popup (2026-11-20), opened here as its Bots row would.
+      await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('#rd-primary .rd-bots-row')");
+      await js("import('/static/js/botsPopout.js').then(m => { m.openBotsPopout(); return true; })");
+      await waitFor(`!!document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')`);
       return face();
     };
     const firstFace = await loaded();

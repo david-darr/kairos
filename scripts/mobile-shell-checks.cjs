@@ -11,13 +11,19 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   };
   const rect = selector => js(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, r: r.right }; })()`);
   // Synthetic touches: the pager, history rows, drawers and sheets all listen to touch events.
-  const swipe = (selector, x, y, dx, dy = 0, { commit = true } = {}) => js(`(async () => {
+  // paced: the finger moves at a steady speed over `ms`, each move placed where it is at that moment (2026-12-11): a
+  // sheet reads a flick's speed from the clock, and six moves 16 ms apart ran slow on a busy machine, so a flick read as
+  // a slow drag and the sheet sprang back.
+  const swipe = (selector, x, y, dx, dy = 0, { commit = true, paced = false, ms = 96 } = {}) => js(`(async () => {
     document.activeElement?.blur?.(); window.getSelection()?.removeAllRanges();
     const target = document.querySelector(${JSON.stringify(selector)});
     const mk = (cx, cy) => new Touch({ identifier: 5, target, clientX: cx, clientY: cy });
     const fire = (type, cx, cy, end) => target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: end ? [] : [mk(cx, cy)], changedTouches: [mk(cx, cy)] }));
     fire('touchstart', ${x}, ${y});
-    for (let i = 1; i <= 6; i++) { fire('touchmove', ${x} + ${dx} * i / 6, ${y} + ${dy} * i / 6); await new Promise(r => setTimeout(r, 16)); }
+    if (${paced}) {
+      const t0 = performance.now();
+      for (let f = 0; f < 1; ) { await new Promise(r => setTimeout(r, 16)); f = Math.min(1, (performance.now() - t0) / ${ms}); fire('touchmove', ${x} + ${dx} * f, ${y} + ${dy} * f); }
+    } else for (let i = 1; i <= 6; i++) { fire('touchmove', ${x} + ${dx} * i / 6, ${y} + ${dy} * i / 6); await new Promise(r => setTimeout(r, 16)); }
     fire(${commit ? "'touchend'" : "'touchcancel'"}, ${x} + ${dx}, ${y} + ${dy}, true);
     return true;
   })()`);
@@ -157,7 +163,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   const before = writes.length;
   await js("(() => { const r = document.querySelector('.ms-history-row[data-session-id=s3]'); r.querySelector('.ms-row-more').click(); r.querySelectorAll('.ms-row-actions button')[1].click(); })()");
   await waitFor("!!document.querySelector('.modal-panel[role=dialog][aria-modal=true]')");
-  assert.ok(await js("document.querySelector('.modal-panel[role=dialog][aria-modal=true]').textContent.includes('permanently deleted')"), 'Delete asks for confirmation first');
+  assert.ok(await js("document.querySelector('.modal-panel[role=dialog][aria-modal=true]').textContent.includes('Recently deleted')"), 'Delete asks for confirmation first, and says it goes to Recently deleted');
   await js("[...document.querySelectorAll('.modal-panel[role=dialog][aria-modal=true] button')].find(b => b.textContent.trim() === 'Cancel').click()");
   await waitFor("!document.querySelector('.modal-panel[role=dialog][aria-modal=true]')");
   await delay(300);
@@ -241,9 +247,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   // 2026-11-03: a tap outside slides the sheet down (300ms) before it closes.
   await js("document.querySelector('.ms-tab-sheet').click()"); await waitFor("!document.querySelector('.ms-tab-sheet[open]')", 1500).catch(() => {});
   assert.equal(await js("!document.querySelector('.ms-tab-sheet[open]')"), true, 'Backdrop taps close the sheet');
-  await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()"); await waitFor("document.querySelector('dialog.ms-tab-sheet[open]')"); await delay(350);
-  // The sheet closes when its slide-out ends (320ms, 360ms fallback); a fixed 350ms pause raced that under load.
-  await swipe('.ms-sheet-heading', 200, 300, 0, 110);
+  await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()"); await waitFor("document.querySelector('dialog.ms-tab-sheet[open]')");
+  // The swipe starts once the sheet has finished sliding in, and is a flick at a steady 110 px in 96 ms however slow
+  // the machine is; the sheet closes when its slide-out ends (320ms, 360ms fallback).
+  await waitFor("!document.querySelector('.ms-tab-sheet').getAnimations({ subtree: true }).some(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming?.().endTime))", 3000);
+  await swipe('.ms-sheet-heading', 200, 300, 0, 110, { paced: true });
   await waitFor("!document.querySelector('.ms-tab-sheet[open]')", 1500).catch(() => {});
   assert.equal(await js("!document.querySelector('.ms-tab-sheet[open]')"), true, 'A downward swipe closes the sheet');
   await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()");
@@ -251,13 +259,13 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   assert.deepEqual(await js("[...document.querySelectorAll('.ms-tab-group .ms-group-label')].map(n => n.textContent)"), ['Workspace', 'Intelligence'], 'Sheet has the saved sidebar groups (the top group is all in the sidebar)');
   await js("document.querySelector('.ms-tab-sheet').click()"); await delay(350);
   await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()"); await delay(450);
-  // Mobile v2 HomeFull/HomeClear puts Customize below the page content.
-  assert.equal(await js("!!document.querySelector('.hm-week') && !document.querySelector('.dashboard-hero, .ms-shell') && document.querySelector('.hm-phone-customize').getClientRects().length > 0"), true, 'Home in the sidebar opens dashboard and Customize');
-  await js("document.querySelector('.hm-phone-customize').click()");
-  await waitFor("!!document.querySelector('.hm-sheet[aria-label=\"Customize Home\"] .hm-sheet-row')");
-  await js("document.querySelector('.hm-sheet-top button').click()");
-  await waitFor("!document.querySelector('.hm-sheet-root')");
-  assert.ok(await js("document.activeElement === document.querySelector('.hm-phone-customize')"), 'Customize returns focus to the phone opener');
+  // Home is the Chats launch page, with the cards (and Customize) below the composer.
+  assert.equal(await js("!!document.querySelector('.ms-shell') && !!document.querySelector('.nc-cards') && document.querySelector('.nc-customize').getClientRects().length > 0"), true, 'Home is the launch page with its cards and Customize');
+  await js("document.querySelector('.nc-customize').click()");
+  await waitFor("!!document.querySelector('.nc-drawer')");
+  await js("document.querySelector('.nc-done').click()");
+  await waitFor("!document.querySelector('.nc-drawer')");
+  assert.ok(await js("document.activeElement === document.querySelector('.nc-customize')"), 'Customize returns focus to its opener');
   await home();
   // Tiles navigate
   await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()"); await waitFor("document.querySelector('dialog.ms-tab-sheet[open]')"); await delay(350);
@@ -411,8 +419,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   for (const [w, h, phone] of [[768, 1024, true], [769, 1024, false], [1440, 900, false]]) {
     await resize(w, h);
     await navigate('home'); await delay(500);
-    assert.equal(await js("(() => { const s = document.querySelector('.ms-shell'); return !!s && !s.hidden && s.getClientRects().length > 0; })()"), false, `${w}px Home keeps the dashboard`);
-    assert.equal(await js("document.querySelector('.hm-heading, .dashboard-header').getClientRects().length > 0"), true, `${w}px shows the dashboard overview`);
+    assert.equal(await js("(() => { const s = document.querySelector('.ms-shell'); return !!s && !s.hidden && s.getClientRects().length > 0; })()"), phone, `${w}px: Home is the Chats launch page on a phone and the New chat screen on a desktop`);
+    assert.equal(await js("!!document.querySelector('.nc-cards')"), true, `${w}px shows the cards`);
     if (!phone) assert.equal(await js("[...document.querySelectorAll('.ms-activity, .ms-tab-sheet[open], .ms-drawer, .ms-menu-btn')].every(n => n.hidden || !n.getClientRects().length)"), true, 'No phone chrome (sidebar and menu button included) on desktop');
   }
   await resize(1440, 900);

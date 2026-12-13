@@ -1,0 +1,47 @@
+/* Microsoft 365 accounts (static/js/microsoftAccounts.js): Library > Microsoft 365 and the Settings > Connectors card.
+   Shared tokens only, so Night and Parchment both follow the appearance. */
+.ms365 { display: grid; gap: 12px; min-width: 0; color: var(--text); }
+.ms365-card { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel-solid); }
+.ms365-head { display: flex; gap: 12px; align-items: flex-start; }
+.ms365-head .meta { max-width: 64ch; }
+.ms365-logo { flex: none; display: block; }
+.ms365-title { font-weight: 600; font-size: 1.05rem; }
+.ms365-subtitle { font-weight: 600; margin-top: 4px; }
+.ms365-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.ms365-row input[type="text"], .ms365-row input[type="email"] { flex: 1 1 220px; min-width: 0; }
+.ms365-app-line { justify-content: space-between; }
+.ms365-steps { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; color: var(--text-dim); font-size: .9rem; }
+.ms365-steps code { font-family: var(--font-mono); font-size: .85em; overflow-wrap: anywhere; }
+.ms365-app-form { display: grid; gap: 10px; }
+.ms365-account { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); min-width: 0; }
+.ms365-account-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.ms365-account-name { display: grid; min-width: 0; flex: 1; }
+.ms365-account-name strong, .ms365-account-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms365-account-name small { color: var(--text-dim); }
+.ms365-chip { font-size: .75rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-dim); }
+.ms365-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; }
+.ms365-area { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.ms365-area-name { width: 64px; flex: none; color: var(--text-dim); font-size: .85rem; }
+.ms365-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text-dim); font: inherit; font-size: .85rem; cursor: pointer; }
+.ms365-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ms365-switch:disabled { cursor: default; opacity: .6; }
+.ms365-switch-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; }
+.ms365-switch.on { color: var(--text); border-color: var(--accent); background: rgba(var(--accent-rgb), .12); }
+.ms365-switch.on .ms365-switch-dot { background: var(--accent); border-color: var(--accent); }
+.ms365-note { padding: 8px 10px; border-radius: 10px; font-size: .88rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ms365-note.warn { border: 1px solid rgba(var(--warn-rgb), .55); background: rgba(var(--warn-rgb), .1); color: var(--text); }
+.ms365-add { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.ms365-picks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.ms365-pick { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; }
+.ms365-add .btn.primary { display: inline-flex; gap: 8px; align-items: center; }
+.ms365-device { display: grid; gap: 6px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 10px; }
+.ms365-device a { overflow-wrap: anywhere; }
+.ms365-code { font-family: var(--font-mono); font-size: 1.4rem; letter-spacing: .12em; }
+.ms365-library-host { margin-top: 12px; }
+@media (max-width: 768px) {
+  .ms365-switch, .ms365-pick, .ms365 .btn { min-height: 44px; }
+  .ms365-areas { grid-template-columns: 1fr; }
+  .ms365-area-name { width: 100%; }
+  .ms365-row > .btn { flex: 1 1 auto; }
+}

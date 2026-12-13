@@ -1,5 +1,5 @@
-"""Webhook triggers (services/trigger_service.py). Managing triggers is
-admin-only: a trigger lets an outside service start work. The event endpoint
+"""Webhook triggers (services/trigger_service.py). Each account manages its own: a trigger lets an outside
+service start work in that account, held to the account's machine access. The event endpoint
 is public by necessity and trusts nothing until the signature is verified."""
 import asyncio
 import logging
@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from core.middleware import require_admin
+from core import tunnel_guard
+from core.middleware import require_user
 from services.trigger_service import trigger_service
 
 router = APIRouter(prefix="/api/triggers", tags=["triggers"])
@@ -60,13 +61,13 @@ def _fields(body: TriggerBody) -> dict:
 
 
 @router.get("")
-async def list_triggers(user: str = Depends(require_admin)) -> dict:
+async def list_triggers(user: str = Depends(require_user)) -> dict:
     return {"triggers": [trigger_service.public(t) for t in trigger_service.triggers()],
             "pending": trigger_service.pending()}
 
 
 @router.post("")
-async def create_trigger(body: TriggerBody, user: str = Depends(require_admin)) -> dict:
+async def create_trigger(body: TriggerBody, user: str = Depends(require_user)) -> dict:
     fields = _fields(body)
     try:
         trigger, secret = trigger_service.create(fields.pop("name", ""), **fields)
@@ -77,7 +78,7 @@ async def create_trigger(body: TriggerBody, user: str = Depends(require_admin)) 
 
 
 @router.patch("/{trigger_id}")
-async def update_trigger(trigger_id: str, body: TriggerBody, user: str = Depends(require_admin)) -> dict:
+async def update_trigger(trigger_id: str, body: TriggerBody, user: str = Depends(require_user)) -> dict:
     try:
         return trigger_service.public(trigger_service.update(trigger_id, **_fields(body)))
     except KeyError:
@@ -87,7 +88,7 @@ async def update_trigger(trigger_id: str, body: TriggerBody, user: str = Depends
 
 
 @router.post("/{trigger_id}/secret")
-async def new_secret(trigger_id: str, user: str = Depends(require_admin)) -> dict:
+async def new_secret(trigger_id: str, user: str = Depends(require_user)) -> dict:
     try:
         return {"secret": trigger_service.new_secret(trigger_id)}
     except KeyError:
@@ -95,7 +96,7 @@ async def new_secret(trigger_id: str, user: str = Depends(require_admin)) -> dic
 
 
 @router.delete("/{trigger_id}")
-async def delete_trigger(trigger_id: str, user: str = Depends(require_admin)) -> dict:
+async def delete_trigger(trigger_id: str, user: str = Depends(require_user)) -> dict:
     try:
         trigger_service.delete(trigger_id)
     except KeyError:
@@ -104,7 +105,7 @@ async def delete_trigger(trigger_id: str, user: str = Depends(require_admin)) ->
 
 
 @router.post("/pending/{pending_id}")
-async def answer_pending(pending_id: str, body: AnswerBody, user: str = Depends(require_admin)) -> dict:
+async def answer_pending(pending_id: str, body: AnswerBody, user: str = Depends(require_user)) -> dict:
     try:
         outcome, run = trigger_service.answer(pending_id, body.approve)
     except KeyError as e:
@@ -118,9 +119,15 @@ async def answer_pending(pending_id: str, body: AnswerBody, user: str = Depends(
 async def receive(trigger_id: str, request: Request) -> JSONResponse:
     """Public: called by the outside service. Nothing is read or acted on
     before the signature checks out (trigger_service.receive)."""
-    if int(request.headers.get("content-length") or 0) > 2 * 1_000_000:
+    body = await tunnel_guard.read_limited(request, 2 * 1_000_000)   # bounded as it streams in, never read whole first
+    if body is None:
         return JSONResponse({"error": "too large"}, status_code=413)
-    body = await request.body()
+    from services.trigger_service import owning_account
+    with owning_account(trigger_id):  # the trigger's own account; a run started here keeps it
+        return _receive(trigger_id, request, body)
+
+
+def _receive(trigger_id: str, request: Request, body: bytes) -> JSONResponse:
     status, content, work = trigger_service.receive(trigger_id, dict(request.headers), body)
     if work and work["trigger"].get("action") == "post":
         status, content = trigger_service.deliver_post(work)  # a room post needs no approval and starts no run

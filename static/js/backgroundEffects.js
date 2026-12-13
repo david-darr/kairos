@@ -1,14 +1,34 @@
 // One owner per decorative surface. The original dither painter is unchanged.
-import { drawDither, loadDitherImage } from './dither.js';
+import { drawDither, drawDitherSliced, loadDitherImage } from './dither.js';
 import { getAppearance, halftonePalette } from './appearance.js';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const owners = new Set();
 let mutations;
 const wakeAll = () => { for (const owner of [...owners]) owner.wake(); };
+// A page change used to wake every owner from inside the mutation callback, and each wake reads the owner's size and
+// visibility, which forces the browser to lay out a page that is still being built. Now a mutation wakes only the owners
+// it can affect (a changed ancestor, an inserted branch holding the owner, the owner moved or removed), and the wake
+// waits for the next frame so one batch of changes costs one read pass, not one per change.
+let pending = new Set(), flushing = 0;
+function flushPending() {
+  if (!flushing) return;
+  cancelAnimationFrame(flushing.raf); clearTimeout(flushing.timer); flushing = 0;
+  const due = pending; pending = new Set();
+  for (const owner of due) if (owners.has(owner)) owner.wake();
+}
+function queueWake(owner) {
+  pending.add(owner);
+  if (flushing) return;
+  // A hidden window draws no frames, so a short timer is the backstop.
+  flushing = { raf: requestAnimationFrame(flushPending), timer: setTimeout(flushPending, 100) };
+}
+function onMutations(records) {
+  for (const owner of owners) if (!pending.has(owner) && owner.touched(records)) queueWake(owner);
+}
 function subscribe(owner) {
   if (!owners.size) {
-    mutations = new MutationObserver(wakeAll);
+    mutations = new MutationObserver(onMutations);
     mutations.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['class', 'style', 'hidden', 'data-view', 'data-halftone', 'open'] });
     document.addEventListener('visibilitychange', wakeAll);
@@ -17,9 +37,10 @@ function subscribe(owner) {
   owners.add(owner);
 }
 function unsubscribe(owner) {
-  owners.delete(owner);
+  owners.delete(owner); pending.delete(owner);
   if (!owners.size) {
     mutations.disconnect();
+    if (flushing) { cancelAnimationFrame(flushing.raf); clearTimeout(flushing.timer); flushing = 0; }
     document.removeEventListener('visibilitychange', wakeAll);
     reduce.removeEventListener('change', wakeAll);
   }
@@ -109,7 +130,7 @@ function picturePainter(target, img, W, H, opts, effect, prefs, colors) {
   };
 }
 // Default preferences pass the same options to the unchanged legacy painter.
-export function drawSceneDither(target, img, W, H, opts = {}) {
+function sceneDitherOptions(opts) {
   const a = getAppearance(), prefs = a.effectOptions.dithered;
   let palette = opts.palette ?? halftonePalette();
   if (prefs.tint === 'picture') palette = null;
@@ -121,7 +142,14 @@ export function drawSceneDither(target, img, W, H, opts = {}) {
       palette[key] = [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3);
     }
   }
-  return drawDither(target, img, W, H, { ...opts, cell: prefs.density, palette });
+  return { ...opts, cell: prefs.density, palette };
+}
+export function drawSceneDither(target, img, W, H, opts = {}) {
+  return drawDither(target, img, W, H, sceneDitherOptions(opts));
+}
+// The same scene, a few milliseconds a frame (dither.js drawDitherSliced). Draw into a canvas that is not on show.
+export function drawSceneDitherSliced(target, img, W, H, opts = {}, cancelled) {
+  return drawDitherSliced(target, img, W, H, sceneDitherOptions(opts), cancelled);
 }
 
 export function mountBackgroundEffect(el, src, opts = {}) {
@@ -158,10 +186,17 @@ export function mountBackgroundEffect(el, src, opts = {}) {
       // Animated art is drawn by ASCII Magic's own player (artPlayer.js), not here.
       const img = await loadDitherImage(src, opts.version || 0);
       if (disposed || token !== revision || !visible()) { dirty = true; return; }
-      const next = effect === 'dithered' ? () => drawSceneDither(target, img, W, H, opts) : picturePainter(target, img, W, H, opts, effect, prefs, colors);
+      let next, drawMs = null;
+      if (effect === 'dithered') {
+        // Drawn off screen a slice a frame, then put on the visible canvas in one step (the scene is static).
+        const scratch = canvas(1, 1);
+        try { drawMs = await drawSceneDitherSliced(scratch, img, W, H, opts, () => disposed || token !== revision || document.hidden); }
+        catch { dirty = true; return; }  // stopped part way: drawn again when it can be seen
+        next = () => { target.width = W; target.height = H; target.getContext('2d').drawImage(scratch, 0, 0); };
+      } else next = picturePainter(target, img, W, H, opts, effect, prefs, colors);
       if (disposed || token !== revision || !visible()) { dirty = true; return; }
       painter = next; moving = prefs.motion && !['dithered', 'halftone'].includes(effect); wasReduced = reduce.matches;
-      const started = performance.now(); painter(0); el.dataset.drawMs = String(Math.round(performance.now() - started));
+      const started = performance.now(); painter(0); el.dataset.drawMs = String(Math.round(drawMs ?? performance.now() - started));
       el.classList.add('is-dithered'); target.dataset.effect = effect; settle();
     } catch { settle(); /* Existing picture or parchment remains if decoding fails. */ }
     finally { building = false; if (!disposed) wake(); }
@@ -180,7 +215,16 @@ export function mountBackgroundEffect(el, src, opts = {}) {
     if (moving && !reduce.matches && painter && !raf) raf = requestAnimationFrame(frame);
 
   }
-  const owner = { wake };
+  // True when a batch of page changes can change this owner's visibility, size or place. Reads no layout.
+  function touched(records) {
+    if (el.isConnected !== connected || el.parentNode !== placedIn) return true;
+    for (const record of records) {
+      if (record.type === 'attributes') { if (record.target.contains(el)) return true; }
+      else for (const node of record.addedNodes) if (node.contains?.(el)) return true;
+    }
+    return false;
+  }
+  const owner = { wake, touched };
   function invalidate() { dirty = true; ++revision; wake(); }
   let seenWidth = el.clientWidth, seenHeight = el.clientHeight, placedIn = el.parentNode;
   const observer = new ResizeObserver(() => {

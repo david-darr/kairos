@@ -2,16 +2,17 @@
 import base64
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Literal
 
-from core.middleware import require_admin
+from core.middleware import require_user
 from core.atomic_io import read_json
+from core import call_streams
 from services import bot_voice as voice
 
-router = APIRouter(prefix="/api/bot-voice", tags=["bot-voice"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/bot-voice", tags=["bot-voice"], dependencies=[Depends(require_user)])
 
 
 class Body(BaseModel):
@@ -51,7 +52,7 @@ def prepare(body: Prepare):
 
 
 @router.post("/speak/block")
-async def block(body: Block):
+async def block(body: Block, request: Request):
     if not body.text.strip():
         raise HTTPException(422, "This speech block is empty.")
     if voice.private_text(body.text):
@@ -69,21 +70,21 @@ async def block(body: Block):
             yield '{"done":true}\n'
         except Exception:
             yield '{"error":"Voice playback failed. Check the local voice engine."}\n'
-    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+    return call_streams.respond(request, events(), {"Cache-Control": "no-store"})
 
 
 @router.get("/live-settings")
-def settings(user: str = Depends(require_admin)):
+def settings(user: str = Depends(require_user)):
     return voice.live_settings(user)
 
 
 @router.put("/live-settings")
-def put_settings(body: Settings, user: str = Depends(require_admin)):
+def put_settings(body: Settings, user: str = Depends(require_user)):
     return voice.live_settings(user, body.model_dump())
 
 
 @router.get("/notes/{ident}/audio")
-def audio(ident: str, user: str = Depends(require_admin)):
+def audio(ident: str, user: str = Depends(require_user)):
     try:
         return FileResponse(voice.note_file(user, ident, ".wav"), media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
     except voice.VoiceError as error:
@@ -91,7 +92,7 @@ def audio(ident: str, user: str = Depends(require_admin)):
 
 
 @router.get("/notes/{ident}/transcript")
-def transcript(ident: str, user: str = Depends(require_admin)):
+def transcript(ident: str, user: str = Depends(require_user)):
     try:
         return {"transcript": read_json(str(voice.note_file(user, ident, ".json")), {})["transcript"]}
     except voice.VoiceError as error:
@@ -99,7 +100,7 @@ def transcript(ident: str, user: str = Depends(require_admin)):
 
 
 @router.post("/{bot_id}/notes")
-async def note(bot_id: str, body: Note, user: str = Depends(require_admin)):
+async def note(bot_id: str, body: Note, user: str = Depends(require_user)):
     try:
         return await voice.note(bot_id, body.text, user)
     except voice.VoiceError as error:

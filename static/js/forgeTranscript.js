@@ -122,7 +122,7 @@ function createTranscript(options) {
     }, 'ms-forge-add');
     add.innerHTML = PLUS_ICON; add.setAttribute('aria-label', 'Session tools'); footer.prepend(add);
     const gate = () => { add.hidden = !mobileOn(); }; gate(); phone.addEventListener('change', gate); document.addEventListener('kairos:appearance', gate);
-    const dictation = mountMobileDictation(composer, input, footer);
+    const dictation = mountMobileDictation(composer, input, footer, send);
     disposePhoneControls = () => { toolsSheet?.close(); dictation(); phone.removeEventListener('change', gate); document.removeEventListener('kairos:appearance', gate); add.remove(); };
     disposeMobileComposer = mountMobileComposer({ composer, input, context: () => context.textContent, busy: () => send.dataset.mode === 'stop', recording: () => composer.classList.contains('ms-dictating') });
     backdrop = mountChatBackdrop(root.firstElementChild);

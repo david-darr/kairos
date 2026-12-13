@@ -12,17 +12,25 @@ import threading
 import time
 from contextlib import contextmanager
 
-from core.constants import DATA_DIR
+from typing import Optional
 
-DB_FILE = os.path.join(DATA_DIR, "bot-attention.sqlite3")
+from core import accounts
+from core.logs import scrub_credentials
+
+DB_FILE: Optional[str] = None  # a test can point it at its own file
 _LOCK = threading.RLock()
+
+
+def db_file() -> str:
+    return DB_FILE or accounts.path("bot-attention.sqlite3")
 
 
 @contextmanager
 def database():
     with _LOCK:
-        os.makedirs(os.path.dirname(DB_FILE), exist_ok=True)
-        db = sqlite3.connect(DB_FILE, timeout=15)
+        path = db_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        db = sqlite3.connect(path, timeout=15)
         db.row_factory = sqlite3.Row
         try:
             db.executescript("""
@@ -70,6 +78,27 @@ def publish(owner, source, row):
     return data
 
 
+def publish_many(owner, items):
+    """publish() for many (source, row) pairs in one transaction. Returns the rows newly receipted."""
+    if not items:
+        return []
+    made = []
+    with database() as db:
+        for source, row in items:
+            ident = stable_id(owner, source)
+            at = float(row.get("at") or time.time())
+            if not db.execute("INSERT OR IGNORE INTO receipts VALUES(?,?,?)", (owner, source, at)).rowcount:
+                continue
+            data = {**row, "id": ident, "source_id": source, "at": at}
+            db.execute("INSERT INTO notifications(owner,id,at,data) VALUES(?,?,?,?)",
+                       (owner, ident, at, json.dumps(data, ensure_ascii=False)))
+            made.append(data)
+        if made:
+            db.execute("DELETE FROM notifications WHERE owner=? AND id NOT IN "
+                       "(SELECT id FROM notifications WHERE owner=? ORDER BY at DESC,id DESC LIMIT 500)", (owner, owner))
+    return made
+
+
 def notifications(owner):
     with database() as db:
         rows = db.execute("SELECT * FROM notifications WHERE owner=? ORDER BY pinned DESC,at DESC,id DESC",
@@ -110,6 +139,28 @@ def inbox_preferences(owner):
     with database() as db:
         return {r["id"]: {"read": bool(r["read"]), "done": bool(r["done"])} for r in
                 db.execute("SELECT * FROM inbox_state WHERE owner=?", (owner,))}
+
+
+def filed_by_anyone(ident):
+    """Whether any account filed this inbox row done (a routine's report is merged into until one has)."""
+    with database() as db:
+        return db.execute("SELECT 1 FROM inbox_state WHERE id=? AND done=1", (ident,)).fetchone() is not None
+
+
+def report_updated(ident, *, title, body, at):
+    """A routine's report was merged into: it is unread again for everyone, and its retained feed row carries the
+    newest title, text and time (receipts are insert-once, so it would keep run 1's)."""
+    with database() as db:
+        db.execute("UPDATE inbox_state SET read=0 WHERE id=? AND done=0", (ident,))
+        for owner in [r["owner"] for r in db.execute("SELECT owner FROM receipts WHERE source=?", (ident,)).fetchall()]:
+            nid = stable_id(owner, ident)
+            row = db.execute("SELECT data FROM notifications WHERE owner=? AND id=?", (owner, nid)).fetchone()
+            if not row:
+                continue
+            data = json.loads(row["data"])
+            data.update(title=scrub_credentials(title)[:200], body=scrub_credentials(" ".join(body.split()))[:240], at=at)
+            db.execute("UPDATE notifications SET data=?, at=?, read=0 WHERE owner=? AND id=?",
+                       (json.dumps(data, ensure_ascii=False), at, owner, nid))
 
 
 def set_inbox(owner, ident, *, read=None, done=None):

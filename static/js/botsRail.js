@@ -28,12 +28,13 @@ import { openNewBot, openArchived, openBotSettings } from './botsPanelHost.js';
 import { targetId } from './botsNavigation.js';
 import { openNewRoom, openTeamDialog, openTeamInstructions, openTeamMemory, openTeamSettings, teamNavigate } from './botsTeamHost.js';
 import {
-  sidebarPreferenceKey, teamSidebarPreferences as sidebarPreferences, teamGroups, roomRow, reorder, orderedPins, botTree, railWidth, nextDensity, widthAfterKey, widthBounds,
-  clampSidebarWidth, searchMatches, searchReady, attentionBots, canMoveThread, afterDelete, threadAttention,
+  sidebarPreferenceKey, teamSidebarPreferences as sidebarPreferences, teamGroups, roomRow, reorder, orderedPins, botTree,
+  searchMatches, searchReady, attentionBots, canMoveThread, afterDelete, threadAttention,
 } from './botsSidebarModel.js';
 import { botsThreadApi, threadMenuItems, folderMenuItems, botMenuItems, movedFolderIds, copyableLink } from './botsThreadMenu.js';
 import { buildItems, needsYouCount } from './botsAutomationModel.js';
 import { getPref } from './botsPrefs.js';
+import { rememberFace } from './botsFaceZoom.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
 const SIDEBAR_CSS = '/static/css/bots-sidebar.css';
@@ -103,14 +104,49 @@ export function openBot(agentId) { go({ tab: 'botsShell', agentId }); }
 export function openThread(agentId, sessionId) { go({ tab: 'botsShell', agentId, ...(targetId(sessionId) ? { sessionId } : {}) }); }
 
 const lazyApi = async (path, init) => (await import('./api.js')).api(path, init);
+
+// The sidebar's one poll (routes/bot_pulse_routes.py): each big list's version, the needs-you count, and only
+// the lists whose version differs from the ones held. Before it, every 10 s re-fetched the bot list, the team
+// map and the automations whether or not they had changed: 2.5 MB a minute at 100 bots (2026-11-10).
+export const PULSE_PARTS = ['agents', 'conversations', 'team', 'automations'];
+export function pulsePath(held = {}, only = null) {
+  const pairs = PULSE_PARTS.filter(part => typeof held[part] === 'string' && held[part]).map(part => `${part}=${encodeURIComponent(held[part])}`);
+  if (Array.isArray(only) && only.length) pairs.push(`only=${only.filter(part => PULSE_PARTS.includes(part)).join(',')}`);
+  return '/api/bot-pulse' + (pairs.length ? `?${pairs.join('&')}` : '');
+}
+// The bot list, read through the pulse (only when it changed); the whole list on a backend without the pulse.
+// Returns the list, or null when it is unchanged since the last read.
+export function changedAgentsReader(request) {
+  let held = null;
+  return async (force = false) => {
+    const reply = await request(pulsePath(force || !held ? {} : { agents: held }, ['agents']), { toast: false }).catch(() => null);
+    if (!reply?.versions) { held = null; return request('/api/agents'); }
+    if (!('agents' in reply)) { held = reply.versions.agents || null; return null; }
+    held = reply.versions.agents || null;
+    return reply.agents;
+  };
+}
+// The versions held after a reply: a list that came back (or was unchanged) takes the reply's version; a list
+// the server could not read (null) is dropped, so the next poll asks for it whole.
+export function heldAfter(held = {}, reply = {}) {
+  const next = {};
+  for (const part of PULSE_PARTS) {
+    const version = reply.versions?.[part];
+    if (typeof version === 'string' && (part in reply || held[part] === version)) next[part] = version;
+  }
+  return next;
+}
 const say = async (message, type = 'error') => { try { (await import('./api.js')).toast(message, type); } catch { /* nothing to tell */ } };
 
-export function mountBotsRail(nav) {
+// `popout` (2026-11-20): the rail drawn in the Bots popup beside the Kairos sidebar (botsPopout.js) rather than in the
+// sidebar itself. (2026-11-24: the desktop density button, resize handle and width code are gone; a phone's list still reads
+// the saved density for its compact rows.)
+export function mountBotsRail(nav, { popout = false } = {}) {
   // Hidden until the stylesheets are in, so the rail never shows unstyled.
   const styled = Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(SIDEBAR_CSS)]);
   const api = botsThreadApi(lazyApi);
   const root = document.documentElement;
-  let disposed = false, version = 0, agents = [], pinnedIds = new Set(), signature = '';
+  let disposed = false, version = 0, agents = [], pinnedIds = new Set(), signature = '', held = {};
   let departments = [], rooms = [];
   let prefs = sidebarPreferences(), user = 'local', query = '', searchTimer = 0, selection = null;
   const threads = new Map();   // agent id -> { rows, folders, main_id, at }
@@ -135,7 +171,6 @@ export function mountBotsRail(nav) {
     onclick: () => import('./botsTemplates.js').then(m => m.openTemplates()) }, [icon('layout-grid', { size: 16 }), h('span', { text: 'Templates' })]);
   const teamMap = h('button', { type: 'button', class: 'nav-item bots-rail-team-map', 'data-tab': 'botsTeamMap', 'aria-label': 'Team map', onclick: () => teamNavigate('botsTeamMap') }, [icon('map'), h('span', { text: 'Team map' })]);
   const search = h('input', { type: 'search', class: 'bots-rail-search', placeholder: 'Search bots and conversations', 'aria-label': 'Search bots and conversations', autocomplete: 'off' });
-  const density = h('button', { type: 'button', class: 'bots-rail-density', 'aria-label': 'Sidebar density', title: 'Sidebar density' }, [icon('sliders-horizontal', { size: 15 })]);
   const list = h('div', { class: 'bots-rail-list', role: 'list' });
   // Universal pins (Settings > Bots, Advanced only): the pinned bots, above the list and outside its scroll.
   const pinnedPanel = h('div', { class: 'bots-rail-universal', role: 'group', 'aria-label': 'Pinned bots', hidden: true });
@@ -166,7 +201,7 @@ export function mountBotsRail(nav) {
       { separator: true },
       { label: isAdvanced() ? 'Switch to Simple' : 'Switch to Advanced', iconName: 'sliders-horizontal', onSelect: () => setAdvanced(!isAdvanced()) },
     ], { align: 'end' }) }, [icon('ellipsis', { size: 16 })]);
-  const head = h('div', { class: 'bots-rail-head' }, [h('span', { class: 'bots-caps', text: 'Your bots' }), h('span', { class: 'bots-head-fill' }), make, more, density]);
+  const head = h('div', { class: 'bots-rail-head' }, [h('span', { class: 'bots-caps', text: 'Your bots' }), h('span', { class: 'bots-head-fill' }), make, more]);
   // Inbox, Notifications, Activity and Inspector (unit U5's drawer). The row shows only when that module loads.
   const attention = h('div', { class: 'bots-rail-attention', role: 'group', 'aria-label': 'Attention', hidden: true },
     [['inbox', 'Inbox', 'message-square'], ['notifications', 'Notifications', 'bell'], ['activity', 'Activity', 'history'], ['inspector', 'Inspector', 'eye']].map(([name, label, glyph]) =>
@@ -177,57 +212,22 @@ export function mountBotsRail(nav) {
   // The Inbox is the one attention view in the sidebar, as a row with its count; the other three are under More.
   const inboxRow = h('button', { type: 'button', class: 'nav-item bots-rail-inbox', 'aria-label': 'Inbox', onclick: panelFor('inbox') },
     [icon('message-square', { size: 16 }), h('span', { text: 'Inbox' }), h('span', { class: 'bots-rail-count bots-rail-inbox-count', hidden: true })]);
-  for (const node of [teamMap, newBot, templates, density, foot]) node.classList.add('bots-rail-tucked');
+  for (const node of [teamMap, newBot, templates, foot]) node.classList.add('bots-rail-tucked');
   const section = h('section', { class: 'bots-rail', 'aria-label': 'Your bots' }, [head, inboxRow, attention, teamMap, newBot, templates, search, pinnedPanel, list, archived, foot]);
   section.style.visibility = 'hidden';
   styled.finally(() => { section.style.visibility = ''; });
   nav.append(section);
 
-  // -- Width: the resize separator and the density widths -------------------------
-  const separator = h('div', { class: 'bots-rail-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize sidebar', tabindex: '0' });
-  const sidebar = document.getElementById('sidebar');
-  const desktop = matchMedia('(min-width: 769px)');
-  const widthNow = () => railWidth(prefs.density, isAdvanced(), prefs.widths, innerWidth);
-  const applyWidth = () => {
-    const collapsed = root.classList.contains('sidebar-collapsed');
-    section.dataset.density = prefs.density;
-    root.dataset.botsDensity = prefs.density;
-    if (collapsed || !desktop.matches) { root.style.removeProperty('--sidebar-width'); separator.hidden = true; return; }
-    const width = widthNow(), { min, max } = widthBounds(innerWidth);
-    root.style.setProperty('--sidebar-width', `${width}px`);
-    separator.hidden = prefs.density !== 'comfortable';
-    separator.setAttribute('aria-valuemin', String(min)); separator.setAttribute('aria-valuemax', String(max)); separator.setAttribute('aria-valuenow', String(width));
-    separator.setAttribute('aria-valuetext', `${width} pixels`);
-  };
-  const setWidth = value => {
-    const key = isAdvanced() ? 'advanced' : 'simple';
-    savePrefs({ widths: { ...prefs.widths, [key]: clampSidebarWidth(value, innerWidth) } }); applyWidth();
-  };
-  let drag = null;
-  separator.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    drag = { x: event.clientX, width: widthNow() }; separator.setPointerCapture?.(event.pointerId); separator.classList.add('dragging'); event.preventDefault();
-  });
-  separator.addEventListener('pointermove', event => { if (drag) setWidth(drag.width + event.clientX - drag.x); });
-  const endDrag = () => { drag = null; separator.classList.remove('dragging'); };
-  separator.addEventListener('pointerup', endDrag); separator.addEventListener('pointercancel', endDrag);
-  separator.addEventListener('keydown', event => {
-    const next = widthAfterKey(widthNow(), event.key, event.shiftKey, innerWidth);
-    if (next === null) return;
-    event.preventDefault(); setWidth(next);
-  });
-  separator.addEventListener('dblclick', () => setWidth(isAdvanced() ? 320 : 280));
-  sidebar?.append(separator);
-  const classWatch = new MutationObserver(applyWidth);
-  classWatch.observe(root, { attributes: true, attributeFilter: ['class'] });
-  desktop.addEventListener('change', applyWidth);
-  addEventListener('resize', applyWidth);
+  // -- Density ---------------------------------------------------------------------
+  // The popup keeps full-size rows; a phone's list shows the saved density (compact rows). The person's choice is
+  // set in Settings > Bots on a phone and still recorded on a desktop.
+  const densityNow = () => (popout ? 'comfortable' : prefs.density);
+  const applyDensity = () => { section.dataset.density = densityNow(); root.dataset.botsDensity = prefs.density; };
 
-  density.addEventListener('click', () => { savePrefs({ density: nextDensity(prefs.density) }); applyWidth(); draw(true); announce(`Sidebar density: ${prefs.density}`); });
   // The same choice from Settings > Bots (botsPrefs.js setSidebarDensity).
   const onPrefs = event => {
     if (event.detail?.name === 'universalPins') { draw(true); return; }
-    if (event.detail?.name !== 'density' || event.detail.value === prefs.density) return; savePrefs({ density: event.detail.value }); applyWidth(); draw(true);
+    if (event.detail?.name !== 'density' || event.detail.value === prefs.density) return; savePrefs({ density: event.detail.value }); applyDensity(); draw(true);
   };
   document.addEventListener('kairos:bots-prefs', onPrefs);
   const live = h('div', { class: 'bots-rail-live', role: 'status', 'aria-live': 'polite' });
@@ -277,7 +277,7 @@ export function mountBotsRail(nav) {
       row.append(toggle);
     }
     const main = h('button', { type: 'button', class: 'nav-item bots-rail-row', 'data-tab': 'botsShell', 'data-agent-id': bot.id,
-      'data-state': fact.state, 'aria-label': fact.label, title: fact.text, onclick: () => openBot(bot.id) }, [
+      'data-state': fact.state, 'aria-label': fact.label, title: fact.text, onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [
       agentAvatar(bot, 24),
       h('span', { class: 'bots-rail-name', text: fact.name }),
       departments.some(t => t.chief_bot_id === bot.id) ? icon('crown', { size: 13, label: 'Chief of Staff' }) : null,
@@ -294,7 +294,7 @@ export function mountBotsRail(nav) {
   function deskCard(bot) {
     const fact = railRow(bot);
     const main = h('button', { type: 'button', class: 'nav-item bots-rail-row bots-rail-desk', 'data-tab': 'botsShell', 'data-agent-id': bot.id,
-      'data-state': fact.state, 'aria-label': `${fact.name}, your assistant${fact.needs ? `, ${fact.needs} waiting` : ''}`, title: fact.text, onclick: () => openBot(bot.id) }, [
+      'data-state': fact.state, 'aria-label': `${fact.name}, your assistant${fact.needs ? `, ${fact.needs} waiting` : ''}`, title: fact.text, onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [
       agentAvatar(bot, 36),
       h('span', { class: 'bots-rail-desk-text' }, [h('span', { class: 'bots-rail-name', text: fact.name }), h('span', { class: 'bots-rail-desk-role', text: 'Your assistant' })]),
       fact.needs ? h('span', { class: 'bots-rail-count', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null,
@@ -306,7 +306,7 @@ export function mountBotsRail(nav) {
   function pinCircle(bot) {
     const fact = railRow(bot);
     const circle = h('button', { type: 'button', class: 'bots-pin-circle', 'data-agent-id': bot.id, 'data-state': fact.state, 'aria-label': fact.label, title: fact.label,
-      onclick: () => openBot(bot.id) }, [agentAvatar(bot, 36), fact.needs ? h('span', { class: 'bots-pin-count', 'aria-hidden': 'true', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null]);
+      onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [agentAvatar(bot, 36), fact.needs ? h('span', { class: 'bots-pin-count', 'aria-hidden': 'true', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null]);
     circle.dataset.key = `pin:${bot.id}`;
     circle.addEventListener('keydown', event => keyReorder(event, 'pin', bot.id));
     circle.addEventListener('contextmenu', event => { event.preventDefault(); botMenu(bot, circle); });
@@ -388,7 +388,7 @@ export function mountBotsRail(nav) {
   function botChildren(bot) {
     const data = threads.get(bot.id);
     const holder = h('div', { class: 'bots-rail-children', role: 'list', 'aria-label': `Conversations with ${bot.name || 'Bot'}` });
-    if (!data) { holder.append(h('p', { class: 'bots-rail-empty', text: loading.has(bot.id) ? 'Loading...' : 'Conversations could not load.' })); return holder; }
+    if (!data) { holder.append(h('p', { class: 'bots-rail-empty', text: loading.has(bot.id) ? 'Loading…' : 'Conversations could not load.' })); return holder; }
     const folders = data.folders;
     const all = showAll.has(bot.id);
     const tree = botTree(data.rows, folders, { currentId: currentId(bot), all });
@@ -509,7 +509,7 @@ export function mountBotsRail(nav) {
   async function deleteThreads(bot, ids, title = '') {
     const one = ids.length === 1;
     if (!await askConfirm(one ? `Delete "${title || 'this conversation'}"?` : `Delete ${ids.length} conversations?`,
-      'This cannot be undone. The main conversation, and one that is working, stay.', 'Delete')) return;
+      'They go to Recently deleted for 30 days. The main conversation, and one that is working, stay.', 'Delete')) return;
     try {
       const result = await api.remove(bot.id, ids);
       const data = threads.get(bot.id);
@@ -587,7 +587,7 @@ export function mountBotsRail(nav) {
     const facts = everyone.map(railRow);
     const rows = [...threads.entries()].map(([id, data]) => [id, data.rows.map(r => [r.id, r.title, r.status, r.updated_at, r.thread?.pinned, r.thread?.unread, r.thread?.folder_id, r.thread?.snoozed_until])]);
     const universal = advanced && !searchReady(query) && getPref('universalPins') === 'true';
-    const next = JSON.stringify([advanced, universal, prefs, departments, rooms, facts, roster.map(b => [b.id, b.color, b.avatar, b.folders, b.section]), hidden.length, [...pinnedIds], query, rows, root.dataset.botsAgent, root.dataset.botsSession, [...showAll],
+    const next = JSON.stringify([advanced, universal, prefs, departments, rooms, facts, roster.map(b => [b.id, b.color, b.avatar, b.folders, b.section]), desk && [desk.avatar, desk.avatar_image], hidden.length, [...pinnedIds], query, rows, root.dataset.botsAgent, root.dataset.botsSession, [...showAll],
       renaming, selection && [selection.agentId, [...selection.ids]]]);
     if (!force && next === signature) { markActive(); return; }
     signature = next;
@@ -598,7 +598,7 @@ export function mountBotsRail(nav) {
     else nodes.push(...(desk ? [deskCard(desk)] : []), ...(advanced ? advancedRail(roster, universal) : simpleRail(roster)));
     const pinnedNow = universal ? pinnedBotList() : [];
     pinnedPanel.hidden = !pinnedNow.length;
-    pinnedPanel.replaceChildren(...(pinnedNow.length ? [prefs.density === 'icons' ? null : h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
+    pinnedPanel.replaceChildren(...(pinnedNow.length ? [h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
       h('div', { class: 'bots-rail-group', role: 'list' }, pinnedNow.map(bot => botRow(bot, { section: 'pinned:' })))].filter(Boolean) : []));
     if (!everyone.length) nodes.push(h('p', { class: 'bots-rail-empty', text: 'No bots yet.' }));
     list.replaceChildren(...nodes);
@@ -658,6 +658,9 @@ export function mountBotsRail(nav) {
         { label: 'Team instructions', iconName: 'book-open', onSelect: () => openTeamInstructions({ departmentId: team.id }) },
         { label: 'Team memory', iconName: 'brain', onSelect: () => openTeamMemory({ departmentId: team.id }) },
         { label: 'Team settings', iconName: 'settings', onSelect: () => openTeamSettings({ departmentId: team.id }) },
+        { label: 'Team report', iconName: 'gauge', onSelect: () => import('./botsActivityReport.js').then(m => m.openTeamReport({ teamId: team.id })) },
+        { label: 'Suggest models', iconName: 'sparkles', onSelect: () => import('./botsActivityReport.js').then(m => m.openSuggestModels({ teamId: team.id })) },
+        { label: team.paused ? 'Resume team' : 'Pause team', iconName: team.paused ? 'play' : 'pause', onSelect: () => import('./botsActivityReport.js').then(m => m.setTeamPaused(team.id, !team.paused)) },
         { label: 'Rename', iconName: 'pencil', onSelect: () => openTeamDialog({ departmentId: team.id, mode: 'rename' }) },
         { label: 'Delete', iconName: 'trash-2', danger: true, onSelect: () => openTeamDialog({ departmentId: team.id, mode: 'delete' }) },
       ], { align: 'end' }) }, [icon('ellipsis', { size: 14 })]);
@@ -694,26 +697,45 @@ export function mountBotsRail(nav) {
     for (const circle of list.querySelectorAll('.bots-pin-circle')) circle.classList.toggle('active', !!open && circle.dataset.agentId === open);
   };
 
-  async function refresh() {
+  // Every list whole, one route each: what the rail read before the pulse, kept for a backend without it.
+  async function readWhole(request) {
+    const [next, convos, teamData] = await Promise.all([request('/api/agents'), request('/api/agents/conversations').catch(() => null), request('/api/bot-team/map', { toast: false }).catch(() => null)]);
+    const automationData = await request('/api/bot-automations').catch(() => ({ items: [] }));  // a missing count never stops the roster refresh
+    const waiting = await request('/api/bot-attention/needs-you', { toast: false }).then(r => (r?.rows || []).length).catch(() => null);
+    return { agents: next, conversations: convos, team: teamData, automations: automationData, needs_you: waiting };
+  }
+
+  // force: read every list whole (a change this window made, or the first read).
+  async function refresh(force = false) {
     const at = ++version;
     try {
       const { api: request } = await import('./api.js');
-      const [next, convos, teamData] = await Promise.all([request('/api/agents'), request('/api/agents/conversations').catch(() => null), request('/api/bot-team/map', { toast: false }).catch(() => null)]);
-      if (disposed || at !== version || !Array.isArray(next)) return;
-      agents = next;
-      if (teamData) { departments = teamData.departments || teamData.teams || []; rooms = teamData.rooms || []; }
-      const automationData = await request('/api/bot-automations').catch(() => ({ items: [] }));  // a missing count never stops the roster refresh
+      if (force === true || (force && force.type)) held = {};
+      let reply = await request(pulsePath(held), { toast: false }).catch(() => null);
       if (disposed || at !== version) return;
-      const needs = needsYouCount(buildItems(automationData.items || automationData.automations || []));
-      automationBadge.hidden = needs === 0;
-      automations.setAttribute('aria-label', needs ? `Automations, ${needs} need you` : 'Automations');
+      if (reply?.versions) held = heldAfter(held, reply);
+      else { held = {}; reply = await readWhole(request); }
+      if (disposed || at !== version) return;
+      if ('agents' in reply) {
+        if (!Array.isArray(reply.agents)) return;
+        agents = reply.agents;
+      } else if (!agents.length) throw new Error('the bot list could not be read');
+      const teamData = reply.team;
+      if (teamData) { departments = teamData.departments || teamData.teams || []; rooms = teamData.rooms || []; }
+      if (reply.automations) {
+        const automationData = reply.automations;
+        const needs = needsYouCount(buildItems(automationData.items || automationData.automations || []));
+        automationBadge.hidden = needs === 0;
+        automations.setAttribute('aria-label', needs ? `Automations, ${needs} need you` : 'Automations');
+      }
       // The Inbox row's count: what is waiting on the person and not marked done (bot_attention.needs_you).
-      const waiting = await request('/api/bot-attention/needs-you', { toast: false }).then(r => (r?.rows || []).length).catch(() => null);
+      const waiting = typeof reply.needs_you === 'number' ? reply.needs_you : null;
       if (!disposed && waiting !== null) {
         const count = inboxRow.querySelector('.bots-rail-inbox-count');
         count.hidden = !waiting; count.textContent = waiting > 99 ? '99+' : String(waiting);
         inboxRow.setAttribute('aria-label', waiting ? `Inbox, ${waiting} need you` : 'Inbox');
       }
+      const convos = reply.conversations;
       if (convos?.agents) pinnedIds = new Set(convos.agents.filter(item => item.pinned).map(item => item.id));
       // A bot's folders ride on the bot record; keep each loaded list in step with it.
       for (const [id, data] of threads) { const bot = botById(id); if (bot && Array.isArray(bot.folders)) data.folders = bot.folders; }
@@ -731,7 +753,7 @@ export function mountBotsRail(nav) {
   };
   const sync = () => {
     view.querySelectorAll('button').forEach(b => { const on = b.dataset.value === interfaceNow(); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
-    applyWidth(); readWanted(false).then(() => draw(true));
+    applyDensity(); readWanted(false).then(() => draw(true));
   };
   search.addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -749,19 +771,17 @@ export function mountBotsRail(nav) {
   document.addEventListener('kairos:bots-threads-changed', onSelected);
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
   // The person's name keys the preferences; until it is known the local ones apply.
-  lazyApi('/api/auth/status').then(status => { if (disposed || !status?.username) return; user = status.username; loadPrefs(); applyWidth(); draw(true); }).catch(() => {});
-  loadPrefs(); applyWidth();
+  lazyApi('/api/auth/status').then(status => { if (disposed || !status?.username) return; user = status.username; loadPrefs(); applyDensity(); draw(true); }).catch(() => {});
+  loadPrefs(); applyDensity();
   refresh();
   return () => {
-    disposed = true; ++version; clearInterval(timer); clearTimeout(searchTimer); offInterface(); classWatch.disconnect();
+    disposed = true; ++version; clearInterval(timer); clearTimeout(searchTimer); offInterface();
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('jarvis:agents-changed', refresh);
     document.removeEventListener('kairos:bots-selected', onSelected);
     document.removeEventListener('kairos:bots-threads-changed', onSelected);
     document.removeEventListener('kairos:bots-prefs', onPrefs);
-    desktop.removeEventListener('change', applyWidth); removeEventListener('resize', applyWidth);
-    root.style.removeProperty('--sidebar-width'); delete root.dataset.botsDensity;
-    separator.remove();
+    delete root.dataset.botsDensity;
     section.remove();
   };
 }

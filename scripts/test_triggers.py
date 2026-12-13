@@ -29,7 +29,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core.channels import agent_routing
-from core.middleware import require_admin
+from core.middleware import require_admin, require_user
 from routes import trigger_routes
 from services import trigger_service as trigger_module
 from services.agent_service import agent_service
@@ -59,7 +59,7 @@ class TriggerTests(unittest.TestCase):
         self.bo = agent_service.create("Bo", role="Reviewer")
         app = FastAPI()
         app.include_router(trigger_routes.router)
-        app.dependency_overrides[require_admin] = lambda: "admin"
+        app.dependency_overrides[require_admin] = lambda: "admin"; app.dependency_overrides[require_user] = lambda: "admin"
         self.client = TestClient(app)
         self.run_task = AsyncMock()
         patch("core.task_scheduler._run_task", self.run_task).start()
@@ -219,16 +219,26 @@ class TriggerTests(unittest.TestCase):
         listed = self.client.get("/api/triggers").json()["triggers"][0]
         self.assertNotIn("secret", listed)
         self.assertNotIn(trigger["secret"], json.dumps(listed))
-        self.assertNotIn(trigger["secret"], Path(trigger_module.TRIGGERS_FILE).read_text(), "stored encrypted")
+        self.assertNotIn(trigger["secret"], Path(trigger_module.triggers_file()).read_text(), "stored encrypted")
         fresh = self.client.post(f"/api/triggers/{trigger['id']}/secret").json()["secret"]
         self.assertEqual(self.post(trigger, delivery="old").status_code, 403, "the old secret stops working")
         self.assertEqual(self.post(trigger, secret=fresh, delivery="new").status_code, 202)
 
-    def test_managing_triggers_is_admin_only(self):
+    def test_managing_triggers_needs_a_sign_in(self):
+        # Every trigger route works on the account's own triggers: any signed-in person (phase 4b opened seeing,
+        # deleting and answering; phase 4c opened making and changing one, since what it starts is held to the
+        # account's machine access like any other run).
+        admin_only = set()
         for route in trigger_routes.router.routes:
-            gated = any(dep.call is require_admin for dep in route.dependant.dependencies)
+            calls = [dep.call for dep in route.dependant.dependencies]
             public = route.path == "/api/triggers/{trigger_id}" and "POST" in route.methods and route.name == "receive"
-            self.assertEqual(gated, not public, f"{route.methods} {route.path}")
+            if public:
+                self.assertNotIn(require_user, calls)
+                self.assertNotIn(require_admin, calls)
+                continue
+            wants_admin = any((route.path, method) in admin_only for method in route.methods)
+            self.assertEqual(require_admin in calls, wants_admin, f"{route.methods} {route.path}")
+            self.assertTrue(require_admin in calls or require_user in calls, f"{route.methods} {route.path}")
 
     def test_bad_settings_are_refused(self):
         self.assertEqual(self.client.post("/api/triggers", json={"name": ""}).status_code, 400)

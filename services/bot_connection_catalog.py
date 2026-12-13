@@ -31,6 +31,8 @@ CATEGORY_OF = {app: category for category, ids in _BY_CATEGORY.items() for app i
 NATIVE_APPS = [
     {"id": "google", "label": "Google Workspace", "category": "Productivity", "kind": "native", "multi_account": True,
      "description": "Gmail, Calendar and Drive on your Google accounts."},
+    {"id": "microsoft", "label": "Microsoft 365", "category": "Productivity", "kind": "native", "multi_account": True,
+     "description": "Outlook mail, calendar, OneDrive and SharePoint on your work, school or personal Microsoft accounts."},
     {"id": "email", "label": "Email (IMAP and SMTP)", "category": "Communication", "kind": "native", "multi_account": True,
      "description": "Mailboxes set up in the Email tab. Bots can read and draft; sending follows each bot's approval level."},
     {"id": "highlevel", "label": "HighLevel", "category": "Productivity", "kind": "card", "multi_account": False,

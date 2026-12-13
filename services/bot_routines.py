@@ -51,25 +51,36 @@ MAX_ROUTINES_PER_BOT = 20
 OVERLAPS = ("skip", "queue")
 ACCESS = ("normal", "read-and-draft")
 REPORTS = ("notable", "always")
-TRASH_FILE = os.path.join(DATA_DIR, "bot_routine_trash.json")
+TRASH_FILE: Optional[str] = None  # a test can point it at its own file
+
+
+def trash_file() -> str:
+    from core import accounts
+    return TRASH_FILE or accounts.path("bot_routine_trash.json")
 TRASH_SECONDS = 7 * 24 * 3600
 TRASH_MAX = 50
 OUTPUT_BOUND, ERROR_BOUND = 4000, 1000
 EVENT_MAX_EVENTS, EVENT_MAX_CHARS, EVENT_MAX_PENDING = 20, 48000, 3
 RECEIPTS_KEPT = 200
-BACKUP_FILE = task_module.TASKS_FILE + ".pre-routines.bak"
+BACKUP_FILE = None  # a test can point it at its own file
+
+
+def backup_file() -> str:
+    return BACKUP_FILE or task_module.tasks_file() + ".pre-routines.bak"
 
 # Everything the person configures (the snapshot Undo restores). Status and
 # the revision are not configuration.
 CONFIG_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "deliver",
                "duration_minutes", "timeout_minutes", "continuity", "call", "run_on_startup", "attachments",
-               "checks", "source_thread_id", "results_thread_id")
+               "checks", "source_thread_id", "results_thread_id", "multi_step")
 # What a bot's own request may set (U5 enforces the same list on its side).
 BOT_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "duration_minutes",
             "timeout_minutes", "continuity", "call")
 DEFAULTS = {"overlap": "skip", "access": "normal", "deliver": "normal", "duration_minutes": 30, "timeout_minutes": None,
             "continuity": False, "call": False, "run_on_startup": False, "attachments": [], "checks": [],
-            "source_thread_id": None, "results_thread_id": None}
+            "source_thread_id": None, "results_thread_id": None,
+            # Saved routines that never had the setting stay single-shot; create() turns it on for a new one.
+            "multi_step": False}
 
 _LOCK = threading.RLock()
 _recent_requests: dict[str, tuple[float, str]] = {}
@@ -160,7 +171,8 @@ def run_view(run: dict) -> dict:
             "report_state": run.get("report_state"), "model_ran": run.get("model_ran"),
             "summary": bounded(run.get("summary"), 280) or None,
             "output": bounded(run.get("output"), OUTPUT_BOUND), "error": bounded(run.get("error"), ERROR_BOUND) or None,
-            "missed_occurrences": run.get("missed_occurrences"), "run_id": run.get("run_id")}
+            "missed_occurrences": run.get("missed_occurrences"), "run_id": run.get("run_id"),
+            "steps": run.get("steps")}
 
 
 def _runs_for(task_id: str) -> list[dict]:
@@ -195,6 +207,7 @@ def view(task: dict, runs: int = 5) -> dict:
             "overlap": config["overlap"], "access": config["access"], "deliver": config["deliver"],
             "duration_minutes": config["duration_minutes"], "timeout_minutes": config["timeout_minutes"],
             "continuity": config["continuity"], "call": config["call"], "run_on_startup": config["run_on_startup"],
+            "multi_step": config["multi_step"],
             "attachments": config["attachments"], "checks": config["checks"],
             "source_thread_id": config["source_thread_id"], "results_thread_id": config["results_thread_id"],
             "revision": revision_of(task), "legacy": not task.get("routine"), "state": state,
@@ -318,7 +331,7 @@ def normalize_config(raw: dict, *, partial: bool = False, owner: Optional[str] =
             out[key] = raw[key]
         elif key in raw and partial:
             out[key] = None
-    for key in ("continuity", "call", "enabled", "run_on_startup"):
+    for key in ("continuity", "call", "enabled", "run_on_startup", "multi_step"):
         if raw.get(key) is not None:
             if not isinstance(raw[key], bool):
                 raise RoutineError(f"{key.replace('_', ' ').capitalize()} is true or false.", 400, field=key)
@@ -342,9 +355,9 @@ def normalize_config(raw: dict, *, partial: bool = False, owner: Optional[str] =
 
 def _backup_once() -> None:
     """Before the first routine write, keep a copy of tasks.json."""
-    if not os.path.exists(BACKUP_FILE) and os.path.exists(task_module.TASKS_FILE):
+    if not os.path.exists(backup_file()) and os.path.exists(task_module.tasks_file()):
         try:
-            shutil.copyfile(task_module.TASKS_FILE, BACKUP_FILE)
+            shutil.copyfile(task_module.tasks_file(), backup_file())
         except OSError:
             pass
 
@@ -408,15 +421,16 @@ def _legacy_task_args(config: dict) -> dict:
 
 
 def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str] = None,
-           origin_session_id: Optional[str] = None) -> dict:
+           origin_session_id: Optional[str] = None, as_person: bool = False) -> dict:
     """A new routine. `spec` is already normalized (normalize_config)."""
     from services.agent_service import agent_service
     if agent_service.get(bot_id) is None:
         raise RoutineError("That bot was not found.", 404, "not_found", "bot_id")
     with _LOCK:
         if application_id:
+            # The same bot's: every account's Kip asks for its own "front-desk-watch" (Multi-Account group 4).
             for task in task_service.list_tasks():
-                if (task.get("routine") or {}).get("application_id") == application_id:
+                if (task.get("routine") or {}).get("application_id") == application_id and task.get("agent_id") == bot_id:
                     return task
         mine = [t for t in task_service.list_tasks() if is_routine(t) and t.get("agent_id") == bot_id
                 and (t.get("owner_user") or owner) == owner]
@@ -425,6 +439,10 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
         if any(t.get("name") == spec["name"] for t in mine):
             raise RoutineError(f'A routine named "{spec["name"]}" already exists. Change that one instead.', 409, "duplicate", "name")
         config = {**copy.deepcopy(DEFAULTS), **spec}
+        if "multi_step" not in spec:
+            # A new routine works over several steps (David, 2026-11-17). A routine an app makes for itself, or one that
+            # delivers to a sink, keeps its single call: its checks and its brief are built around one reply.
+            config["multi_step"] = not application_id and config.get("deliver", "normal") == "normal"
         config.setdefault("enabled", True)
         config.setdefault("report_when", "notable")
         if config["enabled"]:
@@ -443,7 +461,7 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
                 config["name"], config["prompt"], legacy["schedule_kind"], run_at=legacy["run_at"],
                 interval_seconds=legacy["interval_seconds"], run_time=legacy["run_time"], agent_id=bot_id,
                 report_when=config["report_when"], enabled=config["enabled"], owner_user=owner,
-                origin_session_id=origin_session_id, routine=routine,
+                origin_session_id=origin_session_id, routine=routine, as_person=as_person,
                 time_zone=config["schedule"].get("time_zone"), weekdays=config["schedule"].get("weekdays"))
         except ValueError as error:
             raise RoutineError(str(error))
@@ -460,9 +478,12 @@ def _reset_for(schedule: dict) -> Optional[float]:
     return bot_limit_resets.reset_time(schedule.get("endpoint_id"))
 
 
-def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Optional[str] = None) -> dict:
+def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Optional[str] = None,
+                     as_person: bool = False) -> dict:
+    """as_person=True only from the person's own routine form; every other caller (Kip, setup, imports)
+    leaves it off, and the routine's words are then not treated as the person's."""
     spec = normalize_config(raw, owner=owner, bot_id=bot_id)
-    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id))
+    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, as_person=as_person))
 
 
 def _writable(owner: str, is_admin: bool, routine_id: str, expected_revision: Optional[str]) -> dict:
@@ -480,6 +501,10 @@ def patch(owner: str, is_admin: bool, routine_id: str, raw: dict, expected_revis
         changes = normalize_config(raw, partial=True, owner=owner, bot_id=task["agent_id"])
         _check_once_enable(changes, task)
         _apply(task, changes)
+        if "prompt" in changes:   # the person's own edit of the instructions
+            task["authored_by"] = "person"
+            task.pop("authored_before", None)
+            task_service._save_tasks()
         return view(task)
 
 
@@ -494,14 +519,14 @@ def delete(owner: str, is_admin: bool, routine_id: str, expected_revision: Optio
 
 
 def _trash(task: dict) -> None:
-    items = [i for i in read_json(TRASH_FILE, []) if i.get("deleted_at", 0) > time.time() - TRASH_SECONDS]
+    items = [i for i in read_json(trash_file(), []) if i.get("deleted_at", 0) > time.time() - TRASH_SECONDS]
     items.append({"deleted_at": time.time(), "task": copy.deepcopy(task)})
-    write_json_atomic(TRASH_FILE, items[-TRASH_MAX:])
+    write_json_atomic(trash_file(), items[-TRASH_MAX:])
 
 
 def restore_deleted(owner: str, is_admin: bool, routine_id: str) -> dict:
     with _LOCK:
-        items = read_json(TRASH_FILE, [])
+        items = read_json(trash_file(), [])
         found = next((i for i in items if i["task"]["id"] == routine_id
                       and i.get("deleted_at", 0) > time.time() - TRASH_SECONDS), None)
         if found is None or not owned_by(found["task"], owner, is_admin):
@@ -515,7 +540,7 @@ def restore_deleted(owner: str, is_admin: bool, routine_id: str) -> dict:
         if task.get("enabled") and task.get("routine"):
             task["next_run_at"] = task_service.routine_next(task)
         task_service._save_tasks()
-        write_json_atomic(TRASH_FILE, [i for i in items if i is not found])
+        write_json_atomic(trash_file(), [i for i in items if i is not found])
         return view(task)
 
 
@@ -617,7 +642,8 @@ def continue_after_reset(owner: str, bot_id: str, thread_id: str, endpoint_id: s
     spec = normalize_config({"name": name, "prompt": "Pick up where you left off in this conversation and finish "
                              "the work that was interrupted by the usage limit.",
                              "schedule": {"kind": "limit_reset", "endpoint_id": endpoint_id, "repeat": "once"},
-                             "source_thread_id": thread_id, "results_thread_id": thread_id, "continuity": True},
+                             "source_thread_id": thread_id, "results_thread_id": thread_id, "continuity": True,
+                             "multi_step": False},
                             owner=owner, bot_id=bot_id)
     return view(create(owner, bot_id, spec, origin_session_id=thread_id))
 
@@ -837,7 +863,7 @@ class AutomationBackend:
 
     def find_application(self, owner, bot_id, application_id, spec):
         for task in task_service.list_tasks():
-            if (task.get("routine") or {}).get("application_id") == application_id:
+            if (task.get("routine") or {}).get("application_id") == application_id and task.get("agent_id") == bot_id:
                 return task
         return None
 
@@ -861,7 +887,14 @@ class AutomationBackend:
                 _check_once_enable(changes, task)
             except RoutineError as error:
                 self._refuse(error)
+            old_prompt = task.get("prompt")
+            changed_words = "prompt" in changes and changes["prompt"] != old_prompt
             _apply(task, changes)
+            if changed_words:
+                # A bot changed what the routine says, so it is no longer only the person's words. A pause or any
+                # other toggle keeps whose words they are. Undo puts the earlier authorship back (replace).
+                task["authored_before"] = {"by": task.get("authored_by"), "prompt": old_prompt}
+                task["authored_by"] = "bot"
             task["routine"].setdefault("status", {})["last_application_id"] = application_id
             task_service._save_tasks()
             return task
@@ -874,6 +907,15 @@ class AutomationBackend:
             if "schedule" in changes and changes["schedule"]:
                 changes["schedule"] = dict(changes["schedule"])
             _apply(task, changes, reset_next=True)
+            saved = task.get("authored_before")
+            if "prompt" in changes and isinstance(saved, dict) and changes["prompt"] == saved.get("prompt"):
+                # The undo brought back the very words that authorship belonged to (and only then).
+                task.pop("authored_before", None)
+                if saved.get("by") is None:
+                    task.pop("authored_by", None)
+                else:
+                    task["authored_by"] = saved["by"]
+                task_service._save_tasks()
             return task
 
     def delete(self, owner, routine_id, expected_revision, application_id):

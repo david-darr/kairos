@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from core import attachments, artifact_comments, chat_artifacts, chat_files, design_comments, memory_tools, office_preview
+from core import attachments, artifact_comments, chat_artifacts, chat_files, chat_makes, design_comments, memory_tools, office_preview
 from core.session_manager import session_manager
 from core.untrusted import wrap_untrusted
 from services import documents_service, skills_service
@@ -15,6 +15,7 @@ from services.task_service import task_service
 MAX_REFERENCES = 5
 MAX_ITEM_CHARS = 8_000
 MAX_TOTAL_CHARS = 24_000
+MAX_MAKE_ERRORS = 3  # "Try fixing" and an app's own messages in the Makes pane, sent to its chat (core/chat_makes.py)
 TEXT_EXTENSIONS = chat_artifacts.TEXT_EXTENSIONS
 
 
@@ -22,6 +23,9 @@ def metadata(references: list[dict]) -> list[dict]:
     """Save only the fields needed to reselect a reference on edit/regenerate."""
     saved = [artifact_comments.validate(ref) if ref.get("kind") == "artifact_comment" else
              design_comments.validate(ref) if ref.get("kind") == "design_comment" else
+             chat_makes.validate_reference(ref) if ref.get("kind") == "make_error" else
+             chat_makes.validate_message(ref) if ref.get("kind") == "make_message" else
+             chat_makes.validate_change(ref) if ref.get("kind") == "make_change" else
              {"kind": ref["kind"], "id": ref["id"], "session_id": ref.get("session_id"),
              "label": (ref.get("label") if isinstance(ref.get("label"), str) else "Reference")[:500]}
             for ref in references]
@@ -90,6 +94,15 @@ def search(query: str, current_session_id: str | None = None, is_admin: bool = F
     for header in matched[:4]:
         results.append({"kind": "chat", "id": header["id"],
                         "label": header.get("title") or "Untitled chat", "detail": "Conversation"})
+    # David 2026-12-08: built-in tools list first, so they could fill all four tool
+    # slots and hide every connected tool. The last slot goes to the first matching
+    # connected tool when none made the first four.
+    tools = [r for r in results if r["kind"] == "tool"]
+    connected = [r for r in tools if not r["id"].startswith(("builtin:", "native:"))]
+    if connected and connected[0] not in tools[:4]:
+        tools = tools[:3] + [connected[0]] + [r for r in tools[3:] if r is not connected[0]]
+        rest = iter(tools)
+        results = [next(rest) if r["kind"] == "tool" else r for r in results]
     capped, counts = [], {}
     for item in results:
         item_kind = item["kind"]
@@ -268,6 +281,10 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
     if design_refs > design_comments.MAX_COMMENTS:
         raise ValueError("Select at most 10 design comments")
     comments += design_refs
+    make_errors = sum(ref.get("kind") in ("make_error", "make_message", "make_change") for ref in references)
+    if make_errors > MAX_MAKE_ERRORS:
+        raise ValueError(f"Send at most {MAX_MAKE_ERRORS} app errors or app messages")
+    comments += make_errors
     if len(references) - comments > MAX_REFERENCES:
         raise ValueError(f"Select at most {MAX_REFERENCES} references")
     parts = []
@@ -285,6 +302,15 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
             continue
         if kind == "design_comment":
             parts.append(design_comments.resolve(session_id, reference))
+            continue
+        if kind == "make_error":
+            parts.append(chat_makes.resolve_reference(session_id, reference))
+            continue
+        if kind == "make_message":
+            parts.append(chat_makes.resolve_message(session_id, reference))
+            continue
+        if kind == "make_change":
+            parts.append(chat_makes.resolve_change(session_id, reference))
             continue
         if kind not in ("file", "note", "chat", "agent", "skill", "tool", "automation", "document", "folder"):
             raise ValueError("Invalid reference type")

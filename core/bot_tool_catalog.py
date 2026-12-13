@@ -8,8 +8,8 @@ read this same catalogue, so they cannot disagree. It knows three kinds of tool:
   native   Kairos's own registry tools, plus the file, shell and web tools Claude brings
            (selectors `native:<name|*>`; Bash, PowerShell and run_shell are one family)
   mcp      a connected MCP server's pinned tools (selectors `mcp:<integration id>:<name|*>`)
-  app      the connected-app view of both: an app is an MCP integration id, or `google` and
-           `email` for Kairos's own Google and email tools
+  app      the connected-app view of both: an app is an MCP integration id, or `google`,
+           `microsoft` and `email` for Kairos's own Google, Microsoft 365 and email tools
 
 It also says what each tool does to the world (read, write or unknown) because a read-only
 app scope permits only classified reads. A server's own hint wins, then the connections unit's
@@ -54,15 +54,28 @@ READ_NATIVE = frozenset({"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", 
 # Kairos's own app tools, grouped as the apps a person connects. `read_actions` are the actions of a
 # multi-action tool that only look.
 NATIVE_APPS = {"google_drive": "google", "google_sheets": "google", "google_forms": "google",
-               "google_calendar": "google", "send_email": "email", "list_email_accounts": "email"}
-APP_LABELS = {"google": "Google", "email": "Email"}
+               "google_calendar": "google", "send_email": "email", "list_email_accounts": "email",
+               "list_email": "email", "read_email": "email", "draft_email": "email", "organize_email": "email",
+               "read_email_attachment": "email", "microsoft_calendar": "microsoft", "microsoft_files": "microsoft"}
+APP_LABELS = {"google": "Google", "email": "Email", "microsoft": "Microsoft 365"}
+# Tools that stay off for every bot until the person ticks them by name in Access, whatever the app's scope or a
+# saved "all tools" pick: a bot that could already send email does not quietly gain reading the inbox (Email Reader
+# build spec, decision 2, 2026-11-16). The Google tools joined when runs and bots got them (2026-12-02): a bot whose
+# Google app said "all tools" while they were admin-only does not quietly gain Drive, Sheets, Forms or Calendar.
+GOOGLE_TOOLS = frozenset({"google_drive", "google_sheets", "google_forms", "google_calendar"})
+# Microsoft 365's tools (2026-12-03) are new, so they are opt-in everywhere, admin chats included: a bot never gains
+# them until ticked by name, with the account named when the bot is limited to accounts.
+MICROSOFT_TOOLS = frozenset({"microsoft_calendar", "microsoft_files"})
+OPT_IN = frozenset({"list_email", "read_email", "draft_email", "organize_email", "read_email_attachment"}) | GOOGLE_TOOLS     | MICROSOFT_TOOLS
 from services import bot_highlevel, bot_x_research
 NATIVE_APPS.update({name: "highlevel" for name in bot_highlevel.TOOLS})
 NATIVE_APPS.update({name: "x" for name in bot_x_research.TOOLS})
 APP_LABELS.update({"highlevel": "HighLevel", "x": "X research"})
 READ_ACTIONS = {"google_drive": {"list", "info", "permissions", "revisions"},
                 "google_sheets": {"get", "values"}, "google_forms": {"get", "responses"},
-                "google_calendar": {"list_calendars", "list_events"}}
+                "google_calendar": {"list_calendars", "list_events"},
+                "microsoft_calendar": {"list_calendars", "list_events", "get"},
+                "microsoft_files": {"list", "shared", "search", "info", "read", "download", "permissions"}}
 
 _WORDS = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 READ_VERBS = frozenset("""get list search read find fetch describe query view lookup count show check inspect browse
@@ -114,9 +127,26 @@ def classify_name(name: str) -> str:
 
 # -- native tools ----------------------------------------------------------------------------
 
+_native_memo: dict = {}
+
+
 def native_entries() -> dict[str, dict]:
-    """Every native tool Kairos knows, by name: the registry plus Claude's own."""
+    """Every native tool Kairos knows, by name: the registry plus Claude's own. Rebuilt only when the registry
+    changes: native_effect() asks for it on every grant judgement, some 400 times a bot turn (2026-11-10)."""
+    return {name: dict(entry) for name, entry in _native_table().items()}
+
+
+def _native_table() -> dict[str, dict]:
+    """The shared table behind native_entries(); callers here only read it."""
     from core import tool_registry as registry
+    key = tuple(registry._REGISTRY.values())  # holds the specs, so a replaced one can never look the same
+    held = _native_memo.get("value")
+    if held is None or held[0] != key:
+        held = _native_memo["value"] = (key, _build_native_entries(registry))
+    return held[1]
+
+
+def _build_native_entries(registry) -> dict[str, dict]:
     entries: dict[str, dict] = {}
     for spec in registry._REGISTRY.values():
         entries[spec.name] = {"name": spec.name, "description": spec.description.split(". ")[0][:200],
@@ -135,7 +165,7 @@ def native_effect(name: str, args: Optional[dict] = None) -> str:
     if name in READ_ACTIONS:
         action = (args or {}).get("action") if isinstance(args, dict) else None
         return READ if isinstance(action, str) and action in READ_ACTIONS[name] else WRITE
-    entry = native_entries().get(name)
+    entry = _native_table().get(name)
     return entry["effect"] if entry else UNKNOWN
 
 
@@ -247,8 +277,9 @@ def held_names(server_id: str) -> list[str]:
 def accounts(app_id: str, owner: Optional[str]) -> list[dict]:
     """The accounts an app has, from the connections unit when it is merged. Never raises."""
     try:
-        from services.bot_app_adapters import GoogleAdapter, EmailAdapter, McpAdapter
+        from services.bot_app_adapters import GoogleAdapter, EmailAdapter, McpAdapter, MicrosoftAdapter
         rows = (GoogleAdapter().accounts(owner) if app_id == "google" else
+                MicrosoftAdapter().accounts(owner) if app_id == "microsoft" else
                 EmailAdapter().accounts(owner) if app_id == "email" else McpAdapter().accounts(app_id))
         return [{"id": str(a["id"]), "label": str(a.get("label") or a["id"])} for a in rows]
     except Exception:
@@ -298,7 +329,7 @@ def catalogue(owner: Optional[str], is_admin: bool, agent_surface: bool = True) 
         apps.append({"id": app_id, "name": label, "kind": "native", "available": bool(usable),
                      "reason": None if usable else "None of its tools can be used here.",
                      "tools": [{"name": t, "description": native[t]["description"], "effect": native[t]["effect"],
-                                "effect_source": "declared", "available": native[t]["available"],
+                                "effect_source": "declared", "available": native[t]["available"], "opt_in": t in OPT_IN,
                                 "reason": native[t]["reason"]} for t in tools if t in native],
                      "accounts": accounts(app_id, owner)})
     for row in rows:

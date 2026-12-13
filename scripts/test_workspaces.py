@@ -32,7 +32,7 @@ from claude_agent_sdk import PermissionResultDeny  # noqa: E402
 from core import image_gen, permissions, session_manager_store, system_prompt, tool_registry  # noqa: E402
 from core.brain import Brain  # noqa: E402
 from core.codex_brain import CodexBrain  # noqa: E402
-from services.agent_service import AGENTS_DIR  # noqa: E402
+from services.agent_service import agents_dir  # noqa: E402
 
 VAULT = os.path.join(_DATA.name, "vault")
 SECRET = os.path.join(_DATA.name, "auth.json")
@@ -66,7 +66,7 @@ class ClaudeFenceTests(unittest.TestCase):
         for tool, args in (("Write", {"file_path": os.path.join(VAULT, "note.md")}),
                            ("Read", {"file_path": "Projects/plan.md"}),
                            ("Glob", {"pattern": "**/*.md"}),
-                           ("Write", {"file_path": os.path.join(image_gen.GENERATED_FILES_DIR, "report.docx")})):
+                           ("Write", {"file_path": os.path.join(image_gen.generated_files_dir(), "report.docx")})):
             self.assertIsNone(self.refused(brain, tool, args), f"{tool} {args}")
 
     def test_a_junction_inside_the_vault_does_not_lead_out(self):
@@ -81,9 +81,9 @@ class ClaudeFenceTests(unittest.TestCase):
 
     def test_an_agent_run_also_reaches_its_own_folder_but_not_another_agents(self):
         brain = self.brain(is_admin=False, agent_id="aaaaaaaaaa")
-        self.assertIsNone(self.refused(brain, "Write", {"file_path": os.path.join(AGENTS_DIR, "aaaaaaaaaa", "work.md")}))
-        self.assertIn("Not allowed", self.refused(brain, "Write", {"file_path": os.path.join(AGENTS_DIR, "bbbbbbbbbb", "memory.md")}))
-        self.assertIn("Not allowed", self.refused(brain, "Read", {"file_path": os.path.join(AGENTS_DIR, "inbox.json")}))
+        self.assertIsNone(self.refused(brain, "Write", {"file_path": os.path.join(agents_dir(), "aaaaaaaaaa", "work.md")}))
+        self.assertIn("Not allowed", self.refused(brain, "Write", {"file_path": os.path.join(agents_dir(), "bbbbbbbbbb", "memory.md")}))
+        self.assertIn("Not allowed", self.refused(brain, "Read", {"file_path": os.path.join(agents_dir(), "inbox.json")}))
 
     def test_an_admin_chat_is_not_fenced(self):
         self.assertIsNone(self.refused(self.brain(is_admin=True), "Write", {"file_path": SECRET}))
@@ -149,12 +149,22 @@ class AuditTests(unittest.TestCase):
         bot = agent_service.create("Audit fixture")
         self.addCleanup(agent_service.delete, bot["id"])
         self.assertGreater(len(writers), 15)
+        from core import bot_tool_catalog
+        from services import bot_grants
         for spec in writers:
             outcomes = iter(["done", "Not run: no", "boom"])
             ctx = tool_registry.ToolContext(session_id="chat-7", is_admin=True, agent_id=bot["id"])
             surface = next(iter(spec.surfaces))
+            record = agent_service.get(bot["id"])
+            if spec.name in bot_tool_catalog.OPT_IN:
+                # Email drafting and organizing (3d423939) reach a bot only when ticked by name in Access: tick it, as
+                # the person would, so the call passes the bot's grants and reaches the audit.
+                app = bot_tool_catalog.NATIVE_APPS[spec.name]
+                record = {**record, "connector_tools": {app: {"tools": [spec.name]}}, "connector_scopes": {app: "write"}}
             with patch.dict(tool_registry._REGISTRY, {spec.name: dataclasses.replace(spec, handler=handler)}), \
                    patch("core.addons.tool_available", return_value=True), \
+                   patch("core.bot_maker_tools.guard", return_value=None), \
+                   patch.object(bot_grants, "_bot", return_value=record), \
                    patch.object(permissions, "gate_bot_call", AsyncMock(return_value=permissions.Decision("allow"))):
                 before = len(permissions.audit())
                 for _ in range(3):

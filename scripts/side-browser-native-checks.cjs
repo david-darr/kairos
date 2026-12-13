@@ -11,7 +11,6 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
-const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -20,7 +19,6 @@ const ELECTRON = require(path.join(ROOT, 'electron', 'node_modules', 'electron')
 const NAME = 'part2a05';
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-a05-browser-'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const freePort = () => new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 async function until(probe, timeoutMs, what) {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -51,7 +49,7 @@ class Cdp {
   close() { try { this.ws.close(); } catch { /* gone */ } }
 }
 
-const SITE_PORT = 8481;
+let SITE_PORT;  // a free port, picked before the fixture listens (2026-12-10: two runs side by side never share it)
 const site = http.createServer((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Fixture page</title><h1>fixture</h1>'); });
 
 // Main-process side: wrap the real side browser's setVisible/setBounds (ipcMain calls them by property, so the
@@ -82,8 +80,10 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
   let app; let page; let main; let failed = false;
   const results = {}; const bugs = [];
   try {
+    // None next to another: the app reserves its own port + 1 (electron/browser-browse.js kairosPorts).
+    const [sitePort, port, debugPort, inspectPort] = require('./run-isolation.cjs').freePortsSync(4);
+    SITE_PORT = sitePort;
     await new Promise(resolve => site.listen(SITE_PORT, '127.0.0.1', resolve));
-    const port = await freePort(); const debugPort = await freePort(); const inspectPort = await freePort();
     const env = { ...process.env, JARVIS_PORT: String(port) };
     for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET']) delete env[key];
     app = spawn(ELECTRON, [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, '--background',
@@ -96,11 +96,18 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     page = await Cdp.connect(target.webSocketDebuggerUrl);
     main = await Cdp.connect((await until(async () => (await fetch(`http://127.0.0.1:${inspectPort}/json/list`).then(r => r.json()))[0], 30000, 'the main inspector')).webSocketDebuggerUrl);
 
-    // Skip first-run setup through the app's own API, then load the real app shell.
+    // Skip first-run setup through the app's own API, then load the real app shell. Wait for the app's own page first
+    // (2026-12-02): on a loaded machine the window was still showing "Starting Kairos" and moving on to the app, and
+    // the request died with that page ("Failed to fetch").
+    await until(() => page.evaluate("document.readyState === 'complete' && !!document.getElementById('app')").catch(() => false), 60000, 'the app page');
     await page.evaluate("fetch('/api/settings/onboarding-complete', { method: 'POST' }).then(r => r.status)");
     await page.evaluate('location.reload()').catch(() => {}); await sleep(1500);
     const shellReady = () => page.evaluate("!!document.querySelector('.sidebar-settings-btn') && !!document.querySelector('.nav-item[data-tab=chat]')");
     await until(shellReady, 60000, 'the app shell').catch(async () => { await page.evaluate('location.reload()').catch(() => {}); await until(shellReady, 60000, 'the app shell after a second reload'); });
+    // A fresh install with no model asks "Set up a model" (2026-12-12). That dialog is an overlay, so it would already hold the
+    // side browser hidden and Settings opening over it would change nothing; answer it Not now, as a person would first.
+    await page.evaluate("sessionStorage.setItem('kairos:model-setup-asked', '1'); document.querySelectorAll('.panel-dialog.model-setup-prompt .btn:not(.primary)').forEach(b => b.click()); true");
+    await until(() => page.evaluate("!document.querySelector('.modal-backdrop:not(.hidden) .model-setup-prompt')"), 5000, 'the model prompt closed');
     assert.equal(await page.evaluate('typeof window.jarvis?.browser?.setVisible'), 'function', 'the real preload bridge is present');
     assert.equal(await main.evaluate(INSTALL), 'installed');
 
@@ -119,6 +126,8 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await until(() => page.evaluate("!!document.querySelector('.browser-panel .browser-viewport')"), 10000, 'the browser panel');
     // BUG probe: the menu opens the pane with an empty address. Typing an address must then load it.
     const submit = url => page.evaluate(`(() => { const f = document.querySelector('.browser-address-form'); f.querySelector('input').value = ${JSON.stringify(url)}; f.requestSubmit(); return true; })()`);
+    // Submitted in the same moment the panel appears, before the pane's own open() reaches the main process: the pane
+    // queues it behind that open (browserPane.js, 2026-12-02); it used to be refused ("not open") and lost.
     await submit(`http://site.test:${SITE_PORT}/`);
     const loadedFromBlank = await until(async () => (await view())?.url?.startsWith(`http://site.test:${SITE_PORT}`), 4000, 'blank pane navigation').catch(() => false);
     if (!loadedFromBlank) {
@@ -192,21 +201,26 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
       input.dispatchEvent(new Event('change')); return true; })()`);
     await until(() => page.evaluate("!!document.querySelector('.attach-chip-preview-button')"), 15000, 'the staged image chip');
     await cycle('image-preview',
-      async () => { await click('.attach-chip-preview-button'); await until(() => page.evaluate("!!document.querySelector('.chat-image-preview')"), 5000, 'image preview'); },
-      async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); await until(() => page.evaluate("!document.querySelector('.chat-image-preview')"), 5000, 'preview closed'); });
+      async () => { await click('.attach-chip-preview-button'); await until(() => page.evaluate("!!document.querySelector('.media-viewer')"), 5000, 'image preview'); },
+      async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); await until(() => page.evaluate("!document.querySelector('.media-viewer')"), 5000, 'preview closed'); });
 
     // 4. Nested: Settings over an image preview. Depth counting: closing one must not reveal the page under the other.
     await click('.attach-chip-preview-button');
     await settled(false, 'nested: hidden by the preview');
     await click('.sidebar-settings-btn');
     await until(() => page.evaluate("!!document.querySelector('.settings-window') && !document.querySelector('.settings-window').closest('.hidden')"), 10000, 'Settings over preview');
-    await page.evaluate("(() => { const b = [...document.querySelector('.chat-image-preview').querySelectorAll('button')].find(x => x.textContent === 'Close'); b.click(); return true; })()");
+    await page.evaluate("(() => { const b = document.querySelector('.media-viewer .media-viewer-close'); b.click(); return true; })()");
     await sleep(400);
     assert.equal(await visibleNow(), false, 'nested: closing the preview while Settings is open keeps the native view hidden');
     await page.evaluate("(() => { const w = document.querySelector('.settings-window'); [...w.querySelectorAll('button')].find(x => /close/i.test(x.getAttribute('aria-label') || x.title || x.textContent)).click(); return true; })()");
     await settled(true, 'nested: both closed, restored');
-    assert.deepEqual((await view()).bounds, base.bounds, 'nested: same bounds');
-    console.log('PASS: nested Settings + preview use a depth count (no early reveal), restored with identical bounds');
+    // The pane itself can move between the first measure and here (the 2.3.0 release gate saw the view 24 px narrower,
+    // 2026-12-13), so the restored view must sit on the pane as it is NOW, not where it began.
+    const nestedPane = await viewportRect(), nestedView = (await view()).bounds;
+    assert.ok(Math.abs(nestedView.x - Math.round(nestedPane.x)) <= 1 && Math.abs(nestedView.width - Math.round(nestedPane.width)) <= 1
+      && Math.abs(nestedView.y - Math.round(nestedPane.y)) <= 1 && Math.abs(nestedView.height - Math.round(nestedPane.height)) <= 1,
+      `nested: restored on the pane's viewport (view ${JSON.stringify(nestedView)}, pane ${JSON.stringify(nestedPane)})`);
+    console.log('PASS: nested Settings + preview use a depth count (no early reveal), restored on the pane viewport');
 
     // 5. Pane resize drag (real mouse events on the real divider): hidden while dragging, restored at the NEW bounds.
     const handle = JSON.parse(await page.evaluate("JSON.stringify((() => { const r = document.querySelector('.chat-pane-resizer').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 150 }; })())"));
@@ -245,8 +259,8 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await probe('command palette (Ctrl+K)', '.palette-backdrop:not(.hidden) .palette-panel',
       async () => { await page.evaluate('document.activeElement && document.activeElement.blur()'); await ctrlK('rawKeyDown'); await ctrlK('keyUp'); },
       async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); });
-    await probe('Integrations modal (composer menu)', '.modal-backdrop:not(.hidden) .modal-panel, .workspace-modal:not(.hidden) .modal-panel',
-      async () => { await click('#overflow-plus-btn'); await page.evaluate("[...document.querySelectorAll('.overflow-menu-item')].find(b => b.textContent.includes('Integrations')).click()"); },
+    await probe('Connectors popup (composer menu)', '.connectors-popover:not(.hidden)',
+      async () => { await click('#overflow-plus-btn'); await page.evaluate("[...document.querySelectorAll('.overflow-menu-item')].find(b => b.textContent.includes('Connectors')).click()"); },
       async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); });
     results.probes = probes;
     console.log('PROBES ' + JSON.stringify(probes));

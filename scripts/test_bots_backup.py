@@ -72,13 +72,59 @@ class BackupTests(unittest.TestCase):
         with patch.object(service, "_key", side_effect=AssertionError("must not derive")):
             with self.assertRaisesRegex(ValueError, "limit"): service.preview(self.out, self.password)
 
-    def test_excluded_even_with_keys_and_restore_refuses_injected_secret(self):
+    def test_zip_rejects_keys_and_restore_refuses_injected_saved_logins(self):
         zip_path = self.root.parent / (self.root.name + ".zip")
-        backup.make_backup(str(zip_path), include_keys=True)
+        with self.assertRaises(backup.BackupRefused):
+            backup.make_backup(str(zip_path), include_keys=True)
+        backup.make_backup(str(zip_path))
         with zipfile.ZipFile(zip_path) as archive:
             self.assertFalse(any("profiles" in n or "bot-secrets" in n for n in archive.namelist()))
         with zipfile.ZipFile(zip_path, "a") as archive: archive.writestr("bot-secrets/secret.json", "{}")
         with self.assertRaises(backup.BackupRefused): backup.check_backup(str(zip_path))
+
+    def test_portable_zip_leaves_out_credentials_and_legacy_restore_does_not_restore_sign_ins(self):
+        import secrets
+        from core import auth
+
+        marker = secrets.token_urlsafe(32)
+        paths = ("auth.json", "sessions.json", "password_resets.json", "phone_devices.json", "mobile_activity.db",
+                 ".secret_key", "remote_address.json", "accounts/local/cli/codex/auth.json", "accounts/local/.secret_key")
+        current_auth = {"users": {"owner": {"account_id": "local", "is_admin": True}}}
+        old_sessions = {marker: {"username": "owner", "expires_at": 9999999999}}
+        for name in paths:
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"marker": marker}), encoding="utf-8")
+        (self.root / "auth.json").write_text(json.dumps(current_auth), encoding="utf-8")
+        (self.root / "sessions.json").write_text(json.dumps(old_sessions), encoding="utf-8")
+        mixed = {"api_key": marker, "pin_hash": marker, "secrets": {"provider": marker}, "caption": "kept"}
+        clean = {"api_key": None, "pin_hash": None, "secrets": {}, "caption": "kept"}
+        (self.root / "mixed.json").write_text(json.dumps(mixed), encoding="utf-8")
+        zip_path = self.root.parent / (self.root.name + ".zip")
+        backup.make_backup(str(zip_path))
+        with zipfile.ZipFile(zip_path) as archive:
+            self.assertTrue(set(paths).isdisjoint(archive.namelist()))
+            self.assertEqual(json.loads(archive.read("mixed.json")), clean)
+        with zipfile.ZipFile(zip_path, "a") as archive:
+            # Older ZIPs included the registry and active sign-ins. The same rules apply on restore.
+            archive.writestr("auth.json", json.dumps({"users": {"former": {}}}))
+            archive.writestr("sessions.json", json.dumps(old_sessions))
+            archive.writestr("phone_devices.json", "{}")
+            archive.writestr("password_resets.json", "{}")
+            archive.writestr("remote_address.json", "{}")
+            archive.writestr("legacy-mixed.json", json.dumps(mixed))
+        backup.stage_restore(str(zip_path))
+        restored = backup.apply_pending_restore(str(self.root))
+        self.assertTrue(restored["ok"], restored)
+        self.assertEqual(json.loads((self.root / "auth.json").read_text()), current_auth)
+        self.assertEqual(json.loads((self.root / "legacy-mixed.json").read_text()), clean)
+        self.assertTrue(json.loads((self.root / "remote_address.json").read_text()).get("marker") == marker)
+        for name in ("sessions.json", "phone_devices.json", "password_resets.json", "mobile_activity.db"):
+            self.assertFalse((self.root / name).exists(), name)
+        with patch.multiple(auth, AUTH_FILE=str(self.root / "auth.json"), SESSIONS_FILE=str(self.root / "sessions.json"),
+                            PASSWORD_RESETS_FILE=str(self.root / "password_resets.json")):
+            reloaded = auth.AuthManager()
+        self.assertIsNone(reloaded.validate_session(marker))
 
     def test_post_restore_disable_failure_restores_safety_copy(self):
         zip_path = self.root.parent / (self.root.name + ".zip")

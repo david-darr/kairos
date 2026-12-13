@@ -46,7 +46,15 @@ def remove_tree(path) -> None:
     def unlock(function, target, _error):
         os.chmod(target, stat.S_IWRITE)
         function(target)
-    shutil.rmtree(path, onexc=unlock) if sys.version_info >= (3, 12) else shutil.rmtree(path, onerror=unlock)
+    # The backend's child process can hold its chat database for a moment after the launcher is killed.
+    for attempt in range(50):
+        try:
+            shutil.rmtree(path, onexc=unlock) if sys.version_info >= (3, 12) else shutil.rmtree(path, onerror=unlock)
+            return
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.2)
 
 
 def free_port() -> int:
@@ -70,12 +78,15 @@ class Backend:
              "--host", "127.0.0.1", "--port", str(self.port)],
             cwd=ROOT, env=env, stdout=self.log, stderr=subprocess.STDOUT)
         self.url = f"http://127.0.0.1:{self.port}"
+        # Since 2026-11-10 (core/startup_progress.py) the port answers 503 "updating" while a fresh data folder's
+        # layout is set up, so a non-200 answer means wait too, not only a refused connection.
         for _ in range(120):
             try:
                 if httpx.get(self.url + "/api/health", timeout=2).status_code == 200:
                     break
             except httpx.HTTPError:
-                time.sleep(0.5)
+                pass
+            time.sleep(0.5)
         else:
             raise RuntimeError("test backend did not start")
 

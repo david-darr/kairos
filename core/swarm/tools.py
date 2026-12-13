@@ -309,7 +309,7 @@ class ToolService:
             # Keep the ordinary skill's availability/curation gate above.
             target = ui_design.ROOT / (reference or 'SKILL.md')
             try:
-                if (any(skills_service._linked(part) for part in (target, *target.parents))
+                if (skills_service._link_within(ui_design.ROOT, target)
                         or not target.resolve().is_relative_to(ui_design.ROOT.resolve())
                         or not target.is_file()):
                     raise ToolRejected('The bundled UI/UX guide is missing or contains links')

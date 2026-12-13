@@ -18,9 +18,9 @@ from core.atomic_io import write_json_atomic
 from core.auth import auth_enabled
 from core.constants import DATA_DIR
 from core.vault import resolve_vault_dir
-from services.notes_service import NOTES_FILE, notes_service
-from services.skills_service import SKILLS_DIR, create_skill, get_skill, list_skills
-from services.task_service import TASKS_FILE, task_service
+from services.notes_service import notes_service
+from services.skills_service import skills_dir, create_skill, get_skill, list_skills
+from services.task_service import task_service
 
 BACKUP_VERSION = 1
 
@@ -33,7 +33,8 @@ def diagnostics() -> dict:
     vault_dir = resolve_vault_dir()
 
     data_size = 0
-    for root, _, files in os.walk(DATA_DIR):
+    from core import links  # never through a junction (a generated snapshot can link an outside node_modules)
+    for root, _, files, _ in links.walk(DATA_DIR):
         for f in files:
             try:
                 data_size += os.path.getsize(os.path.join(root, f))
@@ -133,14 +134,21 @@ def wipe(kind: str) -> None:
         # directory and blanked the index but left channel_sessions.json
         # behind; that self-healed (a mapping to a missing session reads as
         # absent) but left the file describing chats that no longer existed.
-        session_store.delete_all_sessions()
+        from services.forge_apps import forge_apps
+        with forge_apps.lock:
+            for session_id in list(forge_apps.records):
+                if session_store.get_session(session_id):
+                    forge_apps.forget(session_id)
+            session_store.delete_all_sessions()
+        from core import context_results  # and the saved tool results those chats kept
+        context_results.sweep()
     elif kind == "notes":
-        write_json_atomic(NOTES_FILE, [])
+        write_json_atomic(notes_service._file, [])  # this account's notes only
         notes_service._notes = {}
     elif kind == "tasks":
-        write_json_atomic(TASKS_FILE, [])
+        write_json_atomic(task_service._file, [])
         task_service._tasks = {}
     elif kind == "skills":
-        for skill_dir in glob.glob(os.path.join(SKILLS_DIR, "*")):
+        for skill_dir in glob.glob(os.path.join(skills_dir(), "*")):
             if os.path.isdir(skill_dir):
                 shutil.rmtree(skill_dir)

@@ -29,6 +29,7 @@ import { createSpeaker, isSpeechOutputSupported } from './voiceOutput.js';
 import { loadSkillCommands } from './botsSkillCommands.js';
 import { currentDataContext } from './botsDataModel.js';
 import { list as pointedList, clearPointed, mountPointChips } from './botsPoint.js';
+import { routeTyped } from './callTyped.js';
 
 const CSS = ['/static/css/bots-chat.css', '/static/css/bots-composer.css'];
 const PAGE = 200, FIRST_PAGE = 50, PRESENCE_MS = 60000, QUEUE_POLL_MS = 5000, SEND_KEY = 'kairos:bots-send-key';
@@ -58,7 +59,8 @@ function readState(raw = {}) {
   const caps = raw.capabilities || {};
   return { leaf: raw.active_leaf_id ?? null, revision: raw.branch_revision ?? raw.revision ?? 0, readId: raw.last_read_message_id ?? null, pinnedId: raw.pinned_message_id ?? null,
     queue: asQueue(raw.queue), goal: raw.goal || null, model: raw.model?.label || raw.effective_model?.label || '', turnId: runningTurnId(raw.turn) || raw.running_turn_id || null,
-    caps: { steer: !!caps.steer, queueing: caps.queueing !== false, images: caps.images !== false, speech: caps.speech !== false }, contextPercent: raw.context?.percent ?? null };
+    caps: { steer: !!caps.steer, queueing: caps.queueing !== false, images: caps.images !== false, speech: caps.speech !== false }, contextPercent: raw.context?.percent ?? null,
+    contextAuto: !!raw.context?.auto };
 }
 
 // options: agent, sessionId, initialMessage (a message ID to land on), onThreadChanged(sessionId, why), person, flushSettings(), mentions()
@@ -94,22 +96,28 @@ export async function mountBotsChat(host, options) {
   const pointChips = mountPointChips(pointHost);
   offs.push(() => pointChips.destroy());
   toolbar.prepend(limitHost);
+  // Kip's companion page (options.companion, 2026-12-04): no tool row over the conversation. The limit notice and the context pill are
+  // one quiet line just above the prompt bar; Find, Compact and Export are in the page's More menu (the handle below).
+  const notices = h('div', { class: 'bots-chat-notices' });
+  if (options.companion) { toolbar.hidden = true; notices.append(limitHost, contextPill); root.insertBefore(notices, composerHost); root.classList.add('is-companion-chat'); }
   const control = new AbortController();
   offs.push(() => control.abort());
-  const mountPiece = async (path, host, extra = {}) => {
-    const module = await import(path);
+  // Each piece is named by a literal import, so the website demo's bundle can include it (2026-11-25: a path held in a
+  // variable left the piece out of docs/demo and it never loaded there).
+  const mountPiece = async (load, host, extra = {}) => {
+    const module = await load();
     if (disposed) return;
     const piece = await module.mount(host, { agentId: agent.id, threadId: sid, signal: control.signal, ...extra });
     const end = () => (piece?.dispose || piece?.destroy)?.call(piece);  // pieces return {dispose} or {destroy}
     if (disposed) end(); else offs.push(end);
   };
-  mountPiece('./botsApprovalCards.js', cardTranscript, { slot: 'transcript' }).catch(error => console.warn('Bots cards could not load', error));
+  mountPiece(() => import('./botsApprovalCards.js'), cardTranscript, { slot: 'transcript' }).catch(error => console.warn('Bots cards could not load', error));
   // A question or approval sits in the conversation, under the message that asked (2026-11-02); the composer stays,
   // with one line that leads back to it.
   const waitingLine = h('button', { type: 'button', class: 'bots-waiting-line', hidden: true,
     onclick: () => cardComposer.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [icon('hand', { size: 15 }), h('span', { text: `${agent.name} is waiting on your answer` })]);
   root.insertBefore(waitingLine, composerHost);
-  mountPiece('./botsApprovalCards.js', cardComposer, { slot: 'composer', onPending: waiting => {
+  mountPiece(() => import('./botsApprovalCards.js'), cardComposer, { slot: 'composer', onPending: waiting => {
     const was = !waitingLine.hidden; waitingLine.hidden = !waiting;
     // The card can report before the transcript below is made; then it is the first thing on screen anyway.
     let following = true; try { following = transcript.isFollowing(); } catch { /* not mounted yet */ }
@@ -119,11 +127,11 @@ export async function mountBotsChat(host, options) {
   // pick only reloads the conversation; "Something else" puts "/setup " in the composer to finish by hand.
   const setupHost = h('div', { class: 'bots-setup-host' });
   root.insertBefore(setupHost, goalHost);
-  mountPiece('./botsSetupCard.js', setupHost, { onPick: async (text, info = {}) => {
+  mountPiece(() => import('./botsSetupCard.js'), setupHost, { onPick: async (text, info = {}) => {
     if (info.other) { composer?.insert('/setup '); composer?.focus(); return; }
     await Promise.all([refreshLatest({ keepPosition: false }), refreshState()]).catch(() => {});
   } }).catch(error => console.warn('Bots setup card could not load', error));
-  mountPiece('./botsLimitReset.js', limitHost, { stoppedByLimit: () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') }).catch(error => console.warn('Bots limits could not load', error));
+  mountPiece(() => import('./botsLimitReset.js'), limitHost, { stoppedByLimit: () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') }).catch(error => console.warn('Bots limits could not load', error));
   let skillCommands = [];
   loadSkillCommands(agent.id, path => api(path, { toast: false })).then(commands => { skillCommands = commands; }).catch(error => console.warn('Bots skill commands could not load', error));
 
@@ -142,8 +150,9 @@ export async function mountBotsChat(host, options) {
   const lastAssistantId = () => [...(transcript.loadedIds())].reverse().find(id => transcript.get(id)?.role === 'assistant' && !transcript.get(id)?.kind) || null;
   const isBusy = () => chatStream.getInFlight(sid)?.status === 'processing' || !!placeholderTurn;
   const transcript = mountTranscript(transcriptHost, {
-    rowRenderers: botRowRenderers({ agentId: agent.id, sessionId: sid, botName: agent.name, refresh: () => refreshLatest({ keepPosition: true }) }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
-    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(),
+    rowRenderers: botRowRenderers({ agentId: agent.id, sessionId: sid, botName: agent.name, refresh: () => refreshLatest({ keepPosition: true }),
+      frontDesk: options.companion ? { companion: true, agent, openActivity: options.onOpenActivity } : undefined }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
+    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(), topBlur: options.topBlur,
     renderBody: (node, text, live) => renderMessageBody(node, text, sid, true, { live }),
     kip: (bot, size, st) => botKip(bot, { size, state: st }),
     getContext: () => ({ busy: isBusy(), lastAssistantId: lastAssistantId(), pinnedId: state.pinnedId, canSpeak: state.caps.speech && isSpeechOutputSupported() }),
@@ -170,6 +179,8 @@ export async function mountBotsChat(host, options) {
     draft, getLeaf: () => state.leaf,
     flushSettings: options.flushSettings || (async () => { const mod = await import('./botsPatchQueue.js'); return mod.flushBotEdits ? mod.flushBotEdits(agent.id) : { ok: true }; }),
     request: async payload => {
+      // A call with this bot is live in this conversation: a plain message is read into the call (callTyped.js).
+      if (!payload.attachment_ids?.length && (!payload.mode || payload.mode === 'chat') && await routeTyped(sid, payload.text)) return { in_call: true };
       if (payload.attachment_ids?.length) await call('/api/chat/validate-attachments', { method: 'POST', body: { session_id: sid, attachment_ids: payload.attachment_ids } });
       // The draft calls an ordinary message 'chat'; the server's modes are none, 'goal' and 'spoken' (bot_chat_service.MODES).
       return call(`/api/bot-chat/${enc(sid)}/send`, { method: 'POST', body: { ...payload, mode: payload.mode === 'chat' ? null : payload.mode } });
@@ -178,6 +189,7 @@ export async function mountBotsChat(host, options) {
     extras: () => ({ data_context: currentDataContext(agent.id), pointed: pointedList().map(({ tag, label }) => ({ tag, label })) }),
     onAccepted: async (result, ticket) => {
       if (ticket.payload.pointed?.length) clearPointed();  // the chips went with this message
+      if (result?.in_call) { transcript.announce('Read into your call. It is in the call transcript saved here afterwards.'); return; }
       if (result?.queued || result?.queue_id) { await refreshState(); transcript.announce('Queued. It sends when the reply finishes.'); return; }
       if (result?.message) { transcript.append(result.message); state.leaf = result.message.id; }
       if (result?.turn_id) beginLive(result.turn_id, ticket.payload.text);
@@ -185,10 +197,10 @@ export async function mountBotsChat(host, options) {
       await refreshState();
     },
   });
-  const dictation = { recorder: null };
+  const dictation = { recorder: null, working: false };
   const call_ = { adapter: null };
   const composer = mountBotsComposer(composerHost, {
-    draft, name: agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(),
+    draft, name: () => options.displayName?.() || agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion,
     form: () => (phone.matches ? 'phone' : isAdvanced() ? 'advanced' : 'simple'),
     submit: async () => {
       try { return await sendController.send(); }
@@ -197,7 +209,7 @@ export async function mountBotsChat(host, options) {
     stop: () => stopTurn(), steer: () => steerQueue(), openCall: () => call_.adapter?.button.click(), modelLabel: () => (isAdvanced() ? state.model : ''),
     queue: { edit: item => editQueued(item), remove: item => deleteQueued(item), steer: item => steerQueue(item), resume: () => resumeQueue() },
     mentions: () => options.mentions?.() || [], skills: () => options.skills?.() || skillCommands, onSupport: () => openSupportDraft(),
-    onNotice: text => composer.notice(text), pasteAsFile: shouldChipPaste, replyLabel: id => (transcript.get(id)?.role === 'user' ? 'you' : agent.name),
+    onNotice: text => composer.notice(text), pasteAsFile: shouldChipPaste, replyLabel: id => (transcript.get(id)?.role === 'user' ? 'you' : (options.displayName?.() || agent.name)),
     onEditLast: () => { const last = transcript.lastUserMessage(); if (last && !isBusy()) { transcript.scrollToMessage(last.id, { flash: false }); transcript.startEdit(last.id); } },
     onEscape: () => { if (dictation.recorder) { dictation.recorder.cancel(); dictation.recorder = null; return true; } return false; },
     onDictate: toggleDictation,
@@ -209,10 +221,11 @@ export async function mountBotsChat(host, options) {
   root.insertBefore(find.root, transcriptHost);
   if (!options.readOnly) {
     call_.adapter = agentCall(agent, {
-      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid,
+      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid, openIcon: () => icon('audio-lines', { size: 18 }),
       summarySaved: async () => { await refreshLatest({ keepPosition: true }); options.onThreadChanged?.(sid, 'call'); },
     });
-    composer.callSlot(call_.adapter.button);
+    // Kip's page (companion) calls from its header: the adapter stays (the header Call clicks its button), the prompt bar does not carry it.
+    if (!options.companion) composer.callSlot(call_.adapter.button);
   }
   offs.push(onBotsInterface(() => { composer.paint(); transcript.redraw(); }));
   phone.addEventListener?.('change', () => composer.paint());
@@ -277,7 +290,9 @@ export async function mountBotsChat(host, options) {
     composer.setQueue(state.queue);
     syncBusy(true);
     const percent = state.contextPercent;
-    contextPill.hidden = !(Number.isFinite(percent) && percent >= 80);
+    // A conversation that compacts itself (in the background, or a CLI's own) asks nothing of the person;
+    // Compact now stays in the menu.
+    contextPill.hidden = state.contextAuto || !(Number.isFinite(percent) && percent >= 80);
     contextPill.textContent = contextPill.hidden ? '' : `Context ${Math.round(percent)}% full. Compact now`;
     contextPill.disabled = isBusy();
     paintGoal(); paintPinned(); ensurePoll();
@@ -436,19 +451,27 @@ export async function mountBotsChat(host, options) {
     speaker.value.reset?.(); speaker.value.feed(message.content || ''); speaker.value.finish();
   }
   async function toggleDictation(setActive) {
-    if (dictation.recorder) {
-      const active = dictation.recorder; dictation.recorder = null; setActive(false);
-      const blob = await active.stop(); const text = blob ? await transcribeBlob(blob) : '';
-      if (!disposed && text) composer.insert(`${composer.input.value ? ' ' : ''}${text}`);
-      return;
-    }
-    const speech = await getSpeechStatus();
-    if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Speech.');
-    const recorder = createRecorder(); await recorder.start();
-    if (disposed) { recorder.cancel(); return; }
-    dictation.recorder = recorder; setActive(true);
+    // One press at a time: a press while the last clip is still being transcribed (or while a recorder is starting) does nothing,
+    // so a second recording never starts and the words are never inserted twice.
+    if (dictation.working) return;
+    dictation.working = true;
+    try {
+      if (dictation.recorder) {
+        const active = dictation.recorder; dictation.recorder = null; setActive(false, true);
+        try {
+          const blob = await active.stop(); const text = blob ? await transcribeBlob(blob) : '';
+          if (!disposed && text) composer.insert(`${composer.input.value ? ' ' : ''}${text}`);
+        } finally { setActive(false, false); }
+        return;
+      }
+      const speech = await getSpeechStatus();
+      if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
+      const recorder = createRecorder(); await recorder.start();
+      if (disposed) { recorder.cancel(); return; }
+      dictation.recorder = recorder; setActive(true, false);
+    } finally { dictation.working = false; }
   }
-  const mic = composerHost.querySelector('.bots-composer-mic'); if (mic && !isRecordingSupported()) mic.hidden = true;
+  if (composer.mic && !isRecordingSupported()) composer.mic.hidden = true;
 
   // The support shortcut: a redacted note the person reads and sends themselves. Nothing is sent from here.
   function openSupportDraft() {
@@ -481,7 +504,10 @@ export async function mountBotsChat(host, options) {
       const latest = transcript.loadedIds().at(-1);
       if (!latest || latest === lastRead || document.hidden || !document.hasFocus() || hasAfter) return;
       lastRead = latest;
-      try { await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } }); } catch { lastRead = null; }
+      try {
+        await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } });
+        document.dispatchEvent(new CustomEvent('kairos:bot-read', { detail: { sessionId: sid } }));  // Kip's sidebar dot clears at once (kipCompanion.js)
+      } catch { lastRead = null; }
     }, 300);
   }
   const presence = () => {
@@ -510,7 +536,14 @@ export async function mountBotsChat(host, options) {
 
   return {
     sessionId: () => sid,
-    jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
+    jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), repaint: () => composer.paint(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
+    // While a call is live the adapter's button is a slot holding "Return to call"; when it ends the slot is refilled with the real call button.
+    // So the click goes to the button inside it now, never to the empty slot.
+    openCall: () => { const slot = call_.adapter?.button; (slot?.querySelector?.('button') || slot)?.click(); },
+    // Whether the hero's Call can do something: a read-only chat has no call; a live call is joined (Return to call); otherwise the call button must be enabled.
+    // True while the call slot holds "Return to call" (a call is live): the hero's Call then returns to it.
+    returningToCall: () => !!call_.adapter?.button?.classList?.contains('agent-call-slot'),
+    canCall: () => { const slot = call_.adapter?.button; const target = slot?.querySelector?.('button') || slot; return !!call_.adapter && !!target && !target.disabled; },
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
     update(next) { if (next?.agent) { agent = { ...agent, ...next.agent }; transcript.redraw(); } },
     dispose() {

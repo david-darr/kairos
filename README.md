@@ -4,65 +4,44 @@ An open-source AI workspace that runs on your own machine. Keep chats, notes, do
 
 This is the real product (v2). [jarvis-starter-kit](https://github.com/david-darr/jarvis-starter-kit) is the earlier clone-and-wizard v1, kept as a separate working reference.
 
-**[Website](https://www.kairos-agents.com/)** · **[Download the latest release](https://github.com/david-darr/kairos/releases/latest)**
+**[Website](https://www.kairos-agents.com/)** · **[Download the latest release](https://github.com/david-darr/kairos/releases/latest)** · **[Watch the film](https://www.kairos-agents.com/#film)**
 
-[![Watch Kairos in 30 seconds](docs/media/kairos-ad-poster.jpg)](https://www.kairos-agents.com/#film)
+[![Kairos: not more time, the right time](docs/assets/img/og-kairos.jpg)](https://www.kairos-agents.com/)
 
-*Kairos in 30 seconds: [watch on the website](https://www.kairos-agents.com/#film) or [download the MP4](docs/media/kairos-ad.mp4).*
+![Kairos Home: the new-chat composer, model usage for each signed-in account, the calendar and the Vault](docs/assets/img/s-0home.webp)
 
-![Kairos Home: the main card, number chips and compact cards for chats, upcoming events, agents, models, Tool Store, projects, activity and systems](docs/img/home.png)
-
-*Kairos 2.2 with sample data.*
+*Kairos 2.3 with sample data.*
 
 ## What it does
 
-- **Chat** with Claude Code, Codex, an OpenAI-compatible API, or a local model through Ollama or the built-in llama.cpp engine. Choose a model per conversation. Claude and Codex offer searchable model choices, reasoning levels and an exact-ID field. A context meter shows how full the conversation is when usage is available. Attach files and choose a workspace folder. Replies use formatted Markdown and copyable code.
-- **Model setup** guides you through Claude (bundled, just sign in), ChatGPT with Codex (install with your permission, then sign in), an API key, or a local model through Cookbook. There is no default model. Pick one above the chat box. Reopen the guide from Settings > Add Models or `/setup`.
-- **Commands and shortcuts**: type `/` in the main chat composer for suggestions, or `/help` for help. `/demo` walks you through every tab, one feature at a time; skip any step or tab, or end it whenever you like. `/setup`, `/forge`, `/computer` and `/find` open their respective features. Settings > Shortcuts lists the keyboard controls, including the command palette and Quick Entry.
-- **Artifact review**: preview generated images, PDFs, Markdown, text/code, static HTML and Office files in a resizable, tabbed document pane. Select slide shapes, cells, lines or page regions and add comments to a message. Requests about a document from another chat return to that chat. Switch versions with the version picker. Office previews run locally; slide layout is approximate.
-- **Forge (Preview)**: an admin coding workspace for projects opened from a folder, cloned, or created in Kairos. Sessions use a separate Git worktree by default, a working folder for a branch. Choose Build or read-only Plan. Review Changes, revert files, and undo a turn through checkpoints. Use the editor, terminal and Git panel to stage, commit, switch branches and pull when no merge is needed. Push sends commits to a remote; merge-back brings the session branch into the main checkout. Both ask first; push never forces. Run an app server after approval and view it in App Preview. The terminal is off over Remote Access by default.
-- **Computer use**: chats and agents can operate a contained Docker browser with a live view, Stop, Take over and Hand back. An optional agent desktop adds offline document apps. Teach a task by recording your actions during takeover, then review and save a skill. Computer use, the agent desktop, reactions and keeping agent logins are off by default.
-- **Bots**: a mode of its own, beside Kairos and Forge. **Kip**, the front desk, answers first, keeps an eye on your mail and calendar every 15 minutes (it only reads and saves drafts), puts what needs you in a daily brief in your own time zone, and hands work to your other bots. Make a bot in a few steps or start from a ready-made one. Each has its own role, memory, routines, access and model, keeps many conversations, and asks before anything leaves Kairos. Put bots in rooms and teams, call them together, and share a bot or team as a package. Questions, reports and approvals meet in one Inbox.
-- **A side browser** in the chat, opened when you ask for it or when you follow a link in a reply. In the desktop app it runs as a real sandboxed browser view with its own cookies, separate from the app's, and it cannot reach Kairos's own backend. In a plain browser tab it falls back to an embedded frame, with open-in-new-tab always available for sites that refuse to be embedded.
-- **Home dashboard**: recent conversations, projects, upcoming events, connected systems, and a live activity feed under a halftone banner of the Kairos figure (or your own picture). Tabs can add their own cards to Home, chosen and ordered in Settings > Layout.
-- **A focused workspace**: a centered new-chat composer that settles below the conversation, independently collapsible chat history, pinned tabs with the rest under All tabs, and a 52px icon rail. Right-click text in the desktop app for spelling fixes, cut, copy and paste. Layout preferences are remembered; on a phone, Kairos installs as a home-screen app with full navigation and chat-history drawers.
-- **Notes, Calendar, Email, Library**: priorities and todos, CalDAV/iCal calendar sync, IMAP/SMTP email, documents and chat files. Due-dated notes appear on the calendar. Browse and edit Vault notes, or explore their links on a Map. Admins can connect Google Drive for browsing and previews, and read or edit Google Calendar events from Calendar and chat.
-- **Skills and tools in chat**: type `@` to bring a skill, tool, automation or document into a message, or use **+ > Use a skill**.
-- **Designs, documents and video**: posters, screens, social posts, PDFs, slides and videos in one of 24 looks chosen for the subject, or a style made from your own photos and documents. PDFs are laid out as real documents with charts from your tables; slides export as editable PowerPoint and documents as Word. Pictures come from free Openverse photos, or from OpenAI images with your own key. Edit any design by chat on a canvas in **Library > Designs**. Videos are built beat by beat with a soundtrack and rendered with FFmpeg; the optional **Studio** tab (Tool Store > Tabs) lets you edit them by hand and render them for wide or tall screens. The creative tools need no shell access, and Kairos checks its own renders before handing them over.
-- **Tasks**: scheduled automations, either your own prompts or built-in ones (Daily Brief, tidy-up jobs, skill audits). Output can be delivered to a connected channel rather than just sitting in the tab.
-- **Kairos Store** in Tool Store: browse community tabs, skills (reusable instructions), tools (MCP servers) and automations beside bundled items. Admins install through the existing scan and review gates. Community automations start off. Build with Kairos uses bundled builder skills. Sign in to GitHub to share your own items after a public file preview; submissions become pull requests for review. Tool Store also offers **REA**, an optional reverse-engineering tool for inspecting applications, websites, JavaScript, binaries and runtime behaviour with evidence. It needs Node.js 22.19+, 24.11+ or 26+ and downloads its pinned package only after you approve.
-- **One memory, not two**: checkbox items in your vault's `Active Priorities.md` are synced into Notes on every launch, grouped by their vault headings, so asking about your priorities returns what's actually written in your vault. Ticking one in the app ticks it in the vault file too.
-- **Channels**: reach the same assistant from Discord, with conversation state shared through the same sessions and vault.
-- **Cookbook**: download and run local models without a separate install.
-- **Remote access**: reach Kairos from your phone or another computer over [Tailscale](https://tailscale.com), set up from Settings → Remote Access. Nothing is exposed to the public internet: the listener binds only to your Tailscale address, serves real HTTPS, and requires a login.
-
-Memory is a folder of markdown notes, not a database, so it stays readable, portable, and editable by you or any other tool.
-
 | | |
 |---|---|
-| ![Chat](docs/img/chat.png) | ![Tasks](docs/img/tasks.png) |
-| **Chat**: per-conversation model choice, attachments, folder-scoped workspaces | **Tasks**: built-in and custom automations, delivered where you want them |
-| ![Vault graph](docs/img/vault.png) | ![Settings](docs/img/settings.png) |
-| **Library > Vault > Map**: your notes rendered as a linked graph | **Models**: Claude, local servers, or any API provider |
-| ![Model setup guide](docs/img/model-setup.png) | ![Forge](docs/img/forge.png) |
-| **Model setup**: a first-run guide to connecting Claude, Codex, an API key or a local model | **Forge (Preview)**: sessions in their own worktrees, with an editor, terminal and Git panel |
+| ![Choosing a model above the chat box](docs/assets/img/s-model.webp) | ![Kip's conversation page](docs/assets/img/s-kip.webp) |
+| **Chat with the models you choose.** Claude Code, Codex, any OpenAI-compatible API, or a local model through Ollama or the built-in engine. Several sign-ins per account, chosen per chat, with usage for each on Home. | **Kip, your companion.** One ongoing conversation that keeps an eye on your mail and calendar (read only), writes a morning note and hands work to your other bots. |
+| ![A bot's conversation with its inbox and routines](docs/assets/img/s-scout.webp) | ![The Library's Vault Map](docs/assets/img/s-map.webp) |
+| **Bots that do the work.** Each bot has its own role, memory, routines, model and access. Bots form teams, report back, and ask before anything leaves Kairos. | **A Library you own.** Notes are plain Markdown in your vault, shown as a ring Map, beside documents, designs and everything your chats make. |
+| ![The Studio editor with a timeline](docs/assets/img/s-editor.webp) | ![A Forge coding session](docs/assets/img/s-forge2.webp) |
+| **Studio for video.** A team that researches, scripts and films, then a full editor with a timeline, keyframes and word-by-word captions. You always press Post yourself. | **Forge for code (Preview).** Coding sessions in their own Git worktree, with Review, checkpoints, an editor, a terminal and a Git panel. |
+| ![Automations with a schedule and run history](docs/assets/img/s-auto.webp) | ![All tabs, with the apps grid open](docs/assets/img/s-tabs.webp) |
+| **Automations.** Your own prompts or built-in jobs on a schedule, delivered where you want them. | **Window tabs and apps.** Browser-style tabs in the top bar, Ctrl+Tab to switch, and apps like School, CRM and Studio you add from the Tool Store. |
 
-![A design canvas with a portrait and a landscape poster, edited by chat](docs/img/design.png)
+**And more**
 
-*Library > Designs: one design in several formats, edited by chat. Sample data.*
+| Area | What you get |
+|---|---|
+| **Accounts** | Each account is a private space with its own sign-ins, keys, bots and data. Switch in one click. |
+| **Anywhere** | Reach Kairos from any browser at your own Kairos address (password, plus two-step sign-in for admins), over Tailscale, or from the paired iPhone app. |
+| **Makes and sharing** | Apps and documents a chat makes open in one pane with versions, comments and remix. Share them by invitation or a view-only link. |
+| **Designs** | Posters, slides, PDFs and social posts in 24 looks or your own style, edited by chat. Slides export to PowerPoint, documents to Word. |
+| **Voice and calls** | One-tap calls, Open Mic and read-aloud with a free local voice, GPT-Live or ElevenLabs. Bots can reach you in the app, Telegram, Discord, WhatsApp, iMessage, Signal, SMS or a phone call. |
+| **Browse** | A built-in browser with tabs, saved passwords, an ad blocker, and microphone, camera and screen sharing for video calls. |
+| **Connectors** | Google, Microsoft 365, email and calendar, with several accounts per connector, a mode for each tool, and approvals before anything is sent. |
+| **Computer use** | Chats and bots can drive a contained Docker browser that you can watch, stop or take over. Off by default. |
+| **Tool Store** | Community tabs, skills, tools and automations, checked before install. Build your own tab by describing it. |
+| **Local models** | Cookbook downloads and runs local models with no separate install. |
+| **Commands** | Type `/` for commands, `@` to bring a skill, tool or document into a message, and `/demo` for a guided tour. |
 
-<details>
-<summary>See the compact sidebar</summary>
-
-![Home with the sidebar collapsed to an icon-only rail](docs/img/sidebar-collapsed.png)
-
-![New chat with a centered composer and slim icon rail](docs/img/chat-new.png)
-
-*New-chat development preview with sample data. Chat history and app navigation collapse independently.*
-
-The same workspace, with more room for your content. Demo data shown.
-
-</details>
+Memory is a folder of Markdown notes, not a database, so it stays readable, portable and editable by you or any other tool. Checkbox items in your vault's `Active Priorities.md` sync into Notes both ways.
 
 ## Tabs
 
@@ -97,7 +76,7 @@ On Windows, new versions download in the background and install when you quit. O
 
 ## Developing
 
-Requirements: **Python 3.12+** and **Node 22.12+** (Node 24 recommended). The development runtime is pinned to Electron 43.7.0; `npm install` in `electron/` downloads that runtime through the project's postinstall step.
+Requirements: **Python 3.12+** and **Node 22.12+** (Node 24 recommended). The development runtime is pinned to a castlabs build of Electron 43.8.3; `npm install` in `electron/` downloads that runtime through the project's postinstall step.
 
 **Backend:**
 ```
@@ -139,7 +118,9 @@ npm run dist
 
 - By default (`AUTH_ENABLED=false`) the app runs as a single trusted local user with no login: the sane default for a desktop app on your own machine.
 - Set `AUTH_ENABLED=true` to turn on real accounts: bcrypt password hashes, session cookies, optional TOTP 2FA, and an admin/non-admin split. **Use this for any setup reachable beyond localhost.**
-- **Remote access** (Settings → Remote Access) binds only to your Tailscale interface address (never `0.0.0.0`), serves a real Tailscale-issued TLS certificate, and refuses to start unless a login exists. `scripts/run_remote.py` is the equivalent CLI path for development.
+- **Remote access** (Settings → Remote Access) has two ways in, and both refuse to start unless a login exists:
+  - **Your Kairos address** reaches Kairos from any browser through a Cloudflare tunnel. It needs your password, and every admin account must have two-step sign-in on before the address can be turned on. Pages that change the computer (installing tabs, the Forge folder and terminal settings) stay desktop-only, and Forge asks you to confirm your password and code again before it opens.
+  - **Tailscale** binds only to your Tailscale interface address (never `0.0.0.0`) and serves a real Tailscale-issued TLS certificate. `scripts/run_remote.py` is the equivalent CLI path for development.
 - TLS certificates are stored in your data directory, outside the app folder and packaged builds.
 - Kairos's stored credentials (email passwords, API keys, bot tokens) are encrypted at rest with a key generated per install. The `data/` folder is git-ignored and excluded from packaged builds. Claude and Codex keep their sign-ins in their own vendor-managed locations.
 - The packaged desktop app also uses a private per-launch access cookie when accounts are off. Use the tray's **Open in browser** to grant your browser access. A backend started without that desktop secret trusts local requests.
@@ -170,7 +151,7 @@ specs/         Living architecture docs
 
 ## Status
 
-2.2.0 adds Bots as its own mode with Kip at the front desk (a daily brief from your mail and calendar, rooms, teams, group calls and packages), a redesigned desktop and a phone home-screen app, much better designs, PDFs, slides and videos (24 looks, styles from your own references, editable PowerPoint and Word, photos, the Studio tab), `/demo` walkthroughs, the right-click text menu and the fixes from a full feature pass. It builds on 2.1.0's Agents rework and 2.0.0's Forge (Preview), community Store, guided model setup, computer use and artifact review. Forge and Bots remain Preview while development continues.
+2.3.0 brings accounts, Kip, a new look with window tabs, the built-in browser, calls and voice, Studio film and the editor, sharing, the Kairos address and the iPhone app. It builds on 2.2.0's Bots and 2.0.0's Forge, Store, model setup, computer use and artifact review. Forge and Bots remain Preview while development continues. The full list is in the [release notes](https://github.com/david-darr/kairos/releases).
 
 macOS builds are produced on GitHub's macOS runners (`.github/workflows/build-macos.yml`), since a DMG can't be built from Windows.
 

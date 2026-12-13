@@ -40,7 +40,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     demoState.botsLive = true;
     await js("Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-sidebar:')).forEach(k => localStorage.removeItem(k)); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     const stamp = Date.now() % 100000;
     const one = (await call('/api/agents', 'POST', { name: `Messenger One ${stamp}`, role: 'Keeps the reading list' })).body;
@@ -73,7 +73,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     // 3. Window sizes and zoom: the name card, the composer and the thread stay inside the window.
     for (const width of [1280, 1920, 900]) {
       win.setContentSize(width, 800); await delay(300); await fits(String(width));
-      assert.ok(await js("(() => { const p = document.querySelector('.bots-shell-main').getBoundingClientRect(); return ['.bots-head-pill', '.bots-head-convos', '.bots-composer'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= p.left - 1 && r.right <= p.right + 1; }); })()"), `${width}: header controls and composer stay in the page`);
+      assert.ok(await js("(() => { const p = document.querySelector('.bots-shell-main').getBoundingClientRect(); return ['.bots-hero-name', '.bots-head-convos', '.bots-composer'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= p.left - 1 && r.right <= p.right + 1; }); })()"), `${width}: header controls and composer stay in the page`);
     }
     win.setContentSize(1440, 900); await delay(300);
 
@@ -96,16 +96,16 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal((await threadsOf(one.id)).find(t => t.id === beta).thread.unread, true, 'unread is saved');
     await waitFor(`!!document.querySelector('${link(beta)} .bots-thread-unread')`);
 
-    // 5. Changing the density keeps the mounted conversation and its draft.
+    // 5. A density change (the phone's Settings > Bots choice) keeps the mounted conversation and its draft. A desktop's
+    // popup keeps full-size rows whatever density is saved, and has no density button (2026-11-24).
     await js("window.__input = document.querySelector('.bots-composer-input'); true");
-    await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'compact'");
-    await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'icons'");
-    assert.ok(await js(`document.querySelector('${composer}') === window.__input && window.__input.value === 'Keep my unsent draft'`), 'a narrow sidebar keeps the mounted chat and draft');
-    await capture?.('desktop-bots-messenger-icons');
-    await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'comfortable'");
+    assert.equal(await js("!!document.querySelector('.bots-rail-density')"), false, 'the rail has no density button');
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'compact' } })); true");
+    await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
+    assert.equal(await js("document.querySelector('.bots-rail').dataset.density"), 'comfortable', 'the popup keeps full-size rows');
+    assert.ok(await js(`document.querySelector('${composer}') === window.__input && window.__input.value === 'Keep my unsent draft'`), 'a density change keeps the mounted chat and draft');
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'comfortable' } })); true");
+    await waitFor("document.documentElement.dataset.botsDensity === 'comfortable'");
 
     // 6. Search finds a conversation by title and opens it.
     await fill('.bots-rail-search', 'Msg beta');

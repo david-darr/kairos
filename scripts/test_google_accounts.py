@@ -33,7 +33,7 @@ import asyncio
 import httpx
 from fastapi import FastAPI
 from core import google_workspace as google, google_chat_tools, tool_registry
-from core.middleware import require_admin
+from core.middleware import require_admin, require_user
 from core.secret_storage import decrypt, encrypt
 from routes import google_routes
 
@@ -54,6 +54,7 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         self.refresh_status = 200
         self.rotate = None
         self.userinfo_status = 200
+        self.grant = None  # the scope Google reports for a sign-in; None is every Library scope
         def save(data):
             self.data = deepcopy(data)
         for mock in (patch.object(google, "_load", lambda: deepcopy(self.data)), patch.object(google, "_save", save),
@@ -75,7 +76,7 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
                                                  **({"refresh_token": self.rotate} if self.rotate else {})})
             email = self.next_email
             return httpx.Response(200, json={"refresh_token": "refresh-" + email, "access_token": "access-" + email,
-                                             "scope": " ".join(google.SCOPES)})
+                                             "scope": self.grant or " ".join(google.SCOPES)})
         if req.url.host == "openidconnect.googleapis.com":
             if self.userinfo_status != 200:
                 return httpx.Response(self.userinfo_status, json={})
@@ -91,7 +92,7 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
     async def web(self, path, method="GET", body=None, user="admin"):
         app = FastAPI()
         app.include_router(google_routes.router)
-        app.dependency_overrides[require_admin] = lambda: user
+        app.dependency_overrides[require_admin] = lambda: user; app.dependency_overrides[require_user] = lambda: user
         async with REAL_CLIENT(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             return await client.request(method, path, json=body)
 
@@ -112,6 +113,116 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
 
     def bearer(self):
         return [req.headers["authorization"] for req in self.requests if req.url.host == "www.googleapis.com"][-1]
+
+    async def test_kip_oauth_only_requests_selected_reads_and_preserves_library_credentials(self):
+        from services import front_desk_access
+
+        ident = await self.add_account("existing@example.com", user="bob")
+        original = google._state()["accounts"][ident]["refresh_token"]
+        reads = ("mail", "contacts")
+        self.grant = " ".join(("openid", "email", *(google.KIP_SCOPES[k] for k in reads)))
+        with patch.object(front_desk_access, "connected") as connected:
+            url = google.start_sign_in(REDIRECT, "bob", add=True, kip_reads=reads)
+            params = parse_qs(urlsplit(url).query)
+            self.assertEqual(set(params["scope"][0].split()), set(self.grant.split()))
+            self.assertNotIn("include_granted_scopes", params)
+            await google.finish_sign_in(params["state"][0], "code", REDIRECT)
+            connected.assert_called_once_with("bob", "google", ident, reads)
+        saved = google._state()["accounts"][ident]
+        self.assertEqual(saved["refresh_token"], original)
+        self.assertEqual(set(saved["granted_scopes"]), set(google.SCOPES))
+        self.assertEqual(set(saved["kip_auth"]["granted_scopes"]), set(self.grant.split()))
+        self.assertTrue(google.can_send_email(saved))
+        self.assertTrue(google.can_read_email(saved))
+        google.set_email_switch(ident, "read", False, "bob")
+        self.assertFalse(google.can_read_email(google._state()["accounts"][ident]))
+
+    async def test_kip_rejects_an_unexpected_write_grant(self):
+        params = parse_qs(urlsplit(google.start_sign_in(REDIRECT, "bob", kip_reads=("calendar",))).query)
+        with self.assertRaisesRegex(google.GoogleError, "outside this read-only"):
+            await google.finish_sign_in(params["state"][0], "code", REDIRECT)
+        self.assertEqual(google.accounts_for("bob")[0]["email"], "legacy@example.com")
+
+    async def test_kip_mailbox_can_upgrade_via_library_write_switch(self):
+        from core.front_desk_read_scope import source_guard
+        from services import front_desk_access
+
+        self.grant = f"openid email {google.GMAIL_READ_SCOPE}"
+        with patch.object(front_desk_access, "connected"):
+            url = google.start_sign_in(REDIRECT, "bob", kip_reads=("mail",))
+            await google.finish_sign_in(parse_qs(urlsplit(url).query)["state"][0], "code", REDIRECT)
+        ident = next(row["id"] for row in google.accounts_for("bob") if row["email"] == self.next_email)
+        prior = google._state()["accounts"][ident]["refresh_token"]
+        with patch.object(google_routes, "local_api_base", return_value="http://127.0.0.1:8420/api"):
+            start = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST",
+                                   {"kind": "write", "enabled": True}, user="bob")
+        self.assertEqual(start.status_code, 200, start.text)
+        params = parse_qs(urlsplit(start.json()["url"]).query)
+        self.grant = params["scope"][0]
+        await google.finish_sign_in(params["state"][0], "code", REDIRECT)
+        account = google._state()["accounts"][ident]
+        self.assertEqual(account["kip_auth"]["refresh_token"], prior)
+        self.assertTrue(google.can_write_email(account))
+        with (patch.object(self, "http", side_effect=lambda req: httpx.Response(200, json={"id": "draft"})) as post,
+              patch.object(google, "_token", wraps=google._token) as token):
+            response = await google.request("gmail", "POST", "/users/me/drafts", account=ident, body={})
+            self.assertFalse(token.call_args.kwargs["kip_auth"])
+            with source_guard(lambda: True):
+                await google.request("gmail", "GET", "/users/me/messages", account=ident)
+            self.assertTrue(token.call_args.kwargs["kip_auth"])
+        self.assertEqual(response["id"], "draft")
+        self.assertEqual([call.args[0].method for call in post.call_args_list], ["POST", "GET"])
+
+    async def test_a_youtube_only_sign_in_adds_an_account_that_is_never_a_default(self):
+        # Content Studio's "Use another Google account" (2026-11-11): the identity and YouTube permissions only.
+        legacy = google.resolve_account("bob")
+        default = self.data["default_account"]
+        seen = []
+        async def then(ident, email):
+            seen.append((ident, email))
+        url = google.start_sign_in(REDIRECT, "bob", add=True, extra_scopes=google.YOUTUBE_SCOPES, only_extra=True, then=then)
+        query = parse_qs(urlsplit(url).query)
+        self.assertEqual(set(query["scope"][0].split()), {"openid", "email", *google.YOUTUBE_SCOPES})
+        self.assertIn("select_account", query["prompt"][0])
+        self.grant = " ".join(("openid", "email", *google.YOUTUBE_SCOPES))
+        self.next_email = "channel@example.com"
+        self.assertEqual(await google.finish_sign_in(query["state"][0], "code", REDIRECT), "channel@example.com")
+        new = next(a for a in self.data["accounts"].values() if a["email"] == "channel@example.com")
+        self.assertEqual(seen, [(new["id"], "channel@example.com")], "the follow-up runs with the saved account")
+        self.assertTrue(new["youtube_only"])
+        self.assertEqual(new["owner"], "bob")
+        self.assertFalse(any("drive" in s or "gmail" in s or "calendar" in s for s in new["granted_scopes"]))
+        self.assertEqual(self.data["default_account"], default, "never the install's default")
+        self.assertEqual(google.resolve_account("bob"), legacy, "never the user's Library default")
+        self.assertNotIn("channel@example.com", [a["email"] for a in google.status("bob")["accounts"]])
+        self.assertEqual(google.resolve_account("bob", new["id"]), new["id"], "still usable when named")
+        listed = {a["email"]: a for a in google.accounts_for("bob")}
+        self.assertTrue(listed["channel@example.com"]["youtube_only"] and listed["channel@example.com"]["youtube_read"])
+        self.assertNotIn("channel@example.com", [a["email"] for a in google.accounts_for("alice")])
+        with self.assertRaises(google.GoogleError) as refused:
+            google.set_default(new["id"], "library", "bob")
+        self.assertEqual(refused.exception.status, 409)
+        # Picking an account Kairos already has keeps everything it granted and adds YouTube; nothing new is added.
+        url = google.start_sign_in(REDIRECT, "bob", add=True, extra_scopes=google.YOUTUBE_UPLOAD_SCOPES, only_extra=True)
+        self.grant = " ".join(("openid", "email", *google.YOUTUBE_UPLOAD_SCOPES))
+        await google.finish_sign_in(parse_qs(urlsplit(url).query)["state"][0], "code", REDIRECT)
+        self.assertEqual(sum(a["email"] == "channel@example.com" for a in self.data["accounts"].values()), 1)
+        self.assertTrue(set(google.YOUTUBE_SCOPES) | set(google.YOUTUBE_UPLOAD_SCOPES) <= set(self.data["accounts"][new["id"]]["granted_scopes"]))
+        # A YouTube-only sign-in names no account and always asks for YouTube.
+        for kwargs in ({"only_extra": True}, {"only_extra": True, "extra_scopes": google.YOUTUBE_SCOPES, "account_id": new["id"]}):
+            with self.assertRaises(google.GoogleError):
+                google.start_sign_in(REDIRECT, "bob", add=True, **kwargs)
+
+    async def test_a_youtube_grant_on_a_library_account_never_moves_the_default(self):
+        legacy = google.resolve_account("admin")
+        second = await self.add_account("second@example.com", user="admin")
+        self.assertEqual(google.resolve_account("admin"), legacy)
+        url = google.start_sign_in(REDIRECT, "admin", add=False, account_id=second, extra_scopes=google.YOUTUBE_SCOPES)
+        self.grant = " ".join((*google.SCOPES, *google.YOUTUBE_SCOPES))
+        self.next_email = "second@example.com"
+        await google.finish_sign_in(parse_qs(urlsplit(url).query)["state"][0], "code", REDIRECT)
+        self.assertEqual(self.data["default_account"], legacy)
+        self.assertFalse(self.data["accounts"][second].get("youtube_only"))
 
     async def test_calendar_reconnect_refreshes_its_account_in_place(self):
         legacy = google.resolve_account("admin")
@@ -533,7 +644,8 @@ class SendToolTests(GoogleFixture):
         self.addCleanup(agent_service.delete, self.bot["id"])
         await self.sign_in("chris.coach@gmail.com")
         self.smtp = []
-        for change in (patch.object(email_service, "list_accounts",
+        for change in (patch("core.email_read._is_admin", lambda user: True),   # the fixture user is the install's admin
+                       patch.object(email_service, "list_accounts",
                                     return_value=[{"id": "smtp1", "email": "office@club.org"}]),
                        patch.object(email_service, "send_message", side_effect=lambda *a, **kw: self.smtp.append((a, kw)))):
             change.start(); self.addCleanup(change.stop)
@@ -584,24 +696,26 @@ class SendToolTests(GoogleFixture):
         self.assertEqual(len(self.calls), before)
         self.assertFalse(self.smtp)
 
-    async def test_send_tools_are_admin_only_and_not_in_read_only_chats(self):
+    async def test_send_tools_reach_non_admin_runs_but_not_read_only_chats(self):
+        # 2026-11-16: no longer admin-only, so a member's scheduled run can send from the member's own accounts
+        # (email_send.accounts is owner-scoped; every send still goes through the approval broker).
         names = {s.name for s in tool_registry.specs(tool_registry.CODEX, is_admin=False)}
-        self.assertFalse({"send_email", "list_email_accounts"} & names)
+        self.assertTrue({"send_email", "list_email_accounts"} <= names)
         names = {s.name for s in tool_registry.specs(tool_registry.CODEX, is_admin=True, read_only=True)}
         self.assertNotIn("send_email", names)
 
-    async def test_email_tab_lists_sending_accounts_for_admins_only(self):
+    async def test_email_tab_lists_sending_accounts_for_signed_in_users_only(self):
         from fastapi import FastAPI, HTTPException
-        from core.middleware import require_admin
+        from core.middleware import require_user
         from routes import email_routes
         app = FastAPI()
         app.include_router(email_routes.router)
-        async def get(admin):
+        async def get(signed_in):
             def identity():
-                if not admin:
-                    raise HTTPException(403, "admin privileges required")
+                if not signed_in:
+                    raise HTTPException(401, "authentication required")
                 return "fixture"
-            app.dependency_overrides[require_admin] = identity
+            app.dependency_overrides[require_user] = identity
             async with REAL_CLIENT(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 return await client.get("/api/email/sending-accounts")
         result = (await get(True)).json()
@@ -610,7 +724,7 @@ class SendToolTests(GoogleFixture):
                          {("chris@school.org", "Google", False), ("chris.coach@gmail.com", "Google", True),
                           ("office@club.org", "Email tab", True)})
         self.assertNotIn("refresh_token", json.dumps(result))
-        self.assertEqual((await get(False)).status_code, 403)
+        self.assertEqual((await get(False)).status_code, 401)
 
     async def test_google_chat_tools_accept_an_account(self):
         await self.call("google_drive", {"action": "list", "account": "chris.coach@gmail.com"})

@@ -1,0 +1,4 @@
+{
+  "_about": "Server paths that are never an app page: a path equal to one of these, or under it, keeps its own routes and its real 404. The one list: core/app_pages.py, electron/lastAddress.js (through electron/main.js), static/sw.js and scripts/app-page-policy.cjs all read it (scripts/test_app_pages.py checks they agree).",
+  "prefixes": ["/api", "/static", "/generated-images", "/generated-files", "/custom-views", "/tab-files", "/_mcp", "/sw.js", "/usage-overlay", "/s"]
+}

@@ -3,11 +3,14 @@
 // Styled by static/css/bots.css (tokens and primitives, scoped to
 // [data-app-mode="bots"]). Icons come from botsIcons.js, never icons.js.
 //
-// No imports besides botsIcons.js, on purpose: the kit loads in plain Node for
+// Imports only DOM-free modules (botsIcons.js, motionTokens.js, switchControl.js, menuFit.js), on purpose: the kit loads in plain Node for
 // scripts/test_bots_look.cjs, and a Bots module never waits on the rest of the
 // app to draw a row. Builders return DOM nodes; none keeps state outside its
 // node, so a view can rebuild a card on every poll.
 import { icon } from './botsIcons.js';
+import { motionMs } from './motionTokens.js';
+import { switchButton as sharedSwitch } from './switchControl.js';
+import { fitMenu } from './menuFit.js';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -132,23 +135,10 @@ export function NavRow({ title, hint = '', value = '', iconName = '', onClick, d
   return node;
 }
 
-// The switch itself, shared by SwitchRow and BotSwitch. aria-checked is the state.
+// The switch itself, shared by SwitchRow and BotSwitch: the app-wide switchButton() (switchControl.js,
+// also the Library's switch) with the Bots class. aria-checked is the state.
 function switchButton({ checked, onChange, disabled, label, bot, labelledBy }) {
-  const node = h('button', {
-    type: 'button', role: 'switch', class: `bots-switch${bot ? ' bot' : ''}`,
-    'aria-checked': checked ? 'true' : 'false',
-    'aria-label': label || undefined, 'aria-labelledby': label ? undefined : labelledBy,
-    disabled: disabled || undefined,
-  });
-  node.addEventListener('click', event => {
-    event.stopPropagation();
-    if (node.disabled) return;
-    const next = node.getAttribute('aria-checked') !== 'true';
-    node.setAttribute('aria-checked', next ? 'true' : 'false');
-    onChange?.(next);
-  });
-  node.setChecked = value => node.setAttribute('aria-checked', value ? 'true' : 'false');
-  return node;
+  return sharedSwitch({ checked, onChange, disabled, label, labelledBy, className: `bots-switch${bot ? ' bot' : ''}` });
 }
 
 // A bot-coloured switch: set `color` to the bot's colour, or put data-bot-color
@@ -313,41 +303,63 @@ export function Menu(items = []) {
 
 let openMenuHandle = null;
 export function closeMenu({ immediate = false } = {}) { openMenuHandle?.close(immediate); }
-export function openMenu(anchor, items, { align = 'start', onClose } = {}) {
+// The action menu (WAI-ARIA menu pattern), also the Library's Menu and context menu (Library Redesign,
+// phase 1). Placed by menuFit.js fitMenu() on <body>, so a pane's overflow cannot clip it.
+// `at: {x, y}` opens it at the pointer (a context menu); focus still returns to `anchor` on close.
+// `className` adds a look (the Library's "kc-menu"). Arrow keys, Home, End and type-ahead move between rows.
+export function openMenu(anchor, items, { align = 'start', onClose, at = null, className = '' } = {}) {
   closeMenu({ immediate: true });
   const menu = Menu(items);
+  if (className) menu.classList.add(...className.split(/\s+/).filter(Boolean));
   const opener = anchor;
   let closed = false;
+  let typed = '', typedAt = 0;
   const close = immediate => {
     if (closed) return;
     closed = true; openMenuHandle = null;
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', key, true);
+    opener?.setAttribute?.('aria-expanded', 'false');
     const finish = () => { menu.remove(); onClose?.(); };
     if (immediate || reducedMotion()) finish();
-    else { menu.dataset.closing = ''; menu.setAttribute('aria-hidden', 'true'); menu.inert = true; setTimeout(finish, 200); }
+    else { menu.dataset.closing = ''; menu.setAttribute('aria-hidden', 'true'); menu.inert = true; setTimeout(finish, motionMs('--rd-dur-fade', 200)); }
     if (opener?.isConnected) opener.focus?.();
   };
   const outside = event => { if (!menu.contains(event.target) && !opener?.contains?.(event.target)) close(false); };
   const key = event => {
-    if (event.key === 'Escape') { event.stopPropagation(); close(false); return; }
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); return; }
+    if (event.key === 'Tab') { close(false); return; }
     const rows = [...menu.querySelectorAll('.bots-menu-row:not([disabled])')];
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (!step || !rows.length) return;
-    event.preventDefault();
+    if (!rows.length) return;
     const at = rows.indexOf(document.activeElement);
-    rows[(at + step + rows.length) % rows.length].focus();
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    let next = -1;
+    if (step) next = (at + step + rows.length) % rows.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = rows.length - 1;
+    else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // Type-ahead: letters typed within a second build a prefix; the next row starting with it gets focus.
+      const now = Date.now();
+      typed = now - typedAt > 1000 ? event.key.toLowerCase() : typed + event.key.toLowerCase();
+      typedAt = now;
+      const label = row => (row.querySelector('.bots-menu-row-label')?.textContent || row.textContent).trim().toLowerCase();
+      const from = typed.length === 1 ? at + 1 : Math.max(0, at);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[(from + i) % rows.length];
+        if (label(row).startsWith(typed)) { next = rows.indexOf(row); break; }
+      }
+    } else return;
+    event.preventDefault();
+    if (next >= 0) rows[next].focus();
   };
   menu.addEventListener('click', event => { if (event.target.closest('.bots-menu-row:not([disabled])')) close(false); });
   document.body.append(menu);
-  // Place under the anchor, kept inside the viewport.
-  const box = anchor.getBoundingClientRect();
-  const width = menu.offsetWidth, height = menu.offsetHeight;
-  const left = Math.min(Math.max(8, align === 'end' ? box.right - width : box.left), Math.max(8, innerWidth - width - 8));
-  const flip = box.bottom + 6 + height > innerHeight - 8 && box.top - 6 - height >= 8;
-  menu.style.left = `${left}px`;
-  menu.style.top = `${flip ? box.top - 6 - height : box.bottom + 6}px`;
-  menu.style.setProperty('--menu-origin', `${flip ? 'bottom' : 'top'} ${align === 'end' ? 'right' : 'left'}`);
+  // Under the anchor (or at the pointer), kept inside the window: fitMenu flips it above when there is more room there.
+  const point = at ? { isConnected: true, getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) } : null;
+  fitMenu(menu, point || anchor, { fixed: true, gap: point ? 2 : 6, margin: 8, align: point ? 'start' : align });
+  const flip = menu.dataset.opens === 'above';
+  menu.style.setProperty('--menu-origin', `${flip ? 'bottom' : 'top'} ${align === 'end' && !point ? 'right' : 'left'}`);
+  opener?.setAttribute?.('aria-expanded', 'true');
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', key, true);
   menu.querySelector('.bots-menu-row:not([disabled])')?.focus();

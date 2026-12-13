@@ -17,7 +17,12 @@ from core.constants import DATA_DIR
 PROVIDERS = {"openai": ("https://api.openai.com/v1", "gpt-image-1"),
              "xai": ("https://api.x.ai/v1", "grok-2-image"), "compatible": ("", "")}
 CONFIG_FILE = os.path.join(DATA_DIR, "avatar_provider.json")
-USAGE_FILE = os.path.join(DATA_DIR, "image_usage.json")
+USAGE_FILE = None  # a test can point it at its own file; otherwise the current account's (Multi-Account group 8)
+
+
+def usage_file() -> str:
+    from core import accounts
+    return USAGE_FILE or accounts.path("image_usage.json")
 GENERATE_TIMEOUT = 120
 MAX_GENERATED_BYTES = 15 * 1024 * 1024
 SIZES = {"square": "1024x1024", "landscape": "1536x1024", "portrait": "1024x1536"}
@@ -47,7 +52,7 @@ def set_daily_limit(value):
 
 
 def _usage_state():
-    usage = read_json(USAGE_FILE, {})
+    usage = read_json(usage_file(), {})
     count = usage.get("count", 0) if usage.get("date") == date.today().isoformat() else 0
     return {"daily_limit": max(0, min(500, int(settings.get_setting("image_daily_limit")))),
             "used_today": max(0, int(count))}
@@ -93,7 +98,7 @@ def save_provider(kind: str, key: str, base_url: Optional[str] = None, model: Op
     if daily_limit is not None:
         daily_limit = _limit(daily_limit)
     write_json_atomic(CONFIG_FILE, {"kind": kind, "base_url": _clean_base(kind, base_url), "model": model,
-                                    "key": secret_storage.encrypt(key.strip())})
+                                    "key": secret_storage.encrypt_install(key.strip())})
     if daily_limit is not None:
         set_daily_limit(daily_limit)
     return provider_state()
@@ -112,7 +117,7 @@ def _connection():
     if not isinstance(config, dict) or not config.get("key"):
         raise ImageUnavailable("Save an image connection first.")
     try:
-        key = secret_storage.decrypt(config["key"])
+        key = secret_storage.decrypt_install(config["key"])
         if not isinstance(key, str) or not key or not config.get("model") or not config.get("base_url"):
             raise ValueError()
         _clean_base(config.get("kind"), config["base_url"])
@@ -132,7 +137,7 @@ async def generate(prompt, size="square", count=1, *, transport=None) -> list[by
         state = _usage_state()
         limit = state["daily_limit"]
         if limit and state["used_today"] + _reserved + count > limit:
-            raise ImageUnavailable(f"Kairos's daily image limit ({limit}) is reached; it resets tomorrow, or raise it in Settings > Connections > Image generation.")
+            raise ImageUnavailable(f"Kairos's daily image limit ({limit}) is reached; it resets tomorrow, or raise it in Settings > Models and voice > Image generation.")
         _reserved += count
     try:
         body = {"model": config["model"], "prompt": prompt.strip(), "n": count, "size": SIZES[size]}
@@ -154,7 +159,7 @@ async def generate(prompt, size="square", count=1, *, transport=None) -> list[by
                 raise ValueError()
             # The provider bills what it sent, so it counts toward the cap even if Kairos can't use it.
             with _usage_lock:
-                write_json_atomic(USAGE_FILE, {"date": date.today().isoformat(), "count": _usage_state()["used_today"] + len(items)})
+                write_json_atomic(usage_file(), {"date": date.today().isoformat(), "count": _usage_state()["used_today"] + len(items)})
             pictures = []
             for item in items:
                 encoded = item["b64_json"]

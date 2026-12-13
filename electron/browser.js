@@ -36,6 +36,28 @@
 // page can't keep running (or keep playing audio) behind the app.
 
 const { WebContentsView, session, shell } = require("electron");
+const { createGate, isLoopback } = require("./browser-gate");
+const { createPopups } = require("./browser-popups");
+
+// Browse (browser-browse.js) shares this partition so the person's sign-ins
+// carry over, and installs its own handlers on it: per-site permission
+// prompts limited to Browse tabs, downloads saved with the internet mark,
+// the ad blocker. Once it has, the pane must not overwrite them with its
+// deny-all set. Shared by every pane instance (main window and detached
+// chats), so it lives outside createBrowser.
+// Multi-account: each Kairos account has its own profile partition (the
+// first admin keeps persist:jarvis-browser, so existing sign-ins stay), and
+// main.js points every pane at the signed-in account's with setPartition().
+// Browse owns the handlers of each partition it has taken over.
+const DEFAULT_PARTITION = "persist:jarvis-browser";
+let activePartition = DEFAULT_PARTITION;
+const ownedByBrowse = new Set();
+function shareSession(name = activePartition) { ownedByBrowse.add(name); }
+function setPartition(name) { if (typeof name === "string" && name.startsWith("persist:jarvis-browser")) activePartition = name; return activePartition; }
+// Sessions that already have the pane's download hand-off. Adding it on
+// every create() stacked one listener per opening, so a single download was
+// handed to the system browser once per time the pane had been opened.
+const handedOff = new WeakSet();
 
 // Each detached chat owns its native view; closing it cannot close the
 // main window's browser. The isolated site session and all gates are shared.
@@ -44,57 +66,20 @@ function createBrowser() {
 // persist: so a signed-in site survives closing the pane, matching what a
 // browser does. Deliberately NOT the app's default session — that separation
 // is the cookie-isolation guarantee above, not an implementation detail.
-const PARTITION = "persist:jarvis-browser";
+// PARTITION is the default (first admin's) profile; the live one is
+// activePartition above.
+const PARTITION = DEFAULT_PARTITION;
 
 let view = null;
 let host = null;
 let backendOrigin = null;
 let notify = () => {};
 
-function isLoopback(hostname) {
-  const name = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (name === "localhost" || name.endsWith(".localhost")) return true;
-  if (name === "::1" || name === "0:0:0:0:0:0:0:1") return true;
-  // Only a bare IPv4 literal can be a loopback address. A prefix test like
-  // /^127\./ also matches "127.0.0.1.example.test", which is an ordinary
-  // registrable domain someone can own — blocking it would be wrong, and
-  // silently so. Caught by scripts/browser-smoke.cjs.
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) {
-    const octets = name.split(".").map(Number);
-    if (octets.every((o) => o <= 255)) return octets[0] === 127 || name === "0.0.0.0";
-  }
-  return false;
-}
-
-// Single gate for every entry point: the address bar, link clicks,
-// redirects, and window.open all funnel through this. Returns a normalized
-// absolute URL string, or null when the target must not load.
-function safeUrl(raw) {
-  let parsed;
-  try {
-    parsed = new URL(String(raw || "").trim());
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  if (isLoopback(parsed.hostname)) return null;
-  // Belt and braces: even if the backend somehow isn't on loopback (a
-  // JARVIS_BACKEND_URL override), its origin stays off limits.
-  if (backendOrigin && parsed.origin === backendOrigin) return null;
-  return parsed.toString();
-}
-
-// What the user types is not a URL yet. "example.com" and "how tall is k2"
-// both arrive here; the first is a host, the second is a search.
-function fromAddressBar(input) {
-  const text = String(input || "").trim();
-  if (!text) return null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return safeUrl(text);
-  // A bare token with a dot and no spaces is a hostname; anything else is a
-  // search phrase. Deliberately simple and predictable rather than clever.
-  if (/^[^\s/]+\.[^\s/]{2,}(\/|$|\?|#)/i.test(text)) return safeUrl(`https://${text}`);
-  return safeUrl(`https://duckduckgo.com/?q=${encodeURIComponent(text)}`);
-}
+// The address rules live in browser-gate.js, shared with Browse tabs. The
+// side pane keeps the strict policy: no loopback at all.
+const gate = createGate();
+const safeUrl = (raw) => gate.safeUrl(raw, { allowLoopback: false });
+const fromAddressBar = (input) => gate.fromAddressBar(input, { allowLoopback: false });
 
 // Navigation history moved from webContents onto webContents.navigationHistory
 // across Electron versions, and the two overlap: on the version bundled here
@@ -148,7 +133,9 @@ function denyPermissionCheck() { return false; }
 function denyDevicePermission() { return false; }
 
 function buildSession() {
-  const partition = session.fromPartition(PARTITION);
+  const name = activePartition;
+  const partition = session.fromPartition(name);
+  if (ownedByBrowse.has(name)) return partition;
   partition.setPermissionRequestHandler(denyPermissionRequest);
   partition.setPermissionCheckHandler(denyPermissionCheck);
   // Device pickers are a separate path from the permission handlers above.
@@ -180,11 +167,20 @@ function create() {
   // ordinary web links, and are refused otherwise. Never a real new window:
   // that would be a chrome-less Electron window with no address bar, which
   // is precisely the shape a phishing page wants.
-  wc.setWindowOpenHandler(({ url }) => {
+  //
+  // The exception is a sign-in pop-up (a sized window.open, as OAuth uses):
+  // it opens as a real child window on this profile with window.opener kept,
+  // so it can hand its result back and close (browser-popups.js). It shows
+  // the site's address in its title bar.
+  const popups = createPopups({ host: () => host, session: browserSession, safe: safeUrl, openTab: (url) => wc.loadURL(url) });
+  wc.setWindowOpenHandler(({ url, disposition }) => {
     const safe = safeUrl(url);
+    if (safe && disposition === "new-window") return popups.allow();
     if (safe) wc.loadURL(safe);
     return { action: "deny" };
   });
+  wc.on("did-create-window", (child) => popups.wire(child, null));
+  wc.once("destroyed", () => popups.closeAll());
 
   // Covers redirects and in-page navigation, not just what the user typed.
   wc.on("will-navigate", (event, url) => {
@@ -200,11 +196,17 @@ function create() {
   // A download inside a sandboxed pane would write to disk with the app's
   // privileges. Hand the URL to the real browser instead, where the user's
   // normal download UI and safe-browsing checks apply.
-  browserSession.on("will-download", (event, item) => {
-    event.preventDefault();
-    const safe = safeUrl(item.getURL());
-    if (safe) shell.openExternal(safe).catch(() => {});
-  });
+  const partitionName = activePartition;
+  if (!ownedByBrowse.has(partitionName) && !handedOff.has(browserSession)) {
+    handedOff.add(browserSession);
+    browserSession.on("will-download", (event, item) => {
+      // Browse may have taken the session over since this was added.
+      if (ownedByBrowse.has(partitionName)) return;
+      event.preventDefault();
+      const safe = safeUrl(item.getURL());
+      if (safe) shell.openExternal(safe).catch(() => {});
+    });
+  }
 
   for (const evt of ["did-navigate", "did-navigate-in-page", "did-finish-load", "did-stop-loading", "did-start-loading", "page-title-updated"]) {
     wc.on(evt, push);
@@ -225,6 +227,7 @@ function create() {
 function attach(window, options = {}) {
   host = window;
   backendOrigin = options.backendOrigin || null;
+  gate.setBackendOrigin(backendOrigin);
   notify = options.notify || (() => {});
 }
 
@@ -354,4 +357,4 @@ return {
   _webContents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
 };
 }
-module.exports = Object.assign(createBrowser(), { createBrowser });
+module.exports = Object.assign(createBrowser(), { createBrowser, shareSession, setPartition, partition: () => activePartition });

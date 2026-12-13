@@ -37,7 +37,6 @@ const TOKENS = [
   '--bots-bubble-user', '--bots-bubble-user-ink', '--bots-bubble-bot', '--bots-bot-color',
   '--bots-radius-card', '--bots-radius-bubble', '--bots-radius-menu', '--bots-radius-pill',
   '--bots-shadow-float',
-  '--bots-ease', '--bots-dur-tap', '--bots-dur-msg', '--bots-dur-pop', '--bots-dur-panel', '--bots-dur-sheet',
   '--bots-text-caps', '--bots-text-hint', '--bots-text-hint-lg', '--bots-text-row', '--bots-text-bubble', '--bots-leading-bubble',
   '--bots-font-sans', '--bots-font-prose', '--bots-font-mono',
   '--bots-row-h', '--bots-menu-row-h', '--bots-panel-w', '--bots-panel-w-advanced', '--bots-sidebar-w', '--bots-sidebar-w-advanced',
@@ -80,11 +79,13 @@ function botsSources() {
       'folder-plus', 'message-square', 'messages-square', 'zap', 'check', 'circle-alert', 'triangle-alert', 'info', 'eye',
       'sliders-horizontal', 'brain', 'wrench', 'plug', 'calendar-clock', 'shield', 'history', 'gauge', 'bell', 'sparkles', 'upload',
       'image', 'refresh-cw', 'arrow-left', 'arrow-down', 'chevron-down', 'chevron-right', 'chevron-left', 'external-link', 'lock',
-      'clock', 'send', 'mic', 'paperclip', 'square', 'undo-2', 'share-2', 'download', 'panel-right',
+      'clock', 'send', 'audio-lines', 'mic', 'paperclip', 'square', 'undo-2', 'share-2', 'download', 'panel-right',
       'user', 'users', 'book-open', 'phone', 'repeat', 'monitor', 'rotate-ccw', 'play', 'pause',
       // Phase 4 teams (phase-4-design.md section 7, botsIcons.js row).
       'crown', 'user-plus', 'map', 'network', 'hash', 'hand', 'flag', 'target', 'route', 'shield-alert', 'layout-grid',
-      'zoom-in', 'zoom-out', 'maximize', 'move', 'megaphone'];
+      'zoom-in', 'zoom-out', 'maximize', 'move', 'megaphone',
+      // Round 2 (2026-11-17): the bot page's Access rows (mail, globe, spend) and the Routines sheet (file-text).
+      'mail', 'globe', 'file-text', 'circle-dollar'];
     assert.deepEqual([...ICON_NAMES].sort(), [...new Set(set)].sort());
     for (const name of set) {
       const svg = iconSvg(name);
@@ -169,15 +170,26 @@ function botsSources() {
     // The tokens live under Bots mode only.
     for (const selector of css.matchAll(/^(\[data-app-mode[^{]*)\{/gm)) assert.ok(selector[1].includes('data-app-mode="bots"'), selector[1]);
     // Design values (5.1).
-    assert.match(css, /--bots-radius-card:\s*14px/);
+    assert.match(css, /--bots-radius-card:\s*var\(--rd-r-card\)/);   // 2026-11-17: the shared 20px card radius
     assert.match(css, /--bots-radius-bubble:\s*18px/);
     assert.match(css, /--bots-radius-menu:\s*12px/);
     assert.match(css, /--bots-radius-pill:\s*999px/);
-    assert.match(css, /--bots-dur-tap:\s*120ms/);
-    assert.match(css, /--bots-dur-msg:\s*180ms/);
-    assert.match(css, /--bots-dur-pop:\s*200ms/);
-    assert.match(css, /--bots-dur-panel:\s*240ms/);
-    assert.match(css, /--bots-dur-sheet:\s*350ms/);
+    // 2026-11-23: Bots has no motion tokens of its own; its transitions and animations read the foundation's --rd-* ones directly
+    // (redesign-motion.css): tap and pop snappy, a message bouncy, panel and sheet the sheet spring, exits --rd-dur-fade.
+    // 2026-11-23: each role is tied to its spring, and every exit to --rd-dur-fade (the exit timers in botsUi.js, botsAttentionHost.js
+    // and botsPageParts.js wait that long, so a longer exit would be removed mid-animation).
+    const botsCss = fs.readdirSync(path.join(staticDir, 'css')).filter(file => /^bots.*\.css$/.test(file)).map(file => read('css/' + file)).join('\n');
+    assert.doesNotMatch(botsCss, /--bots-(ease|dur)[\w-]*/);
+    const SNAPPY = String.raw`var\(--rd-dur-spring-snappy\) var\(--rd-spring-snappy\)`, BOUNCY = String.raw`var\(--rd-dur-spring-bouncy\) var\(--rd-spring-bouncy\)`, SHEET = String.raw`var\(--rd-dur-spring-sheet\) var\(--rd-spring-sheet\)`;
+    assert.match(botsCss, new RegExp(String.raw`\.bots-msg-in \{ animation: bots-msg-in ` + BOUNCY), 'a message arrives on the bouncy spring');
+    assert.match(botsCss, new RegExp(String.raw`\.bots-panel-in \{ animation: bots-panel-in ` + SHEET), 'a panel arrives on the sheet spring');
+    assert.match(botsCss, new RegExp(String.raw`\.bots-sheet-in \{ animation: bots-sheet-in ` + SHEET), 'a sheet arrives on the sheet spring');
+    assert.match(botsCss, new RegExp('animation: bots-pop-in ' + SNAPPY), 'a pop is snappy');
+    assert.match(botsCss, new RegExp('animation: bots-fade-in ' + SNAPPY), 'a fade-in is snappy');
+    assert.match(botsCss, new RegExp('transition: background ' + SNAPPY), 'a tap wash is snappy');
+    const exits = [...botsCss.matchAll(/[^{}]*\[data-closing\][^{]*\{[^}]*\}/g)].filter(match => /animation:/.test(match[0]));
+    assert.ok(exits.length >= 4, 'the Bots exits are found: ' + exits.length);
+    for (const match of exits) assert.match(match[0], /animation:[^;}]*var\(--rd-dur-fade\)/, 'an exit stays on --rd-dur-fade: ' + match[0].trim().slice(0, 90));
     assert.match(css, /--bots-composer-ring:\s*inset 0 0 0 1px rgba\(var\(--ink-rgb\), \.07\)/);
     assert.match(css, /--bots-raised-hover:\s*rgba\(var\(--ink-rgb\), \.06\)/);
     assert.match(css, /--bots-menu-active:\s*rgba\(var\(--ink-rgb\), \.08\)/);

@@ -40,9 +40,26 @@ MEMBER_OK = {
     ("GET", "/api/system/tabs"): "members need the installed tabs to render their own sidebar",
     ("GET", "/api/permissions"): "scoped to the member's own grants and audit entries (test below)",
     ("POST", "/api/skills"): "members may create skills (David's decision, 2026-10-27)",
+    ("DELETE", "/api/permissions/{rule_id}"): "rules are kept per account (phase 4b): a member revokes only their own",
+    ("GET", "/api/runs"): "runs live in the account's own chat database (phase 4b): a member sees only their own",
+    ("GET", "/api/agents"): "per account since phase 4c: a member reaches only their own bots",
+    ("POST", "/api/agents"): "per account since phase 4c: a member reaches only their own bots (held at Ask without machine access)",
+    ("GET", "/api/agents/inbox"): "per account since phase 4c: a member reaches only their own bots' inbox",
+    ("GET", "/api/agents/{agent_id}"): "per account since phase 4c: a member reaches only their own bots",
+    ("PATCH", "/api/agents/{agent_id}"): "per account since phase 4c: a member reaches only their own bots",
+    ("DELETE", "/api/agents/{agent_id}"): "per account since phase 4c: a member reaches only their own bots",
+    ("POST", "/api/agents/{agent_id}/forget-logins"): "per account since phase 4c: a member reaches only their own bots' saved logins",
+    ("GET", "/api/integrations"): "per account since phase 4c: a member reaches only their own integrations",
+    ("GET", "/api/store/catalog"): "per account since phase 4c: a member reaches only their own store installs (tabs stay admin)",
+    ("GET", "/api/settings"): "per account since phase 4c: a member reaches only their own account settings",
+    ("POST", "/api/settings/computer-steps"): "per account since phase 4c: a member reaches only their own computer-step days (an account setting)",
+    ("GET", "/api/file-checkpoints"): "per account since phase 4c: a member reaches only their own file checkpoints",
+    ("GET", "/api/file-checkpoints/{event_id}"): "per account since phase 4c: a member reaches only their own file checkpoints",
+    ("POST", "/api/file-checkpoints/{event_id}/restore"): "per account since phase 4c: a member reaches only their own file checkpoints (restoring needs machine access)",
 }
 # Answers the Electron window's cookie only, never a session (routes/cli_routes.py).
-APP_WINDOW_ONLY = {"/api/auth/cli/terminals"}
+# Backups also need the host computer and a fresh password check (core/middleware.py require_local_backup).
+APP_WINDOW_ONLY = {"/api/auth/cli/terminals", "/api/system/backup/export", "/api/system/backup/full"}
 CALL = re.compile(r"""api\(\s*[`"']([^`"']+)[`"']""")
 
 
@@ -70,11 +87,7 @@ def admin_surface_paths() -> dict[str, str]:
     for name in sorted(renders):
         for path in CALL.findall(_function_body(settings, name)):
             found.setdefault(path, f"Settings {name}")
-    home = (ROOT / "static/js/views/home.js").read_text(encoding="utf-8")
-    admin_reads = home[home.index("const adminReads"):]
-    admin_reads = admin_reads[admin_reads.index("Promise.allSettled"):admin_reads.index("].map")]
-    for path in re.findall(r'"(/api/[^"]+)"\]', admin_reads):
-        found.setdefault(path, "Home admin card")
+    # Home (the New chat cards) reads no admin-only route: its cards use per-user routes only (homeCards.js).
     clean = {}
     for path, where in found.items():
         path = re.sub(r"\$\{[^}]*\}", "probe-id", path.split("?")[0])
@@ -109,11 +122,29 @@ class NavAuthorizationTests(unittest.TestCase):
 
     def test_the_audit_found_the_admin_surfaces(self):
         wheres = set(self.paths.values())
-        for expected in ("renderUsersPanel", "renderSystemPanel", "renderFileCheckpointsPanel", "Home admin card"):
+        for expected in ("renderUsersPanel", "renderSystemPanel", "renderFileCheckpointsPanel"):
             self.assertTrue(any(expected in w for w in wheres), f"{expected} was not parsed; the audit would be silently empty")
         self.assertGreater(len(self.paths), 20)
         unmatched = [p for p in self.paths if not routes_for(p)]
         self.assertEqual(unmatched, [], "every path the UI calls exists in the app")
+
+    def test_settings_pages_are_each_my_account_or_this_kairos(self):
+        # A member sees only "My account" pages. Every admin-only page (the Administration group and anything
+        # marked `admin: true`) must be one of the "This Kairos" ids, so the page caption and the member
+        # filter can never disagree with the admin gate.
+        settings = (ROOT / "static/js/views/settings.js").read_text(encoding="utf-8")
+        block = settings[settings.index("const THIS_KAIROS = new Set(["):]
+        kairos = set(re.findall(r'"([a-z-]+)"', block[:block.index("]);")]))
+        needs_machine = set(re.findall(r'"([a-z-]+)"', settings[settings.index("const NEEDS_MACHINE = new Set(["):].split("]);")[0]))
+        group = settings[settings.index('id: "administration"'):]
+        administration = set(re.findall(r'\{ id: "([a-z-]+)"', group[:group.index("];")]))
+        flagged = {m.group(1) for line in settings.splitlines() if "admin: true" in line
+                   for m in [re.search(r'\{ id: "([a-z-]+)"', line)] if m}
+        self.assertTrue(administration >= {"users", "system", "logs"}, "the Administration group was parsed")
+        self.assertEqual(sorted(administration - kairos), [], "an Administration page is missing from THIS_KAIROS")
+        self.assertEqual(sorted(flagged - kairos), [], "an admin: true page is missing from THIS_KAIROS")
+        self.assertFalse(kairos & needs_machine, "a page is either This Kairos or needs machine access, not both")
+        self.assertIn("bot-computers", needs_machine)
 
     def test_members_and_anonymous_requests_are_refused(self):
         for path, where in sorted(self.paths.items()):
@@ -128,21 +159,28 @@ class NavAuthorizationTests(unittest.TestCase):
                     self.assertIn(anon.status_code, (401, 403), f"anonymous {method} {path} -> {anon.status_code}")
 
     def test_members_see_only_their_own_permissions(self):
-        from core import permissions
-        data = permissions._load()
-        data["rules"] = [{"id": "r-boss", "tool": "Bash", "content": "git status", "granted_by": "boss", "scope": "forever"},
-                         {"id": "r-member", "tool": "read_file", "content": "notes", "granted_by": "member", "scope": "forever"}]
-        data["audit"] = [{"at": 1, "decision": "allowed", "tool": "Bash", "content": "secret-command", "by": "boss"},
-                         {"at": 2, "decision": "allowed", "tool": "read_file", "content": "notes", "by": "member"},
-                         {"at": 3, "decision": "revoked", "rule_id": "x"}]
-        permissions._save(data)
+        # Every account has its own grants and audit trail (Multi-Account group 6, decision D2: the admin
+        # cannot read another account's either).
+        from core import accounts, permissions
+        from core.auth import auth_manager
+        for user, rule, audit in (("boss", {"id": "r-boss", "tool": "Bash", "content": "git status", "granted_by": "boss", "scope": "forever"},
+                                   [{"at": 1, "decision": "allowed", "tool": "Bash", "content": "secret-command", "by": "boss"},
+                                    {"at": 3, "decision": "revoked", "rule_id": "x"}]),
+                                  ("member", {"id": "r-member", "tool": "read_file", "content": "notes", "granted_by": "member", "scope": "forever"},
+                                   [{"at": 2, "decision": "allowed", "tool": "read_file", "content": "notes", "by": "member"}])):
+            with accounts.as_account(auth_manager.account_id(user)):
+                data = permissions._load()
+                data["rules"] = [rule]
+                data["audit"] = audit
+                permissions._save(data)
         mine = self.member.get("/api/permissions").json()
         self.assertEqual([r["id"] for r in mine["rules"]], ["r-member"])
         self.assertEqual([e.get("by") for e in mine["audit"]], ["member"])
         self.assertNotIn("secret-command", str(mine))
-        everything = self.admin.get("/api/permissions").json()
-        self.assertEqual({r["id"] for r in everything["rules"]} >= {"r-boss", "r-member"}, True)
-        self.assertEqual(len(everything["audit"]), 3)
+        theirs = self.admin.get("/api/permissions").json()
+        self.assertEqual([r["id"] for r in theirs["rules"]], ["r-boss"])
+        self.assertEqual(len(theirs["audit"]), 2)
+        self.assertNotIn("notes", str(theirs["rules"]))
 
     def test_admins_can_read_them(self):
         for path, where in sorted(self.paths.items()):

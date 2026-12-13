@@ -1,20 +1,41 @@
 // Native Kairos calls: call-owned dialogue, streamed speech and delegated agent work.
 import { api, el, toast } from './api.js';
-import { liveVoice } from './callLive.js';
+import { realtimeVoice } from './realtimeVoice.js';
 import { callTransport } from './callTransport.js';
 import { voiceSettings, neuralSpeaker } from './callVoice.js';
-import { transcribeBlob, refreshSpeechStatus } from './voiceInput.js';
+import { transcribeBlob, transcribePartial, refreshSpeechStatus, encodeWav } from './voiceInput.js';
+import { createPartialTranscriber } from './partialTranscript.js';
 import { createCallRecorder, isCallRecordingSupported } from './callRecorder.js';
+import { createTurnEndpoint, postTurn } from './turnEndpoint.js';
 import { createSpeaker, isSpeechOutputSupported, whenVoicesReady, resolveVoice } from './voiceOutput.js';
 import { createMascot } from './mascot.js';
+import { createVoiceTrace } from './voiceTrace.js';
+import { takePendingRing } from './ringHost.js';
+import { registerTyped } from './callTyped.js';
+import { isBackchannel, endsInQuestion } from './backchannel.js';
+import { callIcon } from './callIcons.js';
+import { outputSupported, listOutputs, chooseOutput, chosenOutput, routeContext } from './callOutput.js';
+import { pickConversation, pickSpeechModel, pickCallMode, pickVoice, consentKey, conversationLabel, isCliKind } from './callDefaults.js';
 
 // In a call the bot's Kip replaces the orb (Kairos Mascot build spec,
 // 2026-10-22). It reads the orb's --level (microphone) and --word (speech)
 // by inheritance: eyes widen while listening, squash and the point pulses
 // while speaking, and a halo swells with the level. The orb core stays as
 // the fallback when Show Kip is off.
+const UNREAD_POLL_MS = 6000;
 const CALL_MASCOT = { setup: 'idle', preparing: 'thinking', listening: 'listening', transcribing: 'thinking', thinking: 'thinking', speaking: 'speaking', paused: 'sleeping' };
+// How long a call waits for the bot's voice (its AudioContext) to start before it asks for a tap (2026-11-11). On a phone
+// a call opened with no fresh tap, like a ring answered from its notification, finds audio locked: WebKit holds
+// resume() until the person touches the page (or refuses it), and the call used to wait on it forever.
+export const AUDIO_WAIT_MS = 1500;
+const PHONE_SVG = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>';
 let ongoingCall = null;
+// Whether a call is on, and ending it: the account switcher asks before switching away from a call, then ends it
+// (accountSwitcher.js).
+export function callInProgress() { return !!ongoingCall?.isActive(); }
+// Who the live call is with (the hero Call says "Return to call with <name>").
+export const ongoingCallName = () => (ongoingCall?.isActive() ? ongoingCall.botName || '' : '');
+export function endOngoingCall() { ongoingCall?.hangup?.(); }
 
 export function agentCall(agent, controller) {
   if (ongoingCall?.isActive()) {
@@ -47,29 +68,72 @@ export function agentCall(agent, controller) {
   let readingTyped = false;
   const emitState = () => {
     document.documentElement.dataset.botsCallActive = String(active);
+    dialog.toggleAttribute('data-live', active); paintKeys();
     document.dispatchEvent(new CustomEvent('kairos:bots-call-state', { detail: { agentId: agent.id, sessionId: controller.sessionId(), callId: transport.record?.id || null, active, minimized, muted: microphoneMuted, startedAt } }));
     callBar?.refresh();
   };
-  const restore = () => { minimized = false; if (!dialog.open) dialog.showModal(); emitState(); };
+  const restore = () => { minimized = false; unread = false; clearInterval(unreadTimer); unreadTimer = null; if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); } emitState(); };
+  // Minimized (2026-11-10, David: "minimize the call so you can still utilize other kairos features"): the call keeps
+  // running in its pill (botsCallBar.js) on every screen, and the pill shows a dot when the bot posts in its chat.
   const minimize = async () => {
     if (!active) return;
-    minimized = true; cancelHold(); dialog.close();
+    minimized = true; cancelHold(); openSheet(false); dialog.close();
     try {
       const { mountCallBar } = await import('./botsCallBar.js');
       if (!active || disposed) return;
-      callBar ||= mountCallBar({ agent, members: room ? room.memberIds().map(id => room.memberName(id)) : null, snapshot: () => ({ active, minimized, muted: microphoneMuted, startedAt }),
-        mute: () => setMicrophoneMuted(!microphoneMuted), hangup, restore,
-        onSettings: () => { document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'settings', section: 'bot-voice' } })); minimize(); } });
+      callBar ||= mountCallBar({ agent, members: room ? room.memberIds().map(id => room.memberName(id)) : null,
+        snapshot: () => ({ active, minimized, muted: microphoneMuted, startedAt, state: CALL_MASCOT[state] || 'idle', unread, kind: kindText() }),
+        mute: () => setMicrophoneMuted(!microphoneMuted), hangup, restore, openChat: () => { unread = false; callBar?.refresh(); goChat(); } });
+      unreadBase = undefined; checkUnread();
+      clearInterval(unreadTimer); unreadTimer = setInterval(checkUnread, UNREAD_POLL_MS);
       emitState();
-    } catch { minimized = false; if (!dialog.open) dialog.showModal(); error.textContent = 'Call bar could not load. The call is still open.'; }
+    } catch { minimized = false; if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); } error.textContent = 'Call bar could not load. The call is still open.'; }
   };
+  // The bot's (or the room's) conversation: on screen now, and where the pill's dot and Back to chat lead.
+  const chatVisible = () => !document.hidden && !!document.querySelector(room
+    ? `.bots-room[data-room-id="${CSS.escape(String(controller.roomId()))}"] .bots-composer`
+    : `[data-agent-id="${CSS.escape(String(agent.id))}"] .bots-composer`);
+  const goChat = () => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: room
+    ? { tab: 'botsRoom', roomId: controller.roomId() } : { tab: 'botsShell', agentId: agent.id, sessionId: controller.sessionId() } }));
+  let unread = false, unreadBase, unreadTimer = null;
+  async function latestPost() {
+    const url = room ? `/api/bot-rooms/${encodeURIComponent(controller.roomId())}/messages?limit=1` : `/api/bot-chat/${encodeURIComponent(controller.sessionId())}/messages?limit=1`;
+    const last = (await api(url, { toast: false }))?.messages?.at?.(-1);
+    return last ? { id: String(last.id ?? last.seq ?? ''), bot: ['assistant', 'bot'].includes(last.role) } : { id: '', bot: false };
+  }
+  // One light read every few seconds while minimized. With the conversation on screen, what is there counts as read;
+  // otherwise a newer post by the bot lights the pill's dot. A reply the open chat announces (kairos:bots-typed-reply)
+  // marks it at once.
+  async function checkUnread() {
+    if (!active || !minimized || !controller.sessionId?.()) return;
+    try {
+      const last = await latestPost();
+      if (!active || !minimized) return;
+      if (chatVisible()) { unreadBase = last.id; if (unread) { unread = false; callBar?.refresh(); } return; }
+      if (unreadBase === undefined || !last.bot) unreadBase = last.id;
+      else if (last.id !== unreadBase) { unread = true; callBar?.refresh(); }
+    } catch { /* the next read tries again */ }
+  }
+  const replied = event => { if (active && minimized && event.detail?.agentId === agent.id && !chatVisible()) { unread = true; callBar?.refresh(); } };
+  document.addEventListener('kairos:bots-typed-reply', replied);
   let microphoneMuted = false, assistantMuted = false, state = 'setup';
   let pending = null, startedAt = 0, timer = null, downloadTimer = null;
+  const turnEndpoint = createTurnEndpoint({ post: postTurn, encode: pcm => encodeWav(pcm, 16000) });
   let voices = [], speech = null, wordTimer = null, speechFlushTimer = null;
-  let speechActive = false, audioQueue = [], texts = [], transcribing = false, dispatching = false, flushTimer = null, revision = 0;
+  let speechActive = false, audioQueue = [], texts = [], transcribing = false, dispatching = false, revision = 0;
   let response = null, deferredReply = null, recognitionTiming = {};
   let holding = false, holdPointer = null, voiceBusy = false, utteranceEnded = 0;
   let workUpdates=[], announcedWork=new Set();
+  // Latency of each spoken turn, kept in memory for this call (see voiceTrace.js).
+  const voiceTrace=createVoiceTrace({label:'call'});let turnTrace=null, currentTrace=null, flushQueued=false;
+  // Rolling transcription while the user talks (partialTranscript.js): captions the words as they come and lets the end of
+  // the turn send only a tail, or nothing. Any failure there falls back to the whole clip.
+  const partials=createPartialTranscriber({send:(wav,signal)=>transcribePartial(wav,{signal,model:model.value,backend:acceleration.value}),
+    onText:text=>{if(active&&!microphoneMuted&&text)heard.textContent=`Hearing: ${text}`;}});
+  let bargeIns=0, backchannels=0, utterance={during:false,asked:false};
+  // A call that answers a ring (ringHost.js): the bot opens with the reason it rang. Taken by the first call screen that opens.
+  let ring = null, ringOpening = null;
+  const announceWork=id=>{if(active&&callMode.value==='local'&&!announcedWork.has(id)){announcedWork.add(id);workUpdates.push(id);scheduleFlush();}};
   let endpoints = [];
   // A group call (a room's controller has roomId): each reply names the member who spoke, and on device voices
   // every member gets a different voice. Its summary goes to the room, so "chat" reads "room" in the copy.
@@ -80,22 +144,48 @@ export function agentCall(agent, controller) {
   const conversationKey = `kairos:call-conversation:${agent.id}`;
   const conversation = el('select', {'aria-label':'Conversation model connection'});
   const conversationModel = el('input', {type:'text','aria-label':'Conversation model version',placeholder:'Exact model ID'});
+  // A sign-in needs no version (Claude Code then talks on Haiku, see core/cli_dialogue.py); an API or local model does.
+  const conversationKind = () => endpoints.find(e => e.id === conversation.value)?.kind || '';
+  const needsVersion = () => !isCliKind(conversationKind());
   const modelSuggestions=el('datalist',{id:`call-models-${agent.id}`});conversationModel.setAttribute('list',modelSuggestions.id);
   const workList = el('div', {class:'agent-call-work','aria-label':'Call work'});
   const summaryStatus = el('div', {class:'agent-call-summary',role:'status'});
   const transport = callTransport(controller, record => {
     workList.replaceChildren(...record.jobs.map(job => el('div',{},[el('span',{text:`${job.title}: ${job.status}`}), ...(['ready','running'].includes(job.status)?[el('button',{type:'button',class:'btn quiet',text:'Stop work',onclick:()=>transport.stopWork(job.task_id)})]:[])])));
     if(record.live_error)error.textContent=record.live_error;
-    if(active&&callMode.value==='local')for(const job of record.jobs){if(!['ready','running'].includes(job.status)&&!announcedWork.has(job.task_id)){announcedWork.add(job.task_id);workUpdates.push(job.task_id);scheduleFlush();}}
+    if(active&&callMode.value==='local')for(const job of record.jobs)if(!['ready','running'].includes(job.status))announceWork(job.task_id);
     if(record.ended&&active)hangup();
     if(record.ended) { summaryStatus.textContent = record.summary_state==='saved'?`Call summary saved in ${savedIn}.`:record.summary_state==='failed'?record.summary_error:'Saving call summary?'; }
+    if (record.latency) drawLatency(record.latency);
+  }, event => {
+    if (event.type === 'work' && event.task_id) { announceWork(event.task_id); transport.refresh(); }
+    // Text typed in this conversation during the call (callTyped.js): answered aloud as the next turn.
+    else if (event.type === 'typed' && typeof event.text === 'string' && active && callMode.value === 'local') { texts.push(event.text.slice(0, 2000)); heard.textContent = `You typed: ${event.text.replace(/^\(typed\) /, '')}`; scheduleFlush(); }
+    // The bot asked to end the call (an ask_me_by_call answered; the server already refused it after a question).
+    else if (event.type === 'end' && active) { endWhenQuiet = true; if (state !== 'speaking' && !voiceBusy) setTimeout(() => { if (endWhenQuiet && active && state !== 'speaking' && !voiceBusy) hangup(); }, 1200); }
   });
-  const callMode=el('select',{'aria-label':'Call mode'},[el('option',{value:'local',text:'Local recognition + conversation model'}),...(room?[]:[el('option',{value:'cloud',text:'GPT-Live (paid cloud voice)'})])]);
+  let endWhenQuiet = false, typedUndo = null, firstAudioPending = false, callStartedAt = 0;
+  const callMode=el('select',{'aria-label':'Call mode'},[el('option',{value:'local',text:'Local recognition + conversation model'}),...(room?[]:[el('option',{value:'realtime',text:'Realtime speech-to-speech (your OpenAI, GPT-Live, Grok or Gemini key)'})])]);
   const liveEndpoint=el('select',{'aria-label':'Cloud voice API connection'});
-  const liveVoiceChoice=el('select',{'aria-label':'Cloud voice'},['marin','cedar','coral','sage','ash'].map(name=>el('option',{value:name,text:name})));
+  const liveVoiceChoice=el('select',{'aria-label':'Cloud voice'});
   const paid=el('input',{type:'checkbox','aria-label':'Use paid cloud voice for this call'});
-  const cloudSetup=el('div',{hidden:true,class:'agent-call-cloud-setup'},[el('label',{},[el('span',{text:'OpenAI API connection'}),liveEndpoint]),el('label',{},[el('span',{text:'Live voice'}),liveVoiceChoice]),el('label',{class:'agent-call-consent'},[paid,el('span',{text:'Use paid cloud voice for this call. Audio is sent to OpenAI; voice and backend model usage are billed to your API account.'})])]);
-  const live=liveVoice(next=>{if(!active)return;if(next==='ended'){hangup();return;}setState(next,next==='speaking'?`${agent.name} is speaking. You can interrupt naturally.`:'Listening...');},(role,delta)=>{heard.textContent=(heard.dataset.speaker===role?heard.textContent:`${role}: `)+delta;heard.dataset.speaker=role;},level=>orb.style.setProperty('--word',String(level)),message=>{error.textContent=message;});
+  const consentText=el('span',{text:'Use realtime voice for this call. Audio is sent to the provider you chose and billed to your API account.'});
+  const realtimeChoice=()=>callMode.value==='realtime'?(liveChoicesByMode.realtime||[]).find(e=>e.id===liveEndpoint.value):null;
+  const cloudSetup=el('div',{hidden:true,class:'agent-call-cloud-setup'},[el('label',{},[el('span',{text:'Voice API connection'}),liveEndpoint]),el('label',{},[el('span',{text:'Live voice'}),liveVoiceChoice]),el('label',{class:'agent-call-consent'},[paid,consentText])]);
+  // No realtime connection yet: offer the free Gemini key setup right here (freeVoiceSetup.js).
+  const freeVoice=el('button',{type:'button',class:'btn agent-call-free-voice',text:'Set up free Gemini voice',hidden:true});
+  freeVoice.onclick=async()=>{const {openFreeVoiceSetup}=await import('./freeVoiceSetup.js');openFreeVoiceSetup({onConnected:async()=>{try{const found=await api('/api/agent-calls/realtime-choices',{toast:false});liveChoicesByMode.realtime=Array.isArray(found)?found:[];}catch{}fillLiveChoices();syncModel();}});};
+  const liveCallbacks=[next=>{if(!active)return;if(next==='ended'){hangup();return;}setState(next,next==='speaking'?`${agent.name} is speaking. You can interrupt naturally.`:'Listening...');},(role,delta)=>{heard.textContent=(heard.dataset.speaker===role?heard.textContent:`${role}: `)+delta;heard.dataset.speaker=role;},level=>voiceLevel('--word',String(level)),message=>{error.textContent=message;}];
+  let realtimeInfo=null;
+  const realtimeLive=realtimeVoice(...liveCallbacks,info=>{if(info.work){announceRealtimeWork(info.work);return;}realtimeInfo=info;},{makeContext:options=>{const context=new AudioContext(options);if(!options?.sampleRate)routeContext(context);return context;}});
+  const live={start(...args){realtimeInfo=null;return realtimeLive.start(...args);},muteMicrophone:value=>realtimeLive.muteMicrophone(value),muteAssistant:value=>realtimeLive.muteAssistant(value),stop(){realtimeLive.stop();}};
+  const isCloud=()=>callMode.value==='realtime';
+  let liveChoicesByMode={realtime:[]};
+  function fillLiveChoices(){const choices=liveChoicesByMode[callMode.value]||[];liveEndpoint.replaceChildren(...choices.map(e=>el('option',{value:e.id,text:e.provider?`${e.name} (${e.label})`:e.name})));fillLiveVoices();}
+  function fillLiveVoices(){const choice=liveChoicesByMode.realtime.find(e=>e.id===liveEndpoint.value);liveVoiceChoice.replaceChildren(...(choice?.voices||[]).map(name=>el('option',{value:name,text:name})));if(choice)liveVoiceChoice.value=choice.default_voice;}
+  function announceRealtimeWork(work){transport.refresh();if(work.status!=='running'&&work.task_id)announceWork(work.task_id);}
+  // The call screen shows who is speaking and a running cost estimate (the provider's own bill is the truth).
+  function drawRealtimeCost(seconds){if(callMode.value!=='realtime'||!realtimeInfo)return;if(realtimeInfo.free_tier){timing.textContent=`${realtimeInfo.label} (${realtimeInfo.model}) on your free key: no charge, within Google's free-tier limits`;return;}const cost=seconds/60*realtimeInfo.price_per_minute;timing.textContent=`${realtimeInfo.label} (${realtimeInfo.model}): about $${cost.toFixed(2)} so far, an estimate at $${realtimeInfo.price_per_minute.toFixed(2)} a minute${realtimeInfo.verified?'':'; not yet checked against the live service'}`;}
   const modelKey = `kairos:call-model:v2:${agent.id}`;
   const modeKey = `kairos:call-input:${agent.id}`;
   const heard = el('p', { class: 'agent-call-heard', 'aria-live': 'polite' });
@@ -103,6 +193,8 @@ export function agentCall(agent, controller) {
   const voiceKey = `kairos:agent-voice:${agent.id}`;
   const dialog = el('dialog', { class: 'agent-call', 'aria-label': room ? `Group call in ${agent.name}` : `Voice call with ${agent.name}` });
   dialog.dataset.state = 'setup';
+  // The dialog itself takes focus when it opens, so no key looks selected before the person touches one.
+  dialog.setAttribute('autofocus', ''); dialog.tabIndex = -1;
   const clock = el('time', { class: 'agent-call-clock', text: '00:00' });
   const status = el('div', { class: 'agent-call-status', role: 'status', text: 'Ready when you are' });
   const callMascot = createMascot({ agent, state: 'idle' });
@@ -138,38 +230,57 @@ export function agentCall(agent, controller) {
   const modelBox = el('div', { class: 'agent-call-model', hidden: true }, [el('label', {}, [el('span', { text: 'Speech recognition' }), model])]);
   const download = el('button', { class: 'btn quiet', type: 'button', text: 'Download speech model', hidden: true, onclick: downloadModel });
   const start = el('button', { class: 'btn primary', type: 'submit', text: 'Start call', disabled: true });
-  const setup = el('form', { class: 'agent-call-setup' }, [readiness,
+  // Call settings (one-tap calls, 2026-11-10): pressing Call starts at once with the defaults in callDefaults.js. Every
+  // choice lives in this form, closed until Call settings opens it; Start call there starts with what it shows.
+  const setup = el('form', { class: 'agent-call-setup', hidden: true, 'aria-label': 'Call settings' }, [readiness, freeVoice,
     el('label', {}, [el('span', { text: 'Voice' }), voice]), modelBox,
     el('label', {}, [el('span', { text: 'Input' }), inputMode]),
     el('label', {}, [el('span', { text: 'Recognition processor' }), acceleration]), runtimeSetup, download, start]);
   const neural = voiceSettings(agent, voice, {changed:()=>{if(speech)syncModel();}});
-  setup.prepend(el('label',{},[el('span',{text:'Conversation model'}),conversation]),el('label',{},[el('span',{text:'Model version'}),conversationModel]),el('p',{text:'Choose a fast API or local model for conversation. Your agent keeps its existing work model.'}),neural.node);
+  setup.prepend(el('label',{},[el('span',{text:'Conversation model'}),conversation]),el('label',{},[el('span',{text:'Model version'}),conversationModel]),el('p',{text:'The model the call talks through. Your bot keeps its own model for real work. A connection marked slower takes a few seconds to answer.'}),neural.node);
   setup.prepend(el('label',{},[el('span',{text:'Call mode'}),callMode]),cloudSetup);
-  callMode.onchange=()=>{cloudSetup.hidden=callMode.value!=='cloud';syncModel();};paid.onchange=syncModel;liveEndpoint.onchange=syncModel;
-  conversation.onchange = () => { conversationModel.value=endpoints.find(e=>e.id===conversation.value)?.model||''; saveConversation();loadConversationModels(); };
+  callMode.onchange=()=>{cloudSetup.hidden=!isCloud();fillLiveChoices();if(isCloud())paid.checked=consented();syncModel();};
+  paid.onchange=()=>{remember(paid.checked);syncModel();};liveEndpoint.onchange=()=>{fillLiveVoices();paid.checked=consented();syncModel();};
+  // Paid realtime voice is agreed once per bot and connection (callDefaults.js consentKey), never assumed.
+  const consented=()=>{try{return !!liveEndpoint.value&&localStorage.getItem(consentKey(agent.id,liveEndpoint.value))==='yes';}catch{return false;}};
+  const remember=yes=>{try{if(!liveEndpoint.value)return;if(yes)localStorage.setItem(consentKey(agent.id,liveEndpoint.value),'yes');else localStorage.removeItem(consentKey(agent.id,liveEndpoint.value));}catch{}};
+  conversation.onchange = () => { const chosen=endpoints.find(e=>e.id===conversation.value); conversationModel.value=chosen?.kind==='claude_cli'?'':chosen?.model||''; conversationModel.placeholder=chosen?.kind==='claude_cli'?'Haiku unless you type a model ID':'Exact model ID'; saveConversation();loadConversationModels(); };
   setup.append(modelSuggestions);
   async function loadConversationModels(){const ident=conversation.value;modelSuggestions.replaceChildren();if(!ident)return;try{const models=await api(`/api/models/${encodeURIComponent(ident)}/catalog`);if(conversation.value===ident)modelSuggestions.replaceChildren(...models.map(m=>el('option',{value:m.id,label:m.label||m.id})));}catch{}}
   conversationModel.onchange = saveConversation;
   function saveConversation(){try{localStorage.setItem(conversationKey,JSON.stringify({endpoint:conversation.value,model:conversationModel.value}));}catch{}syncModel();}
   const action = (title, click, cls = '') => el('button', { type: 'button', class: `btn quiet agent-call-action ${cls}`, text: title, onclick: click });
-  const assistant = action('Mute assistant', () => {
-    assistantMuted = !assistantMuted; assistant.setAttribute('aria-pressed', String(assistantMuted));
-    assistant.textContent = assistantMuted ? 'Unmute assistant' : 'Mute assistant';
-    if(callMode.value==='cloud')live.muteAssistant(assistantMuted);
+  // The three round keys (call screen redesign, 2026-11-10): Speaker (the bot's voice on or off), Mute (your
+  // microphone) and Hang up. Everything else lives in the More sheet.
+  const key = (name, label, click, cls = '') => {
+    const node = el('button', { type: 'button', class: `agent-call-key ${cls}`, 'data-call': name, 'aria-label': label, onclick: click });
+    node.append(el('span', { class: 'agent-call-key-disc' }), el('span', { class: 'agent-call-key-label', text: label }));
+    return node;
+  };
+  const keyFace = (node, icon, caption) => { node.firstChild.replaceChildren(callIcon(icon, 28)); node.lastChild.textContent = caption; };
+  const assistant = key('speaker', 'Speaker', () => {
+    assistantMuted = !assistantMuted; paintKeys();
+    if(isCloud())live.muteAssistant(assistantMuted);
     if (assistantMuted && state === 'speaking') { stopPlayback(); listen(); }
   });
-  const microphone = action('Mute microphone', () => setMicrophoneMuted(!microphoneMuted));
-  assistant.setAttribute('aria-pressed', 'false'); microphone.setAttribute('aria-pressed', 'false');
-  const controls = el('div', { class: 'agent-call-controls', hidden: true }, [assistant, microphone,
-    action('End call', () => hangup(), 'is-end'), action('Interrupt', interrupt)]);
+  const microphone = key('mute', 'Mute', () => setMicrophoneMuted(!microphoneMuted));
+  const hangupKey = key('hangup', 'End call', () => hangup(), 'is-end');
+  function paintKeys() {
+    assistant.setAttribute('aria-pressed', String(!assistantMuted)); keyFace(assistant, assistantMuted ? 'speakerOff' : 'speaker', assistantMuted ? 'Speaker off' : 'Speaker');
+    microphone.setAttribute('aria-pressed', String(microphoneMuted)); keyFace(microphone, microphoneMuted ? 'micOff' : 'mic', microphoneMuted ? 'Muted' : 'Mute');
+    keyFace(hangupKey, 'hangup', active ? 'End call' : 'Close');
+    hangupKey.setAttribute('aria-label', active ? 'End call' : 'Close');
+    assistant.disabled = microphone.disabled = !active;
+  }
+  const controls = el('div', { class: 'agent-call-controls' }, [assistant, microphone, hangupKey]);
+  const interruptButton = action('Interrupt', interrupt);
   function interrupt() {
-      if(callMode.value==='cloud'){toast('Speak to interrupt the live conversation. Delegated work keeps running.');return;}
-      transport.interrupt(); voiceBusy=false;
+      if(isCloud()){toast('Speak to interrupt the live conversation. Delegated work keeps running.');return;}
+      transport.interrupt(false, state === 'speaking' || voiceBusy ? speaker.heard() : null); voiceBusy=false; partials.cancel();
       revision++; pending?.abort(); audioQueue = []; texts = []; deferredReply = null; speechActive = false;
-      cancelHold(); recorder?.setEnabled(false); stopPlayback(); listen();
+      cancelHold(); recorder?.setEnabled(false); stopPlayback(); listen(); scheduleFlush();
   }
   const hold = action('Hold to talk', () => {}, 'agent-call-hold');
-  controls.append(hold);
   hold.hidden = true; hold.setAttribute('aria-pressed', 'false');
   const holdHint = el('p', { class: 'agent-call-hold-hint', text: 'Hold the button or F9. Release to send. You can pause within a sentence.', hidden: true });
   function cancelHold() { holding = false; holdPointer = null; hold.setAttribute('aria-pressed', 'false'); hold.textContent = 'Hold to talk'; recorder?.cancelHold(); }
@@ -190,104 +301,329 @@ export function agentCall(agent, controller) {
   dialog.addEventListener('keydown', keyDown); dialog.addEventListener('keyup', keyUp); window.addEventListener('blur', loseFocus);
   document.addEventListener('visibilitychange', visibilityChanged);
   function visibilityChanged() { if (document.hidden) loseFocus(); }
-  const chat = action('Chat', () => { if (!active) { hangup(); return; } minimize(); });
-  const close = action('Close', () => hangup());
-  dialog.append(el('header', { class: 'agent-call-header' }, [clock,
-    el('div', { class: 'agent-call-tabs' }, [chat, el('span', { text: 'Voice', 'aria-current': 'page' })]), close]),
-    el('div', { class: 'agent-call-scene' }, [orb, el('h1', { text: agent.name }), status]), engineStatus, heard, timing, setup, error, controls, holdHint, workList, summaryStatus,
-    el('p', { class: 'agent-call-privacy', text: `Recognition stays on this device. Dialogue goes to your selected conversation model. Only a summary is saved in ${savedIn} after the call.` }));
+  // Back to chat (More): the call shrinks to its pill and the bot's conversation opens.
+  const chat = action('Back to chat', () => { if (!active) { hangup(); goChat(); return; } minimize().then(() => { if (!chatVisible()) goChat(); }); });
+  const minimizer = el('button', { type: 'button', class: 'agent-call-minimize', 'aria-label': 'Minimize call', title: 'Minimize call', onclick: () => { if (!active) { hangup(); return; } minimize(); } }, [callIcon('minimize', 26)]);
+  // One plain line: a fallback the call made for you (notice), or the one thing that stops it, with its fix (blocker).
+  const notice = el('p', { class: 'agent-call-notice', role: 'status', hidden: true });
+  const blockerText = el('p', { role: 'alert' });
+  const blockerAction = el('button', { type: 'button', class: 'btn primary agent-call-blocker-action' });
+  const blocker = el('div', { class: 'agent-call-blocker', hidden: true }, [blockerText, blockerAction]);
+  // One tap to start (2026-11-11, David's phone: a ring answered from its notification gave a dead call). When the call's
+  // audio is locked (no fresh tap on this page), the call waits here with one big key instead of sitting silent; the tap
+  // starts the voice and the microphone inside the touch, which is what a phone needs.
+  const gateLabel = el('span', { class: 'agent-call-key-label' });
+  const gateDisc = el('span', { class: 'agent-call-key-disc', 'aria-hidden': 'true' }); gateDisc.innerHTML = PHONE_SVG;
+  const gateButton = el('button', { type: 'button', class: 'agent-call-key agent-call-gate-key', 'data-call': 'answer' }, [gateDisc, gateLabel]);
+  const gate = el('div', { class: 'agent-call-gate', hidden: true }, [gateButton, el('p', { text: 'One tap lets Kairos use your microphone and speaker.' })]);
+  const settingsToggle = el('button', { type: 'button', class: 'agent-call-action agent-call-settings-toggle', text: 'Call settings', 'aria-expanded': 'false', onclick: () => {
+    // In a live call the settings in use cannot change underneath it: this ends the call and opens them here.
+    if (active) { hangup({ keepOpen: true }); say1('Call ended. Change what you need, then press Start call.'); showSettings(true); return; }
+    showSettings(setup.hidden);
+  } });
+  // -- The call screen (2026-11-10, David: "more like" a phone's audio call, with the bot's animated mascot) -------------
+  // One centred column on a dark ground: the call kind, the mascot in a round avatar, the name, the timer, level bars
+  // for whoever is speaking, and three round keys. Minimize (top left) shrinks the call to its pill (botsCallBar.js);
+  // every other action lives in the More sheet (top right, or a swipe up), never on the main view.
+  const kind = el('p', { class: 'agent-call-kind' });
+  const sheetId = `agent-call-sheet-${String(agent.id).replace(/[^a-z0-9_-]/gi, '')}`;
+  const moreToggle = el('button', { type: 'button', class: 'agent-call-more-toggle', 'aria-label': 'More call options', title: 'More', 'aria-expanded': 'false', 'aria-controls': sheetId, onclick: () => openSheet(sheet.hidden) }, [callIcon('more', 26)]);
+  const meter = el('div', { class: 'agent-call-meter', 'aria-hidden': 'true' }, Array.from({ length: 5 }, () => el('i')));
   const membersLine = el('p', { class: 'agent-call-members' });
   const drawMembers = () => { membersLine.textContent = `With ${room.memberIds().map(id => room.memberName(id)).join(', ')}. Say a name to choose who answers.`; };
-  if (room) { drawMembers(); dialog.querySelector('.agent-call-scene').append(membersLine); }
+  const ringNote = el('p', { class: 'agent-call-ring', role: 'status', hidden: true });
+  const outputs = el('select', { 'aria-label': 'Audio output' });
+  const outputBox = el('label', { class: 'agent-call-output', hidden: true }, [el('span', { text: 'Audio output' }), outputs]);
+  outputs.onchange = () => chooseOutput(outputs.value);
+  async function drawOutputs() {
+    if (!outputSupported()) { outputBox.hidden = true; return; }
+    const found = await listOutputs();
+    outputBox.hidden = found.length < 2;
+    outputs.replaceChildren(el('option', { value: '', text: 'System default' }), ...found.map(d => el('option', { value: d.id, text: d.label })));
+    outputs.value = found.some(d => d.id === chosenOutput()) ? chosenOutput() : '';
+  }
+  // Per-call latency (Hermes audit): first audio after pick-up, and how soon replies began, as the server keeps them.
+  const latencyLine = el('p', { class: 'agent-call-latency', role: 'status', hidden: true });
+  const transcript = el('section', { class: 'agent-call-transcript', 'aria-label': 'Live transcript' }, [el('h2', { text: 'Live transcript' }), heard, timing, latencyLine, engineStatus]);
+  const privacy = el('p', { class: 'agent-call-privacy', text: `Recognition stays on this device. Dialogue goes to your selected conversation model. A summary and the transcript are saved in ${savedIn} after the call.` });
+  const sheet = el('section', { class: 'agent-call-sheet', id: sheetId, hidden: true, 'aria-label': 'More call options' }, [
+    el('div', { class: 'agent-call-sheet-grab', 'aria-hidden': 'true' }),
+    el('div', { class: 'agent-call-sheet-actions' }, [chat, interruptButton, hold, settingsToggle]), holdHint, outputBox,
+    transcript, membersLine, workList, summaryStatus, setup, privacy]);
+  for (const [name, node] of [['chat', chat], ['interrupt', interruptButton], ['hold', hold], ['settings', settingsToggle]]) node.dataset.call = name;
+  const scene = el('div', { class: 'agent-call-scene' }, [el('div', { class: 'agent-call-avatar' }, [orb]), el('h1', { text: agent.name }), clock, meter, status, ringNote, gate, notice, blocker, error]);
+  dialog.append(el('header', { class: 'agent-call-top' }, [minimizer, kind, moreToggle]), scene, sheet, controls);
+  if (room) drawMembers();
   document.body.append(dialog);
+  // The bot's face for its ring notifications (ringFaces.js keeps a small picture of its Kip on this device).
+  if (!room) import('./ringFaces.js').then(module => module.rememberFace(agent)).catch(() => {});
+  function drawLatency(view) {
+    if (!view) return;
+    const parts = [];
+    if (view.first_audio_ms != null) parts.push(`First audio ${view.first_audio_ms} ms after pick-up`);
+    if (view.turns) parts.push(`replies began ${view.median_gap_ms} ms after you stopped (median of ${view.turns}), slowest ${view.longest_gap_ms} ms`);
+    latencyLine.textContent = parts.length ? `Call latency: ${parts.join('; ')}.` : ''; latencyLine.hidden = !parts.length;
+  }
+  function openSheet(open) {
+    sheet.hidden = !open; moreToggle.setAttribute('aria-expanded', String(open));
+    if (open) { dialog.dataset.sheet = 'open'; drawOutputs(); } else delete dialog.dataset.sheet;
+  }
+  // Swipe up on the scene opens More; swipe down on the sheet's grab closes it. A press on a button is never a swipe.
+  let swipe = null;
+  dialog.addEventListener('pointerdown', event => { if (event.target.closest('select,input,textarea') || event.button !== 0) return; if (event.target.closest('.agent-call-scene,.agent-call-sheet-grab') && !event.target.closest('button')) swipe = { y: event.clientY, id: event.pointerId }; });
+  dialog.addEventListener('pointerup', event => {
+    if (!swipe || swipe.id !== event.pointerId) return;
+    const dy = event.clientY - swipe.y; swipe = null;
+    if (dy < -48 && sheet.hidden) openSheet(true); else if (dy > 48 && !sheet.hidden) openSheet(false);
+  });
+  dialog.addEventListener('pointercancel', () => { swipe = null; });
+  // Levels: the mascot reads --level (you) and --word (the bot) by inheritance, the bars and the pill read the same.
+  function voiceLevel(name, value) { orb.style.setProperty(name, value); scene.style.setProperty(name, value); callBar?.level(name, value); }
+  const kindText = () => room ? 'Group call' : isCloud() ? (realtimeChoice()?.provider === 'openai_live' ? 'GPT-Live call' : 'Realtime voice') : 'Kairos call';
+  paintKeys(); kind.textContent = kindText();
   const button = el('button', { type: 'button', class: 'agent-call-open btn quiet', 'aria-label': `Call ${agent.name}`, title: `Call ${agent.name}`, text: 'Call', onclick: async () => {
     if (disposed) return;
     if (room) drawMembers();
-    dialog.showModal();
-    if (active) return;
-    error.textContent = ''; await loadSetup();
+    if (active) { restore(); return; }
+    // Inside the tap: start the bot's voice now, so a phone lets it play once the call is ready (a ring answered with no
+    // tap comes here too; its audio stays locked and the call asks for one tap).
+    primeAudio();
+    if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); }
+    if (starting || preparingVoice) return;
+    error.textContent = ''; hideGate(); showSettings(false); openSheet(false); clearLines();
+    setState('preparing', `Calling ${agent.name}...`);
+    if (await loadSetup()) autoStart();
   } });
+  // -- One-tap start ------------------------------------------------------------------------------------------------
+  let autoRun = 0, preparingVoice = false;
+  function clearLines() { notice.hidden = true; notice.textContent = ''; blocker.hidden = true; blockerText.textContent = ''; }
+  function say1(text) { notice.textContent = text; notice.hidden = !text; }
+  function block(text, label, fix) {
+    hideGate();
+    // The fix is a tap, so it also unlocks the call's audio (a refused microphone on a phone is often a missing tap).
+    blockerText.textContent = text; blockerAction.textContent = label; blockerAction.onclick = () => { primeAudio(true); fix(); }; blocker.hidden = false;
+    setState('setup', 'Not connected yet');
+  }
+  // Unlock the call's audio inside a tap: the bot's voice (its AudioContext) always; with `full`, the device voice too,
+  // which on a phone speaks only after one line was started inside a tap (an empty, silent one here).
+  function primeAudio(full = false) {
+    try { localSpeaker.unlock(); } catch { /* no Web Audio in this window: the call says so when it starts */ }
+    if (full && neural.selection().provider !== 'neural' && isSpeechOutputSupported()) {
+      try { const line = new SpeechSynthesisUtterance(''); line.volume = 0; window.speechSynthesis.speak(line); } catch { /* optional */ }
+    }
+  }
+  // The bot's voice must be able to play before the call goes to the server. resume() can wait for a tap forever (WebKit)
+  // or be refused (NotAllowedError); either way, after AUDIO_WAIT_MS the call asks for one tap instead of hanging.
+  async function prepareAudio() {
+    const ready = localSpeaker.prepare().then(() => true, () => false);
+    const started = await Promise.race([ready, new Promise(resolve => setTimeout(() => resolve(false), AUDIO_WAIT_MS))]);
+    if (!started || localSpeaker.state !== 'running') throw Object.assign(new Error('Tap to start the call.'), { name: 'AudioLocked' });
+  }
+  function showGate() {
+    const answering = !!ringOpening;
+    gateLabel.textContent = answering ? 'Answer' : 'Tap to start';
+    gateButton.setAttribute('aria-label', answering ? `Answer ${agent.name}` : `Start the call with ${agent.name}`);
+    blocker.hidden = true; gate.hidden = false; dialog.dataset.gate = 'open';
+    setState('setup', answering ? 'Tap Answer to start the call.' : 'Tap to start the call.');
+    gateButton.focus({ preventScroll: true });
+  }
+  function hideGate() { gate.hidden = true; delete dialog.dataset.gate; }
+  gateButton.onclick = () => {
+    if (active || starting || disposed) return;
+    hideGate(); primeAudio(true); error.textContent = '';
+    setState('preparing', `Calling ${agent.name}...`); autoStart();
+  };
+  function showSettings(open) {
+    setup.hidden = !open; settingsToggle.setAttribute('aria-expanded', String(open));
+    settingsToggle.textContent = open ? 'Hide call settings' : 'Call settings';
+    if (open) { openSheet(true); dialog.dataset.settings = 'open'; autoRun++; blocker.hidden = true; if (!starting && !active) setState('setup', 'Ready when you are'); syncModel(); }
+    else delete dialog.dataset.settings;
+  }
+  const goSettings = section => { hangup(); document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'settings', section } })); };
+  // Pressing Call: the defaults are already chosen (loadSetup); this clears what would stop the call, then starts it.
+  async function autoStart() {
+    const mine = ++autoRun, token = epoch;
+    const stale = () => mine !== autoRun || token !== epoch || disposed || !dialog.open || active || starting;
+    if (stale()) return;
+    if (!endpoints.length) { block('Calls need a model to talk to. Add one, then call again.', 'Add a model', () => goSettings('add-models')); return; }
+    if (isCloud()) {
+      if (!paid.checked) {
+        const choice = realtimeChoice();
+        const line = choice?.free_tier ? `Realtime voice sends your audio to Google on your free Gemini key. There is no charge within Google's free limits.`
+          : choice?.provider === 'openai_live' ? 'GPT-Live sends your audio to OpenAI on your key, about $0.05 a minute.'
+          : `Realtime voice sends your audio to ${choice?.label || 'the provider you chose'} and bills your API account by the minute.`;
+        block(line, 'Continue', () => { remember(true); paid.checked = true; blocker.hidden = true; setState('preparing', `Calling ${agent.name}...`); autoStart(); });
+        return;
+      }
+    } else {
+      if (!isCallRecordingSupported()) { block('This window cannot use a microphone. Open Kairos in the desktop app to call.', 'Try again', () => { blocker.hidden = true; autoStart(); }); return; }
+      if (!speech?.engine_available) { block('Voice recognition is missing from this copy of Kairos. Update Kairos to call.', 'Call settings', () => showSettings(true)); return; }
+      if (!speech.models?.find(item => item.name === model.value)?.downloaded) {
+        const ready = await getVoiceReady();
+        if (stale()) return;
+        if (!ready) return;
+      }
+      if (!neural.ready()) neural.use({ provider: 'device' });
+      if (neural.selection().provider === 'device' && (!isSpeechOutputSupported() || !voices.length)) {
+        block('This device has no voice to speak with. Add one in your system speech settings, then call again.', 'Call settings', () => showSettings(true)); return;
+      }
+    }
+    await beginCall();
+  }
+  // No speech model on this device yet: download the call's default once, saying so in one line, then carry on.
+  async function getVoiceReady() {
+    const name = model.value, token = epoch;
+    preparingVoice = true; setState('preparing', 'Getting voice ready, one time only');
+    try {
+      await api(`/api/speech/models/${encodeURIComponent(name)}/download`, { method: 'POST', toast: false });
+      for (;;) {
+        if (disposed || token !== epoch || !dialog.open) return false;
+        const progress = await api(`/api/speech/models/${encodeURIComponent(name)}/progress`, { toast: false });
+        if (progress.error) throw new Error('The voice download stopped.');
+        if (progress.done) break;
+        if (state === 'preparing') status.textContent = progress.total ? `Getting voice ready, one time only (${Math.round(progress.completed / progress.total * 100)}%)` : 'Getting voice ready, one time only';
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+      refreshSpeechStatus();
+      preparingVoice = false;
+      return await loadSetup();
+    } catch (problem) {
+      if (!disposed && token === epoch) block(`${problem.message || 'The voice download stopped.'} Check your internet connection.`, 'Try again', () => { blocker.hidden = true; autoStart(); });
+      return false;
+    } finally { preparingVoice = false; }
+  }
+  // Answering a ring (ringHost.js) opens this call screen with the reason it rang; the bot says it first.
+  const adoptRing = () => {
+    const found = takePendingRing(agent.id);
+    if (!found || active || disposed) return;
+    ring = found; ringOpening = found.id; ringNote.textContent = `${agent.name} is calling: ${found.reason}`; ringNote.hidden = false;
+    // Answering goes straight into the call, like pressing Call.
+    button.click();
+  };
+  document.addEventListener('kairos:ring-answered', adoptRing);
+  setTimeout(adoptRing, 0);
   // Phone (Kairos Mobile v2): the call button is a round phone icon; the word stays for a desktop.
-  const callIcon = el('span', { class: 'agent-call-open-icon', 'aria-hidden': 'true' });
-  callIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>';
-  button.replaceChildren(callIcon, el('span', { class: 'agent-call-open-label', text: 'Call' }));
+  const openIcon = el('span', { class: 'agent-call-open-icon', 'aria-hidden': 'true' });
+  openIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>';
+  // A caller that draws its own Call icon (the Bots composer's waveform, 2026-11-30) hands it in; everyone else keeps the phone.
+  if (controller.openIcon) openIcon.replaceChildren(controller.openIcon());
+  button.replaceChildren(openIcon, el('span', { class: 'agent-call-open-label', text: 'Call' }));
   const speakerOptions = {
-    onLevel:level=>{if(active&&state==='speaking')orb.style.setProperty('--word',String(level));},
+    onContext: routeContext,   // the Kairos Voice plays on the chosen audio output (callOutput.js)
+    onSentenceReady: () => { voiceTrace.mark(currentTrace, 'first_sentence'); },
+    onSentenceStart: index => { voiceTrace.sentenceStart(currentTrace); if (index > 0) drawTiming(); },
+    onLevel:level=>{if(active&&state==='speaking')voiceLevel('--word',String(level));},
     getVoice: () => {
       const chosen = voices.find(item => item.name === voice.value) || resolveVoice(voices);
       if (!room || !speaking || !voices.length) return chosen;
       const at = Math.max(0, room.memberIds().indexOf(speaking.id)), base = Math.max(0, voices.indexOf(chosen));
       return voices[(base + at) % voices.length];
     },
-    onStart: () => { if (active) { setState('speaking', `${who()} is speaking. Interrupt to speak.`); if (response && response.first_audio_ms == null) { response.first_audio_ms=Math.round(performance.now()-response.submitted); response.end_to_audio_ms=utteranceEnded?Math.round(performance.now()-utteranceEnded):null; drawTiming();if(transport.record&&response.end_to_audio_ms!=null)api(`/api/agent-calls/${transport.record.id}/timing`,{method:'POST',toast:false,body:JSON.stringify({end_to_audio_ms:response.end_to_audio_ms,first_audio_ms:response.first_audio_ms})}).catch(()=>{}); } } },
-    onEnd: () => { if (readingTyped) { readingTyped = false; if (callMode.value === 'cloud') live.muteMicrophone(microphoneMuted); } if (active && state === 'speaking') { if(voiceBusy)setState('thinking',`${who()} is finishing the reply...`);else listen(); scheduleFlush(); } },
+    onStart: () => { if (active) { setState('speaking', `${who()} is speaking. Interrupt to speak.`);
+      const sinceStart = firstAudioPending ? Math.round(performance.now() - callStartedAt) : null; firstAudioPending = false;
+      let report = sinceStart != null ? { since_start_ms: sinceStart } : null;
+      if (response && response.first_audio_ms == null) { response.first_audio_ms=Math.round(performance.now()-response.submitted); response.end_to_audio_ms=utteranceEnded?Math.round(performance.now()-utteranceEnded):null; drawTiming();if(response.end_to_audio_ms!=null)report={...(report||{}),end_to_audio_ms:response.end_to_audio_ms,first_audio_ms:response.first_audio_ms,trace:voiceTrace.offsets(currentTrace)}; }
+      if(transport.record&&report)api(`/api/agent-calls/${transport.record.id}/timing`,{method:'POST',toast:false,body:JSON.stringify(report)}).then(reply=>drawLatency(reply?.latency)).catch(()=>{}); } },
+    onEnd: () => { voiceTrace.report(currentTrace); if (readingTyped) { readingTyped = false; if (isCloud()) live.muteMicrophone(microphoneMuted); } if (active && state === 'speaking') { if(voiceBusy)setState('thinking',`${who()} is finishing the reply...`);else listen(); scheduleFlush(); } if (endWhenQuiet && active && !voiceBusy) setTimeout(() => { if (endWhenQuiet && active && state !== 'speaking' && !voiceBusy) hangup(); }, 400); },
     onBoundary: () => {
       // OS speech exposes word timing, not its PCM amplitude. This pulse
       // follows real word events; microphone energy is measured separately.
       if (!active || state !== 'speaking') return;
-      orb.style.setProperty('--word', '1'); clearTimeout(wordTimer);
-      wordTimer = setTimeout(() => orb.style.setProperty('--word', '0'), 180);
+      voiceLevel('--word', '1'); clearTimeout(wordTimer);
+      wordTimer = setTimeout(() => voiceLevel('--word', '0'), 180);
     },
     onError: () => { if (active) { error.textContent = 'Voice playback failed. Check the selected device voice or mute the assistant to continue.'; if (readingTyped) { stopPlayback(); listen(); } } },
   };
   const deviceSpeaker=createSpeaker(speakerOptions), localSpeaker=neuralSpeaker(speakerOptions,neural.selection);
   const selectedSpeaker=()=>neural.selection().provider==='neural'?localSpeaker:deviceSpeaker;
-  const speaker={reset:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().reset();},feed:text=>{selectedSpeaker().feed(text);clearTimeout(speechFlushTimer);speechFlushTimer=setTimeout(()=>selectedSpeaker().flushSentence(),100);},finish:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().finish();},cancel:()=>{clearTimeout(speechFlushTimer);deviceSpeaker.cancel();localSpeaker.cancel();}};
+  const speaker={reset:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().reset();},feed:text=>{selectedSpeaker().feed(text);clearTimeout(speechFlushTimer);speechFlushTimer=setTimeout(()=>selectedSpeaker().flushSentence(),100);},finish:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().finish();},cancel:()=>{clearTimeout(speechFlushTimer);deviceSpeaker.cancel();localSpeaker.cancel();},
+    pause:()=>selectedSpeaker().pause?.(),resume:()=>selectedSpeaker().resume?.(),heard:()=>selectedSpeaker().heard?.()||[]};
+  // No thinking filler ("Mm, let me think.", removed 2026-11-11): the call stays quiet until the answer's first sentence.
   const preview=el('button',{type:'button',class:'btn quiet',text:'Preview voice',onclick:async()=>{try{await localSpeaker.prepare();speaker.reset();speaker.feed(`Hi, I'm ${agent.name}. How can I help today?`);speaker.finish();}catch(problem){error.textContent=problem.message;}}});
   setup.insertBefore(preview,modelBox);
   voice.onchange = () => { try { localStorage.setItem(voiceKey, voice.value); } catch {} };
   function setState(next, text) {
-    state = next; dialog.dataset.state = next; status.textContent = text;
+    state = next; dialog.dataset.state = next; status.textContent = text; kind.textContent = kindText();
+    meter.dataset.who = next === 'speaking' ? 'bot' : next === 'listening' && !microphoneMuted ? 'you' : '';
     if (['speaking', 'thinking', 'transcribing'].includes(next)) lastActivity = Date.now();
     emitState();
     callMascot.setAttribute('state', CALL_MASCOT[next] || 'idle');
-    if (next !== 'listening') orb.style.setProperty('--level', '0');
-    if (next !== 'speaking') orb.style.setProperty('--word', '0');
-    recorder?.setEnabled(active && !microphoneMuted && !['speaking', 'paused', 'preparing', 'setup'].includes(next));
+    if (next !== 'listening') voiceLevel('--level', '0');
+    if (next !== 'speaking') voiceLevel('--word', '0');
+    applyMicrophone(next);
+  }
+  // The microphone is on in every state but speaking/paused/preparing/setup. While Kairos SPEAKS (local, automatic input) it
+  // stays open in barge-in mode instead: echo-cancelled capture that only watches for the user's voice over the echo
+  // (speechSegments.js BargeIn) and interrupts. Hold-to-talk stays deaf while speaking: pressing the button already interrupts.
+  function applyMicrophone(at = state) {
+    const duplex = active && !microphoneMuted && at === 'speaking' && callMode.value === 'local' && inputMode.value === 'automatic';
+    recorder?.setEnabled(active && !microphoneMuted && (duplex || !['speaking', 'paused', 'preparing', 'setup'].includes(at)), duplex);
   }
   async function loadSetup() {
     const token = epoch; start.disabled = true;
     try {
-      const [nextSpeech, available, choices, _, liveChoices, prefs] = await Promise.all([api('/api/speech/status'), whenVoicesReady(), api('/api/agent-calls/choices'), neural.load(), api('/api/agent-calls/live-choices'), api('/api/bot-voice/live-settings', { toast: false }).catch(() => null)]);
-      if (disposed || epoch !== token || active || !dialog.open) return;
-      liveEndpoint.replaceChildren(...liveChoices.map(e=>el('option',{value:e.id,text:e.name})));
-      if (prefs) { livePrefs = prefs; liveVoiceChoice.value = prefs.voice; }
-      if (agent.call_mode === 'live' && liveChoices.length) { callMode.value = 'cloud'; cloudSetup.hidden = false; }
-      else if (agent.call_mode === 'turns') { callMode.value = 'local'; cloudSetup.hidden = true; }
-      if (agent.voice_id) {
-        const profile = neural.node.querySelector('[aria-label="Neural voice profile"]');
-        const provider = neural.node.querySelector('[aria-label="Voice provider"]');
-        if ([...profile.options].some(option => option.value === agent.voice_id)) {
-          profile.value = agent.voice_id; provider.value = 'neural'; profile.dispatchEvent(new Event('change'));
-        }
+      const [nextSpeech, available, choices, _, prefs, realtimeChoices, realtimePrefs, voiceSetting] = await Promise.all([api('/api/speech/status'), whenVoicesReady(), api('/api/agent-calls/choices'), neural.load(), api('/api/bot-voice/live-settings', { toast: false }).catch(() => null), api('/api/agent-calls/realtime-choices', { toast: false }).catch(() => []), api('/api/agent-calls/realtime-settings', { toast: false }).catch(() => null), api('/api/voice-engines', { toast: false }).catch(() => null)]);
+      if (disposed || epoch !== token || active || !dialog.open) return false;
+      const asList = value => Array.isArray(value) ? value : [];
+      liveChoicesByMode = { realtime: asList(realtimeChoices) };
+      fillLiveChoices();
+      if (prefs) livePrefs = prefs;
+      // Call mode: the bot's own (its panel's Local or Realtime), else the Voice in Settings > Models and voice > Speech and voice (GPT-Live there is a
+      // GPT-Live call). Realtime with no key falls back to Local, said in one line.
+      const mode = pickCallMode(agent, liveChoicesByMode.realtime, !!room, voiceSetting?.choice || '');
+      callMode.value = mode.mode; cloudSetup.hidden = mode.mode !== 'realtime';
+      say1(mode.fellBack && !room ? (mode.source === 'voice' ? 'GPT-Live needs your OpenAI key, so this call uses Kairos Voice.' : 'Realtime voice needs an API key, so this call uses Local.') : '');
+      if (mode.mode === 'realtime') {
+        fillLiveChoices();
+        const mine = (realtimePrefs && typeof realtimePrefs === 'object' && (realtimePrefs.bots?.[agent.id] || realtimePrefs)) || {};
+        // GPT-Live (the Voice, or the older "live" bot mode) is GPT-Live's realtime choice; else the bot's own realtime choice.
+        if (mode.endpoint) { liveEndpoint.value = mode.endpoint; fillLiveVoices(); }
+        else if (mine.endpoint_id && liveChoicesByMode.realtime.some(e => e.id === mine.endpoint_id)) { liveEndpoint.value = mine.endpoint_id; fillLiveVoices(); }
+        if (mine.voice && [...liveVoiceChoice.options].some(o => o.value === mine.voice)) liveVoiceChoice.value = mine.voice;
+        // Choosing GPT-Live in Settings > Models and voice > Speech and voice, beside its price, is the paid consent; a bot's own Realtime asks once.
+        paid.checked = mode.source === 'voice' || consented();
       }
-      endpoints=choices;let savedConversation={};try{savedConversation=JSON.parse(localStorage.getItem(conversationKey)||'{}');}catch{}
-      conversation.replaceChildren(el('option',{value:'',text:'Choose a connection'}),...endpoints.map(e=>el('option',{value:e.id,text:e.name})));
-      conversation.value=endpoints.some(e=>e.id===savedConversation.endpoint)?savedConversation.endpoint:'';conversationModel.value=savedConversation.model||endpoints.find(e=>e.id===conversation.value)?.model||'';
+      // Voice: the bot's saved voice, else Kokoro when it is ready, else the device voice (callDefaults.js pickVoice).
+      neural.use(pickVoice(agent, neural.saved(), neural.catalog()));
+      // Conversation model: last used for this bot if it still exists, else the bot's own connection, else the quickest.
+      endpoints = asList(choices); let savedConversation = {}; try { savedConversation = JSON.parse(localStorage.getItem(conversationKey) || '{}'); } catch {}
+      conversation.replaceChildren(el('option', { value: '', text: 'Choose a connection' }), ...endpoints.map(e => el('option', { value: e.id, text: conversationLabel(e) })));
+      const picked = pickConversation(endpoints, savedConversation, agent);
+      conversation.value = picked?.endpoint || ''; conversationModel.value = picked?.model || '';
+      conversationModel.placeholder = conversationKind() === 'claude_cli' ? 'Haiku unless you type a model ID' : 'Exact model ID';
       loadConversationModels();
       await loadPendingSummaries();
+      if (disposed || epoch !== token || active || !dialog.open) return false;
       start.textContent = 'Start call'; speech = nextSpeech; voices = available.filter(item => item.localService === true);
       let saved = ''; try { saved = localStorage.getItem(voiceKey) || ''; } catch {}
       voice.replaceChildren(...voices.map(item => el('option', { value: item.name, text: `${item.name} (${item.lang})` })));
       voice.value = voices.some(item => item.name === saved) ? saved : resolveVoice(voices)?.name || '';
       voice.disabled = !voices.length;
+      // Speech recognition: a model already on this device, else the call default (downloaded once when the call starts).
       let savedModel = model.value; try { savedModel ||= localStorage.getItem(modelKey) || ''; } catch {}
       model.replaceChildren(...(speech.models || []).map(item => el('option', { value: item.name, text: `${item.label} (${item.size_mb} MB${item.downloaded ? ', ready' : ', download needed'})` })));
-      model.value = (speech.models || []).some(item => item.name === savedModel) ? savedModel : speech.call_model || 'small.en';
+      model.value = pickSpeechModel(speech, savedModel)?.name || speech.call_model || 'small.en';
+      inputMode.value = (() => { try { return localStorage.getItem(modeKey) === 'hold' ? 'hold' : 'automatic'; } catch { return 'automatic'; } })();
       modelBox.hidden = !speech.engine_available;
       runtimeSetup.hidden = !speech.acceleration?.supported;
       runtimeStatus.textContent = speech.acceleration?.configured ? 'Runtime registered. GPU availability is checked when the call starts.' : 'No GPU runtime configured. CPU recognition is available.';
-      neural.sync();syncModel();
+      neural.sync(); syncModel();
+      return true;
     } catch (problem) {
-      if (disposed || token !== epoch) return;
-      error.textContent = problem.message; readiness.textContent = 'Speech could not load.';
+      if (disposed || token !== epoch) return false;
+      readiness.textContent = 'Speech could not load.';
       start.textContent = 'Retry'; start.disabled = false;
+      block('The call could not get ready. Check that Kairos is running, then try again.', 'Try again', async () => { blocker.hidden = true; setState('preparing', `Calling ${agent.name}...`); if (await loadSetup()) autoStart(); });
+      return false;
     }
   }
   function syncModel() {
-    const cloud=callMode.value==='cloud';
+    const cloud=isCloud();
     const privacy=dialog.querySelector('.agent-call-privacy');
-    if(privacy)privacy.textContent=cloud?'Cloud voice sends audio to OpenAI and incurs API charges. Dialogue stays out of chat; a summary is saved afterwards.':`Recognition stays on this device. Dialogue goes to your selected conversation model. Only a summary is saved in ${savedIn} afterwards.`;
+    const free=realtimeChoice()?.free_tier;
+    freeVoice.hidden=!(callMode.value==='realtime'&&!liveEndpoint.value);
+    consentText.textContent=free?'Use realtime voice for this call. Audio is sent to Google on your free Gemini key: no charge within Google\'s free-tier limits, and Google may use it to improve its products.':realtimeChoice()?.provider==='openai_live'?'Use GPT-Live for this call. Audio is sent to OpenAI on your key: about $0.05 a minute, billed per second, and the work it hands to this agent is billed by the agent\'s own model.':'Use realtime voice for this call. Audio is sent to the provider you chose and billed to your API account.';
+    if(privacy)privacy.textContent=callMode.value==='realtime'&&free?'Realtime voice sends your audio, through Kairos, to Google on your free Gemini key. Real work still goes to this agent. A summary and the transcript are saved in chat afterwards.':callMode.value==='realtime'?'Realtime voice sends your audio, through Kairos, to the provider you chose and incurs API charges on your key. Real work still goes to this agent. A summary and the transcript are saved in chat afterwards.':`Recognition stays on this device. Dialogue goes to your selected conversation model. A summary and the transcript are saved in ${savedIn} afterwards.`;
     neural.node.hidden=cloud;preview.hidden=cloud;
     inputMode.closest('label').hidden=cloud;acceleration.closest('label').hidden=cloud;
     modelBox.hidden=cloud||!speech?.engine_available;runtimeSetup.hidden=cloud||!speech?.acceleration?.supported;
@@ -298,13 +634,13 @@ export function agentCall(agent, controller) {
     start.disabled = true;
     if(cloud){
       download.hidden=true;
-      start.disabled=!liveEndpoint.value||!paid.checked||!conversation.value||!conversationModel.value.trim();
-      readiness.textContent=!liveEndpoint.value?'Add an official OpenAI API connection with an API key in Settings > Models.':!conversation.value?'Choose a conversation model below for post-call summaries.':'Cloud voice uses its own recognition and voice. Your selected conversation model generates the summary.';return;
+      start.disabled=!liveEndpoint.value||!paid.checked||!conversation.value||needsVersion()&&!conversationModel.value.trim();
+      readiness.textContent=!liveEndpoint.value?'Add an API connection with a key for OpenAI, xAI or Google in Settings > Models and voice > Models and connections (mark it for realtime voice if its address is custom). An OpenAI key offers both OpenAI Realtime and GPT-Live.':!conversation.value?'Choose a conversation model below for post-call summaries.':'Realtime voice uses its own recognition and voice. Your selected conversation model generates the summary.';return;
     }
     if (!isCallRecordingSupported()) readiness.textContent = 'Calls need microphone access and AudioWorklet support. Use the Kairos desktop app or an up-to-date secure browser.';
     else if (!speech?.engine_available) readiness.textContent = 'Speech recognition is unavailable in this build. Install the latest Kairos runtime to enable calls.';
-    else if (!chosen?.downloaded) readiness.textContent = 'Download the selected speech model below. Nothing downloads automatically.';
-    else if (!conversation.value || !conversationModel.value.trim()) readiness.textContent='Choose a conversation connection and exact model version. Add connections in Settings > Models.';
+    else if (!chosen?.downloaded) readiness.textContent = 'This speech model is not on this device yet. Download it below, or press Call and it downloads once.';
+    else if (!conversation.value || needsVersion() && !conversationModel.value.trim()) readiness.textContent='Choose a conversation connection and its model version. Add connections in Settings > Models and voice > Models and connections.';
     else if (!neural.ready()) readiness.textContent='Connect a local voice server and choose an installed engine and profile.';
     else if (neural.selection().provider==='device' && (!isSpeechOutputSupported() || !voices.length)) readiness.textContent = 'No device voice is available. Add a voice in your operating system Speech settings, then reopen calls.';
     else { readiness.textContent = `${chosen.label} recognition selected. ${chosen.description || 'Ready on this device.'}`; start.disabled = false; }
@@ -332,21 +668,21 @@ export function agentCall(agent, controller) {
     } catch (problem) { if (!disposed && token === epoch) { error.textContent = problem.message; download.disabled = false; model.disabled = false; } }
   }
   function stopPlayback() {
-    clearTimeout(wordTimer); wordTimer = null; orb.style.setProperty('--word', '0');
+    clearTimeout(wordTimer); wordTimer = null; voiceLevel('--word', '0');
     // Change state first so the speaker's cancel callback cannot resume capture.
     if (state === 'speaking') state = 'paused';
     speaker.cancel();
-    if (readingTyped) { readingTyped = false; if (callMode.value === 'cloud') live.muteMicrophone(microphoneMuted); }
+    if (readingTyped) { readingTyped = false; if (isCloud()) live.muteMicrophone(microphoneMuted); }
   }
   async function setMicrophoneMuted(value) {
     microphoneMuted = value;
     emitState();
-    if(callMode.value==='cloud'){live.muteMicrophone(value);microphone.setAttribute('aria-pressed',String(value));microphone.textContent=value?'Unmute microphone':'Mute microphone';return;}
-    microphone.setAttribute('aria-pressed', String(value)); microphone.textContent = value ? 'Unmute microphone' : 'Mute microphone';
-    if (value) { cancelHold(); recorder?.close(); recorder = null; speechActive = false; orb.style.setProperty('--level', '0'); if (state === 'listening') status.textContent = 'Microphone muted'; }
+    if(isCloud()){live.muteMicrophone(value);paintKeys();return;}
+    paintKeys();
+    if (value) { cancelHold(); partials.cancel(); recorder?.close(); recorder = null; speechActive = false; voiceLevel('--level', '0'); if (state === 'listening') status.textContent = 'Microphone muted'; scheduleFlush(); }
     else if (active) {
       try { await openMicrophone(); if (state === 'listening') status.textContent = 'Listening...'; }
-      catch (problem) { microphoneMuted = true; microphone.setAttribute('aria-pressed', 'true'); microphone.textContent = 'Unmute microphone'; error.textContent = problem.message; }
+      catch (problem) { microphoneMuted = true; paintKeys(); error.textContent = problem.message; }
     }
   }
   async function openMicrophone() {
@@ -354,25 +690,52 @@ export function agentCall(agent, controller) {
     const token = epoch;
     const next = createCallRecorder({
       mode: inputMode.value,
-      onLevel: level => { if (active && !microphoneMuted) orb.style.setProperty('--level', String(level)); },
-      onSpeechStart: () => { if (active && !microphoneMuted) { speechActive = true; status.textContent = inputMode.value === 'hold' ? 'Recording your full sentence...' : voiceBusy ? 'Listening to your next sentence...' : 'Listening...'; } },
-      onSegment: (blob, measured) => {
+      onLevel: level => { if (active && !microphoneMuted && state !== 'speaking') voiceLevel('--level', String(level)); },
+      onChunk: pcm => { if (active && !microphoneMuted && epoch === token) partials.push(pcm); },
+      // Smart Turn: at a short pause, ask whether the sentence is finished. No answer (not set up, slow) = today's silence wait.
+      onPause: (id, pcm) => { turnEndpoint.ask(pcm).then(verdict => { if (verdict && active && epoch === token && recorder === next) next.verdict(id, verdict.complete); else if (turnEndpoint.off && recorder === next) next.setSmartTurn(false); }); },
+      onBargeIn: () => { if (epoch === token) bargeIn(); },
+      // A pause that can be taken back: the user's voice just started over Kairos. A nod ("mm-hm") ends before it counts.
+      onBargeDuck: () => { if (epoch === token && active && state === 'speaking') speaker.pause(); },
+      onBargeClear: () => { if (epoch === token) speaker.resume(); },
+      onSpeechStart: () => { if (active && !microphoneMuted) { if (!utterance.during) utterance = { during: state === 'speaking' || state === 'thinking' || voiceBusy, asked: false }; partials.begin(); speechActive = true; status.textContent = inputMode.value === 'hold' ? 'Recording your full sentence...' : voiceBusy ? 'Listening to your next sentence...' : 'Listening...'; } },
+      onSegment: (blob, measured, pcm) => {
         speechActive = false;
+        const spoke = utterance; utterance = { during: false, asked: false };   // whatever this utterance was said over, it is used up
+        const session = partials.take();
         if (inputMode.value === 'hold') { holding = false; hold.setAttribute('aria-pressed', 'false'); hold.textContent = 'Hold to talk'; }
+        if (!active || microphoneMuted || epoch !== token || !blob) session?.cancel();
         if (!active || microphoneMuted || epoch !== token) return;
         if (blob) {
           if (audioQueue.length >= 6) { setMicrophoneMuted(true); error.textContent = 'Speech is arriving faster than recognition can process it. The microphone is muted while the queued sentences finish.'; return; }
           if (measured.limit) error.textContent = 'The 60-second recording limit was reached. Hold again to continue.';
-          utteranceEnded=performance.now()-(measured.endpoint_ms||0); audioQueue.push({ blob, measured, ended:utteranceEnded, revision }); processAudio();
+          utteranceEnded=performance.now()-(measured.endpoint_ms||0);
+          const trace=voiceTrace.begin(utteranceEnded); voiceTrace.mark(trace,'endpoint');
+          audioQueue.push({ blob, measured, ended:utteranceEnded, revision, trace, pcm, session, during: spoke.during, asked: spoke.asked }); processAudio();
         }
         scheduleFlush();
       },
-      onError: problem => { cancelHold(); speechActive = false; microphoneMuted = true; microphone.setAttribute('aria-pressed','true'); microphone.textContent = 'Unmute microphone'; recorder = null; error.textContent = problem.message; if (state === 'listening') status.textContent = 'Microphone stopped'; scheduleFlush(); },
+      onError: problem => { cancelHold(); speechActive = false; microphoneMuted = true; paintKeys(); recorder = null; error.textContent = problem.message; if (state === 'listening') status.textContent = 'Microphone stopped'; scheduleFlush(); },
     });
     recorder = next;
     try { await next.start(); } catch (problem) { next.close(); if (recorder === next) recorder = null; throw problem; }
     if (!active || disposed || epoch !== token || microphoneMuted || recorder !== next) { next.close(); return; }
-    next.setEnabled(!['speaking','paused'].includes(state));
+    if (inputMode.value === 'automatic' && speech?.turn_detect?.ready && !turnEndpoint.off) next.setSmartTurn(true);
+    applyMicrophone();
+  }
+  // The user's voice held for ~250 ms over Kairos speaking (the worklet decided; see speechSegments.js for the thresholds).
+  // Stop the speech now: the speaker's cancel aborts every queued and prefetched sentence, and the server marks the reply
+  // as cut off. The worklet already holds the start of the user's sentence and keeps recording it as a normal utterance.
+  function bargeIn() {
+    if (!active || state !== 'speaking' || callMode.value !== 'local') return;
+    const began = performance.now();
+    bargeIns++; dialog.dataset.bargeIns = String(bargeIns);
+    const heardNow = speaker.heard();
+    utterance = { during: true, asked: endsInQuestion(heardNow) };
+    transport.interrupt(true, heardNow); voiceBusy = false; revision++; pending?.abort(); audioQueue = []; texts = []; deferredReply = null;
+    stopPlayback();
+    speechActive = true; listen();
+    dialog.dataset.bargeStopMs = String(Math.round(performance.now() - began));
   }
   function listen() {
     if (!active) return;
@@ -384,18 +747,35 @@ export function agentCall(agent, controller) {
     if (recognitionTiming.endpoint_ms != null) parts.push(`Pause ${recognitionTiming.endpoint_ms} ms`);
     if(response?.end_to_audio_ms!=null)parts.push(`First audio ${response.end_to_audio_ms} ms after speech`);
     if(response?.first_output_ms!=null)parts.push(`First text ${response.first_output_ms} ms`);
-    if (recognitionTiming.upload_ms != null) parts.push(`Recognition ${recognitionTiming.upload_ms} ms`);
+    if (recognitionTiming.upload_ms != null) parts.push(`Recognition ${recognitionTiming.upload_ms} ms${recognitionTiming.partial ? ` (rolling: ${recognitionTiming.partial})` : ''}`);
     if (response?.reply_ms != null) parts.push(`Agent ${(response.reply_ms/1000).toFixed(1)} s`);
     if (response?.playback_ms != null) parts.push(`Voice ${response.playback_ms} ms`);
-    timing.textContent = parts.join(' / ');
-    dialog.dataset.callTimings = JSON.stringify({ ...recognitionTiming, ...(response || {}) });
+    const stages = voiceTrace.format(response?.trace);
+    timing.textContent = parts.join(' / ') + (stages ? ` | ${stages}` : '');
+    dialog.dataset.callTimings = JSON.stringify({ ...recognitionTiming, ...(response || {}), trace: response?.trace ? voiceTrace.offsets(response.trace) : undefined });
   }
   function showEngine(info) {
-    engineStatus.textContent = `${model.value === 'small.en' ? 'Small' : model.value} / ${info.engine === 'cuda' ? 'GPU accelerated' : 'CPU recognition'}${info.fallback ? ` — ${info.fallback}` : ''}`;
+    engineStatus.textContent = `${model.value === 'small.en' ? 'Small' : model.value} / ${info.engine === 'cuda' ? 'GPU accelerated' : 'CPU recognition'}${info.fallback ? `. ${info.fallback}` : ''}`;
   }
+  // Called from every event that can make a flush possible (an utterance ending, a transcript arriving, speech or a
+  // reply finishing, finished work). It runs at the end of the current event instead of on a 180 ms poll; flushText
+  // itself does not re-arm, so each of those events is the trigger.
   function scheduleFlush() {
-    clearTimeout(flushTimer);
-    if (active) flushTimer = setTimeout(flushText, 180);
+    if (!active || flushQueued) return;
+    flushQueued = true;
+    queueMicrotask(() => { flushQueued = false; flushText(); });
+  }
+  // Final transcript of one finished utterance: the rolling session's text when it has one (nothing to send, or only the
+  // tail), otherwise, or if anything about that goes wrong, the whole clip exactly as before.
+  async function recognize(item, signal, onTiming) {
+    const options = { pcm: true, model: model.value, backend: acceleration.value, signal, onTiming };
+    if (item.session && item.pcm) {
+      try {
+        const rolled = await item.session.finalize(item.pcm, wav => transcribeBlob(wav, options));
+        if (rolled) { item.rolled = rolled.mode; return rolled.text; }
+      } catch (problem) { if (problem.name === 'AbortError') throw problem; }
+    }
+    return transcribeBlob(item.blob, options);
   }
   async function processAudio() {
     if (transcribing || !active) return;
@@ -407,12 +787,16 @@ export function agentCall(agent, controller) {
         if (!voiceBusy) setState('transcribing', 'Transcribing. You can keep speaking...');
         const started = performance.now(); pending = new AbortController();
         try {
-          const text = await transcribeBlob(item.blob, { pcm: true, model: model.value, backend: acceleration.value, signal: pending.signal, onTiming: value => { recognitionTiming = { ...value }; } });
+          voiceTrace.mark(item.trace, 'upload_sent');
+          const text = await recognize(item, pending.signal, value => { recognitionTiming = { ...value }; });
           if (!active || epoch !== callToken || revision !== mine) continue;
-          recognitionTiming = { ...recognitionTiming, ...item.measured, upload_ms: Math.round(performance.now()-started), capture_queue_ms: Math.round(started-item.ended) };
+          voiceTrace.mark(item.trace, 'transcript_back');
+          recognitionTiming = { ...recognitionTiming, ...item.measured, upload_ms: Math.round(performance.now()-started), capture_queue_ms: Math.round(started-item.ended), partial: item.rolled || undefined };
           drawTiming();
+          // A nod over Kairos's voice ("mm-hm", "yeah") is not a turn: nothing is sent, nothing interrupts.
+          if (text.trim() && item.during && isBackchannel(text.trim(), item.asked)) { backchannels++; dialog.dataset.backchannels = String(backchannels); heard.textContent = `Heard (not a turn): ${text.trim()}`; continue; }
           if (text.trim()) {
-            texts.push(text.trim()); heard.textContent = `Heard: ${text.trim()}`;
+            texts.push(text.trim()); turnTrace = item.trace; heard.textContent = `Heard: ${text.trim()}`;
             if (state === 'speaking') { stopPlayback(); listen(); }
           }
         } catch (problem) { if (active && epoch === callToken && mine === revision && problem.name !== 'AbortError') error.textContent = problem.message; }
@@ -426,17 +810,18 @@ export function agentCall(agent, controller) {
   async function flushText() {
     if (!active || disposed) return;
     if (!texts.length && !workUpdates.length && !deferredReply && !transcribing && !audioQueue.length) return;
-    if (speechActive || transcribing || audioQueue.length || dispatching || voiceBusy || state==='speaking') { scheduleFlush(); return; }
+    if (speechActive || transcribing || audioQueue.length || dispatching || voiceBusy || state==='speaking') return;
     if (!texts.length && !workUpdates.length) {
       if (deferredReply) { const text = deferredReply; deferredReply = null; say(text); }
       return;
     }
     const text = texts.join(' '), workId=text?null:workUpdates.shift(); texts = []; deferredReply = null;
+    currentTrace = (text && turnTrace) || voiceTrace.begin(); turnTrace = null; voiceTrace.mark(currentTrace, 'turn_started');
     const token = epoch, mine = revision; dispatching = true;
     try {
       speaking = null;
       setState('thinking', `${room ? 'The room' : agent.name} is thinking. You can keep speaking...`);
-      response = { submitted: performance.now() };
+      response = { submitted: performance.now(), trace: currentTrace };
       voiceBusy=true; speaker.reset();
       let output='', deferred=false;
       const consume = event => {
@@ -446,14 +831,16 @@ export function agentCall(agent, controller) {
         if(event.type==='text') {
           output+=event.delta; heard.textContent=`${who()}: ${output}`;
           if(event.first_output_ms!=null)response.first_output_ms=event.first_output_ms;
+          voiceTrace.mark(currentTrace, 'first_token');
           // If the caller is already continuing, retain the reply until the
           // next utterance can be considered instead of talking over them.
           if(speechActive||transcribing||audioQueue.length||texts.length){deferred=true;stopPlayback();}
           if(!assistantMuted&&!deferred)speaker.feed(event.delta);
         }
+        if(event.type==='notice') { error.textContent=String(event.message||''); return; }
         if(event.type==='done') { response.reply_ms=event.reply_ms; drawTiming(); }
       };
-      if(workId)await transport.update(workId,consume);else await transport.turn(text,consume);
+      if(workId==='ring-opening')await transport.opening(consume);else if(workId)await transport.update(workId,consume);else await transport.turn(text,consume);
       if (!active || epoch !== token || revision !== mine) return;
       voiceBusy=false;
       if(deferred){deferredReply=output;listen();}
@@ -463,32 +850,42 @@ export function agentCall(agent, controller) {
       if (active && epoch === token && revision === mine) {
         if(problem.name!=='AbortError')error.textContent=problem.message; voiceBusy=false; stopPlayback();listen();
       }
-    } finally { dispatching = false;if(epoch===token&&revision===mine)voiceBusy=false;scheduleFlush(); }
+    } finally { dispatching = false;if(epoch===token&&revision===mine){voiceBusy=false;}scheduleFlush(); }
   }
   function say(text) {
     if (!active || assistantMuted || !text?.trim()) { listen(); return; }
+    currentTrace = null;
     setState('speaking', `${who()} is speaking...`);
     try { speaker.reset(); speaker.feed(text); speaker.finish(); }
     catch { stopPlayback(); error.textContent = 'Voice playback failed. Check the selected device voice.'; listen(); }
   }
+  // Start call in Call settings: exactly what the form shows (it asks for a download or a voice instead of choosing one).
   setup.addEventListener('submit', async event => {
     event.preventDefault(); if (active || starting) return;
-    if (ongoingCall?.isActive()) { ongoingCall.restore(); return; }
+    if (notice.textContent.startsWith('Call ended.')) say1('');
     if (callMode.value==='local' && (!speech?.models?.some(item => item.name === model.value && item.downloaded) || !neural.ready() || (neural.selection().provider==='device'&&!voices.length))) { start.textContent = 'Start call'; await loadSetup(); return; }
-    starting = true; start.disabled = true; error.textContent = '';
+    await beginCall();
+  });
+  async function beginCall() {
+    if (active || starting) return;
+    if (ongoingCall?.isActive()) { ongoingCall.restore(); return; }
+    starting = true; settingsToggle.disabled = true; start.disabled = true; error.textContent = ''; blocker.hidden = true;
     const token = ++epoch;
     workUpdates=[];announcedWork=new Set();
     try {
       if (callMode.value==='local'&&!isCallRecordingSupported()) throw new Error('Microphone access is unavailable. Check your device permissions.');
-      if(callMode.value==='cloud'&&(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection))throw new Error('Cloud voice requires a secure browser with WebRTC and microphone access.');
-      await localSpeaker.prepare(); stopPlayback();
-      await transport.start(agent,conversation.value,conversationModel.value.trim());
+      if(isCloud()&&(!navigator.mediaDevices?.getUserMedia||!window.AudioWorkletNode))throw new Error('Realtime voice requires a secure browser with microphone access and AudioWorklet.');
+      await prepareAudio();
+      if (disposed || epoch !== token || !dialog.open) return;
+      stopPlayback();
+      await transport.start(agent,conversation.value,conversationModel.value.trim(),ringOpening);
       if(disposed||epoch!==token||!dialog.open){transport.end();return;}
+      voiceTrace.reset(); partials.reset(); turnTrace = currentTrace = null; bargeIns = 0; backchannels = 0; utterance = { during: false, asked: false }; delete dialog.dataset.bargeIns; delete dialog.dataset.backchannels;
       setState('preparing','Preparing the conversation model...');
       await api(`/api/agent-calls/${transport.record.id}/prepare`,{method:'POST',toast:false});
       if(disposed||epoch!==token||!dialog.open){transport.end();return;}
-      if(callMode.value==='cloud'){
-        setState('preparing','Connecting cloud voice...');active=true;microphoneMuted=false;assistantMuted=false;
+      if(isCloud()){
+        setState('preparing','Connecting realtime voice...');active=true;microphoneMuted=false;assistantMuted=false;
         await live.start(transport.record.id,liveEndpoint.value,liveVoiceChoice.value,paid.checked);
         if(!active||epoch!==token){live.stop();transport.end();return;}
       } else {
@@ -497,29 +894,53 @@ export function agentCall(agent, controller) {
       if (disposed || epoch !== token || !dialog.open) return;
       recognitionTiming = { prepare_ms: ready.prepare_ms }; drawTiming();
       showEngine(ready);
+      if (ready.engine !== 'cuda') partials.disable('cpu'); dialog.dataset.partials = partials.state.disabled || 'on';
       active = true; microphoneMuted = false; assistantMuted = false;
       dialog.dataset.inputMode = inputMode.value;
-      microphone.setAttribute('aria-pressed', 'false'); microphone.textContent = 'Mute microphone'; assistant.setAttribute('aria-pressed', 'false'); assistant.textContent = 'Mute assistant';
+      paintKeys();
       await openMicrophone();
       if (!active || epoch !== token) return;
       }
-      setup.hidden = true; controls.hidden = false; hold.hidden = holdHint.hidden = callMode.value==='cloud'||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore }; listen();
-      timer = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; if (Date.now() - lastActivity > livePrefs.idle_minutes * 60000 && !voiceBusy && !speechActive) hangup(); }, 1000);
-    } catch (problem) { if (epoch === token) { active = false; live.stop();transport.end();recorder?.close(); recorder = null; setState('setup','Call could not start');error.textContent = problem.message; } }
-    finally { starting = false; start.disabled = false; }
-  });
-  function hangup() {
-    active = false; epoch++; revision++; audioQueue = []; texts = []; workUpdates=[];deferredReply = null; clearTimeout(flushTimer); flushTimer = null; clearInterval(timer); timer = null; clearTimeout(downloadTimer); downloadTimer = null;
-    cancelHold(); recorder?.close(); recorder = null; speechActive = false; pending?.abort(); pending = null; stopPlayback();
+      firstAudioPending = true; callStartedAt = performance.now(); endWhenQuiet = false;
+      if (!room) { typedUndo?.(); typedUndo = registerTyped(controller.sessionId(), async text => { if (!active || !transport.record) return false; const sent = await api(`/api/agent-calls/${transport.record.id}/typed`, { method: 'POST', toast: false, body: JSON.stringify({ text }) }); return sent?.ok === true; }); }
+      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup, botName: agent.name }; listen();
+      if (ringOpening && callMode.value === 'local') { ringOpening = null; workUpdates.push('ring-opening'); scheduleFlush(); }
+      timer = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; drawRealtimeCost(seconds); if (Date.now() - lastActivity > livePrefs.idle_minutes * 60000 && !voiceBusy && !speechActive) hangup(); }, 1000);
+    } catch (problem) {
+      if (epoch === token) {
+        active = false; live.stop();transport.end();recorder?.close(); recorder = null; paintKeys(); emitState();
+        // Audio waits for a tap (a ring answered from a notification, a phone): one big key starts it.
+        if (problem?.name === 'AudioLocked') { showGate(); return; }
+        // One plain sentence and the button that fixes it. A refused microphone is the common one.
+        if (['NotAllowedError','SecurityError'].includes(problem?.name)) block('Kairos needs your microphone for calls. Allow it, then try again.', 'Allow microphone', () => { blocker.hidden = true; autoStart(); });
+        else if (problem?.name === 'NotFoundError') block('No microphone was found. Plug one in, then try again.', 'Try again', () => { blocker.hidden = true; autoStart(); });
+        else { block(problem?.message || 'The call could not start.', 'Try again', () => { blocker.hidden = true; autoStart(); }); }
+        setState('setup','Call could not start');
+      }
+    }
+    // Only this attempt's own end clears `starting`: hang-up already cleared it, and a newer attempt owns it now.
+    finally { if (token === epoch) { starting = false; start.disabled = false; settingsToggle.disabled = false; } }
+  }
+  function hangup(options) {
+    const keepOpen = options?.keepOpen === true;
+    active = false; epoch++; revision++; audioQueue = []; texts = []; workUpdates=[];deferredReply = null; flushQueued = false; clearInterval(timer); timer = null; clearTimeout(downloadTimer); downloadTimer = null;
+    cancelHold(); partials.cancel(); recorder?.close(); recorder = null; speechActive = false; pending?.abort(); pending = null; stopPlayback();
     live.stop();transport.end();voiceBusy=false;paid.checked=false;
-    setup.hidden = false; controls.hidden = true; clock.textContent = '00:00'; model.disabled = false;
-    response = null; recognitionTiming = {}; timing.textContent = ''; heard.textContent = '';
+    showSettings(false); openSheet(false); clearLines(); clock.textContent = '00:00'; model.disabled = false; unread = false; unreadBase = undefined; clearInterval(unreadTimer); unreadTimer = null;
+    response = null; recognitionTiming = {}; timing.textContent = ''; heard.textContent = ''; latencyLine.textContent = ''; latencyLine.hidden = true;
+    endWhenQuiet = false; firstAudioPending = false; typedUndo?.(); typedUndo = null;
+    // A start still waiting (on audio, the server or the microphone) is abandoned, never left holding `starting`: the next
+    // Call in this page load starts clean (2026-11-11: a ring answer that waited on locked audio blocked every later call
+    // until a refresh). The voice's context is dropped unless it is running, so the next tap makes a fresh one.
+    starting = false; start.disabled = false; settingsToggle.disabled = false; autoRun++; hideGate();
+    ring = null; ringOpening = null; ringNote.hidden = true; ringNote.textContent = '';
+    localSpeaker.release();
     engineStatus.textContent = ''; hold.hidden = holdHint.hidden = true;
-    setState('setup', 'Ready when you are'); dialog.close(); button.classList.remove('is-call-active');
+    setState('setup', 'Ready when you are'); if (!keepOpen) dialog.close(); button.classList.remove('is-call-active');
     minimized = false; ongoingCall = null; speaking = null; delete dialog.dataset.speaker; callBar?.destroy(); callBar = null; emitState();
     if (detached) cleanup();
   }
-  dialog.addEventListener('cancel', event => { event.preventDefault(); hangup(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); if (!sheet.hidden) { openSheet(false); moreToggle.focus(); return; } hangup(); });
   async function loadPendingSummaries() {
     const parent=controller.sessionId();if(!parent)return;
     const records=await api(`/api/agent-calls/pending/${parent}`);
@@ -540,23 +961,17 @@ export function agentCall(agent, controller) {
       if (!active || epoch !== mine || assistantMuted || voiceBusy || state === 'speaking' || !livePrefs.read_typed || prepared.withheld) return;
       const text = prepared.blocks.slice(0, 3).join(' ') + (prepared.blocks.length > 3 ? ' The full answer is in the chat.' : '');
       if (!text) return;
-      readingTyped = true; if (callMode.value === 'cloud') live.muteMicrophone(true); say(text);
+      readingTyped = true; if (isCloud()) live.muteMicrophone(true); say(text);
     } catch { if (active && epoch === mine) error.textContent = 'Typed reply speech could not load. The reply is in chat.'; }
   };
   document.addEventListener('kairos:bots-live-settings', settingsChanged);
   document.addEventListener('kairos:bots-typed-reply', typedReply);
   document.addEventListener('kairos:bots-saved', botSaved);
-  function cleanup() { if (disposed) return; disposed = true; transport.dispose(); localSpeaker.dispose(); deviceSpeaker.cancel(); callBar?.destroy(); document.removeEventListener('kairos:bots-live-settings', settingsChanged); document.removeEventListener('kairos:bots-typed-reply', typedReply); document.removeEventListener('kairos:bots-saved', botSaved); window.removeEventListener('blur', loseFocus); document.removeEventListener('visibilitychange', visibilityChanged); dialog.remove(); button.remove(); }
-  // Moving between Bots conversations keeps a call going in its bar; leaving Bots mode ends it, so a live
-  // microphone never runs behind a page that has no call bar.
-  let modeWatch = null;
-  const inBots = () => document.documentElement.dataset.appMode === 'bots';
-  const endDetached = () => { modeWatch?.disconnect(); modeWatch = null; if (active) hangup(); cleanup(); };
+  function cleanup() { if (disposed) return; disposed = true; transport.dispose(); localSpeaker.dispose(); deviceSpeaker.cancel(); callBar?.destroy(); document.removeEventListener('kairos:bots-live-settings', settingsChanged); document.removeEventListener('kairos:bots-typed-reply', typedReply); document.removeEventListener('kairos:bots-saved', botSaved); document.removeEventListener('kairos:ring-answered', adoptRing); document.removeEventListener('kairos:bots-typed-reply', replied); clearInterval(unreadTimer); window.removeEventListener('blur', loseFocus); document.removeEventListener('visibilitychange', visibilityChanged); dialog.remove(); button.remove(); }
+  // Leaving the conversation (another bot, another tab, another mode) keeps a live call going in its pill, which is on
+  // every screen, so a microphone never runs without a visible way to mute or hang up. Hanging up there cleans up.
   return { button, minimize, restore, update() {}, dispose() {
-    if (active && inBots()) {
-      detached = true; minimize(); button.remove();
-      modeWatch = new MutationObserver(() => { if (!inBots()) endDetached(); });
-      modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-app-mode'] });
-    } else { hangup(); cleanup(); }
+    if (active) { detached = true; button.remove(); if (!minimized) minimize(); }
+    else { hangup(); cleanup(); }
   } };
 }

@@ -8,49 +8,93 @@
 //
 // Text is spoken sentence by sentence as it streams rather than waiting for
 // the whole reply. The chunking rule is carried over from voice-line's
-// _SentenceChunker, which exists because of a real problem: the first sentence
-// ships alone for the fastest time-to-first-audio, then sentences go in
-// two-sentence breaths so the voice does not sound clipped between every one.
+// _SentenceChunker: the first sentence ships alone (at a clause break when it
+// is long) for the fastest time-to-first-audio, and every later sentence goes
+// the moment it is complete. The old two-sentence breaths held sentence 2 until
+// sentence 3 arrived; speech that prefetches no longer needs them.
 
 // Matches a sentence boundary only when the next thing genuinely starts a new
 // sentence, so "v1.10.0" and "e.g. this" are not split mid-thought.
 const SENTENCE_END = /(?<=[.!?])\s+(?=[A-Z0-9"'])/;
 
-// Markdown is written to be read, not heard. Speaking the punctuation makes it
-// nearly unintelligible, so it is stripped rather than passed through.
+// Markdown is written to be read, not heard. Speaking the punctuation makes it nearly unintelligible, so it is
+// stripped rather than passed through: code becomes one spoken line, links their text, lists and headings sentences.
+// core/voice_style.py `strip_for_speech` is the same clean-up for the server's voices (phone, voice notes); both are
+// checked against scripts/fixtures/spoken-style-cases.json, so change them together.
+export const CODE_LINE = "I've put the code in the chat.";
+const CODE_REPEATS = /(?:\s*I've put the code in the chat\.){2,}/g;
 function forSpeech(text) {
-  return String(text || '')
-    .replace(/```[\s\S]*?```/g, ' (code block) ')
-    .replace(/`([^`]+)`/g, '$1')
+  let out = String(text || '')
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n' + CODE_LINE + '\n')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+|www\.\S+/g, 'a link')
+    .replace(/<\/?[A-Za-z][^>]*>/g, ' ')
+    .replace(/^\s*(?:[-*_=]{3,}|\|?[\s:|-]{3,}\|?)\s*$/gm, '')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/(\*\*|__|\*|_|~~)/g, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
-    .replace(/\|/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/gm, '')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/(\*\*|__|~~|\*|(?<!\w)_|_(?!\w))/g, '')
+    .replace(/\|/g, ' ');
+  // One line per item: end it like a sentence so the voice pauses instead of running on.
+  let lines = out.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length > 1) lines = lines.map(line => /[.!?:;,…]['")\]]*$/.test(line) ? line : line + '.');
+  out = lines.join(' ');
+  return out.replace(CODE_REPEATS, ' ' + CODE_LINE).replace(/\s+/g, ' ').trim();
+}
+
+// Words before a first-sentence clause break (comma, semicolon, dash) may be spoken ahead of the full stop.
+const FIRST_CLAUSE_WORDS = 6;
+// A full stop after one of these does not end a sentence: titles, initials, "U.S.", "e.g.", short month names and
+// street words ("Nov. 12", "Elm Ave."; from the Voicebox study's splitter list, 2026-11-10). "No." is left out on
+// purpose: a reply that starts "No." must go at once.
+const ABBREVIATION = /(?:\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St|Mt|Ave|Blvd|Dept|Gen|Col|Lt|Sgt|Capt|Rep|Sen|Gov|Hon|Rev|vs|Inc|Ltd|Co|Corp|Fig|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)|\b(?!I\.)[A-Z]|\b[A-Za-z]\.[A-Za-z]|\be\.g|\bi\.e)\.$/;
+const CLAUSE_BREAK = /[,;](?=\s)|\s+-{1,2}\s+|\s*[—–]\s*/g;
+
+// The next real sentence end in `text`, skipping abbreviations. Returns the regex match or null.
+function nextSentenceEnd(text) {
+  const pattern = new RegExp(SENTENCE_END.source, 'g');
+  for (let match; (match = pattern.exec(text));) {
+    if (!ABBREVIATION.test(text.slice(0, match.index))) return match;
+  }
+  return null;
+}
+
+// The earliest clause break with enough words before it, for the first sentence only.
+function firstClauseEnd(text) {
+  const pattern = new RegExp(CLAUSE_BREAK.source, 'g');
+  for (let match; (match = pattern.exec(text));) {
+    const head = text.slice(0, match.index + (/^[,;]/.test(match[0]) ? 1 : 0)).trim();
+    if (head.split(/\s+/).length >= FIRST_CLAUSE_WORDS) return { head, length: match.index + match[0].length };
+  }
+  return null;
 }
 
 // Sentence chunking, shared by the speaker and its tests. Duplicating this for
 // testability would let the tested rule and the spoken rule drift apart, which
 // defeats the point of testing it.
+//
+// Every completed sentence is released at once: the old rule held sentence 2 until
+// sentence 3 arrived, which put a whole sentence of generation time into the gap.
+// The first sentence may also go at a clause break (comma, semicolon, dash) after
+// about six words, so the first sound starts sooner.
 export function createChunker(onFlush) {
   let buffer = '';
-  let pending = [];
   let flushedFirst = false;
-  const emit = (sentence) => {
-    if (!flushedFirst) { flushedFirst = true; onFlush(sentence); return; }
-    pending.push(sentence);
-    if (pending.length >= 2) { onFlush(pending.join(' ')); pending = []; }
-  };
+  const emit = (sentence) => { flushedFirst = true; onFlush(sentence); };
   return {
     get started() { return flushedFirst; },
     feed(text) {
       buffer += text;
       for (;;) {
-        const match = SENTENCE_END.exec(buffer);
+        const match = nextSentenceEnd(buffer);
+        const clause = flushedFirst ? null : firstClauseEnd(buffer);
+        if (clause && (!match || clause.length <= match.index + 1)) {
+          buffer = buffer.slice(clause.length);
+          if (clause.head) emit(clause.head);
+          continue;
+        }
         if (!match) break;
         const sentence = buffer.slice(0, match.index + 1).trim();
         buffer = buffer.slice(match.index + match[0].length);
@@ -61,14 +105,14 @@ export function createChunker(onFlush) {
       const leftover = buffer.trim();
       buffer = '';
       if (leftover) emit(leftover);
-      if (pending.length) { onFlush(pending.join(' ')); pending = []; }
     },
     flushSentence() {
-      if (/[.!?]["')\]]?\s*$/.test(buffer) && !/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|e\.g|i\.e)\.\s*$/i.test(buffer)) {
-        const sentence=buffer.trim();buffer='';emit(sentence);
+      // A trailing "3." may be the start of "3.5", so a digit and full stop wait for the next token.
+      if (/[.!?]["')\]]?\s*$/.test(buffer) && !ABBREVIATION.test(buffer.trimEnd()) && !/\d\.\s*$/.test(buffer)) {
+        const sentence = buffer.trim(); buffer = ''; if (sentence) emit(sentence);
       }
     },
-    reset() { buffer = ''; pending = []; flushedFirst = false; },
+    reset() { buffer = ''; flushedFirst = false; },
   };
 }
 
@@ -85,7 +129,7 @@ export function isSpeechOutputSupported() {
 // machine has none - only Microsoft David and Zira (en-US), plus Mark exposed
 // to Chromium - so the preference below is aspirational until an English (UK)
 // voice pack is installed, at which point it is selected automatically with no
-// further change here. See the Settings > Speech panel, which says as much
+// further change here. See the Settings > Models and voice > Speech and voice panel, which says as much
 // rather than silently offering a choice that cannot be honoured.
 const VOICE_KEY = 'jarvis:speech-voice';
 
@@ -163,23 +207,29 @@ function pickVoice() {
 
 // One speaker per conversation. Holds the sentence buffer and the queue so a
 // barge-in can silence everything at once.
-export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice } = {}) {
+export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice, onSentenceReady, onSentenceStart } = {}) {
   let cancelled = false;
   let speaking = false;
   let queued = 0;
   let generation = 0;
+  let sentences = 0;
+  let paused = false;
+  let heardSentences = [];   // the sentences that actually began to play, raw, in order (what a barge-in leaves in the history)
 
-  const enqueue = (text) => {
+  const enqueue = text => {
     const clean = forSpeech(text);
     if (!clean || cancelled || !isSpeechOutputSupported()) return;
     queued += 1;
     const utterance = new SpeechSynthesisUtterance(clean);
     const mine = generation;
+    const index = sentences++;
+    onSentenceReady?.(index);
     const voice = getVoice ? getVoice() : pickVoice();
     if (voice) { utterance.voice = voice; utterance.lang = voice.lang; }
     utterance.rate = 1.02;
     utterance.addEventListener('start', () => {
       if (cancelled || mine !== generation) return;
+      heardSentences.push(text); onSentenceStart?.(index);
       if (!speaking) { speaking = true; onStart?.(); }
     });
     utterance.addEventListener('boundary', event => { if (!cancelled && mine === generation) onBoundary?.(event); });
@@ -206,6 +256,12 @@ export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice } 
 
   return {
     get speaking() { return speaking; },
+    // The sentences that began to play since the last reset(), still readable after cancel().
+    heard() { return heardSentences.slice(); },
+    // A pause that can be taken back at once (the user may be about to talk): speech holds mid-word and resumes.
+    pause() { if (!cancelled && speaking && !paused && isSpeechOutputSupported()) { paused = true; try { window.speechSynthesis.pause(); } catch { paused = false; } } },
+    resume() { if (paused) { paused = false; try { window.speechSynthesis.resume(); } catch { /* nothing to resume */ } } },
+    get paused() { return paused; },
     feed(deltaText) { if (!cancelled) chunker.feed(deltaText); },
     flushSentence() { if (!cancelled) chunker.flushSentence(); },
     finish() {
@@ -226,7 +282,10 @@ export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice } 
     reset() {
       generation++;
       cancelled = false;
+      paused = false;
+      heardSentences = [];
       chunker.reset();
+      sentences = 0;
       queued = 0;
       speaking = false;
     },
@@ -236,8 +295,9 @@ export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice } 
       chunker.reset();
       queued = 0;
       if (isSpeechOutputSupported()) {
-        try { window.speechSynthesis.cancel(); } catch { /* nothing to stop */ }
+        try { window.speechSynthesis.cancel(); if (paused) window.speechSynthesis.resume(); } catch { /* nothing to stop */ }
       }
+      paused = false;
       if (speaking) { speaking = false; onEnd?.(); }
     },
   };

@@ -10,12 +10,10 @@ conversation: it turns each request into one core/permissions.py decide() call f
 approval level, the grant ceiling, exact command rules, cards and the decision history all apply, and it
 answers Codex with the person's decision.
 
-What is here and tested: the request translator (ApprovalBridge), the JSON-RPC framing (Peer) and the
-stale-answer rules. What is NOT here: the process driver that replaces `codex exec` for bot turns
-(starting `codex app-server`, thread and turn requests, streaming items into Kairos's transcript).
-Until that driver is written and its native mutation tests pass, available() is False and a bot at
-anything below Full is refused on Codex before dispatch (core/bot_policy.py provider_refusal); it is never
-run as Full.
+The request translator (ApprovalBridge) and the JSON-RPC framing (Peer) cover native approvals.
+The bot turn driver in codex_app_turn.py instead runs without native shell or file writes and sends
+Kairos tool calls through the existing in-process permission broker. Native mutation handling is
+still disabled until the driver can enforce those grants too.
 
 Rules this file keeps:
 - A request from a turn that is no longer current, or from a bridge that was closed, is declined without
@@ -38,14 +36,18 @@ METHOD_NOT_FOUND = -32601
 INTERNAL_ERROR = -32603
 
 
-# Flip only when the process driver exists and its native mutation tests pass. While False, Codex bot turns
-# below Full are refused before dispatch, so nothing ever runs `codex exec` at a level it cannot ask at.
+# Flip only after native mutation tests pass. Brokered Kairos tools do not rely on this flag.
 DRIVER_READY = False
 
 
 def available() -> bool:
     """Is the interactive Codex driver ready for bot turns?"""
     return DRIVER_READY
+
+
+def uses_tool_broker(bot_id: Optional[str], provider: Optional[str]) -> bool:
+    """Bots use the in-process Kairos tool broker on the Codex app-server."""
+    return bool(bot_id and provider == "codex")
 
 
 class ApprovalBridge:

@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
-from core import chat_tasks, helpers, session_manager_store as store
+from core import accounts, chat_tasks, helpers, session_manager_store as store
 from core.auth import SINGLE_USER, auth_manager
 from core.runs import clip_ends
 
@@ -19,6 +19,7 @@ _broadcasts = {}
 _sent_notes = {}
 _task = None
 _tick_sources = None
+_account_of = {}  # session id -> the account whose chats hold it (Multi-Account group 3)
 
 
 def require_owner(sid, user):
@@ -45,6 +46,11 @@ def _seconds(value):
         return datetime.fromisoformat(value).timestamp() if value else None
     except (TypeError, ValueError):
         return None
+
+
+def _app_item_id(app):
+    kind = 'chat-app' if app.get('chat_preview') else 'forge-app'
+    return f"{kind}:{app['session_id']}:{int(app.get('started_at') or 0)}"
 
 
 def _source_groups():
@@ -84,9 +90,9 @@ def _source_groups():
     for computer in manager.running():
         if computer.get('owner', '').startswith('chat:'):
             groups[computer['owner'][5:]]['computers'].append(computer)
-    for sid in forge_apps.records:
-        app = forge_apps.status(sid)
-        ident = f"forge-app:{sid}:{int(app.get('started_at') or 0)}"
+    for app in forge_apps.background_apps():
+        sid = app['session_id']
+        ident = _app_item_id(app)
         previous = _derived.get(sid, {}).get(ident, {})
         end = app.get('ended_at') or previous.get('endedAt') or app.get('started_at')
         if app.get('running') or app.get('exit_code') is None or previous.get('status') == 'running' or (_seconds(end) or 0) >= cutoff:
@@ -163,8 +169,10 @@ def _derive(sid, sources=None):
 
     for app in sources['apps']:
         status = 'running' if app.get('running') or app.get('exit_code') is None else 'failed' if app.get('exit_code') else 'done'
-        add(f"forge-app:{sid}:{int(app.get('started_at') or 0)}", 'app_server', 'forge', app.get('command'), status, app.get('url'), app.get('started_at'),
-            end=app.get('ended_at'), view='logs', command=clip_ends(app.get('command') or '', 2000), url=app.get('url'))
+        chat = app.get('chat_preview')
+        label = 'App preview' if chat else app.get('command')
+        add(_app_item_id(app), 'app_server', 'kairos' if chat else 'forge', label, status, app.get('url'), app.get('started_at'),
+            end=app.get('ended_at'), view='logs', command='' if chat else clip_ends(app.get('command') or '', 2000), url=app.get('url'))
     for ident, old in previous.items():
         if old['kind'] == 'app_server' and old['status'] in chat_tasks.TERMINAL and ident not in found:
             found[ident] = old
@@ -208,11 +216,10 @@ def detail(sid, ident):
         rows = helpers._rows('id = ? AND parent = ?', (ident.split(':', 1)[1], 'chat:' + sid))
         if rows:
             result['text'] = clip_ends(rows[0].get('error') or rows[0].get('result') or '', 4000)
-    elif ident.startswith('forge-app:'):
+    elif ident.startswith(('forge-app:', 'chat-app:')):
         from services.forge_apps import forge_apps
-        app = forge_apps.status(sid) if sid in forge_apps.records else {}
-        if int(app.get('started_at') or 0) == int(ident.rsplit(':', 1)[1]):
-            result['lines'] = forge_apps.logs(sid, 200).get('lines', [])
+        result['lines'] = forge_apps.background_logs(sid, int(ident.rsplit(':', 1)[1]),
+                                                    chat_preview=ident.startswith('chat-app:'))
     elif ident.startswith('computer:'):
         from core.computer import manager
         computer = next((c for c in manager.running() if c.get('owner') == 'chat:' + sid and
@@ -230,6 +237,10 @@ def _broadcast(sid, sources=None):
     previous = _broadcasts.get(sid)
     _broadcasts[sid] = 'computing'
     try:
+        _account_of[sid] = accounts.effective_account()
+    except accounts.NoAccount:
+        pass
+    try:
         if sources is None and _tick_sources is not None:
             sources = _tick_sources.get(sid, dict(helpers=[], cards=[], computers=[], apps=[]))
         items = list_items(sid, sources)
@@ -246,39 +257,48 @@ def _broadcast(sid, sources=None):
         log.exception('Could not broadcast background work')
 
 
-async def _watch():
+def _forget_sid(sid):
+    for table in (_derived, _details, _broadcasts, _sent_notes, _account_of):
+        table.pop(sid, None)
+
+
+def _tick(account_id):
+    """One watcher pass over one account's chats. Every account has its own chat database, so a chat
+    only counts as gone when the account that showed it no longer has it."""
     global _tick_sources
+    try:
+        groups = _source_groups()
+        _tick_sources = groups
+        chat_tasks.sweep()  # this account's chats, sharing this pass's sources
+        cutoff = time.time() - 1800
+        candidates = {sid for sid, source in groups.items() if
+                      source['helpers'] or source['computers'] or source['apps'] or
+                      any(card.get('enabled') or card.get('schedule_kind') == 'card' or card.get('run_started_at') or
+                          (not card.get('enabled') and (receipt.get('ran_at') or 0) >= cutoff)
+                          for card, receipt, end in source['cards'])}
+        for sid, items in list(_derived.items()):
+            if _account_of.get(sid, account_id) != account_id:
+                continue
+            if any(i['status'] in ('running', 'queued', 'waiting') or (i.get('endedAt') or 0) >= cutoff for i in items.values()):
+                candidates.add(sid)
+            elif sid not in candidates:
+                _forget_sid(sid)
+        for sid in candidates:
+            if store.session_exists(sid):
+                _broadcast(sid, groups.get(sid, dict(helpers=[], cards=[], computers=[], apps=[])))
+            elif _account_of.get(sid) == account_id:
+                _forget_sid(sid)
+    except Exception:
+        log.exception('Background work watcher failed')
+    finally:
+        _tick_sources = None
+
+
+async def _watch():
     while True:
-        try:
-            groups = _source_groups()
-            _tick_sources = groups
-            chat_tasks.sweep()
-            cutoff = time.time() - 1800
-            candidates = {sid for sid, source in groups.items() if
-                          source['helpers'] or source['computers'] or source['apps'] or
-                          any(card.get('enabled') or card.get('schedule_kind') == 'card' or card.get('run_started_at') or
-                              (not card.get('enabled') and (receipt.get('ran_at') or 0) >= cutoff)
-                              for card, receipt, end in source['cards'])}
-            for sid, items in list(_derived.items()):
-                if any(i['status'] in ('running', 'queued', 'waiting') or (i.get('endedAt') or 0) >= cutoff for i in items.values()):
-                    candidates.add(sid)
-                elif sid not in candidates:
-                    _derived.pop(sid, None)
-                    _details.pop(sid, None)
-                    _broadcasts.pop(sid, None)
-                    _sent_notes.pop(sid, None)
-            for sid in candidates:
-                if store.session_exists(sid):
-                    _broadcast(sid, groups.get(sid, dict(helpers=[], cards=[], computers=[], apps=[])))
-                else:
-                    _derived.pop(sid, None)
-                    _details.pop(sid, None)
-                    _broadcasts.pop(sid, None)
-                    _sent_notes.pop(sid, None)
-        except Exception:
-            log.exception('Background work watcher failed')
-        finally:
-            _tick_sources = None
+        for account_id in accounts.all_accounts():
+            with accounts.as_account(account_id):
+                _tick(account_id)
         await asyncio.sleep(2)
 
 

@@ -21,7 +21,6 @@ import io
 import os
 import random
 import re
-import shutil
 import sys
 import unittest
 import uuid
@@ -31,8 +30,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-environment = Path(__file__).resolve().parents[1] / (".refs-test-" + uuid.uuid4().hex[:12])
-environment.mkdir()
+from scripts.test_data_support import TestDataDirectory, held_by_this_process, remove_tree  # noqa: E402
+# System temp, not the checkout: a teardown that failed used to leave .refs-test-* folders in the repo.
+_DATA = TestDataDirectory("kairos-refs-")
+environment = Path(_DATA.name)
 os.environ["JARVIS_DATA_DIR"] = str(environment)
 
 from fastapi import FastAPI  # noqa: E402
@@ -211,7 +212,7 @@ class StorageAndRouteTests(unittest.TestCase):
             self.assertEqual(adjusted.json()["look"]["fonts"]["display"], "lora")
             saved = alice.post(f"/api/design-systems/drafts/{draft['id']}/save").json()
             style = saved["id"]
-            folder = Path(design_systems.SYSTEMS_DIR, style)
+            folder = Path(design_systems.systems_dir(), style)
             self.assertEqual(sorted(p.name for p in folder.iterdir()), ["look.json", "system.json"], "values only, no reference files")
             self.assertFalse(any(Path(design_systems.DATA_DIR if hasattr(design_systems, "DATA_DIR") else environment).rglob("kairos-style-*")))
             ids = lambda c: [s["id"] for s in c.get("/api/design-systems").json()]  # noqa: E731
@@ -287,10 +288,48 @@ class ChatToolTests(unittest.TestCase):
             self.assertIn(word, spec.description)
 
 
+class KitFreshnessTests(unittest.TestCase):
+    """The Kairos kit's screenshots show the app's look; when the files that decide the look change, they are stale
+    (follow-up 24, 2026-12-06). This fails with the exact command to rebuild, so a redesign cannot ship with old pictures."""
+
+    def test_the_kit_matches_the_apps_current_look(self):
+        from core import design_grounding
+        message = design_grounding.stale("kairos")
+        self.assertIsNone(message, message)
+
+    def test_a_changed_look_file_is_caught_and_the_message_names_the_command(self):
+        from core import design_grounding
+        original = design_grounding.fingerprint("kairos")
+        theme = REPO / "static" / "css" / "kairos-theme.css"
+        real = Path.read_bytes
+        with patch.object(Path, "read_bytes", lambda self: real(self) + (b"/* new colour */" if self == theme else b"")):
+            self.assertNotEqual(design_grounding.fingerprint("kairos"), original)
+            message = design_grounding.stale("kairos")
+        self.assertIn("out of date", message)
+        self.assertIn("static/css/kairos-theme.css", message)
+        self.assertIn("scripts\\build_design_kit.py --shots", message)
+        self.assertIn("--confirm-unchanged", message)
+        self.assertEqual(design_grounding.fingerprint("kairos"), original, "line endings and nothing else are ignored")
+        self.assertIsNone(design_grounding.stale("nope"))
+
+    def test_the_build_script_documents_the_rebuild(self):
+        script = (REPO / "scripts" / "build_design_kit.py").read_text(encoding="utf-8")
+        for word in ("--shots", "--confirm-unchanged", "--check", "look_fingerprint"):
+            self.assertIn(word, script)
+        agents = (REPO / "scripts" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("build_design_kit.py", agents)
+        self.assertIn("test_design_references.py", agents)
+
+
 def tearDownModule():
     from core import session_manager_store
     session_manager_store.close()
-    shutil.rmtree(environment)
+    # Under load, Windows' scanner held one of the 150 new images for a moment (WinError 32 on files\r8.png; no
+    # process of ours had it open). A file this test or the app left open is a leak and fails here; another
+    # process's brief hold is waited out.
+    leaked = held_by_this_process(environment)
+    assert not leaked, f"still open in this process: {leaked}"
+    remove_tree(environment)
 
 
 if __name__ == "__main__":

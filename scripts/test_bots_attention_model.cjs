@@ -19,6 +19,17 @@ const check = (name, fn) => { fn(); passed.push(name); };
   const M = await load('js/botsAttentionHost.js');
   const row = (id, bucket, extra = {}) => ({ id, bucket, subject: `Subject ${id}`, snippet: '', sender: { id: 'a1', name: 'Scout' }, read: false, actions: [], ...extra });
 
+  {
+    const N = await load('js/botNotifications.js');
+    const items = N.feedItemsOf({ rows: [{ id: 'n1', agent_id: 'a1', kind: 'done', title: 'Hourly', inbox_id: 'item:r1', at: 1 }, { id: 'n2', agent_id: 'a1', kind: 'done', title: 'Reply ready', at: 1 }] });
+    assert.equal(items[0].inboxId, 'item:r1'); assert.equal(items[1].inboxId, undefined, 'a finished reply has no report to open');
+    const [plan] = N.plan([items[0]], { prefs: { enabled: true, completions: true }, names: { a1: 'Scout' } });
+    assert.equal(plan.inboxId, 'item:r1', 'the planned notification keeps the report it is about');
+    assert.deepEqual(M.clickNavigation(plan), { tab: 'botsShell', agentId: 'a1', attention: 'inbox', sourceId: 'item:r1' });
+    assert.equal(M.clickNavigation({ agentId: 'a1', target: { tab: 'botsShell', agentId: 'a1', sessionId: 's' } }), null, 'anything else keeps its own target');
+    passed.push('a report notification click opens the report through jarvis:navigate');
+  }
+
   check('rows are counted by bucket and filtered by bucket', () => {
     const rows = [row('1', 'needs-you'), row('2', 'news'), row('3', 'needs-you'), row('4', 'done')];
     assert.deepEqual(M.bucketCounts(rows), { 'needs-you': 2, news: 1, done: 1 });
@@ -38,6 +49,27 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.deepEqual(M.rowsFor(rows, { bucket: 'news', query: 'rent' }).map(r => r.id), ['2']);
     assert.deepEqual(M.rowsFor(rows, { bucket: 'news', query: 'archiv' }).map(r => r.id), ['3']);
     assert.deepEqual(M.rowsFor(rows, { bucket: 'news', botId: 'a2' }).map(r => r.id), ['3']);
+  });
+
+  check('the Inbox scopes: All keeps every bucket; a kind filter keeps one kind; the scope and kind marks are plain', () => {
+    const rows = [row('1', 'needs-you', { kind: 'question' }), row('2', 'news', { kind: 'report' }), row('3', 'done', { kind: 'review' }), row('4', 'needs-you', { kind: 'approval', read: true })];
+    assert.deepEqual(M.INBOX_SCOPES.map(scope => scope.label), ['Needs you', 'All', 'Done']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'all' }).map(r => r.id), ['1', '2', '3', '4']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'all', kind: 'report' }).map(r => r.id), ['2']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'needs-you', kind: 'report' }).map(r => r.id), []);
+    for (const kind of ['question', 'approval', 'review', 'report', 'brief']) assert.ok(M.kindIcon(kind) !== 'info', `${kind} has its own icon`);
+    assert.equal(M.kindIcon('unheard-of'), 'info');
+  });
+
+  check('the Inbox groups rows into Today, Yesterday and Earlier, keeping their order', () => {
+    const now = new Date(2026, 10, 24, 15, 0, 0).getTime() / 1000;
+    assert.equal(M.dayGroup(now - 60, now), 'Today');
+    assert.equal(M.dayGroup(now + 600, now), 'Today', 'a clock a little ahead is still today');
+    assert.equal(M.dayGroup(now - 86400, now), 'Yesterday');
+    assert.equal(M.dayGroup(now - 3 * 86400, now), 'Earlier');
+    const groups = M.groupRows([{ id: 'a', at: now - 5 }, { id: 'b', at: now - 3 * 86400 }, { id: 'c', at: now - 10 }, { id: 'd', at: now - 86400 }], now);
+    assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.id)]), [['Today', ['a', 'c']], ['Yesterday', ['d']], ['Earlier', ['b']]]);
+    assert.deepEqual(M.groupRows([], now), []);
   });
 
   check('the notification filters', () => {

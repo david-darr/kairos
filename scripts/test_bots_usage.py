@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from core import runs, model_prices
-from core.middleware import require_admin
+from core.middleware import require_admin, require_user
 from services import bot_usage
 from routes.bot_usage_routes import router
 
@@ -31,7 +31,7 @@ def row(ident="one", **extra):
 class UsageTests(unittest.TestCase):
     def setUp(self):
         bot_usage.drain()
-        for file in bot_usage.ROOT.glob("*"):
+        for file in bot_usage.root().glob("*"):
             file.unlink()
 
     def test_prices_reported_estimated_unknown(self):
@@ -43,6 +43,24 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(model_prices.price("unlisted", tokens, 0)["cost_source"], "reported")
         self.assertEqual(model_prices.price("gpt-4.1-2025-04-14", {"input": None})["cost_usd"], None)
 
+    def test_an_unpriced_row_is_priced_from_its_tokens_when_read(self):
+        # 2026-11-17: runs recorded before their model had a price kept the month's spend "unknown" for good.
+        bot_usage._observe(row("old", model="no-such-model"), [], SimpleNamespace())
+        stored = next(bot_usage.rows())
+        self.assertEqual((stored["cost_usd"], stored["cost_source"]), (None, "unknown"))
+        with patch.dict(model_prices.LIST_PRICES, {"no-such-model": dict(input=1.0, output=2.0)}):
+            priced = next(bot_usage.rows())
+        self.assertAlmostEqual(priced["cost_usd"], (1000 * 1.0 + 100 * 2.0) / 1_000_000)
+        self.assertEqual(priced["cost_source"], "estimated")
+        self.assertIsNone(next(bot_usage.rows())["cost_usd"], "still unknown without a price")
+
+    def test_a_model_the_provider_reports_reaches_the_record(self):
+        # The Claude CLI's default model was recorded as "", so its runs could never be priced (2026-11-17).
+        tally = runs.Tally()
+        tally.add(runs.usage_event({"input_tokens": 10, "output_tokens": 2}, "claude-sonnet-5-5"))
+        self.assertEqual(tally.model, "claude-sonnet-5-5")
+        self.assertIsNone(runs.usage_event({"input_tokens": 1, "output_tokens": 1}, "").data.get("model"))
+
     def test_tally_keeps_numeric_model_call_and_record_observes(self):
         tally = runs.Tally()
         tally.add(runs.usage_event({"prompt_tokens": 1000, "completion_tokens": 100}))
@@ -51,6 +69,16 @@ class UsageTests(unittest.TestCase):
         runs.record(context, tally, "finished")
         self.assertEqual(next(bot_usage.rows())["run_id"], context.run_id)
         self.assertEqual(next(bot_usage.rows())["cost_usd"], None)
+
+    def test_a_run_recorded_in_the_clocks_current_tick_is_read_back(self):
+        # The flake (2026-12-02): the default range ended at "now", exclusive, so a run stamped in the same tick of a
+        # coarse clock (15.6 ms on Windows) was left out.
+        tick = time.time()
+        with patch("time.time", return_value=tick):
+            # started_at's default factory holds the real clock, which the patch does not reach.
+            context = runs.RunContext("chat", agent_id="usage-bot", model="unknown", started_at=tick)
+            runs.record(context, runs.Tally(), "finished")
+            self.assertEqual([r["run_id"] for r in bot_usage.rows()], [context.run_id])
 
     def test_observation_never_breaks_record_and_is_off_loop(self):
         context = runs.RunContext("chat", agent_id="usage-bot")
@@ -82,9 +110,11 @@ class UsageTests(unittest.TestCase):
         client = TestClient(app)
         with patch("core.middleware.auth_enabled", return_value=True):
             self.assertEqual(client.get("/api/bot-usage/summary").status_code, 401)
-        with patch("core.middleware.get_current_user", return_value="member"), patch("core.middleware.auth_manager.is_admin", return_value=False):
-            self.assertEqual(client.get("/api/bot-usage/summary").status_code, 403)
-        app.dependency_overrides[require_admin] = lambda: "alice"
+        # Phase 4c: a signed-in non-admin reads usage too, of the bots they own only (owner filter below).
+        with patch("core.middleware.get_current_user", return_value="member"), patch("core.middleware.auth_manager.is_admin", return_value=False),                 patch("services.agent_service.agent_service.get", return_value={"id": "usage-bot", "owner_user": "bob"}):
+            self.assertEqual(client.get("/api/bot-usage/summary").status_code, 200)
+            self.assertEqual(client.get("/api/bot-usage/summary").json()["totals"]["runs"], 0)
+        app.dependency_overrides[require_admin] = lambda: "alice"; app.dependency_overrides[require_user] = lambda: "alice"
         with patch("services.agent_service.agent_service.get", return_value={"id": "usage-bot", "owner_user": "bob"}):
             self.assertEqual(client.get("/api/bot-usage/summary").json()["totals"]["runs"], 0)
         with patch("services.agent_service.agent_service.get", return_value={"id": "usage-bot", "owner_user": "alice"}):

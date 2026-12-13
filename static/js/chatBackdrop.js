@@ -4,9 +4,9 @@
 // one dot grid, and the old scene's cells disappear in the dither's own
 // order, so the picture re-forms rather than crossfading. Each scene is
 // drawn once per size and kept between visits to the tab (drawing the whole
-// area takes 100-200 ms).
+// area takes 100-200 ms, so it is drawn a few milliseconds a frame, 2026-12-12).
 import { ditherCell, dissolveCells, loadDitherImage } from "./dither.js";
-import { mountBackgroundEffect, backgroundEffectKey, drawSceneDither } from "./backgroundEffects.js";
+import { mountBackgroundEffect, backgroundEffectKey, drawSceneDitherSliced } from "./backgroundEffects.js";
 import { getAppearance, halftonePalette, halftoneSource, halftoneFocus, halftoneVersion, halftoneSharedChatPicture } from "./appearance.js";
 
 // Each scene's cell size and its built-in anchor - used until a custom
@@ -26,16 +26,53 @@ function sceneFocus(name) { return halftoneFocus(name) || SCENES[name].defaultFo
 // below redraw instead of serving something stale.
 function sourceKey(name) { const focus = sceneFocus(name); return `${halftoneSource(name)} ${halftoneVersion(name)} ${focus.x},${focus.y}`; }
 
-async function sceneCanvas(name, W, H) {
+// 2026-11-29 (David: tab changes feel slow): the first draw of a scene in a new palette (a first visit after a look
+// change) takes 100-200 ms on the main thread. It used to run while the tab was changing, so the click showed
+// nothing for that long. It now waits for the tab fade to end (app.js fires kairos:tab-fade-end) and then for an
+// idle moment, so it does not land on the first keystroke; the page's own colour is there meanwhile and the dots
+// fade in (a visit with the scene already drawn is unchanged: it comes from the cache). Resolves true when it waited.
+async function afterTabFade() {
+  const root = document.documentElement;
+  if (!root.classList.contains("tab-fade")) return false;
+  await new Promise((resolve) => {
+    const done = () => { document.removeEventListener("kairos:tab-fade-end", done); clearTimeout(limit); resolve(); };
+    const limit = setTimeout(done, 500);
+    document.addEventListener("kairos:tab-fade-end", done);
+  });
+  await new Promise((resolve) => (window.requestIdleCallback ? window.requestIdleCallback(resolve, { timeout: 150 }) : setTimeout(resolve, 50)));
+  return true;
+}
+// A scene that arrived after the page fades in instead of popping in.
+function fadeIn(canvas) {
+  canvas.style.transition = "none"; canvas.style.opacity = "0";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    canvas.style.transition = matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "opacity var(--rd-dur-fade) var(--rd-ease)";
+    canvas.style.opacity = "";
+  }));
+}
+
+// One draw per scene and size at a time (2026-12-03): opening a chat calls show() for the same scene up to three times
+// before the first draw lands in the cache, and each drew it again (three 75-145 ms freezes after a long chat opened,
+// chat-speed-checks). A call while that draw is under way now shares it.
+const drawing = new Map();  // key -> the draw's promise
+function sceneCanvas(name, W, H) {
   const palette = halftonePalette();
   const key = `${name} ${W}x${H} ${JSON.stringify(palette)} ${sourceKey(name)} ${backgroundEffectKey()}`;
-  if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return hit; }
+  if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return Promise.resolve(hit); }
+  if (!drawing.has(key)) drawing.set(key, drawScene(name, W, H, palette, key).finally(() => drawing.delete(key)));
+  return drawing.get(key);
+}
+async function drawScene(name, W, H, palette, key) {
   const scene = SCENES[name];
   const focus = sceneFocus(name);
   const img = await loadDitherImage(halftoneSource(name), halftoneVersion(name));
   if (document.hidden) throw new Error('Backdrop paused');
+  const late = await afterTabFade();
+  if (document.hidden) throw new Error('Backdrop paused');
   const canvas = document.createElement("canvas");
-  const ms = drawSceneDither(canvas, img, W, H, { cell: scene.cell, focusX: focus.x, focusY: focus.y, palette });
+  if (late) canvas.dataset.late = "1";
+  // A few milliseconds a frame (dither.js); the canvas is not on show until it is whole and cached.
+  const ms = await drawSceneDitherSliced(canvas, img, W, H, { cell: scene.cell, focusX: focus.x, focusY: focus.y, palette });
   canvas.dataset.drawMs = String(Math.round(ms));
   cache.set(key, canvas);
   while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
@@ -100,7 +137,10 @@ export function mountChatBackdrop(host) {
     size = `${W}x${H}`;
     el.dataset.drawMs = target.dataset.drawMs;  // read by scripts/ui-smoke.cjs
     const samePicture = from && from !== name && halftoneSharedChatPicture();
-    if (!animate || !from || reduced() || !appearance.effectOptions.dithered.motion || samePicture) { copy(over, target); markReady(); prepareOther(name, W, H); return; }
+    if (!animate || !from || reduced() || !appearance.effectOptions.dithered.motion || samePicture) {
+      if (target.dataset.late) { delete target.dataset.late; fadeIn(over); }
+      copy(over, target); markReady(); prepareOther(name, W, H); return;
+    }
     copy(under, target);
     el.classList.add("is-dissolving");
     await dissolveCells(over.getContext("2d"), ditherCell(appearance.effectOptions.dithered.density), DISSOLVE_MS, () => disposed || token !== run || document.hidden || !el.isConnected || !el.clientWidth);

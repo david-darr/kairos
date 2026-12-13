@@ -1,3 +1,4 @@
+import { isOnHost } from './hostCheck.js';
 import { renderPDF } from './pdfViewer.js';
 import { api, el, toast, confirmDialog } from './api.js';
 import { ICONS } from './icons.js';
@@ -43,7 +44,7 @@ const ACCOUNT_KEY = 'kairos.google.driveAccount';
 const scoped = path => driveAccount ? `${path}${path.includes('?') ? '&' : '?'}account=${encodeURIComponent(driveAccount)}` : path;
 const post = (path, body) => api(`${BASE}${path}`, { method: 'POST', body: JSON.stringify(body) });
 const action = (path, body) => api(scoped(`${BASE}${path}`), { method: 'POST', body: JSON.stringify(body) });
-const onHost = () => Boolean(window.jarvis?.openGoogleSignIn) || ['127.0.0.1', 'localhost', '::1'].includes(window.location.hostname);
+const onHost = isOnHost;
 const button = (label, onClick, cls = 'btn') => el('button', { type: 'button', class: cls, text: label,
   onclick: async event => { try { await onClick(event); } catch (error) { toast(error.message || 'Google action failed', 'error'); } },
 });
@@ -65,10 +66,33 @@ export async function signIn(control, idleLabel, done, request = { add: true }) 
   poll();
 }
 
-export const onSignInHost = () => Boolean(window.jarvis?.openGoogleSignIn)
-  || ['127.0.0.1', 'localhost', '::1'].includes(window.location.hostname);
+// Library's "Let Kairos read this inbox" switch (core/email_read.py). Turning it on for an account that has not granted
+// reading opens Google's page for read-only Gmail access, then waits for the account to show reading on.
+export async function setEmailSwitch(control, account, kind, enabled, done) {
+  const result = await post(`/accounts/${encodeURIComponent(account.id)}/email-switch`, { kind, enabled });
+  if (!result.url) { done(); return; }
+  if (window.jarvis?.openGoogleSignIn) {
+    if (!await window.jarvis.openGoogleSignIn(result.url)) throw new Error('Could not open Google sign-in');
+  } else window.open(result.url, '_blank', 'noopener');
+  const idle = control.textContent;
+  control.disabled = true;
+  control.textContent = 'Waiting for Google…';
+  const started = Date.now();
+  const poll = async () => {
+    if (!control.isConnected || Date.now() - started > 10 * 60 * 1000) { control.disabled = false; control.textContent = idle; return; }
+    try {
+      const status = await api(`${BASE}/status`);
+      if ((status.accounts || []).find(a => a.id === account.id)?.[`can_${kind}_email`]) { done(); return; }
+    } catch { /* retry */ }
+    setTimeout(poll, 1800);
+  };
+  poll();
+}
 
-export async function renderGoogleWorkspace(container, header, tabs) {
+export const onSignInHost = isOnHost;
+
+// `onOpenFile(file)`: the Library opens a file as a tab of its own; without it the file opens in the detail pane.
+export async function renderGoogleWorkspace(container, header, tabs, { onOpenFile = null } = {}) {
   container.replaceChildren();
   const body = el('div', { class: 'google-workspace' });
   container.append(el('div', { class: 'view-constrained library-view' }, [header, tabs, body]));
@@ -83,8 +107,8 @@ export async function renderGoogleWorkspace(container, header, tabs) {
   let saved = null;
   try { saved = localStorage.getItem(ACCOUNT_KEY); } catch { /* storage unavailable */ }
   driveAccount = (status.accounts || []).some(item => item.id === saved) ? saved : status.default_account || null;
-  if (!status.configured || !status.connected) { renderConnection(body, status, () => renderGoogleWorkspace(container, header, tabs)); return; }
-  renderDrive(body, status, () => renderGoogleWorkspace(container, header, tabs), header);
+  if (!status.configured || !status.connected) { renderConnection(body, status, () => renderGoogleWorkspace(container, header, tabs, { onOpenFile })); return; }
+  renderDrive(body, status, () => renderGoogleWorkspace(container, header, tabs, { onOpenFile }), header, onOpenFile);
 }
 
 // Opens Google's consent page and waits until /status shows the change.
@@ -97,23 +121,30 @@ function signInButton(label, request, changed, done) {
   return control;
 }
 
-function renderConnection(host, status, refresh) {
-  host.replaceChildren();
-  const client = el('input', { type: 'text', value: status.client_id || '',
+// The Google OAuth client fields (client id, secret, Save), the one form that sets up Google for Kairos. Library uses it
+// here; Studio > Content's setup reuses it for "Create your Kairos Google project" (POST /api/google/client, admin only).
+export function googleClientForm(status, onSaved) {
+  const client = el('input', { type: 'text', value: status?.client_id || '',
     placeholder: 'Google OAuth Desktop client ID', 'aria-label': 'Google OAuth Desktop client ID' });
   const secret = el('input', { type: 'password', placeholder: 'Client secret, if provided',
     'aria-label': 'Google OAuth client secret' });
-  const note = el('p', { class: 'meta', text: 'Create a Desktop OAuth client in Google Cloud with Drive, Sheets, Forms, Calendar, and Gmail APIs enabled. Add your Google account as a test user if the consent app is in Testing. Sign in on the computer running Kairos; connected files are then available from other devices.' });
   const save = button('Save client ID', async () => {
     await post('/client', { client_id: client.value.trim(), client_secret: secret.value });
+    secret.value = '';
     toast('Google client saved', 'success');
-    refresh();
+    onSaved();
   }, 'btn primary');
+  return el('div', { class: 'google-field-row' }, [client, secret, save]);
+}
+
+function renderConnection(host, status, refresh) {
+  host.replaceChildren();
+  const note = el('p', { class: 'meta', text: 'Create a Desktop OAuth client in Google Cloud with Drive, Sheets, Forms, Calendar, and Gmail APIs enabled. Add your Google account as a test user if the consent app is in Testing. Sign in on the computer running Kairos; connected files are then available from other devices.' });
   const connect = signInButton('Connect Google account', {}, next => next.connected, refresh);
   host.append(el('div', { class: 'glass card google-connect' }, [
     el('div', { class: 'title', text: status.configured ? 'Connect Google Workspace' : 'Set up Google Workspace' }),
     note,
-    el('div', { class: 'google-field-row' }, [client, secret, save]),
+    googleClientForm(status, refresh),
     el('div', { class: 'google-field-row' }, [
       status.configured ? connect : el('span', { class: 'meta', text: 'Save a client ID to continue.' }),
       !onHost() ? el('span', { class: 'meta', text: 'Open Library on the Kairos host computer to connect.' }) : null,
@@ -122,7 +153,7 @@ function renderConnection(host, status, refresh) {
   ]));
 }
 
-function renderDrive(host, status, refreshAll, header) {
+function renderDrive(host, status, refreshAll, header, onOpenFile = null) {
   host.replaceChildren();
   const state = { parent: null, trail: [], kind: 'all', query: '', section: 'my_drive', page: null,
     selected: null, files: [], selection: new Set(), layout: 'grid', selectionAnchor: null };
@@ -216,12 +247,31 @@ function renderDrive(host, status, refreshAll, header) {
   const desktopAdd = addAccount(); desktopAdd.className = 'btn quiet';
   const enableSending = signInButton('Reconnect to send email', { add: true, account: current.id },
     next => Boolean((next.accounts || []).find(a => a.id === current.id)?.can_send_email), refreshAll);
-  enableSending.className = 'btn quiet'; enableSending.hidden = Boolean(current.can_send_email);
+  // Only for an account that never granted sending; one that switched sending off turns it back on with its switch.
+  enableSending.className = 'btn quiet'; enableSending.hidden = Boolean(current.can_send_email || current.email_granted?.send);
+  // Three switches per account: read, write (drafts, read/unread, archive, labels) and send. Each can be turned off.
+  const EMAIL_SWITCH = {
+    read: ['Let Kairos read this inbox', 'Stop reading this inbox', 'search and read this inbox (read-only)'],
+    write: ['Let Kairos write in this inbox', 'Stop writing in this inbox', 'save drafts, mark mail read or unread, archive and label (never delete)'],
+    send: ['Let Kairos send from this inbox', 'Stop sending from this inbox', 'send email (each send still asks you, or follows a bot\'s approval level)'],
+  };
+  const emailSwitches = current.id && !current.error ? Object.entries(EMAIL_SWITCH).map(([kind, [onLabel, offLabel, what]]) => {
+    const on = Boolean(current[`can_${kind}_email`]);
+    const control = button(on ? offLabel : onLabel, async event => {
+      const target = event.currentTarget;
+      if (!on && !current.email_granted?.[kind] && !onHost()) throw new Error('Turn this on from the computer running Kairos.');
+      await setEmailSwitch(target, current, kind, !on, refreshAll);
+    }, 'btn quiet');
+    control.title = on ? `Kairos chats, scheduled runs and the bots you allow can ${what}. Turn it off any time.`
+      : `Lets Kairos chats, scheduled runs and the bots you allow ${what}.${current.email_granted?.[kind] ? '' : ' Google asks you once.'}`;
+    return control;
+  }) : [];
   const desktopReconnect = current.error ? signInButton('Reconnect', { add: true, account: current.id }, accountsChanged, refreshAll) : null;
   main.append(el('div', { class: 'google-toolbar' }, [search, kind, gridButton, listButton, button('Refresh', () => load())]),
     quick, breadcrumbs, selectionBar, statusLine,
     el('div', { class: 'google-content' }, [el('div', { class: 'google-files' }, [list, more]), detail]));
-  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: current.can_send_email ? 'Can send email' : 'Cannot send email yet' }), enableSending, desktopReconnect, desktopAdd, disconnect]),
+  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: ['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).length
+    ? `Email: can ${['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).join(', ')}` : 'Email: off' }), enableSending, ...emailSwitches, desktopReconnect, desktopAdd, disconnect]),
     chips, el('div', { class: 'google-browser' }, [rail, main]));
   header.querySelectorAll('.library-drive-search, .library-drive-options').forEach(node => node.remove());
   const find = button('Search Drive', () => { search.scrollIntoView({ block: 'center' }); search.focus(); }, 'btn workspace-phone-only workspace-round library-drive-search');
@@ -248,7 +298,7 @@ function renderDrive(host, status, refreshAll, header) {
       row.setAttribute('aria-pressed', String(item.id === current.id));
       row.append(avatar(item), el('span', {}, [el('strong', { text: label(item) }),
         el('small', { text: item.error ? 'Sign-in expired or revoked' : item.id === current.id ? 'Browsing now' : 'Switch to this Drive' })]));
-      if (!item.error && item.can_send_email) return [row];
+      if (!item.error && (item.can_send_email || item.email_granted?.send)) return [row];
       // Reconnecting names the account, so the same email refreshes it in place.
       const reconnect = signInButton(`${item.error ? 'Reconnect' : 'Allow sending from'} ${label(item)}`, { add: true, account: item.id }, accountsChanged, () => { close(); refreshAll(); });
       reconnect.className = 'btn quiet drive-account-reconnect';
@@ -348,6 +398,8 @@ function renderDrive(host, status, refreshAll, header) {
   }
   async function openFile(file) {
     if (kindOf(file) === 'folder') return openFolder(file);
+    // A sheet or a form keeps its editor here; any other file opens as a Library tab when the Library asks for that.
+    if (onOpenFile && !['sheet', 'form'].includes(kindOf(file))) return onOpenFile(file);
     await showDetail(file, true);
   }
   function contextMenu(event, file) {
@@ -372,13 +424,19 @@ function renderDrive(host, status, refreshAll, header) {
     menu.style.top = `${Math.max(0, event.clientY - bounds.top + list.scrollTop)}px`; menu.style.right = 'auto';
     menu.addEventListener('keydown', e => { if (e.key === 'Escape') menu.remove(); });
   }
-  function drawFiles() {
-    list.replaceChildren();
+  // `from` > 0 is another page of the same list: only the new rows are made and put in the groups already drawn.
+  let drawn = null;
+  function drawFiles(from = 0) {
+    if (from && !(drawn && drawn.count === from)) from = 0;
+    list.querySelector('.google-context-menu')?.remove();
+    const empty = list.querySelector('.library-empty');
+    if (from && empty) from = 0;
+    if (!from) list.replaceChildren();
     // Folders and files in their own groups: tiles and a card on a phone,
     // `display: contents` (the one desktop grid) everywhere else.
-    const folders = el('div', { class: 'drive-group drive-folders' });
-    const files = el('div', { class: 'drive-group drive-files' });
-    for (const file of state.files) {
+    const folders = from ? drawn.folders : el('div', { class: 'drive-group drive-folders' });
+    const files = from ? drawn.files : el('div', { class: 'drive-group drive-files' });
+    for (const file of state.files.slice(from)) {
       const type = kindOf(file);
       const checkbox = el('input', { type: 'checkbox', 'aria-label': `Select ${file.name}` });
       const row = el('div', { class: 'google-file-row', 'data-file-id': file.id });
@@ -406,9 +464,15 @@ function renderDrive(host, status, refreshAll, header) {
       row.addEventListener('contextmenu', event => contextMenu(event, file));
       row.append(checkbox, open); (type === 'folder' ? folders : files).append(row);
     }
+    // A page that brings the first folder or file puts that group (with its title) where it belongs: folders before files.
     for (const [group, title] of [[folders, 'Folders'], [files, 'Files']]) {
-      if (group.childElementCount) list.append(el('h3', { class: 'workspace-phone-only drive-group-title', text: title }), group);
+      if (group.childElementCount && !group.isConnected) {
+        const heading = el('h3', { class: 'workspace-phone-only drive-group-title', text: title });
+        if (group === folders && files.isConnected) files.previousElementSibling.before(heading, group);
+        else list.append(heading, group);
+      }
     }
+    drawn = { folders, files, count: state.files.length };
     if (!state.files.length) list.append(el('div', { class: 'library-empty', text: 'No matching Google files.' }));
     drawSelection();
   }
@@ -421,9 +485,10 @@ function renderDrive(host, status, refreshAll, header) {
     try {
       const result = await api(scoped(`${BASE}/drive/files?${params}`));
       if (generation !== listGeneration || !host.isConnected) return;
+      const previous = append ? state.files.length : 0;
       state.files = append ? [...state.files, ...(result.files || [])] : (result.files || []);
       state.selection.clear(); state.selectionAnchor = null; state.page = result.nextPageToken || null; more.hidden = !state.page;
-      drawFiles(); drawBreadcrumbs();
+      drawFiles(append ? previous : 0); drawBreadcrumbs();
       if (!append) loadQuick(generation);
       statusLine.textContent = result.incompleteSearch ? 'Google returned a partial result. Narrow the search.' : '';
     } catch (error) {

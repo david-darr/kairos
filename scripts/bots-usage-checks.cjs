@@ -20,7 +20,7 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
   const text = () => js("document.getElementById('bots-usage-scratch').textContent");
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { const box = document.createElement('div'); box.id = 'bots-usage-scratch'; box.dataset.appMode = 'bots';
       box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:360px;height:100vh;overflow:auto;z-index:9999;background:var(--bots-app, #fff)';
       box.innerHTML = '<div id="usage-host"></div><div id="housekeeping-host"></div>'; document.body.append(box);
@@ -64,6 +64,20 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
     await js("(() => { document.querySelector('#housekeeping-host input[aria-label=\"Trace retention days\"]').value = '14'; [...document.querySelectorAll('#housekeeping-host button')].find(b => b.textContent === 'Save housekeeping').click(); })()");
     await waitFor("document.getElementById('housekeeping-host').textContent.includes('Applies on the next daily cleanup')");
     assert.deepEqual(usage.housekeeping, { event_retention_days: 14, event_size_cap_mb: 64 });
+
+    // Two Claude accounts (core/quota_usage.py: one provider entry per sign-in, default first): never two bare "Claude" rows.
+    const onePlan = usage.plan;
+    const win5 = used => [{ name: '5-hour', used_percent: used, resets_at: at + 3600 }];
+    usage.plan = { providers: [
+      { provider: 'claude', windows: win5(34), account: { sign_in: 'first', name: 'Personal', email: null, default: true } },
+      { provider: 'claude', windows: win5(72), account: { sign_in: 'fed', name: 'Work', email: null, default: false } },
+      { provider: 'codex', windows: win5(12), account: { sign_in: 'first', name: 'First sign-in', email: null, default: true } }] };
+    await js("[...document.querySelectorAll('#usage-host button')].find(b => b.textContent === 'Refresh plan').click()");
+    await waitFor("[...document.querySelectorAll('#usage-host .bots-plan h4')].length === 3");
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-host .bots-plan h4')].map(n => n.textContent)"), ['Claude · Personal', 'Claude · Work', 'Codex'], 'each account is labelled, a single one is not');
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-host progress.bots-plan-meter')].map(n => n.getAttribute('aria-label') + '=' + n.value)"),
+      ['Claude · Personal 5-hour=34', 'Claude · Work 5-hour=72', 'Codex 5-hour=12']);
+    usage.plan = onePlan;
 
     // Phone width: nothing wider than the column, every control at least 44 px tall.
     assert.deepEqual(await js("[...document.querySelectorAll('#bots-usage-scratch *')].filter(n => n.getBoundingClientRect().right > 361).map(n => n.tagName + '.' + n.className)"), [], 'no sideways overflow');

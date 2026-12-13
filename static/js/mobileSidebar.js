@@ -6,6 +6,10 @@ import { keyboardLift } from './mobileDock.js';
 import { chatPage } from './mobileShell.js';
 import { badgeCounts } from './mobileActivity.js';
 import { registerMobileDrawer, isMainDrawerZone } from './mobileDrawers.js';
+import { motionMs, motionCurve } from './motionTokens.js';
+import { agentAvatar } from './agentAvatar.js';
+import { companion, onCompanion } from './kipCompanion.js';
+import { rowModel } from './kipRowModel.js';
 
 // The phone's sliding sidebar (David, 2026-11-02, as the Claude app has it;
 // it replaced the bottom tab bar of 2026-10-22). The brand at the top; Home,
@@ -37,16 +41,23 @@ const GLYPHS = {
   write: glyph('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
 };
 const mode = () => document.documentElement.dataset.appMode || 'kairos';
-// Forge and Bots are admin-only; the sidebar's own mode switch exists only for an admin.
-const hasMode = id => !!document.querySelector(`#forge-mode-switch [data-mode="${id}"]`);
+// Forge needs machine access (Bots is for every account); the apps this person may use are listed on the page's root by app.js
+// (data-app-modes), since the logo's app switcher builds its menu only when it opens (2026-11-17).
+const hasMode = id => (document.documentElement.dataset.appModes || '').split(' ').includes(id);
 const ROWS = [
   { id: 'home', label: 'Home', badge: 'activity', open: () => go('home') },
   { id: 'chats', label: 'Chats', open: () => {
     // Already on the chat workspace: Chats shows the list of chats.
     if (mode() === 'kairos' && document.querySelector('.ms-live-chat')) go('chat', { mobilePage: 1 });
-    else if (mode() === 'kairos' && document.documentElement.dataset.view === 'mobileLaunch' && document.getElementById('ms-tab-1')?.isConnected) document.getElementById('ms-tab-1').click();
+    else if (mode() === 'kairos' && document.documentElement.dataset.view === 'mobileLaunch' && document.getElementById('ms-tab-1')?.isConnected) {
+      // Home is this same launch page on a phone: switching in place from Home must mark Chats, not Home.
+      document.documentElement.removeAttribute('data-home');
+      document.getElementById('ms-tab-1').click();
+    }
     else go('chat', { mobilePage: chatPage() });
   } },
+  // Kip (2026-12-04): its face and name from the shared read (kipCompanion.js); hidden until this account has a Kip.
+  { id: 'kip', label: 'Your Kip', kip: true, open: () => go('kip') },
   { id: 'forge', label: 'Forge', admin: true, open: () => go('forgeHome') },
   { id: 'bots', label: 'Bots', admin: true, badge: 'bots', open: () => go('botsHome') },
 ];
@@ -59,14 +70,17 @@ const setHidden = (node, value) => { if (node.hidden !== value) node.hidden = va
 function selection() {
   if (mode() === 'forge') return 'forge';
   if (mode() === 'bots') return 'bots';
-  return { home: 'home', mobileLaunch: 'chats', chat: 'chats' }[document.documentElement.dataset.view] || 'more';
+  if (document.documentElement.dataset.view === 'kip') return 'kip';
+  const view = document.documentElement.dataset.view;
+  if (view === 'mobileLaunch' && document.documentElement.hasAttribute('data-home')) return 'home';  // Home is the launch page on a phone
+  return { home: 'home', mobileLaunch: 'chats', chat: 'chats' }[view] || 'more';
 }
 export const drawerOpen = () => document.documentElement.classList.contains('ms-drawer-open');
 const controls = () => [...drawer.querySelectorAll('button')].filter(node => !node.hidden && node.getClientRects().length);
 
 function row(id, label, action) {
   const node = document.createElement('button'); node.type = 'button'; node.className = 'ms-drawer-row'; node.dataset.drawer = id;
-  node.innerHTML = `${GLYPHS[id]}<span class="ms-drawer-label"></span>`;
+  node.innerHTML = `${GLYPHS[id] || '<span class="ms-drawer-face" aria-hidden="true"></span>'}<span class="ms-drawer-label"></span>`;
   node.querySelector('.ms-drawer-label').textContent = label;
   node.addEventListener('click', () => { haptic(); action(); });
   return node;
@@ -81,6 +95,7 @@ function build() {
   for (const item of ROWS) {
     const node = row(item.id, item.label, () => { close(false); item.open(); });
     if (item.admin) node.dataset.admin = 'true';
+    if (item.kip) node.hidden = true;
     if (item.badge) node.dataset.badge = item.badge;
     nav.append(node);
   }
@@ -119,10 +134,26 @@ function paintProfile() {
   drawer.querySelector('.ms-drawer-profile').setAttribute('aria-label', `${name}, Settings`);
 }
 
+// Kip's row: its face, its name (or "Your Kip"), a gold dot for a note, a count for what needs the person.
+function paintKip(node, current) {
+  const model = rowModel(companion());
+  setHidden(node, !model);
+  if (current === 'kip') node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
+  if (!model || node.dataset.key === model.key) return;
+  node.dataset.key = model.key;
+  node.setAttribute('aria-label', model.aria);
+  node.querySelector('.ms-drawer-face').replaceChildren(agentAvatar(model.agent, 28, model.pose));
+  node.querySelector('.ms-drawer-label').textContent = model.name;
+  node.querySelector('.ms-drawer-badge')?.remove(); node.querySelector('.ms-drawer-dot')?.remove();
+  if (model.tail.kind === 'count') { const badge = document.createElement('span'); badge.className = 'ms-drawer-badge'; badge.setAttribute('aria-hidden', 'true'); badge.textContent = model.tail.text; node.append(badge); }
+  else if (model.tail.kind === 'dot') { const dot = document.createElement('span'); dot.className = 'ms-drawer-dot'; dot.setAttribute('aria-hidden', 'true'); node.append(dot); }
+}
+
 function paintRows() {
   const current = selection();
   const { need, live } = badgeCounts();
   for (const node of nav.querySelectorAll('.ms-drawer-row')) {
+    if (node.dataset.drawer === 'kip') { paintKip(node, current); continue; }
     if (node.dataset.admin) setHidden(node, !hasMode(node.dataset.drawer));
     if (node.dataset.drawer === current) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     const label = node.querySelector('.ms-drawer-label').textContent;
@@ -154,7 +185,9 @@ function pageTitle() {
 }
 
 function placeMenu() {
-  const show = mobileOn() && !document.querySelector(NO_BUTTON) && !(keyboardLift(innerHeight, window.visualViewport) > 0);
+  // A make or a design open from Library covers a phone's screen under its own pills (makes-gallery.css, 600px and under): no menu button over it.
+  const fullScreenMake = matchMedia('(max-width: 600px)').matches && !!document.querySelector('#view-content :is(.makes-page, .design-page)');
+  const show = mobileOn() && !fullScreenMake && !document.querySelector(NO_BUTTON) && !(keyboardLift(innerHeight, window.visualViewport) > 0);
   const title = show ? (anchor?.isConnected && anchor.getClientRects().length ? anchor : pageTitle()) : null;
   if (anchor && anchor !== title) { anchor.classList.remove('ms-menu-indent'); anchor.style.removeProperty('--ms-menu-pad'); }
   if (title && title !== anchor) {
@@ -177,7 +210,13 @@ function placeMenu() {
 function update() {
   frame = 0;
   if (!drawer) return;
-  if (!mobileOn() && drawerOpen()) close(false);
+  // Wider than a phone nothing here is on screen: the drawer closes, the menu button and its title anchor go, and the rows and the
+  // button's place are left alone (they are painted again, in full, the moment the layout becomes a phone's).
+  if (!mobileOn()) {
+    if (drawerOpen()) close(false);
+    release(); setHidden(menu, true);
+    return;
+  }
   paintRows(); placeMenu();
 }
 const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
@@ -189,6 +228,7 @@ const menuTarget = () => (opener?.isConnected && opener.getClientRects().length 
 // Letting go of a swipe finishes at the finger's speed: the curve starts at
 // about 2.25x its average speed (cubic-bezier(.32,.72,0,1)), so the slide lasts
 // 2.25 x distance / speed, kept between 200ms and the usual 420ms.
+// 2026-11-23 motion exception: the drawer keeps this curve and these times (mobile-sidebar.css), because the slide is timed from the curve's slope.
 let settleTimer = 0, settleEnd = null;
 function pace(from, to, speed) {
   const root = document.documentElement;
@@ -273,6 +313,10 @@ function backControl(target, touch) {
   return null;
 }
 let backTimer = 0;
+// 2026-11-23: a back-swipe's fastest and slowest slide are gesture limits, not menu or sheet timings, so they stay their own numbers.
+const BACK_MIN_MS = 160, BACK_MAX_MS = 320;
+// The page slides back over --rd-dur-push (CSS: --ms-back-dur's fallback); a little longer, then it is put to rest.
+const backReturnMs = () => motionMs('--rd-dur-push', 280) + 60;
 const backX = px => document.documentElement.style.setProperty('--ms-back-x', `${Math.round(px)}px`);
 function backReset(animate) {
   const root = document.documentElement, content = document.getElementById('content');
@@ -285,11 +329,11 @@ function backReset(animate) {
     root.style.removeProperty('--ms-back-x'); root.style.removeProperty('--ms-back-dur');
     content?.getBoundingClientRect();
     for (const node of moved) node.style.transition = '';
-    if (!reduced.matches) content?.animate({ opacity: [0, 1] }, { duration: 180, easing: 'ease-out' });
+    if (!reduced.matches) content?.animate({ opacity: [0, 1] }, { duration: motionMs('--rd-dur-fade', 200), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
     return;
   }
   root.classList.add('ms-back-return'); root.classList.remove('ms-back-dragging', 'ms-back-leaving'); backX(0);
-  backTimer = setTimeout(() => backReset(false), 340);
+  backTimer = setTimeout(() => backReset(false), backReturnMs());
 }
 function backDrag(dx) {
   if (reduced.matches) return;
@@ -300,7 +344,7 @@ function backCancel() {
   if (root.classList.contains('ms-back-dragging')) { root.classList.add('ms-back-return'); root.classList.remove('ms-back-dragging'); backX(0); }
   clearTimeout(backTimer); backTimer = setTimeout(() => {
     root.classList.remove('ms-back-return'); root.style.removeProperty('--ms-back-x');
-  }, 340);
+  }, backReturnMs());
 }
 // The page slides off at the finger's speed, then the page's own Back runs. If that
 // leaves the page in place (an unsaved-changes question, a refusal), it slides back.
@@ -308,7 +352,7 @@ function backGo(control, { speed = 0 } = {}) {
   const root = document.documentElement;
   if (reduced.matches || !root.classList.contains('ms-back-dragging')) { haptic(); control.click(); backReset(false); return; }
   const from = parseFloat(root.style.getPropertyValue('--ms-back-x')) || 0, distance = Math.max(1, innerWidth - from);
-  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(320, Math.max(160, 2.25 * distance / speed))) : 280}ms`);
+  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(BACK_MAX_MS, Math.max(BACK_MIN_MS, 2.25 * distance / speed))) : motionMs('--rd-dur-push', 280)}ms`);
   root.classList.add('ms-back-leaving'); root.classList.remove('ms-back-dragging'); backX(innerWidth);
   clearTimeout(backTimer);
   backTimer = setTimeout(() => {
@@ -355,14 +399,22 @@ export function mountSidebar() {
   document.addEventListener('jarvis:navigate', () => close(false));
   document.addEventListener('kairos:mobile-drawer-opening', event => { if (event.detail?.id !== 'drawer') close(false); });
   // The page on screen, the pushed pages, full-screen sheets outside the page (the Bots inbox) and the Bots badge all live in the DOM; one observer, coalesced to a frame.
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
-  new MutationObserver(schedule).observe(document.getElementById('nav'), { childList: true, subtree: true, characterData: true });
-  new MutationObserver(() => { release(); schedule(); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-view', 'data-app-mode'] });
+  // They watch only while the layout is a phone's: on a computer they are disconnected (a change to the page costs nothing here), and
+  // they connect again, with a full repaint, when the window becomes a phone's.
+  const watchers = [
+    [new MutationObserver(schedule), () => document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] }],
+    [new MutationObserver(schedule), () => document.getElementById('nav'), { childList: true, subtree: true, characterData: true }],
+    [new MutationObserver(() => { release(); schedule(); }), () => document.documentElement, { attributes: true, attributeFilter: ['data-view', 'data-app-mode'] }],
+  ];
+  const watch = () => {
+    for (const [observer, target, options] of watchers) { observer.disconnect(); const node = target(); if (mobileOn() && node) observer.observe(node, options); }
+  };
+  watch(); phone.addEventListener('change', watch);
   window.visualViewport?.addEventListener('resize', schedule);
   addEventListener('resize', () => { release(); schedule(); });
   phone.addEventListener('change', schedule); document.addEventListener('kairos:appearance', schedule);
   document.addEventListener('kairos:mobile-activity', schedule);
+  onCompanion(schedule);
   // Entrance motion ends without changing the DOM; place the button again once the page has settled.
   document.getElementById('content')?.addEventListener('animationend', schedule);
   update();

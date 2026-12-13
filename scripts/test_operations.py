@@ -197,11 +197,9 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(sqlite3.connect(copy).execute("SELECT id FROM sessions").fetchall(), [("s1",)],
                          "a consistent copy, written rows included")
 
-    def test_keys_only_when_asked(self):
-        self.backup(include_keys=True)
-        with zipfile.ZipFile(self.zip) as z:
-            self.assertIn(".secret_key", z.namelist())
-            self.assertTrue(json.loads(z.read("model_endpoints.json"))["e1"]["api_key_encrypted"])
+    def test_unencrypted_zip_refuses_to_include_keys(self):
+        with self.assertRaises(backup.BackupRefused):
+            self.backup(include_keys=True)
 
     def test_a_damaged_or_hostile_backup_is_refused(self):
         bad = Path(tempfile.mkdtemp(dir=_DATA.name))

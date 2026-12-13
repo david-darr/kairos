@@ -3,7 +3,7 @@
 Spec: Kairos Projects/Agents Redesign/phase-3-design.md, sections 4.1, 5.1, 5.2 and 6.
 
 These routes carry complete absolute prefixes and are added to routes/permission_routes.py's router, so
-they do not nest. Every management route needs an admin, and a conversation id must belong to the bot
+they do not nest. Every management route needs a signed-in user (each account has its own bots), and a conversation id must belong to the bot
 and to the caller; anything else answers 404. Bodies forbid extra fields and are bounded.
 
 Raising the level is not an ordinary write. The page asks to prepare it (POST .../elevate); only the
@@ -12,14 +12,15 @@ desktop shell, holding a secret the page never sees, can confirm, activate and c
 """
 import os
 import secrets
+import time
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import bot_outbound, bot_policy, permissions
-from core.middleware import require_admin
+from core import accounts, bot_outbound, bot_policy, permissions
+from core.middleware import require_user
 
 router = APIRouter(tags=["bot-approvals"])
 
@@ -75,7 +76,7 @@ def _bot(bot_id: str) -> dict:
 
 @router.get("/api/bots-approvals/{bot_id}")
 async def get_policy(bot_id: str, thread_id: Optional[str] = Query(default=None, max_length=80),
-                     user: str = Depends(require_admin)) -> dict:
+                     user: str = Depends(require_user)) -> dict:
     _bot(bot_id)
     try:
         return bot_policy.view(bot_id, thread_id, user)
@@ -84,7 +85,7 @@ async def get_policy(bot_id: str, thread_id: Optional[str] = Query(default=None,
 
 
 @router.post("/api/bots-approvals/{bot_id}/mode")
-async def set_mode(bot_id: str, body: ModeBody, user: str = Depends(require_admin)) -> dict:
+async def set_mode(bot_id: str, body: ModeBody, user: str = Depends(require_user)) -> dict:
     """Lower the level, or set one that is not higher. Raising goes through .../elevate."""
     _bot(bot_id)
     try:
@@ -97,14 +98,38 @@ async def set_mode(bot_id: str, body: ModeBody, user: str = Depends(require_admi
 
 
 @router.post("/api/bots-approvals/{bot_id}/elevate")
-async def prepare_elevation(bot_id: str, body: ElevateBody, user: str = Depends(require_admin)) -> dict:
+async def prepare_elevation(bot_id: str, body: ElevateBody, user: str = Depends(require_user)) -> dict:
     """Step one of raising the level. Changes nothing; the desktop shell finishes it."""
     _bot(bot_id)
     try:
-        return bot_policy.prepare_elevation(bot_id, body.mode, scope=body.scope, thread_id=body.thread_id,
-                                            expected_revision=body.expected_revision, user=user)
+        prepared = bot_policy.prepare_elevation(bot_id, body.mode, scope=body.scope, thread_id=body.thread_id,
+                                                expected_revision=body.expected_revision, user=user)
     except bot_policy.PolicyError as error:
         raise _fail(error)
+    _remember_account(prepared["request_id"], prepared.get("expires_in") or bot_policy.ELEVATION_SECONDS)
+    return prepared
+
+
+# The desktop shell's steps carry the desktop secret and no sign-in, but approval state lives inside each account
+# (core/account_migration.py), so they run in the account the request was prepared in. Kept here in memory, keyed by
+# the server-issued request id, never by anything the page or the shell says (Chris, 2.3.0-beta.5: every raise failed
+# with "authentication required", 2026-11-16).
+_ELEVATION_ACCOUNTS: dict[str, tuple[str, float]] = {}
+
+
+def _remember_account(request_id: str, seconds: float) -> None:
+    now = time.time()
+    for rid in [rid for rid, (_a, until) in _ELEVATION_ACCOUNTS.items() if until < now]:
+        _ELEVATION_ACCOUNTS.pop(rid, None)
+    _ELEVATION_ACCOUNTS[request_id] = (accounts.effective_account(), now + seconds)
+
+
+def _account_for(request_id: str) -> Optional[str]:
+    entry = _ELEVATION_ACCOUNTS.get(request_id)
+    if entry is None or entry[1] < time.time():
+        _ELEVATION_ACCOUNTS.pop(request_id, None)
+        return None
+    return entry[0]
 
 
 def _desktop_only(request: Request) -> None:
@@ -120,30 +145,41 @@ def _desktop_only(request: Request) -> None:
 @router.post("/api/internal/bots-approvals/{step}", dependencies=[Depends(_desktop_only)])
 async def desktop_step(step: Literal["confirm", "activate", "commit", "revoke"], body: StepBody,
                        request: Request) -> dict:
-    try:
+    account = _account_for(body.request_id)
+    if account is None:
         if step == "revoke":
-            return {"revoked": bot_policy.revoke_elevation(body.request_id)}
-        if body.bot_id is None or body.mode is None or body.revision is None:
-            raise HTTPException(400, "bot_id, mode and revision are required.")
-        function = {"confirm": bot_policy.confirm_elevation, "activate": bot_policy.activate_elevation,
-                    "commit": bot_policy.commit_elevation}[step]
-        return function(body.request_id, body.bot_id, body.thread_id, body.mode, body.revision)
-    except bot_policy.PolicyError as error:
-        raise _fail(error)
-    except ValueError as error:
-        bot_policy.revoke_elevation(body.request_id)
-        raise HTTPException(409, str(error))
+            return {"revoked": False}
+        raise HTTPException(404, "That request is not waiting for confirmation.")
+    with accounts.as_account(account):
+        try:
+            if step == "revoke":
+                _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+                return {"revoked": bot_policy.revoke_elevation(body.request_id)}
+            if body.bot_id is None or body.mode is None or body.revision is None:
+                raise HTTPException(400, "bot_id, mode and revision are required.")
+            function = {"confirm": bot_policy.confirm_elevation, "activate": bot_policy.activate_elevation,
+                        "commit": bot_policy.commit_elevation}[step]
+            result = function(body.request_id, body.bot_id, body.thread_id, body.mode, body.revision)
+        except bot_policy.PolicyError as error:
+            raise _fail(error)
+        except ValueError as error:
+            bot_policy.revoke_elevation(body.request_id)
+            _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+            raise HTTPException(409, str(error))
+    if step == "commit":
+        _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+    return result
 
 
 @router.get("/api/bots-approvals/{bot_id}/commands")
-async def list_commands(bot_id: str, user: str = Depends(require_admin)) -> dict:
+async def list_commands(bot_id: str, user: str = Depends(require_user)) -> dict:
     _bot(bot_id)
     return {"rules": bot_policy.list_command_rules(bot_id), "limit": bot_policy.MAX_COMMAND_RULES,
             "state_corrupt": bot_policy.state_corrupt()}
 
 
 @router.post("/api/bots-approvals/{bot_id}/commands")
-async def add_command(bot_id: str, body: RuleBody, user: str = Depends(require_admin)) -> dict:
+async def add_command(bot_id: str, body: RuleBody, user: str = Depends(require_user)) -> dict:
     """Remember the exact command a live request is asking about. There is no way to write a rule from
     nothing: it must belong to a request that is waiting right now, for this bot."""
     _bot(bot_id)
@@ -165,7 +201,7 @@ async def add_command(bot_id: str, body: RuleBody, user: str = Depends(require_a
 
 
 @router.delete("/api/bots-approvals/{bot_id}/commands/{rule_id}")
-async def delete_command(bot_id: str, rule_id: str, user: str = Depends(require_admin)) -> dict:
+async def delete_command(bot_id: str, rule_id: str, user: str = Depends(require_user)) -> dict:
     _bot(bot_id)
     try:
         removed = bot_policy.delete_command_rule(bot_id, rule_id)
@@ -177,7 +213,7 @@ async def delete_command(bot_id: str, rule_id: str, user: str = Depends(require_
 
 
 @router.get("/api/bots-approvals/{bot_id}/outbound")
-async def get_outbound(bot_id: str, user: str = Depends(require_admin)) -> dict:
+async def get_outbound(bot_id: str, user: str = Depends(require_user)) -> dict:
     agent = _bot(bot_id)
     outbound = agent.get("outbound") or {"policy": "ask", "daily_cap": 25}
     cap = int(outbound.get("daily_cap") or 25)
@@ -194,7 +230,7 @@ async def get_decisions(bot_id: Optional[str] = Query(default=None, max_length=8
                         thread_id: Optional[str] = Query(default=None, max_length=80),
                         since: Optional[float] = Query(default=None, ge=0),
                         limit: int = Query(default=200, ge=1, le=1000),
-                        user: str = Depends(require_admin)) -> dict:
+                        user: str = Depends(require_user)) -> dict:
     return {"decisions": _decision_rows(user, bot_id, thread_id, since, limit),
             "retention_days": bot_policy.DECISION_RETENTION_DAYS}
 
@@ -204,7 +240,7 @@ async def get_decisions_csv(bot_id: Optional[str] = Query(default=None, max_leng
                             thread_id: Optional[str] = Query(default=None, max_length=80),
                             since: Optional[float] = Query(default=None, ge=0),
                             limit: int = Query(default=1000, ge=1, le=1000),
-                            user: str = Depends(require_admin)) -> PlainTextResponse:
+                            user: str = Depends(require_user)) -> PlainTextResponse:
     text = bot_policy.decisions_csv(_decision_rows(user, bot_id, thread_id, since, limit))
     return PlainTextResponse(text, media_type="text/csv",
                              headers={"Content-Disposition": 'attachment; filename="bot-decisions.csv"'})

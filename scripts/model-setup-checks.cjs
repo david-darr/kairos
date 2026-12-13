@@ -90,10 +90,17 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       await click('Continue', '.onboarding-card'); await click('Skip / Continue', '.onboarding-card');
       await click('Skip / Continue', '.onboarding-card'); await click('Enter Kairos', '.onboarding-card');
       await waitFor("document.getElementById('onboarding-overlay').classList.contains('hidden')");
+      // No model yet: Home asks in a popup, never as a card on the page, and its button opens the guide. It asks once per
+      // session; an earlier check in this run may have had its turn, so start each pass unasked.
+      await js("sessionStorage.removeItem('kairos:model-setup-asked'); true");
       await navigate('home');
-      await waitFor("!!document.querySelector('[data-home-section=system] [data-system=models]')");
-      assert.ok(await js("!document.querySelector('.dashboard-content .model-setup-empty')"), label + ' Home has no model setup placeholder');
-      await js("document.querySelector('[data-home-section=system] [data-system=models]').click()");
+      await waitFor("!!document.querySelector('.panel-dialog.model-setup-prompt')");
+      await click('Set up a model', '.panel-dialog.model-setup-prompt');
+      await waitFor("!!document.querySelector('.model-setup-panel') && !document.querySelector('.model-setup-prompt')");
+      await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
+      assert.ok(await js("!document.querySelector('.model-setup-empty')"), label + ' no model setup card on the page');
+      await waitFor("!!document.querySelector('[data-card=usage] .nc-link')");
+      await js("document.querySelector('[data-card=usage] .nc-link').click()");
       const homeSetupNav = (width <= 768 ? '#view-content.settings-mobile-page' : '.modal-backdrop:not(.hidden) .settings-window') + ' .settings-nav-item[data-section=add-models]';
       await waitFor(`!!document.querySelector(${JSON.stringify(homeSetupNav)})`);
       await js(`document.querySelector(${JSON.stringify(homeSetupNav)}).click()`);
@@ -103,10 +110,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
       if (width > 768) await js("document.querySelector('.settings-window button[title=Close]').click()");
       await navigate('chat');
-      await waitFor("!!document.querySelector('#chat-main > .model-setup-empty button')");
-      await click('Set up a model', '#chat-main > .model-setup-empty');
-      await waitFor("!!document.querySelector('.model-setup-panel')");
-      await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
+      await waitFor("!!document.getElementById('model-picker-btn')");
+      assert.ok(await js("!document.querySelector('.model-setup-prompt')"), label + ' the popup asks once per session');
       await js("document.getElementById('model-picker-btn').click()");
       await waitFor("!document.getElementById('model-picker-menu').classList.contains('hidden')");
       await click('Set up a model', '#model-picker-menu');
@@ -127,7 +132,36 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       assert.ok(writes.slice(writeIndex).some(w => w.path === '/api/model-setup/sign-in/claude'), label + ' this pass launches Claude');
       assert.ok(writes.slice(writeIndex).some(w => w.path === '/api/model-setup/sign-in/codex'), label + ' this pass launches Codex');
     }
+    // A member's first run: personal steps only (welcome, model, vault, finish), no Discord and no Remote Access,
+    // no folder questionnaire, and their own Kip in the welcome.
+    demoState.isAdmin = false; demoState.empty = false; demoState.setupConnections = [];
+    const memberStart = writes.length;
+    await js(`(async () => { const overlay=document.getElementById('onboarding-overlay'); overlay.classList.remove('hidden'); const who = await fetch('/api/auth/status').then(r => r.json()); await import('/static/js/onboarding.js').then(m => m.run(overlay, who, () => overlay.classList.add('hidden'))); })()`);
+    await waitFor("document.querySelector('.onboarding-card h2')?.textContent.startsWith('Welcome')");
+    assert.ok(await js("document.querySelector('.onboarding-card .sub').textContent.includes('your own Kip')"), 'member welcome mentions their own Kip');
+    assert.equal(await js("document.querySelectorAll('.onboarding-steps .dot').length"), 4, 'a member has four steps');
+    await click('Get Started', '.onboarding-card');
+    await waitFor("!!document.querySelector('.onboarding-card [data-setup-kind=claude]')");
+    // Signing in to Claude opens Claude Code on this computer and Codex/Antigravity run on it, so without
+    // machine access those cards point to an API key or a shared connection; the API key card stays open.
+    for (const kind of ['codex', 'antigravity']) {
+      assert.ok(await js(`document.querySelector('.onboarding-card [data-setup-kind=${kind}] button').disabled`), `a member without machine access can't start ${kind} here`);
+    }
+    // Claude: a member already signed in to their own Claude keeps it; otherwise the card is closed and says why.
+    assert.ok(await js("(() => { const card = document.querySelector('.onboarding-card [data-setup-kind=claude]'); const text = card.querySelector('.model-setup-card-status').textContent; return /Signed in|Already set up/.test(text) ? !card.querySelector('button').disabled : card.querySelector('button').disabled && /machine access/.test(text); })()"), 'the Claude card: kept when signed in, else closed with the reason');
+    assert.ok(await js("!document.querySelector('.onboarding-card [data-setup-kind=api] button').disabled"), 'a member can still add an API key');
+    await click('Skip for now', '.onboarding-card');
+    await waitFor("document.querySelector('.onboarding-card h2')?.textContent === 'Your vault'");
+    assert.ok(await js("![...document.querySelectorAll('.onboarding-card button')].some(b => /Choose Existing|questionnaire/.test(b.textContent))"), 'a member without machine access gets no folder picker or questionnaire');
+    await click('Continue', '.onboarding-card');
+    await waitFor("document.querySelector('.onboarding-card h2')?.textContent === \"You're set.\"");
+    await click('Enter Kairos', '.onboarding-card');
+    await waitFor("document.getElementById('onboarding-overlay').classList.contains('hidden')");
+    const memberWrites = writes.slice(memberStart).map(w => w.path);
+    assert.ok(memberWrites.includes('/api/auth/onboarding-complete'), 'a member finishes through their own route');
+    assert.ok(!memberWrites.includes('/api/settings/onboarding-complete'), 'and not the admin one');
   } finally {
+    demoState.isAdmin = true;
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete demoState[key]; else demoState[key] = value;
     }

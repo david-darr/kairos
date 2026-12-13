@@ -1,8 +1,11 @@
 """Task CRUD + manual "run now" and stop + run history and delivery retry —
 the Tasks tab."""
+import asyncio
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from core import model_endpoints, outbox, task_scheduler
@@ -11,26 +14,18 @@ from core.middleware import require_admin, require_user
 from core.auth import auth_manager
 from services.task_service import task_service
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 
 def agent_task_is_admins(task_id: str, request: Request) -> None:
-    """Directing an agent is admin-only, through every route that can do it.
-
-    routes/agent_routes.py states the rule and the reason: agents always run
-    in Auto (David, 2026-10-05), so whoever directs them is approving
-    everything they do. That file enforced it; these generic task routes did
-    not. An agent's goals and cards are ordinary tasks here, and they carry
-    no owner or admin_only, so visible_to treats them as shared - a non-admin
-    could run, stop, edit, re-status or delete an agent's work and have it
-    approve itself under Auto. Found 2026-10-13.
-
-    Only agent-owned tasks are affected; an ordinary user's own tasks keep
-    working as before. A missing task falls through, so the route itself
-    answers 404 rather than this telling a stranger which ids exist."""
-    task = task_service.get_task(task_id)
-    if task and task.get("agent_id"):
-        require_admin(request)
+    """Directing a bot's tasks was admin-only while every bot ran in Auto and tasks were shared
+    (found 2026-10-13). Since multi-account phase 4 every task lives in its owner's account, so a member
+    only ever reaches their own bots' tasks, and a bot in an account without machine access is capped at
+    "ask" (core/bot_policy.py), so directing it approves nothing by itself. Kept as a no-op dependency so
+    the routes' shape stays the same."""
+    return None
 
 
 def task_is_visible(task_id: str, user: str = Depends(require_user)) -> None:
@@ -80,6 +75,8 @@ class UpdateTaskRequest(BaseModel):
     endpoint_id: Optional[str] = None
     time_zone: Optional[str] = None
     weekdays: Optional[list[int]] = None
+    # The Claude connectors (claude.ai Gmail, say) a plain task may use; none by default (core/brain.py, Chris item 41).
+    allowed_connectors: Optional[list[str]] = None
 
 
 class CardStatusRequest(BaseModel):
@@ -165,7 +162,7 @@ async def create_task(body: CreateTaskRequest, user: str = Depends(require_user)
             body.name, body.prompt, body.schedule_kind, body.run_at, body.interval_seconds,
             deliver_to_channel=body.deliver_to_channel, run_time=body.run_time,
             depends_on=body.depends_on, status=body.status, endpoint_id=body.endpoint_id,
-            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user,
+            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user, as_person=True,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -187,7 +184,8 @@ async def update_task(task_id: str, body: UpdateTaskRequest, user: str = Depends
         existing = task_service.get_task(task_id)
         if existing and existing.get("agent_id"):
             task_service.bind_owner(task_id, user)
-        return task_service.update_task(task_id, **fields)
+        # The person's own edit of the instructions (as_person is a keyword of its own, never part of fields).
+        return task_service.update_task(task_id, as_person=True, **fields)
     except KeyError:
         raise HTTPException(status_code=404, detail="task not found")
     except ValueError as e:
@@ -208,18 +206,33 @@ async def set_card_status(task_id: str, body: CardStatusRequest, user: str = Dep
 
 @router.delete("/{task_id}")
 async def delete_task(task_id: str, user: str = Depends(require_user), _own: None = Depends(task_is_visible), _: None = Depends(agent_task_is_admins)) -> dict:
+    if task_service.get_task(task_id) is None:  # not this account's (Multi-Account group 5), or gone
+        raise HTTPException(status_code=404, detail="task not found")
     task_service.delete_task(task_id)
     return {"ok": True}
 
 
+# Runs started by an answer-at-once Run now (Cloudflare plan U4): held here so nothing drops them mid-run.
+_async_runs: set = set()
+ASYNC_START_SECONDS = 3.0      # how long an answer-at-once Run now waits for the run's record before answering
+
+
+def _wants_async(request: Request) -> bool:
+    """`Prefer: respond-async` (RFC 7240): answer 202 as soon as the run has started instead of when it ends. A
+    Cloudflare address gives up on an answer after about 125 s; the iPhone asks for this and checks the run itself."""
+    return request is not None and any(part.strip().lower() == "respond-async" for part in request.headers.get("prefer", "").split(","))
+
+
 @router.post("/{task_id}/run")
-async def run_task_now(task_id: str, user: str = Depends(require_user), _own: None = Depends(task_is_visible), _: None = Depends(agent_task_is_admins)) -> dict:
+async def run_task_now(task_id: str, request: Request = None, user: str = Depends(require_user), _own: None = Depends(task_is_visible), _: None = Depends(agent_task_is_admins)):
     task = task_service.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="task not found")
     from services.agent_service import AdmissionDenied
     if task["schedule_kind"] == "card" and task_service.next_card(card_id=task_id) is None:
         raise HTTPException(status_code=409, detail="this card is running, finished, or still waiting on other cards")
+    if _wants_async(request):
+        return await _run_now_async(task, AdmissionDenied)
     try:
         started = await task_scheduler.start_run(task, "manual")
     except AdmissionDenied as exc:
@@ -234,13 +247,60 @@ async def run_task_now(task_id: str, user: str = Depends(require_user), _own: No
     return runs[0] if runs else {"ok": True}
 
 
+async def _run_now_async(task: dict, AdmissionDenied) -> JSONResponse:
+    """Start the run and answer 202 with its record (its `id` and `outcome` "running" or "queued") once it has one;
+    the run goes on after the answer. The refusals Run now gives (already running, admission) come back as before."""
+    if task_scheduler.run_in_progress(task["id"]):
+        raise HTTPException(status_code=409, detail="this card is running, finished, or still waiting on other cards"
+                            if task["schedule_kind"] == "card" else "this task is already running")
+    before = {r["id"] for r in task_service.list_runs(task["id"])}
+    work = asyncio.create_task(task_scheduler.start_run(task, "manual"))
+    _async_runs.add(work)                      # held from the start: a request cut off mid-wait does not drop it
+    work.add_done_callback(_async_runs.discard)
+    deadline = asyncio.get_running_loop().time() + ASYNC_START_SECONDS   # admission is quick; a queued run says so
+    record = None
+    while asyncio.get_running_loop().time() < deadline:
+        if work.done():
+            break
+        live = task_service.get_task(task["id"]) or {}
+        record = next((r for r in task_service.list_runs(task["id"]) if r["id"] == live.get("active_run_id")), None)
+        if record is not None:
+            break
+        await asyncio.sleep(0.02)
+    if work.done():
+        try:
+            started = work.result()
+        except AdmissionDenied as exc:
+            raise HTTPException(status_code=409, detail=f"Not run: {exc}.")
+        if not started:
+            raise HTTPException(status_code=409, detail="this card is running, finished, or still waiting on other cards"
+                                if task["schedule_kind"] == "card" else "this task is already running")
+        await outbox.send_due()
+        record = next((r for r in task_service.list_runs(task["id"]) if r["id"] not in before), None)
+        return JSONResponse(record or {"ok": True}, status_code=200)   # it ended already: the same answer as before
+
+    async def finish():
+        try:
+            if await work:
+                await outbox.send_due()
+        except Exception:
+            logger.exception("run now in the background failed task=%s", task["id"])
+    follow = asyncio.create_task(finish())
+    _async_runs.add(follow)
+    follow.add_done_callback(_async_runs.discard)
+    return JSONResponse(record or {"id": None, "task_id": task["id"], "outcome": "running"}, status_code=202)
+
+
 @router.post("/{task_id}/stop")
 async def stop_task(task_id: str, user: str = Depends(require_user), _own: None = Depends(task_is_visible), _: None = Depends(agent_task_is_admins)) -> dict:
     """Stop a running task, card or goal (roadmap phase 4). The run is
     recorded as stopped; a stopped card goes to Blocked."""
     if task_service.get_task(task_id) is None:
         raise HTTPException(status_code=404, detail="task not found")
+    from core import bot_routine_runner
+    bot_routine_runner.note_stop(task_id, "user")   # a person pressed Stop: a resumed run's answer is spent
     if not task_scheduler.stop_run(task_id):
+        bot_routine_runner._stop_reasons.pop((task_service.get_task(task_id) or {}).get("active_run_id"), None)
         raise HTTPException(status_code=409, detail="this is not running")
     return {"ok": True}
 

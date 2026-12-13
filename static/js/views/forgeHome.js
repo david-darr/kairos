@@ -11,7 +11,7 @@ import { halftoneSource, halftoneFocus, halftonePalette, halftoneVersion } from 
 import { bars, donut, heatmap, statCard, rankedTable } from '../forgeCharts.js';
 import { projectSessions, forgeOverview, sessionRow, forgeRunning } from '../forgeUi.js';
 import { openProjectForm } from '../forgeProjectForms.js';
-import { subscribeAll } from '../chatStream.js';
+import { subscribeState } from '../chatStream.js';
 import { permissionAction } from '../forgeAppPreview.js';
 
 const navigate = (tab, options = {}) => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
@@ -53,7 +53,7 @@ export function render(container, tabId, options = {}) {
   const recovery = el('div', { class: 'forge-first-commit forge-warning', hidden: true }, [firstCommitNote, firstCommitButton]);
   const composer = el('form', { class: 'forge-composer chat-input-bar' }, [el('div', { class: 'chat-input-top' }, [message]), recovery, pickers]);
   const hero = el('section', { class: 'forge-hero' }, [banner, el('div', { class: 'forge-hero-copy' }, [
-    el('div', { class: 'eyebrow' }, ['Forge ', el('small', { class: 'forge-preview', text: 'Preview' })]),
+    el('div', { class: 'eyebrow', text: 'Forge' }),
     el('h1', { text: 'What should your agents work on?' }), composer, hint,
   ])]);
   const grid = el('div', { class: 'forge-widget-grid' });
@@ -91,7 +91,7 @@ export function render(container, tabId, options = {}) {
   }, 'ms-forge-add');
   phoneAdd.innerHTML = PLUS_ICON; phoneAdd.setAttribute('aria-label', 'Session context'); pickers.prepend(phoneAdd);
   const gatePhone = () => { phoneAdd.hidden = !mobileOn(); }; gatePhone(); phone.addEventListener('change', gatePhone); document.addEventListener('kairos:appearance', gatePhone);
-  const disposeDictation = mountMobileDictation(composer, message, inputRight);
+  const disposeDictation = mountMobileDictation(composer, message, inputRight, send);
   const disposeComposer = mountMobileComposer({ composer, input: message, context: () => projects.find(item => item.id === projectSelect?.value)?.name || 'Choose a project', busy: () => starting, recording: () => composer.classList.contains('ms-dictating') });
   const drawWorking = () => {
     if (disposed) return;
@@ -99,7 +99,7 @@ export function render(container, tabId, options = {}) {
     const running = sessionGroups.flatMap(({ project, sessions }) => sessions.filter(s => !s.forge.removed && forgeRunning(s.id)).map(s => sessionRow(s, project)));
     bodies.working.replaceChildren(...(running.length ? running : [el('p', { class: 'meta', text: 'No Forge sessions running.' })]));
   };
-  const unsubscribe = subscribeAll(drawWorking);
+  const unsubscribe = subscribeState(drawWorking);
   const updateSend = () => {
     send.disabled = starting || !message.value.trim() || !projectSelect?.value || !modelSelect?.value || (isolationSelect?.value === 'existing_branch' && (!branchesReady || !branchSelect?.value));
     phoneModel.disabled = starting;
@@ -154,7 +154,10 @@ export function render(container, tabId, options = {}) {
       palette: halftonePalette(), version: halftoneVersion('home') });
   }
   let disposeBanner = drawBanner();
-  const appearance = () => { disposeBanner(); disposeBanner = drawBanner(); };
+  // The banner's picture follows the look's palette and picture: it is made again only when one of those moved.
+  const bannerKey = () => JSON.stringify([halftoneSource('home'), halftoneFocus('home'), halftonePalette(), halftoneVersion('home')]);
+  let drawnBanner = bannerKey();
+  const appearance = () => { const key = bannerKey(); if (key === drawnBanner) return; drawnBanner = key; disposeBanner(); disposeBanner = drawBanner(); };
   document.addEventListener('kairos:appearance', appearance);
   let summaryVersion = 0;
   async function lifespan() {
