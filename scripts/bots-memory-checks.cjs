@@ -84,7 +84,7 @@ ${shown.slice(0, 300)}`;
     delete demoState.botsMemory;
     demoState.botsSectionModules = ['Memory'];
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__prior = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       window.__errs = []; window.__focusLog = []; const d = n => (n?.tagName || '?') + '.' + (n?.className || '').toString().slice(0, 24); for (const t of ['focusin', 'focusout']) document.addEventListener(t, e => window.__focusLog.push(t + ' ' + d(e.target))); window.addEventListener('error', e => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason)));
       document.addEventListener('jarvis:navigate', e => { e.stopImmediatePropagation(); }, true); return true; })()`);

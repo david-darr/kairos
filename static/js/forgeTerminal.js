@@ -1,10 +1,10 @@
-import { api, el } from './api.js';
+import { api, el, unlockForge } from './api.js';
 import { openInBrowse } from './browserPane.js';
 import { forgeVendor } from './forgeEditor.js';
 
 export async function mountForgeTerminal(panel, tab, onNew) {
   let disposed = false, terminal, fit, retry, visible = true, resizing, pending = '', sending = Promise.resolve(), flushTimer;
-  let cursor = 0, closed = false;
+  let cursor = 0, closed = false, locked = false;
   const base = `/api/forge/sessions/${encodeURIComponent(tab.sessionId)}/terminals/${encodeURIComponent(tab.terminalId)}`;
   const controller = new AbortController();
   const status = el('p', { class: 'meta', role: 'status' });
@@ -16,9 +16,9 @@ export async function mountForgeTerminal(panel, tab, onNew) {
     el('span', { class: 'meta forge-terminal-phone-note', text: 'A keyboard helps on a phone.' }),
   ]);
   panel.replaceChildren(toolbar, status, host);
-  panel._cleanup = () => { disposed = true; controller.abort(); clearTimeout(retry); clearTimeout(resizing); clearTimeout(flushTimer); observer?.disconnect(); themeObserver?.disconnect(); terminal?.dispose(); };
+  panel._cleanup = () => { disposed = true; controller.abort(); clearTimeout(retry); clearTimeout(resizing); clearTimeout(flushTimer); cancelAnimationFrame(themeFrame); observer?.disconnect(); themeObserver?.disconnect(); terminal?.dispose(); };
   panel._closeTerminal = () => api(base, { method: 'DELETE' }).catch(error => { status.textContent = error.message; throw error; });
-  let observer, themeObserver;
+  let observer, themeObserver, themeFrame = 0;
   if (!document.querySelector('[data-forge-xterm-style]')) document.head.append(el('link', { rel: 'stylesheet', href: '/static/js/vendor/xterm.css', 'data-forge-xterm-style': '' }));
   const { Terminal, FitAddon, WebLinksAddon } = await forgeVendor();
   if (disposed) return;
@@ -46,10 +46,22 @@ export async function mountForgeTerminal(panel, tab, onNew) {
     }, 100);
   }
   observer = new ResizeObserver(resize); observer.observe(host);
-  themeObserver = new MutationObserver(() => { terminal.options.theme = theme(); resize(); });
+  // The colours are read once a frame, and only for a visible terminal; the terminal is refitted only when they changed (an unrelated
+  // class or style change on the page, such as a fade, leaves them as they were). A parked terminal catches up when it shows again.
+  let themeKey = JSON.stringify(theme()), themeStale = false;
+  const syncTheme = () => {
+    themeFrame = 0;
+    if (disposed) return;
+    if (!visible) { themeStale = true; return; }
+    themeStale = false;
+    const next = theme(), key = JSON.stringify(next);
+    if (key === themeKey) return;
+    themeKey = key; terminal.options.theme = next; resize();
+  };
+  themeObserver = new MutationObserver(() => { if (!themeFrame) themeFrame = requestAnimationFrame(syncTheme); });
   themeObserver.observe(document.documentElement, { attributes: true });
   themeObserver.observe(document.body, { attributes: true });
-  panel._setVisible = value => { visible = value; if (value) requestAnimationFrame(resize); };
+  panel._setVisible = value => { visible = value; if (value) { requestAnimationFrame(resize); if (themeStale) requestAnimationFrame(syncTheme); } };
   terminal.onData(data => {
     if (closed || disposed) return;
     pending += data;
@@ -72,6 +84,7 @@ export async function mountForgeTerminal(panel, tab, onNew) {
     let reader;
     try {
       const response = await fetch(`${base}/output?after=${cursor}`, { signal: controller.signal });
+      if (!response.ok && response.headers.get('x-kairos-locked') === 'forge') { locked = true; throw new Error('locked'); }
       if (!response.ok) { closed = true; throw new Error((await response.json()).detail || 'Terminal unavailable.'); }
       reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
       status.textContent = '';
@@ -85,16 +98,26 @@ export async function mountForgeTerminal(panel, tab, onNew) {
           const event = lines.find(l => l.startsWith('event: '))?.slice(7);
           if (event === 'reset') terminal.reset();
           if (event === 'closed') { closed = true; status.textContent = 'Terminal closed.'; }
+          if (event === 'locked') locked = true;
           const data = lines.find(l => l.startsWith('data: '));
           if (data && !event) {
             const id = Number(lines.find(l => l.startsWith('id: '))?.slice(4));
             if (id > cursor) { terminal.write(JSON.parse(data.slice(6)).output); cursor = id; }
           }
         }
-        if (done || closed) break;
+        if (done || closed || locked) break;
       }
-    } catch (error) { if (!disposed) status.textContent = closed ? error.message : 'Connection interrupted. Reconnecting...'; }
+    } catch (error) { if (!disposed && !locked) status.textContent = closed ? error.message : 'Connection interrupted. Reconnecting...'; }
     finally { await reader?.cancel().catch(() => {}); reader?.releaseLock(); }
+    if (locked && !disposed) {
+      // Forge locked on the public address (30 minutes without a change): the shell is still running. Confirm, then
+      // read on from the same cursor; after a Cancel, a click on the pane asks again.
+      locked = false;
+      status.textContent = 'Forge is locked here. Confirm it is you to keep using the terminal.';
+      if (await unlockForge()) { status.textContent = ''; connect(); }
+      else panel.addEventListener('pointerdown', () => { if (!disposed) connect(); }, { once: true });
+      return;
+    }
     if (!disposed && !closed) retry = setTimeout(connect, 1000);
   }
 }

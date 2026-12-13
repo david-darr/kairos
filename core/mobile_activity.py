@@ -117,6 +117,8 @@ def publish(run_id, payload, state=None):
     with database() as db:
         row = db.execute("SELECT * FROM activity WHERE id=?", (run_id,)).fetchone()
         snap = json.loads(row["snapshot"])
+        if payload.get("type") == "interim":
+            snap["text"] = ""
         if "chunk" in payload:
             snap["text"] += payload["chunk"]
         if "permission" in payload:
@@ -160,6 +162,8 @@ def project_live(packet):
         return
     if packet["type"] == "chunk":
         publish(run_id, {"chunk": packet["chunk"]})
+    elif packet["type"] == "interim":
+        publish(run_id, {"type": "interim"})
     elif packet["type"] in ("tool_event", "tool_step"):
         publish(run_id, {packet["type"]: packet["value"]})
     elif packet["type"] == "update":
@@ -207,7 +211,7 @@ def recover():
         if record:
             publish(run_id, {"error": "The Kairos host restarted. This response was interrupted.", "done": True, "state": "interrupted"}, "interrupted")
             # The chat is in its owner's account (Multi-Account group 3); a user that no longer exists has none.
-            account_id = accounts.account_for_user(record["owner"])
+            account_id = accounts.account_for_owner(record["owner"])
             if account_id is not None:
                 with accounts.as_account(account_id):
                     _close_interrupted_chat(run_id, record)
@@ -621,7 +625,7 @@ def enqueue_bot(kind, agent_id, allowed_owner, who=None, account=None, turn_id=N
 
 def _account_of(owner):
     from core import accounts
-    return accounts.account_for_user(owner)
+    return accounts.account_for_owner(owner)
 
 
 def ring_payload(ring):

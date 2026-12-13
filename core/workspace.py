@@ -11,6 +11,7 @@ files), and filesystem roots (binding "/" or "C:\\" would collapse
 confinement into host-wide access).
 """
 import os
+from pathlib import Path
 
 _SENSITIVE_BASENAMES: set[str] = {
     ".ssh", ".gnupg", ".gitconfig",
@@ -26,6 +27,15 @@ _SENSITIVE_BASENAMES_CF = frozenset(b.casefold() for b in _SENSITIVE_BASENAMES)
 _SENSITIVE_FILE_PATTERNS_CF = frozenset(p.casefold() for p in _SENSITIVE_FILE_PATTERNS)
 
 _MAX_BROWSE_DIRS = 500
+_CREDENTIAL_STORES = {
+    '.aws', '.azure', '.kube', '.docker', '.password-store', '.config', '.git-credentials',
+    '.npmrc', '.pypirc', '.netrc', '_netrc', '.vault-token', '.terraformrc', '.secret_key',
+    '.envrc', '.pgpass', 'pgpass.conf', '.keyring', '.credentials', '.secrets',
+    'credentials', 'credentials.json', 'application_default_credentials.json', 'service-account.json',
+    'secrets.json', 'secrets.yaml', 'secrets.yml', 'login data', 'logins.json', 'key4.db', 'cookies',
+    'auth.json', 'token.json', 'tokens.json', 'hosts.yml', 'htpasswd', '.htpasswd', 'file_checkpoints',
+}
+_CREDENTIAL_SUFFIXES = {'.key', '.pem', '.p12', '.pfx', '.kdbx'}
 
 
 def _is_sensitive_path(resolved: str) -> bool:
@@ -35,6 +45,14 @@ def _is_sensitive_path(resolved: str) -> bool:
         if part in _SENSITIVE_BASENAMES_CF:
             return True
     return filename in _SENSITIVE_FILE_PATTERNS_CF
+
+
+def check_credential_name(name: str) -> None:
+    """Refuse credential-bearing path components in workspace reads and static previews."""
+    folded = name.casefold()
+    if (folded in _CREDENTIAL_STORES or folded.startswith('.env.')
+            or Path(folded).suffix in _CREDENTIAL_SUFFIXES or _is_sensitive_path(name)):
+        raise ValueError('This file is not shown.')
 
 
 def vet_workspace(raw: str) -> str | None:

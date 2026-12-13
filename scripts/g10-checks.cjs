@@ -3,6 +3,7 @@
 // reconnect / copy / links / close, end-session discard to a read-only session).
 // Run: node scripts/run-electron-test.cjs ui-smoke --g10-only   (own mocked backend, demoState)
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -46,9 +47,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
 
   // ---- Forge Home first load ---------------------------------------------------------------------
   await navigate('home');
-  await waitFor("!!document.querySelector('#forge-mode-switch [data-mode=forge]')");
+  await waitFor("!!document.querySelector('#app-switcher')");
   const enterAt = reads.length; const t0 = Date.now();
-  await js("document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+  await js(shell.pickApp('forge'));
   await waitFor("document.querySelectorAll('.forge-stats .forge-stat').length === 5 && document.querySelectorAll('.forge-widget-grid > section').length === 5");
   metrics.forgeHomeFirstContentMs = Date.now() - t0;
   await delay(1500);
@@ -61,6 +62,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
   await waitFor("!!document.querySelector('[data-session-id=fs1]')");
   const cardTitle = await js("document.querySelector('[data-session-id=fs1] .forge-card-title').textContent");
   const openAt = reads.length; const t1 = Date.now();
+  // Render-speed check: how many times the tab strip is rebuilt by opening a session (it was twice: activate() and then again).
+  await js("window.__stripDraws = 0; window.__stripWatch = new MutationObserver(records => { for (const r of records) if (r.target.classList?.contains('forge-surface-tabs')) window.__stripDraws++; }); window.__stripWatch.observe(document.documentElement, { childList: true, subtree: true });");
   await js("document.querySelector('[data-session-id=fs1]').click()");
   await waitFor("document.getElementById('view-content').dataset.view === 'forgeShell' && !!document.querySelector('.forge-pane .forge-transcript-input') && !!document.querySelector('.forge-work, .forge-turn-review, .forge-transcript .forge-turn')");
   metrics.openSessionMs = Date.now() - t1;
@@ -76,6 +79,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await waitFor("!document.querySelector('.custom-select-menu')");
   await delay(1500);
+  metrics.stripDrawsOnOpen = await js("window.__stripWatch.disconnect(), window.__stripDraws");
+  assert.ok(metrics.stripDrawsOnOpen <= 1, `opening a session builds the tab strip once, got ${metrics.stripDrawsOnOpen}`);
+  // A refresh that finds the same changes leaves the session cards and the changes list alone (it rebuilt both each time).
+  await js("window.__reviewDraws = 0; window.__reviewWatch = new MutationObserver(records => { window.__reviewDraws += records.length; }); window.__reviewWatch.observe(document.querySelector('.forge-session-cards'), { childList: true }); window.__reviewWatch.observe(document.querySelector('.forge-sidebar-toolbar').parentElement, { childList: true, subtree: true });");
+  await js("document.querySelector('[aria-label=\"Refresh changes\"]').click()");
+  await delay(800);
+  metrics.reviewRedrawsOnUnchangedRefresh = await js("window.__reviewWatch.disconnect(), window.__reviewDraws");
+  assert.equal(metrics.reviewRedrawsOnUnchangedRefresh, 0, 'a refresh with nothing new changes nothing on the page');
   metrics.openSessionReads = tally(openAt);
   waste('Open one session', metrics.openSessionReads, 1);
   metrics.openSessionTotalRequests = Object.values(metrics.openSessionReads).reduce((a, b) => a + b, 0);

@@ -67,7 +67,9 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
     assert.ok(accountButtons.includes('Add another Google account') && accountButtons.includes('Disconnect'), label + ' account actions: ' + accountButtons);
     assert.ok(!accountButtons.includes('Reconnect to send email'), label + ' sending account needs no reconnect');
   }
-  assert.ok(await js("document.querySelector('.google-account-line').textContent.includes('Can send email')"));
+  // The line reads "Email: can read, write, send" since the Read/Write/Send switches (2026-11-16).
+  const emailLine = await js("document.querySelector('.google-account-line .meta').textContent");
+  assert.match(emailLine, /^Email: can .*\bsend\b/, label + ' sending account says it can send: ' + emailLine);
   const chooseAccount = async (id, email) => {
     if (phone) {
       if (!await js("!!document.querySelector('.drive-account-sheet')")) await js("document.querySelector('.drive-account-copy').click()");
@@ -119,18 +121,29 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   assert.ok(await js("document.querySelector('.google-selection-toolbar').textContent.includes('2 selected')"));
   await capture(label + '-drive-selection');
   await js("[...document.querySelectorAll('.google-selection-toolbar button')].find(b=>b.textContent==='Clear selection').click()");
-  for (const [id, ready, route] of [
-    ['doc', "!!document.querySelector('.google-reader')", '/api/google/drive/files/drive-doc/preview'],
-    ['slides', "!!document.querySelector('.google-viewer canvas')", '/api/google/drive/files/drive-slides/preview'],
-    ['pdf', "!!document.querySelector('.google-viewer canvas')", '/api/google/drive/files/drive-pdf/preview'],
+  // On desktop a file the Library can show opens as a Library tab (librarySources.js renderDriveTab); a sheet or a
+  // form keeps its editor in the detail pane. On a phone every file opens in the detail pane.
+  for (const [id, ready, route, tabReady] of [
+    ['doc', "!!document.querySelector('.google-reader')", '/api/google/drive/files/drive-doc/preview', "document.querySelector('.lib-preview-frame')?.getAttribute('sandbox') === ''"],
+    ['slides', "!!document.querySelector('.google-viewer canvas')", '/api/google/drive/files/drive-slides/preview', "!!document.querySelector('.lib-paper canvas')"],
+    ['pdf', "!!document.querySelector('.google-viewer canvas')", '/api/google/drive/files/drive-pdf/preview', "!!document.querySelector('.lib-paper canvas')"],
     ['sheet', "document.querySelectorAll('.google-sheet-grid input').length === 240", '/api/google/sheets/drive-sheet'],
     ['form', "document.querySelector('.google-form-items')?.textContent.includes('What would you improve?')", '/api/google/forms/drive-form'],
-    ['image', "document.querySelector('.google-viewer img')?.naturalWidth > 0", '/api/google/drive/files/drive-image/preview'],
-    ['text', "document.querySelector('.google-text-preview')?.textContent.includes('print(focus)')", '/api/google/drive/files/drive-text/preview'],
+    ['image', "document.querySelector('.google-viewer img')?.naturalWidth > 0", '/api/google/drive/files/drive-image/preview', "document.querySelector('.lib-preview-image')?.naturalWidth > 0"],
+    ['text', "document.querySelector('.google-text-preview')?.textContent.includes('print(focus)')", '/api/google/drive/files/drive-text/preview', "document.querySelector('.lib-preview-text')?.textContent.includes('print(focus)')"],
   ]) {
     const before = reads.length;
     await js(`document.querySelector('[data-file-id=drive-${id}] .google-file-open').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
     await requestAfter(reads, before, r => r.path === route).catch(error => { throw new Error(`opening the ${id}: ${error.message}`); });
+    if (tabReady && !phone) {
+      await waitFor(tabReady);
+      await waitFor(`document.querySelector('.library-tabstrip .kc-libtab.is-active')?.textContent.includes(${JSON.stringify(id === 'text' ? 'example.py' : '')})`);
+      assert.match(await js('location.pathname + location.search'), new RegExp(`drive=drive-${id}`), `the ${id} opens as a Library tab`);
+      await capture(label + '-drive-tab-' + id);
+      await navigate('library', { section: 'google' });
+      await waitFor("document.querySelectorAll('.google-file-row').length === 8");
+      continue;
+    }
     await waitFor(ready);
     if (id === 'doc') assert.equal(await js("document.querySelector('.google-reader').getAttribute('sandbox')"), '');
     await js("document.querySelector('.google-detail').scrollIntoView({block:'start'})");
@@ -183,10 +196,20 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
     })()`), label + ' desktop Today period and range selector share a centered row above the grid with an agenda-only sidebar');
   }
 
+  // A day link remounts Calendar. Pick a date other than today in this week so
+  // the create dialog must use the selected agenda's date after the remount.
+  const eventDay = await js(`import('/static/js/googleCalendar.js').then(({ dateOnly }) => {
+    const day = new Date();
+    day.setDate(day.getDate() + (day.getDay() === 6 ? -1 : 1));
+    return dateOnly(day);
+  })`);
+  await navigate('calendar', { day: eventDay });
+  const panelReady = "document.querySelector('.cal-day-panel')?.getAttribute('aria-busy') === 'false'";
+  const eventCard = title => `[...document.querySelectorAll('.cal-day-panel .cal-selected-agenda .card.cal-google-event')].find(c => c.querySelector('.title')?.textContent === ${JSON.stringify(title)})`;
   const weekRead = reads.length;
   await js("[...document.querySelectorAll('.cal-range-switch button')].find(b=>b.textContent==='Week').click()");
   await requestAfter(reads, weekRead, r => r.path === '/api/calendar/events');
-  await waitFor("document.querySelectorAll('.cal-week-day').length === 7 && !!document.querySelector('.cal-today-line')");
+  await waitFor(`${panelReady} && document.querySelectorAll('.cal-week-day').length === 7 && !!document.querySelector('.cal-today-line')`);
   await capture(label + '-calendar-week-google');
   assert.deepEqual(await overflow(), [], label + ' Week fits within Calendar');
   assert.ok(await js("!document.documentElement.classList.contains('kairos-redesign') || (document.querySelector('.cal-week-header').scrollWidth <= document.querySelector('.cal-grid').clientWidth && !!document.querySelector('.cal-legend'))"), label + ' v2 Week fits all seven columns and has its calendar legend');
@@ -202,6 +225,7 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   await waitFor("!!document.querySelector('.cal-event-dialog')");
   assert.equal(await js("document.querySelector('.cal-event-dialog select[aria-label=Calendar]').value"), 'demo@example.com');
   assert.equal(await js("document.querySelectorAll('.cal-event-dialog select[aria-label=Calendar] option').length"), 3);
+  assert.equal(await js(`document.querySelector('.cal-event-dialog input[aria-label="Start"]').value.slice(0, 10)`), eventDay);
   await capture(label + '-calendar-create-picker');
   const createWrite = writes.length;
   await js(`document.querySelector('.cal-event-dialog input[aria-label="Event title"]').value='Smoke Google event'; document.querySelector('.cal-event-dialog').requestSubmit()`);
@@ -209,21 +233,21 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   await waitFor("!document.querySelector('.cal-event-dialog')");
   const created = writes.slice(createWrite).find(w => w.path === '/api/google/calendar/action');
   assert.equal(JSON.parse(created.body).calendar_id, 'demo@example.com');
-  await waitFor("[...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke Google event'))");
-  await js("[...document.querySelectorAll('.cal-day-panel .card')].find(c=>c.textContent.includes('Smoke Google event')).querySelector('button').click()");
+  await waitFor(`${panelReady} && !!(${eventCard('Smoke Google event')})`);
+  await js(`(${eventCard('Smoke Google event')}).querySelector('button').click()`);
   await waitFor("!!document.querySelector('.cal-event-dialog')");
   assert.ok(await js("document.querySelector('.cal-event-dialog select[aria-label=Calendar]').disabled"));
   const editWrite = writes.length;
   await js(`document.querySelector('.cal-event-dialog input[aria-label="Event title"]').value='Smoke edited event'; document.querySelector('.cal-event-dialog').requestSubmit()`);
   await requestAfter(writes, editWrite, w => w.path === '/api/google/calendar/action' && JSON.parse(w.body).action === 'update');
   const edited = JSON.parse(writes.slice(editWrite).find(w => w.path === '/api/google/calendar/action').body);
-  await waitFor("!document.querySelector('.cal-event-dialog') && [...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke edited event'))");
-  await js(`[...document.querySelectorAll('.cal-day-panel .card')].find(c=>c.textContent.includes('Smoke edited event')).querySelector('button[aria-label="Delete event"]').click()`);
+  await waitFor(`!document.querySelector('.cal-event-dialog') && ${panelReady} && !!(${eventCard('Smoke edited event')})`);
+  await js(`(${eventCard('Smoke edited event')}).querySelector('button[aria-label="Delete event"]').click()`);
   await waitFor("!!document.querySelector('.panel-dialog')");
   const deleteWrite = writes.length;
   await js("document.querySelector('.panel-dialog .btn.danger').click()");
   await requestAfter(writes, deleteWrite, w => w.path === '/api/google/calendar/action' && JSON.parse(w.body).action === 'delete' && JSON.parse(w.body).event_id === edited.event_id);
-  await waitFor("![...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke edited event'))");
+  await waitFor(`${panelReady} && !(${eventCard('Smoke edited event')})`);
   const monthRead = reads.length;
   await js("[...document.querySelectorAll('.cal-range-switch button')].find(b=>b.textContent==='Month').click()");
   await requestAfter(reads, monthRead, r => r.path === '/api/calendar/events');

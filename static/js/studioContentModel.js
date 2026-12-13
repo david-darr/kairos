@@ -1,5 +1,6 @@
 // Pure logic for the Content section of Studio (no DOM): pipeline columns, ages, channel status, score text,
 // decision numbers and the metrics CSV mapping. studioContent.js draws it; scripts/test_studio_content_model.cjs checks it.
+import { ROLE_NAMES, COSTUMES, HEADWEAR, HAIR_STYLES, FACIAL_HAIR, GLASSES, PROPS } from '../motion/rolefigures.js';
 
 export const OWNERS = { producer: 'Producer', researcher: 'Researcher', evaluator: 'Evaluator', script_writer: 'Script Writer',
   editor: 'Editor', publisher: 'Publisher', executor: 'Executor', user: 'You' };
@@ -497,7 +498,7 @@ export function portStatus(port) {
 }
 
 // The server's style pack list names them; this is the fallback where it is not loaded (services/content_studio/formats.py).
-const PACK_NAMES = { 'motion-type': 'Motion type', 'flat-2d': 'Flat 2D explainer', 'glossy-3d': 'Glossy 3D mascot', 'voxel-3d': 'Blocky voxel 3D' };
+const PACK_NAMES = { 'motion-type': 'Motion type', 'flat-2d': 'Flat 2D explainer', 'glossy-3d': 'Glossy 3D mascot', 'voxel-3d': 'Blocky voxel 3D', 'world-25d': '2.5D World' };
 export function packName(id, packs) {
   return (packs || []).find(p => p.id === id)?.name || PACK_NAMES[id] || id || '';
 }
@@ -662,6 +663,48 @@ export function buildImport(rows, mapping, posts, { defaultLength = null } = {})
 // A character version moves draft -> waiting for your OK (its sheet was rendered) -> approved or rejected.
 export const FAMILIES = [['round', 'Round'], ['square', 'Square'], ['triangle', 'Triangle']];
 export const ACCESSORIES = [['none', 'None'], ['scarf', 'Scarf'], ['antenna', 'Antenna'], ['leaf', 'Leaf'], ['cap', 'Cap'], ['bow', 'Bow']];
+// Kairos's own starting designs, as form:family (core/character_store.py STARTERS and STARTERS_ROLE). Flat people are
+// retired (2026-12-08): no new one is made; role figures are the people and robots.
+export const STARTING_DESIGNS = [['2d:round', 'Pip, a round mascot'], ['2d:square', 'Bo, a square mascot'], ['2d:triangle', 'Tilly, a triangle mascot'],
+  ['role:round', 'Mara, a farmer (role figure)'], ['role:triangle', 'Theo, a merchant (role figure)'], ['role:square', 'Rivet, a robot (role figure)']];
+export const FLAT_BUILDS = [['slim', 'Slim'], ['average', 'Average'], ['broad', 'Broad'], ['round', 'Round']];
+const titled = v => v[0].toUpperCase() + v.slice(1).replace(/_/g, ' ');
+const choices = list => list.map(v => [v, titled(v)]);
+// A role figure's roles (static/motion/rolefigures.js, mirrored in core/character_store.ROLE_PRESETS).
+export const ROLE_CHOICES = ROLE_NAMES.map(name => [name, name === 'office' ? 'Office worker' : titled(name)]);
+export const roleLabel = name => (ROLE_CHOICES.find(([v]) => v === name) || [name, name || ''])[1];
+// The starting design's role picker: its own role, or any other (which starts from that role's own outfit).
+export const NEW_ROLE_CHOICES = [['', "The design's own role"], ...ROLE_CHOICES];
+// The style choices of an outfit: a role figure's, a flat character's (retired people) or a block character's (Pack C classic).
+export function outfitStyles(spec) {
+  if (spec.form === 'role') {
+    return { costume: choices(COSTUMES), headwear: choices(HEADWEAR), hair_style: choices(HAIR_STYLES), facial_hair: choices(FACIAL_HAIR),
+      glasses: choices(GLASSES), prop: choices(PROPS) };
+  }
+  if (spec.form === 'flat') {
+    return spec.kind === 'robot' ? {} : { hair_style: choices(['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'bald', 'afro', 'ponytail', 'spiky', 'bob']),
+      top_style: choices(['hoodie', 'tee', 'jacket', 'sweater']), shoe_style: choices(['sneakers', 'boots']) };
+  }
+  return { hair_style: choices(['short', 'long', 'tuft', 'bald']), detail_style: choices(['none', 'zip', 'stripe', 'heart', 'star', 'pocket']) };
+}
+// A flat character's shape (Reference Video Styles unit 3; core/character_store.FLAT_SHAPE_CHOICES): each choice's first
+// option, and each size's 1, is the kit's original drawing; a spec keeps only the fields that differ.
+export const FLAT_SHAPES = {
+  person: { head_shape: ['pill', 'round', 'oval', 'square'], eye_style: ['dot', 'oval', 'none'], nose_style: ['dot', 'line', 'round', 'none'],
+    mouth_style: ['curve', 'wide', 'small'], top_cut: ['regular', 'boxy', 'fitted'], bottom_style: ['pants', 'shorts', 'skirt'], hand_style: ['mitten', 'round'] },
+  robot: { head_shape: ['box', 'round', 'dome'], eye_style: ['pill', 'dot', 'bar', 'none'], mouth_style: ['glow', 'grille', 'none'],
+    antenna: ['ball', 'none', 'twin'], body_shape: ['rounded', 'box', 'barrel'], hand_style: ['mitten', 'claw', 'round'] },
+};
+export const FLAT_SIZES = { head_size: [.8, 1.4], limb_thickness: [.6, 1.6] };
+// The shape's choices for a flat character ({} for any other form), each with its current value (the default when unset).
+export function shapeStyles(spec) {
+  if (spec.form !== 'flat') return {};
+  const table = FLAT_SHAPES[spec.kind === 'robot' ? 'robot' : 'person'], shape = spec.shape || {};
+  return Object.fromEntries(Object.entries(table).map(([key, list]) => [key, { options: choices(list), value: shape[key] ?? list[0] }]));
+}
+export const shapeSize = (spec, key) => Number((spec.shape || {})[key] ?? 1);
+// The outfit's colour fields, in the spec's own order.
+export const outfitColours = spec => Object.keys(spec.outfit || {}).filter(key => /^#[0-9a-f]{6}$/.test(spec.outfit[key]));
 export function characterStatus(status) {
   return ({ draft: ['Draft, no sheet yet', 'muted'], awaiting_approval: ['Waiting for your OK', 'accent'], approved: ['Approved', 'ok'],
     rejected: ['Rejected', 'warn'] })[status] || [status || '', 'muted'];
@@ -669,15 +712,42 @@ export function characterStatus(status) {
 export const sheetUrl = (id, version) => `/api/characters/${encodeURIComponent(id)}/versions/${Number(version)}/sheet.png`;
 // What a video may cast: the newest approved version, else none.
 export function castableText(character) {
+  if (character.retired) return 'A flat person: flat people are retired, so no video uses it. Convert it to a role figure (its colours, hair and build carry over).';
   const v = character.approved_version;
   return v ? `Videos can cast version ${v}.` : 'No approved version yet, so no video can use it.';
 }
 // Only the colours the dialog changed become a new version's changes.
+// A character with an outfit (flat people, classic block) changes its outfit instead: its palette is derived from it.
 export function characterChanges(spec, form) {
-  const changes = {}, palette = {};
-  for (const key of ['body', 'body_shade', 'head', 'accent']) {
-    const value = String(form[key] || '').toLowerCase();
-    if (/^#[0-9a-f]{6}$/.test(value) && value !== spec.palette[key]) palette[key] = value;
+  const changes = {}, palette = {}, outfit = {};
+  if (spec.outfit) {
+    for (const [key, current] of Object.entries(spec.outfit)) {
+      const value = String(form[`outfit.${key}`] ?? current).toLowerCase();
+      if (value !== current && (/^#[0-9a-f]{6}$/.test(value) || !/^#/.test(current))) outfit[key] = value;
+    }
+    if (Object.keys(outfit).length) changes.outfit = outfit;
+    if ((spec.form === 'flat' || spec.form === 'role') && form.build && form.build !== spec.build) changes.build = form.build;
+    if (spec.form === 'role' && form.role && form.role !== spec.role) changes.role = form.role;
+    if (spec.form === 'flat') {
+      // Shape fields: a changed choice, or a size moved inside its range.
+      const shape = {}, styles = shapeStyles(spec);
+      for (const [key, { options, value }] of Object.entries(styles)) {
+        const next = form[`shape.${key}`];
+        if (next !== undefined && next !== value && options.some(([v]) => v === next)) shape[key] = next;
+      }
+      for (const [key, [low, high]] of Object.entries(FLAT_SIZES)) {
+        const raw = form[`shape.${key}`];
+        if (raw === undefined || raw === '') continue;
+        const next = Math.round(Number(raw) * 100) / 100;
+        if (Number.isFinite(next) && next >= low && next <= high && next !== shapeSize(spec, key)) shape[key] = next;
+      }
+      if (Object.keys(shape).length) changes.shape = shape;
+    }
+  } else {
+    for (const key of ['body', 'body_shade', 'head', 'accent']) {
+      const value = String(form[key] || '').toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(value) && value !== spec.palette[key]) palette[key] = value;
+    }
   }
   if (Object.keys(palette).length) changes.palette = palette;
   if (form.accessory && form.accessory !== spec.accessory) changes.accessory = form.accessory;
@@ -727,19 +797,55 @@ export function packOriginText(origin) {
     shared: 'Added from the shared library', reference: 'Made from a reference video' })[origin?.kind];
   return label ? label + from + '.' : '';
 }
+// A pack made from a reference video (Reference Video Styles): how closely it follows it and what was matched.
+export function referenceText(record) {
+  if (!record) return '';
+  const how = record.match === 'exact' ? 'Matched as closely as the kits draw, as you asked' : 'Inspired by it, with original characters';
+  return `${how}. Matched: ${(record.matched || []).join(', ') || 'nothing measured'}. Names, logos and on-screen text were not carried over.`;
+}
+// An exact match of a reference is the person's own choice (third review, 2026-11-14): the versions waiting for it, and
+// the grants already made (who, where).
+export const exactRequests = pack => (pack.versions || []).filter(v => v.exact_request?.status === 'pending');
+export function exactGrantText(grant) {
+  if (!grant) return '';
+  const where = grant.surface === 'phone' ? 'on the iPhone' : 'on the desktop';
+  return `Exact match chosen by ${grant.by} ${where} for version ${grant.version} (from version ${grant.from_version}).`;
+}
+// Recently deleted (core/content_trash.py): what a row says about an item in the trash, and whose trash rows a view shows.
+export function trashText(item) {
+  const left = Number(item?.days_left) || 0;
+  const when = item?.deleted_at ? new Date(item.deleted_at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  const rest = left > 0 ? `${left} day${left === 1 ? '' : 's'} left to restore it.` : 'Removed for good at the next sweep.';
+  return (when ? `Deleted ${when}. ` : '') + rest;
+}
+export function trashOf(items, kind) {
+  return (items || []).filter(item => item.kind === kind);
+}
+// The styles a style's uses can switch to before it is deleted: every usable style but itself.
+export function switchTargets(available, packId) {
+  return (available || []).filter(p => p.id !== packId).map(p => [p.id, p.name]);
+}
+// The sample's scorecard against its reference: one line per measure.
+export function scorecardLines(card) {
+  if (!card) return [];
+  if (card.error) return [`Not compared: ${card.error}`];
+  return (card.rows || []).map(r => `${r.measure}: reference ${r.reference}, sample ${r.sample}, ${r.close ? 'close' : 'not close'} (${r.note})`);
+}
 export function packFacts(spec, renderers) {
   if (!spec) return [];
   const palette = typeof spec.look.palette === 'string' ? `${spec.look.palette} palette` : 'its own palette';
   return [
     ['Look', spec.base === 'glossy-3d' ? `Glossy 3D studio with a 3D mascot, design look ${spec.look.design_look}`
       : spec.base === 'voxel-3d' ? `Blocky world of soft toy blocks with blocky characters, design look ${spec.look.design_look}`
+      : spec.base === 'world-25d' ? `Flat characters with ink outlines and white faces in 3D sets, punch captions, design look ${spec.look.design_look}`
       : `${spec.base === 'flat-2d' ? 'Flat 2D with characters' : 'Motion type'}, ${palette}, ${spec.look.lighting} light, design look ${spec.look.design_look}`],
     ...(spec.base === 'glossy-3d' ? [['3D renderer', rendererText(spec.renderer, renderers)]] : []),
+    ...(spec.base === 'world-25d' ? [['3D renderer', 'three.js, built into Kairos, at a quality tier measured on this machine (a plain 2D painter without WebGL2). No Blender option.']] : []),
     ...(spec.base === 'voxel-3d' ? [['3D renderer', 'three.js, built into Kairos. The blocky world has no Blender option.'],
       ['Audience', 'This look draws children. Each channel and post says whether its videos are made for kids before they go up.']] : []),
     ['Characters', spec.characters.length ? `${spec.characters.length} in its set (${spec.look.families.join(', ')} families)` : 'None'],
-    [spec.base === 'glossy-3d' ? 'Studio sets' : spec.base === 'voxel-3d' ? 'Worlds' : 'Scenes', `${spec.scenes.settings.join(', ')}; ${spec.scenes.shots.join(', ')} shots`
-      + (spec.base === 'voxel-3d' && spec.scenes.times ? `; ${spec.scenes.times.join(', ')}` : '')],
+    [spec.base === 'glossy-3d' ? 'Studio sets' : spec.base === 'voxel-3d' ? 'Worlds' : spec.base === 'world-25d' ? 'Sets' : 'Scenes', `${spec.scenes.settings.join(', ')}; ${spec.scenes.shots.join(', ')} shots`
+      + (['voxel-3d', 'world-25d'].includes(spec.base) && spec.scenes.times ? `; ${spec.scenes.times.join(', ')}` : '')],
     ['Camera and cuts', `${spec.scenes.cameras.join(', ')}; ${spec.scenes.transitions.join(', ')}`],
     ['Pacing', `${spec.pacing.words_per_second} words a second, shots of ${spec.pacing.shot_seconds[0]} to ${spec.pacing.shot_seconds[1]} s, hook in ${spec.pacing.hook_seconds} s`],
     ['Captions', spec.captions.on ? `On, ${spec.captions.case === 'upper' ? 'upper case' : 'sentence case'}` : 'Off'],

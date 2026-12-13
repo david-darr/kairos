@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from core import accounts, design_formats, design_html, design_systems
+from core import accounts, comment_file, design_formats, design_html, design_systems
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 
@@ -641,19 +641,37 @@ def duplicate(design_id: str, *, owner: Optional[str], by: str, version: Optiona
     return change(new_id, edit, by=by, tool="duplicate")["manifest"]
 
 
+def _list_changed(design_id: str, session_id: Optional[str], what: str) -> None:
+    """A design joined or left a chat's list without a version: tell listeners (the chat's Makes button) so they re-read the list.
+    `listChanged` marks it for the canvas and auto-open, which have nothing to redraw or open."""
+    packet = {"designId": design_id, "version": 0, "boards": [], "changed": {}, "by": "", "tool": what, "summary": what,
+              "sessionId": session_id, "manifestChanged": False, "addressed": [], "quiet": True, "listChanged": True}
+    for listener in list(_listeners):
+        try:
+            listener(packet)
+        except Exception:
+            pass
+
+
 def delete(design_id: str) -> None:
     with _lock(design_id):
         shutil.rmtree(_folder(design_id), ignore_errors=True)
+    from core import share_store   # a deleted design's invites and links end for good (Share build)
+    share_store.item_removed("design", design_id, "deleted")
+    _list_changed(design_id, None, "delete")
 
 
 def link_chat(design_id: str, session_id: str) -> dict:
     with _lock(design_id):
         data = manifest(design_id)
-        if session_id not in data.setdefault("chat_ids", []):
+        added = session_id not in data.setdefault("chat_ids", [])
+        if added:
             data["chat_ids"].append(session_id)
             data["chat_ids"] = data["chat_ids"][-20:]
             write_json_atomic(str(_folder(design_id) / "design.json"), data)
-        return data
+    if added:
+        _list_changed(design_id, session_id, "link")
+    return data
 
 
 # -- assets ---------------------------------------------------------------------
@@ -693,12 +711,13 @@ def asset_from_data_url(design_id: str, data_url: str) -> str:
 
 # -- comments (spec 3f) ------------------------------------------------------------
 
+# The file itself is core/comment_file.py, shared with a make's comments (core/make_comments.py).
 def comments(design_id: str) -> list[dict]:
-    return read_json(str(_folder(design_id) / "comments.json"), []) or []
+    return comment_file.read(_folder(design_id))
 
 
 def _save_comments(design_id: str, items: list[dict]) -> None:
-    write_json_atomic(str(_folder(design_id) / "comments.json"), items[-MAX_COMMENTS:])
+    comment_file.save(_folder(design_id), items, keep=MAX_COMMENTS)
 
 
 def add_comment(design_id: str, *, board: str, element_ids: list, point: Optional[dict], text: str, author: str) -> dict:
@@ -706,9 +725,8 @@ def add_comment(design_id: str, *, board: str, element_ids: list, point: Optiona
         data = manifest(design_id)
         if board not in data.get("boards", {}):
             raise LookupError(f"No board `{board}`.")
-        text = (text or "").strip()
-        if not text or len(text) > 4000:
-            raise ValueError("A comment is 1 to 4000 characters.")
+        text = comment_file.clean_text(text or "", 4000, empty="A comment is 1 to 4000 characters.",
+                                       long="A comment is 1 to 4000 characters.")
         ids = [i for i in (element_ids or []) if isinstance(i, str) and design_html.ID_RE.fullmatch(i)][:20]
         known = design_html.index(design_html.parse(board_html(design_id, board)))
         ids = [i for i in ids if i in known]
@@ -732,9 +750,7 @@ def update_comment(design_id: str, comment_id: str, *, status: Optional[str] = N
                    note: Optional[str] = None, version: Optional[int] = None) -> dict:
     with _lock(design_id):
         items = comments(design_id)
-        item = next((c for c in items if c["id"] == comment_id), None)
-        if item is None:
-            raise LookupError(f"No comment `{comment_id}`.")
+        item = comment_file.find(items, comment_id, f"No comment `{comment_id}`.")
         if status is not None:
             if status not in ("open", "addressed", "resolved"):
                 raise ValueError("status is open, addressed or resolved.")
@@ -753,7 +769,7 @@ def update_comment(design_id: str, comment_id: str, *, status: Optional[str] = N
 
 def delete_comment(design_id: str, comment_id: str) -> None:
     with _lock(design_id):
-        _save_comments(design_id, [c for c in comments(design_id) if c["id"] != comment_id])
+        _save_comments(design_id, comment_file.without(comments(design_id), comment_id))
 
 
 def _address_comments(design_id: str, changed: dict, n: int) -> list[str]:

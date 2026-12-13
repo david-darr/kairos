@@ -11,6 +11,7 @@ environment = tempfile.TemporaryDirectory(prefix='forge-explorer-data-')
 os.environ['JARVIS_DATA_DIR'] = str(Path(environment.name) / 'app-data')
 from services import forge_project_files as files
 from core import session_manager_store
+from test_data_support import make_test_directory_link, remove_test_directory_link, short_test_name
 
 
 def tearDownModule():
@@ -54,11 +55,39 @@ class ProjectFileTests(unittest.TestCase):
         for path in ('binary.bin', 'large.txt'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 files.project_file(self.project, path)
-        with patch('services.forge_sessions._linked', side_effect=lambda path: path.name == 'src'):
+        src = self.root / 'src'
+        src.rename(self.root / 'data-folder')
+        if make_test_directory_link(src, self.root / 'data-folder'):
+            self.addCleanup(remove_test_directory_link, src)
             with self.assertRaisesRegex(ValueError, 'Links'):
                 files.project_file(self.project, 'src/code.py')
             with patch.object(files.forge_git, 'run_git', return_value=(128, 'not git')):
                 self.assertNotIn('src', [r['path'] for r in files.project_files(self.project)['entries']])
+        else:
+            with patch.object(files.confined_files.Root, 'file', side_effect=ValueError('Links cannot be opened.')):
+                with self.assertRaisesRegex(ValueError, 'Links'):
+                    files.project_file(self.project, 'src/code.py')
+
+    def test_canonical_git_alias_cannot_be_read(self):
+        git = self.root / '.git'
+        alias = short_test_name(git)
+        if alias:
+            with self.assertRaises(ValueError):
+                files.project_file(self.project, f'{alias}/config')
+        elif os.name == 'nt':
+            (self.root / 'alias').mkdir()
+            canonical = files.confined_files.win.canonical
+
+            def get_name(handle):
+                path = Path(canonical(handle))
+                return str(git if path.name == 'alias' else path)
+
+            with patch.object(files.confined_files.win, 'canonical', side_effect=get_name):
+                with self.assertRaises(ValueError):
+                    files.project_file(self.project, 'alias/config')
+        else:
+            with self.assertRaises(ValueError):
+                files.project_file(self.project, '.git/config')
 
 
 if __name__ == '__main__':

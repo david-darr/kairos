@@ -19,12 +19,16 @@ for (const admin of [true, false]) {
   const board = context.groups();
   assert.deepEqual(ids(board), ids(originalGroups), 'Every authorized section remains reachable exactly once');
   assert.deepEqual(Array.from(board, group => group.label), admin
-    ? ['General', 'Models', 'Connections', 'Agents', 'Bots', 'Your data', 'Access', 'Advanced']
-    : ['General', 'Models', 'Bots', 'Your data', 'Access']);
-  assert.deepEqual(Array.from(board[0].sections, section => section.id), ['appearance', 'layout', 'notifications', 'speech', 'shortcuts', 'phone', 'reach-me']);
-  if (admin) assert.ok(board.find(group => group.id === 'connections').sections.some(section => section.id === 'integrations' && section.label === 'Integrations' && ['calendar', 'email'].every(word => section.keywords.includes(word))));
-  assert.ok(!board.find(group => group.id === 'your-data').sections.some(section => section.id === 'integrations'));
-  assert.ok(!board.find(group => group.id === 'access').sections.some(section => section.id === 'remote'));
+    ? ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data', 'Access', 'Administration']
+    : ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data']);
+  assert.deepEqual(Array.from(board[0].sections, section => section.id), ['account']);
+  assert.deepEqual(Array.from(board[1].sections, section => section.id), ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']);
+  // "Integrations" and "Connected apps" are one page, "Connections", for members too (its chat and calendar half is admin-only inside the page).
+  const connections = board.find(group => group.id === 'connections').sections.find(section => section.id === 'connections');
+  assert.ok(connections && connections.label === 'Connectors' && ['calendar', 'email', 'bots', 'apps', 'integrations', 'connected apps'].every(word => connections.keywords.includes(word)));
+  assert.ok(!ids(board).includes('integrations') && !ids(board).includes('bot-apps'), 'the two old ids are aliases, not pages');
+  assert.ok(!board.find(group => group.id === 'bots').sections.some(section => section.id === 'connections'));
+  assert.ok(!(board.find(group => group.id === 'access')?.sections || []).some(section => section.id === 'remote'));
   for (const group of board) for (const section of group.sections) {
     const original = originalGroups.flatMap(group => group.sections).find(item => item.id === section.id);
     assert.equal(section.render, original.render, 'Deep links retain the original renderer');

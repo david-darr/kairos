@@ -32,8 +32,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
       }
       if (width <= 768 && tab === 'home') {
         await waitFor("!!document.querySelector('.ms-drawer-row[data-drawer=home][aria-current=page]') && !document.querySelector('.ms-menu-btn').hidden");
-        assert.equal(await js("!document.getElementById('mobile-menu-btn') && !document.querySelector('.ms-shell')"), true, 'Home has the menu button, Home current in the sidebar, and the dashboard');
-        assert.equal(await js("document.querySelector('.hm-heading, .dashboard-header').getClientRects().length > 0 && !document.querySelector('.ms-your-day')"), true, 'Dashboard is directly visible');
+        assert.equal(await js("!document.getElementById('mobile-menu-btn') && !!document.querySelector('.ms-shell')"), true, 'Home has the menu button, Home current in the sidebar, and is the Chats launch page');
+        assert.equal(await js("document.querySelector('.nc-cards').getClientRects().length > 0 && !document.querySelector('.ms-your-day')"), true, 'The cards are directly visible');
       }
       if (tab === 'calendar') {
         assert.equal(await js("document.querySelector('.cal-calendar-list').getClientRects().length===0"), true, 'Calendar choices take no page space');
@@ -57,10 +57,34 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
     await navigate('chat', { sessionId: 's1' });
     await waitFor("!!document.querySelector('#model-picker-label') && !!document.querySelector('.msg')");
     await delay(300); // Let the view/composer entrance finish before measuring.
-    const capacity = await js(`({ top: !!document.querySelector('.chat-mobile-header #context-pill'), dock: !!document.querySelector('.chat-composer-dock #context-pill'), hint: document.querySelector('.composer-hint')?.getClientRects().length ?? null, parent: document.getElementById('context-pill')?.parentElement?.className || null })`);
-    // Phone: capacity in the header and the help hidden; desktop: both sit under the composer (views/chat.js promptFoot).
-    assert.ok(width <= 768 ? capacity.top && !capacity.dock && capacity.hint === 0 : capacity.parent === 'chat-prompt-foot' && capacity.hint > 0,
-      'Capacity at top and help hidden on a phone, under the composer on a desktop: ' + JSON.stringify({ label, ...capacity }));
+    // The Context pill is gone (2026-12-04): the Model usage button is the one meter, in the header on a phone, under the
+    // composer on a desktop, with the help line hidden on a phone.
+    const capacity = await js(`({ pill: !!document.querySelector('#context-pill, .context-pill'), hint: document.querySelector('.composer-hint')?.getClientRects().length ?? null, foot: !!document.querySelector('.chat-prompt-foot .usage-ring') })`);
+    assert.ok(!capacity.pill && (width <= 768 ? capacity.hint === 0 && !capacity.foot : capacity.hint > 0 && capacity.foot),
+      'No Context pill; the help hidden on a phone, the Model usage button under the composer on a desktop: ' + JSON.stringify({ label, ...capacity }));
+    // U1: the model usage ring under the prompt (in the header on a phone), outside the prompt bar, with its popover.
+    await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
+    const ring = await js(`(() => { const b = document.querySelector('.usage-ring'), r = b.getBoundingClientRect();
+      return { label: b.textContent.trim(), inBar: !!b.closest('.chat-input-bar'), parent: b.closest('.chat-prompt-foot, .chat-mobile-header')?.className || '', w: Math.round(r.width), h: Math.round(r.height),
+        rings: b.querySelectorAll('circle[stroke-dasharray]').length, overflowX: document.documentElement.scrollWidth > innerWidth + 1 }; })()`);
+    assert.ok(!ring.inBar && !ring.overflowX, 'the ring is outside the prompt bar and adds no sideways scroll: ' + JSON.stringify(ring));
+    assert.ok(width <= 768 ? ring.parent.includes('chat-mobile-header') && ring.w >= 44 && ring.h >= 44 : ring.parent.includes('chat-prompt-foot') && /^5h \d+% · Week \d+%$/.test(ring.label),
+      'the ring sits under the prompt (the header on a phone) with 5h and week figures on a desktop: ' + JSON.stringify({ label, ...ring }));
+    assert.equal(ring.rings, 2, 'two filled rings, weekly outside and 5-hour inside');
+    await js("document.querySelector('.usage-ring').click()");
+    await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+    const pop = await js(`(() => { const p = document.querySelector('.usage-ring-pop'), r = p.getBoundingClientRect(); return { rows: p.querySelectorAll('.usage-ring-row').length, here: p.querySelectorAll('.usage-ring-row.is-here').length, details: !!p.querySelector('.usage-ring-details'),
+      inside: r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1, expanded: document.querySelector('.usage-ring').getAttribute('aria-expanded') }; })()`);
+    assert.ok(pop.rows >= 2 && pop.here === 1 && pop.details && pop.inside && pop.expanded === 'true', 'the popover lists every model group, flags the current one and stays on screen: ' + JSON.stringify({ label, ...pop }));
+    await capture(`interface-${label}-usage-ring`);
+    await js("document.querySelector('.usage-ring').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await waitFor("document.querySelector('.usage-ring-pop').hidden && document.activeElement === document.querySelector('.usage-ring')");
+    await js("document.querySelector('.usage-ring').click()");
+    await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+    await js("document.querySelector('.usage-ring-details').click()");
+    await waitFor("!!document.querySelector('#usage-meter') && document.querySelector('.usage-ring-pop').hidden");
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await waitFor("!document.querySelector('#usage-meter')");
     assert.equal(await js(`(() => {
       const targets=['#overflow-plus-btn','#chat-send','.chat-phone-tools > button'];
       return targets.every(selector=>{const b=document.querySelector(selector), i=b.querySelector('svg');
@@ -135,7 +159,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
     await js("document.getElementById('chat-messages').click(); document.getElementById('overflow-plus-btn').click()");
     // Phones keep Mode in More; the desktop prompt shows it as the permission pill (desktop redesign).
     if (width <= 768) assert.equal(await js("document.getElementById('chat-permission-mode').getClientRects().length > 0"), true, 'Permission mode stays visible in More');
-    else assert.equal(await js("document.getElementById('chat-permission-pill').getClientRects().length > 0 && document.getElementById('overflow-menu').contains(document.getElementById('chat-openmic'))"), true, 'Desktop shows the permission pill, with Open Mic in the + menu');
+    else assert.equal(await js("document.getElementById('chat-permission-pill').getClientRects().length > 0 && !document.getElementById('overflow-menu').contains(document.getElementById('chat-openmic')) && document.querySelector('.chat-input-right').contains(document.getElementById('chat-openmic'))"), true, 'Desktop shows the permission pill, with Open Mic beside Send (not in the + menu, 2026-11-30)');
     // 2026-11-10: was `height <= 320`, set when the phone menu had six rows. Version 2.2.1 (d05ad085, 5a0741d9)
     // made Mode and Dictate rows of their own, so the phone menu has seven rows (341 px). Compact now means what
     // the cap stood for: narrow, at most two thirds of the screen, every visible row one line of text, all on screen.

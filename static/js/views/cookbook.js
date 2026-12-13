@@ -40,13 +40,32 @@ function browseCatalog(section, grid) {
   section.querySelector('.title').append(browse);
 }
 
+// The progress line is made once and changed in place: the label's text, and only the dots that change colour. The dots are the
+// phone's decoration (workspace-phone-only hides them elsewhere), so they are made only while the layout is a phone's.
 function downloadProgress(host, pct, label) {
-  host.replaceChildren(document.createTextNode(label));
-  if ((pct != null)) {
-    const dots = dotMatrix({ rows: 1, cols: 24, cells: Array.from({ length: 24 }, (_, i) => i < Math.round(pct * 24 / 100) ? 'b' : 'empty'), label: `Downloading, ${pct} percent` });
-    dots.classList.add('workspace-phone-only', 'cookbook-progress');
-    host.append(dots);
+  const phone = phoneCookbook();
+  let now = host._download;
+  if (!now || !now.text.isConnected || now.text.parentNode !== host) {
+    host.replaceChildren();
+    now = host._download = { text: document.createTextNode(label), label, pct: undefined, phone: undefined, dots: null };
+    host.append(now.text);
   }
+  if (now.label !== label) { now.text.nodeValue = label; now.label = label; }
+  if (now.pct === pct && now.phone === phone && (!now.dots || now.dots.isConnected)) return;
+  now.pct = pct; now.phone = phone;
+  if (pct == null || !phone) { now.dots?.remove(); now.dots = null; return; }
+  const lit = Math.round(pct * 24 / 100);
+  if (!now.dots || !now.dots.isConnected) {
+    now.dots = dotMatrix({ rows: 1, cols: 24, cells: Array.from({ length: 24 }, (_, i) => i < lit ? 'b' : 'empty'), label: `Downloading, ${pct} percent` });
+    now.dots.classList.add('workspace-phone-only', 'cookbook-progress');
+    host.append(now.dots);
+    return;
+  }
+  now.dots.setAttribute('aria-label', `Downloading, ${pct} percent`);
+  [...now.dots.children].forEach((cell, i) => {
+    const wanted = i < lit ? 'rd-dot rd-dot-b' : 'rd-dot rd-dot-empty';
+    if (cell.className !== wanted) cell.className = wanted;
+  });
 }
 
 // Cookbook (David's ask 2026-09-01: "can we develop the cookbook tab now")
@@ -155,8 +174,9 @@ export async function render(container) {
 }
 
 function clearPolls() {
-  if (ollamaPollTimer) { clearInterval(ollamaPollTimer); ollamaPollTimer = null; }
-  if (enginePollTimer) { clearInterval(enginePollTimer); enginePollTimer = null; }
+  ollamaWatch++; engineWatch++;
+  if (ollamaPollTimer) { clearTimeout(ollamaPollTimer); ollamaPollTimer = null; }
+  if (enginePollTimer) { clearTimeout(enginePollTimer); enginePollTimer = null; }
 }
 
 // -- Ollama backend -----------------------------------------------------
@@ -279,26 +299,35 @@ async function renderOllamaCatalog(catalogSection, installedSection) {
   }
 }
 
+// The next read is asked for a second after the last one has been answered (it was every second whatever the answer's wait, so a slow
+// answer let reads pile up); a newer watch or leaving the page ends this one even while a read is out.
+let ollamaWatch = 0, engineWatch = 0;
 function watchOllamaPull(name, statusEl, pullBtn, installedSection, catalogSection) {
-  if (ollamaPollTimer) clearInterval(ollamaPollTimer);
-  ollamaPollTimer = setInterval(async () => {
-    const progress = await api(`/api/cookbook/pull/${encodeURIComponent(name)}/status`);
+  if (ollamaPollTimer) clearTimeout(ollamaPollTimer);
+  const mine = ++ollamaWatch;
+  const tick = async () => {
+    let progress;
+    try { progress = await api(`/api/cookbook/pull/${encodeURIComponent(name)}/status`); }
+    catch { if (mine === ollamaWatch) ollamaPollTimer = setTimeout(tick, 1000); return; }   // a failed read tries again, as the interval did
+    if (mine !== ollamaWatch) return;
     if (progress.status === "error") {
       statusEl.textContent = "Failed: " + (progress.error || "unknown error");
       statusEl.style.color = "var(--danger)";
       pullBtn.disabled = false;
-      clearInterval(ollamaPollTimer); ollamaPollTimer = null;
+      ollamaPollTimer = null;
       return;
     }
     if (progress.done) {
       statusEl.textContent = "Done.";
-      clearInterval(ollamaPollTimer); ollamaPollTimer = null;
+      ollamaPollTimer = null;
       await refreshOllamaInstalled(installedSection, catalogSection);
       return;
     }
     const pct = progress.total ? Math.round((progress.completed / progress.total) * 100) : null;
     downloadProgress(statusEl, pct, pct != null ? `${progress.status} ${pct}%` : (progress.status || "pulling..."));
-  }, 1000);
+    ollamaPollTimer = setTimeout(tick, 1000);
+  };
+  ollamaPollTimer = setTimeout(tick, 1000);
 }
 
 // -- Built-in engine backend ---------------------------------------------
@@ -443,23 +472,29 @@ async function renderEngineCatalog(catalogSection, downloadedSection, statusRow)
 }
 
 function watchEngineDownload(name, statusEl, downloadBtn, downloadedSection, catalogSection, statusRow) {
-  if (enginePollTimer) clearInterval(enginePollTimer);
-  enginePollTimer = setInterval(async () => {
-    const progress = await api(`/api/cookbook/engine/download/${encodeURIComponent(name)}/status`);
+  if (enginePollTimer) clearTimeout(enginePollTimer);
+  const mine = ++engineWatch;
+  const tick = async () => {
+    let progress;
+    try { progress = await api(`/api/cookbook/engine/download/${encodeURIComponent(name)}/status`); }
+    catch { if (mine === engineWatch) enginePollTimer = setTimeout(tick, 1000); return; }   // a failed read tries again, as the interval did
+    if (mine !== engineWatch) return;
     if (progress.status === "error") {
       statusEl.textContent = "Failed: " + (progress.error || "unknown error");
       statusEl.style.color = "var(--danger)";
       downloadBtn.disabled = false;
-      clearInterval(enginePollTimer); enginePollTimer = null;
+      enginePollTimer = null;
       return;
     }
     if (progress.done) {
       statusEl.textContent = "Done.";
-      clearInterval(enginePollTimer); enginePollTimer = null;
+      enginePollTimer = null;
       await refreshEngineDownloaded(downloadedSection, catalogSection, statusRow);
       return;
     }
     const pct = progress.total ? Math.round((progress.completed / progress.total) * 100) : null;
     downloadProgress(statusEl, pct, pct != null ? `Downloading ${pct}%` : "Downloading...");
-  }, 1000);
+    enginePollTimer = setTimeout(tick, 1000);
+  };
+  enginePollTimer = setTimeout(tick, 1000);
 }

@@ -12,8 +12,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body style="margin:0;font:20
 <div id="row" style="position:absolute;left:10px;top:200px;width:200px;height:40px;background:#ccc">row</div>
 <script>document.getElementById('row').addEventListener('contextmenu', e => { e.preventDefault(); window.rowMenu = true; });</script>`;
 
-// Own profile folder, as the other checks do: the default one may be held by another Electron.
-app.setPath('userData', require('node:path').join(require('node:os').tmpdir(), 'kairos-context-menu-check'));
+// Own profile folder, as the other checks do: the default one may be held by another Electron. Per run (2026-12-10), so
+// two runs side by side (Electron test slots) never share it: %TEMP%/kairos-context-menu-check-<pid>, removed at exit;
+// what Chromium still holds open then is removed by the next run (run-isolation.cjs perRunDir).
+const fs = require('node:fs');
+const path = require('node:path');
+const runDir = require('./run-isolation.cjs').perRunDir(path.join(require('node:os').tmpdir(), 'kairos-context-menu-check'), { removeAtExit: true });
+fs.mkdirSync(runDir, { recursive: true });
+app.setPath('userData', path.join(runDir, 'profile'));
 const shown = [];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const labels = template => template.map(item => item.type === 'separator' ? '-' : item.label);
@@ -29,8 +35,8 @@ async function rightClick(win, x, y) {
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 600, height: 400, x: -3000, y: 0, show: true, skipTaskbar: true, webPreferences: { contextIsolation: true } });
   textMenu.attach(win, { show: template => shown.push(template) });
-  const file = require('node:path').join(require('node:os').tmpdir(), 'kairos-context-menu-check.html');
-  require('node:fs').writeFileSync(file, PAGE);
+  const file = path.join(runDir, 'page.html');
+  fs.writeFileSync(file, PAGE);
   await win.loadFile(file);
   // Focus the textarea, then type a sentence with misspelled words.
   await win.webContents.executeJavaScript("const t=document.getElementById('t'); t.focus(); true");

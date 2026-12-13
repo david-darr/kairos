@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from core import ffmpeg_tools, video_store
+from core.atomic_io import read_json
 
 FORMATS = ("mp4", "webm", "mov", "gif")
 GIF_CAP_MB = 15
@@ -146,18 +147,31 @@ def start(video_id, aspect, fmt, start_s=None, end_s=None, register=None):
         start_s, end_s = a, b
     job_id = secrets.token_hex(8)
     state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued",
-             "kind": "export", "format": fmt}
+             "kind": "export", "format": fmt,
+             # It encodes a finished master; a master it still needs is rendered as its own job, which holds what it uses.
+             "uses": {"style_packs": [], "cast": []}}
     return (register or video_render._register)(job_id, state, _run(video_id, aspect, fmt, start_s, end_s, job_id))
 
 
 def _ready_master(video_id, aspect, version):
+    """The finished MP4 of this revision and aspect: a render job of this run, else the render recorded on disk for the
+    revision (video_store.mark_rendered), so an export after a restart transcodes it and needs nothing else (its
+    characters and style may be gone by then). None when no render of this revision exists: then it renders first."""
     from core import video_render
     for job in reversed(video_render.jobs_for(video_id)):
-        if (job.get("kind") != "export" and job["aspect"] == aspect and job.get("version") == version and job["status"] == "ready"
-                and job.get("file", "").endswith(".mp4")):
+        if (job.get("kind") != "export" and job.get("mode") != "workprint" and job["aspect"] == aspect
+                and job.get("version") == version and job["status"] == "ready" and job.get("file", "").endswith(".mp4")):
             path = video_store._folder(video_id) / "renders" / job["file"]
             if path.is_file():
                 return path, job
+    renders = video_store._folder(video_id) / "renders"
+    stamp = read_json(str(renders / "rendered.json"), None)
+    files = (stamp.get("versions") or {}).get(str(version)) if isinstance(stamp, dict) and isinstance(stamp.get("versions"), dict) else None
+    slug = aspect.replace(":", "-") + "-v"
+    for name in reversed(files if isinstance(files, list) else []):
+        if (isinstance(name, str) and name.startswith(slug) and name.endswith(".mp4") and not name.endswith(".partial.mp4")
+                and "/" not in name and "\\" not in name and (renders / name).is_file()):
+            return renders / name, {"file": name, "notes": [], "version": version, "aspect": aspect}
     return None, None
 
 
@@ -177,6 +191,18 @@ async def _run(video_id, aspect, fmt, start_s, end_s, job_id):
             master = video_store._folder(video_id) / "renders" / job["file"]
         state["status"] = f"encoding {fmt.upper()}"
         made = await asyncio.to_thread(make, master, fmt, start_s, end_s)
+        # The delivery checks on the exported file, against the MP4 it was made from (core/video_delivery.py).
+        from core import video_audio, video_delivery
+        state["status"] = "checking the finished file"
+        try:
+            lufs = video_audio.STORY_LUFS if video_audio.is_story(video_store.get(video_id)) else -16
+            report = await asyncio.to_thread(video_delivery.deliver_export, master.with_name(made["file"]), master, fmt,
+                                             lufs=lufs, seconds=made.get("seconds"))
+        except Exception as error:
+            report = {"file": made["file"], "kind": "export", "ok": False, "status": video_delivery.PROBLEMS, "checks": [], "passes": [],
+                      "failures": [f"The delivery checks could not run ({str(error)[:300]})."], "sheets": [], "stills": [],
+                      "audio_note": video_delivery.NOT_HEARD, "not_checked": [video_delivery.NOT_HEARD]}
+        state.update(delivery=video_delivery.public(report, video_id), delivered=report["status"], problems=report["failures"])
         state.update(status="ready", master=master.name, file=made["file"], bytes=made["bytes"], seconds_spent=made["seconds_spent"],
                      url=f"/api/videos/{video_id}/renders/{made['file']}", notes=job.get("notes", []),
                      **{k: made[k] for k in ("fps", "long_side", "seconds") if k in made})

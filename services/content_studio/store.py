@@ -46,7 +46,8 @@ ASPECTS = ("9:16", "16:9", "1:1")
 # Columns added after the first release; a store made before them gains them when it opens.
 LATER_COLUMNS = {"snapshots": {"source": "TEXT NOT NULL DEFAULT 'manual'"},
                  "channels": {"look": "TEXT", "aspect": "TEXT", "notes": "TEXT NOT NULL DEFAULT ''", "voice": "TEXT", "style_pack": "TEXT",
-                              "long_per_week": "INTEGER", "renderer": "TEXT", "fps": "INTEGER", "made_for_kids": "INTEGER"},
+                              "long_per_week": "INTEGER", "renderer": "TEXT", "fps": "INTEGER", "made_for_kids": "INTEGER",
+                              "illustrated_mascot": "TEXT"},
                  "posts": {"pick_reason": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''",
                            "ai_label": "INTEGER NOT NULL DEFAULT 1", "format_id": "INTEGER REFERENCES formats(id)",
                            "port_id": "INTEGER REFERENCES ports(id)", "style_pack": "TEXT",
@@ -410,7 +411,16 @@ class Store:
         return row["n"] if row else 0
 
     def edit_channel(self, channel_id, look=None, aspect=None, notes=None, voice=None, style_pack=None, long_per_week=None,
-                     renderer=None, fps=None, made_for_kids=None):
+                     renderer=None, fps=None, made_for_kids=None, illustrated_mascot=None):
+        """See _edit_channel. Under the account's content lock (core/content_lock.py): a style or mascot picked here is
+        checked and written where a delete sees it."""
+        from core import content_lock
+        with content_lock.held():
+            return self._edit_channel(channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
+                                      illustrated_mascot)
+
+    def _edit_channel(self, channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
+                      illustrated_mascot):
         """The channel's own look (a Studio video look id), aspect, voice notes, narrator voice (a Kokoro voice id) and
         style pack (a built-in or the account's own approved pack), so the Editor and Script Writer make each channel's
         posts in its own style and the channel keeps one voice. None leaves a field as it is; "" clears it.
@@ -420,6 +430,14 @@ class Store:
         channel's audience answer ("yes", "no", or "" for not set), used for every post that has no answer of its own."""
         self.get_channel(channel_id)
         changes = {}
+        if illustrated_mascot is not None:
+            if illustrated_mascot:
+                from core.video_illustrated import mascot_pin
+                try:
+                    mascot_pin(illustrated_mascot)
+                except (LookupError, ValueError) as error:
+                    raise StudioError(str(error)) from None
+            changes["illustrated_mascot"] = illustrated_mascot or None
         if made_for_kids is not None:
             changes["made_for_kids"] = _audience(made_for_kids)
         if fps is not None:
@@ -469,6 +487,48 @@ class Store:
         if changes:
             self._update("channels", channel_id, **changes)
         return self.get_channel(channel_id)
+
+    # -- a style pack in use (Delete Characters and Styles, 2026-11-15; core/content_trash.py) ----------------------
+    # Where a style pack is used in this record: channels that default to it (live or archived: an archived channel can
+    # come back), every post not posted yet (drafted, waiting, approved or rejected: a rejected post can be redrafted),
+    # and every port still proposed or accepted (it becomes a post in its pack). Posted posts keep their files and do not
+    # count.
+
+    def style_pack_uses(self, pack_id):
+        pack_id = str(pack_id)
+        return {
+            "channels": self._rows("SELECT id, platform, handle, status FROM channels WHERE style_pack = ? ORDER BY id", (pack_id,)),
+            "posts": self._rows("SELECT p.id, p.title, p.state, c.handle, c.platform FROM posts p JOIN channels c ON c.id = p.channel_id "
+                                "WHERE p.style_pack = ? AND p.state != 'posted' ORDER BY p.id", (pack_id,)),
+            "ports": self._rows("SELECT id, subject, status FROM ports WHERE style_pack = ? AND status IN ('proposed', 'accepted') "
+                                "ORDER BY id", (pack_id,)),
+        }
+
+    def character_uses(self, character_id):
+        """Channels whose Illustrated Stories mascot is a version of this character (live or archived)."""
+        return self._rows("SELECT id, platform, handle, status, illustrated_mascot FROM channels WHERE illustrated_mascot LIKE ? "
+                          "ORDER BY id", (str(character_id) + ":%",))
+
+    def switch_style_pack(self, old, new):
+        """Every use of the style pack `old` (style_pack_uses) moves to `new`, in one transaction. Posted posts keep theirs.
+        Called only by core/content_trash.switch_and_delete, which checks `new` first."""
+        old, new = str(old), str(new)
+        if not new or new == old:
+            raise StudioError("choose another style to switch to")
+        with self.lock:
+            try:
+                counts = {
+                    "channels": self.db.execute("UPDATE channels SET style_pack = ? WHERE style_pack = ?", (new, old)).rowcount,
+                    "posts": self.db.execute("UPDATE posts SET style_pack = ? WHERE style_pack = ? AND state != 'posted'",
+                                             (new, old)).rowcount,
+                    "ports": self.db.execute("UPDATE ports SET style_pack = ? WHERE style_pack = ? AND status IN ('proposed', 'accepted')",
+                                             (new, old)).rowcount,
+                }
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+        return counts
 
     def archive_channel(self, channel_id, reason="", now=None):
         now = time.time() if now is None else now
@@ -643,6 +703,11 @@ class Store:
                 "JOIN formats f ON f.id = p.format_id JOIN niches n ON n.id = p.niche_id")
 
     def create_port(self, format_id, niche_id, data, by="", now=None):
+        from core import content_lock
+        with content_lock.held():      # its style is checked and written where a style's delete sees it
+            return self._create_port(format_id, niche_id, data, by, now)
+
+    def _create_port(self, format_id, niche_id, data, by, now):
         from .formats import clean_port
         now = time.time() if now is None else now
         if self.get_format(format_id)["status"] != "active":
@@ -698,6 +763,13 @@ class Store:
     def create_post(self, channel_id, title, topic_id=None, script_strategy_id=None, evaluator_strategy_id=None,
                     script_ref=None, caption="", format=None, pick_reason="", format_id=None, port_id=None, style_pack=None,
                     long_form=False, now=None):
+        from core import content_lock
+        with content_lock.held():      # its style is checked and written where a style's delete sees it
+            return self._create_post(channel_id, title, topic_id, script_strategy_id, evaluator_strategy_id, script_ref, caption,
+                                     format, pick_reason, format_id, port_id, style_pack, long_form, now)
+
+    def _create_post(self, channel_id, title, topic_id, script_strategy_id, evaluator_strategy_id, script_ref, caption, format,
+                     pick_reason, format_id, port_id, style_pack, long_form, now):
         now = time.time() if now is None else now
         channel = self.get_channel(channel_id)
         if channel["status"] != "live":
@@ -726,7 +798,7 @@ class Store:
                 raise StudioError("that port is for another niche")
             if format_id is not None and format_id != port["format_id"]:
                 raise StudioError("the port belongs to another format")
-            format_id, style_pack = port["format_id"], style_pack or port["style_pack"]
+            format_id, style_pack = port["format_id"], style_pack or channel.get("style_pack") or port["style_pack"]
         if format_id is not None and self.get_format(format_id)["status"] != "active":
             raise conflict("that format is retired")
         from .formats import all_packs
@@ -853,14 +925,20 @@ class Store:
         return approved
 
     def link_video(self, post_id, video_id):
-        """The Studio video a long post is made as (its plan goes to the person before it renders)."""
+        """Bind a draft to the Studio video the Editor is making."""
         post = self.get_post(post_id)
         if post["state"] != "drafted":
             raise conflict(f"a {post['state']} post's video cannot change")
         if not isinstance(video_id, str) or not re.fullmatch(r"[a-f0-9]{12}", video_id):
             raise StudioError("video_id is a Studio video's 12-character id")
-        self._update("posts", post_id, video_id=video_id)
-        return self.get_post(post_id)
+        self._write("UPDATE posts SET video_id = ? WHERE id = ? AND state = 'drafted'", (video_id, post_id))
+        linked = self.get_post(post_id)
+        if linked["video_id"] != video_id:
+            raise conflict("the draft changed while linking its Studio video")
+        return linked
+
+    def draft_for_video(self, video_id):
+        return self._row("SELECT * FROM posts WHERE video_id = ? AND state = 'drafted' ORDER BY id DESC LIMIT 1", (video_id,))
 
     def reject(self, post_id, reason="", now=None):
         now = time.time() if now is None else now

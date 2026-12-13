@@ -25,6 +25,9 @@ class FakeSessions:
     def get_session(self, session_id):
         return self.sessions.get(session_id)
 
+    def mark_workspace_touched(self, session_id):
+        self.sessions[session_id]["workspace_touched"] = True
+
     def register_chat_file(self, session_id, entry):
         files = self.sessions[session_id]["chat_files"]
         if not any(item["id"] == entry["id"] for item in files):
@@ -79,6 +82,7 @@ class ChatFileTests(unittest.IsolatedAsyncioTestCase):
         files = chat_files.list_for_session("chat-one")
         created = next(file for file in files if file["name"] == "created.md")
         self.assertEqual(created["origin"], "created")
+        self.assertTrue(self.manager.get_session("chat-one").get("workspace_touched"), "the chat is marked as having worked on files")
         self.assertTrue(created["exists"])
         self.assertEqual(chat_artifacts.resolve("chat-one", created["url"])[0].read_text(), "written by a CLI")
         (self.vault / "created.md").unlink()

@@ -1,4 +1,4 @@
-import { api, el } from './api.js';
+import { api, el, openPanelDialog } from './api.js';
 import { suppressBrowser, releaseBrowser } from './browserPane.js';
 
 // A small navigation rail over the saved transcript. The summary is requested
@@ -18,18 +18,22 @@ export function mountChatTimeline(main, messages, getSessionId) {
   let generation = 0;
   let disposed = false;
   let renderedSessionId = null;
+  // The rail shows on #chat-main as .has-timeline, which moves the top blur clear of it (redesign-chat.css; a class, not
+  // :has(), 2026-12-11).
+  const showRail = shown => { rail.hidden = !shown; main.classList.toggle('has-timeline', shown); };
   let positionFrame = 0;
   let candidateCount = 0;
   let markSummaryStale = null;
 
-  const closeSummary = () => {
+  // The dialog is the app's panel dialog (api.js openPanelDialog): title and close, Tab kept inside, Escape and a tap outside close it,
+  // and focus goes back to the Summary button.
+  const closeSummary = () => dialog?.close();
+  const onSummaryClosed = () => {
     if (!dialog) return;
-    dialog.remove();
     dialog = null;
     markSummaryStale = null;
     generation += 1;
     releaseBrowser();
-    if (summaryButton.isConnected) summaryButton.focus();
   };
 
   function renderSummary(state, body, meta, refresh) {
@@ -45,41 +49,18 @@ export function mountChatTimeline(main, messages, getSessionId) {
     const sessionId = getSessionId();
     if (!sessionId || dialog) return;
     const ticket = ++generation;
-    const backdrop = el('div', { class: 'chat-summary-backdrop', role: 'presentation' });
-    const panel = el('section', { class: 'chat-summary-dialog', role: 'dialog',
-      'aria-modal': 'true', 'aria-label': 'Chat summary' });
-    const close = el('button', { type: 'button', class: 'btn quiet', text: 'Close', onclick: closeSummary });
     const body = el('div', { class: 'chat-summary-body', role: 'status', text: 'Loading summary…' });
     const meta = el('p', { class: 'chat-summary-meta' });
-    const refresh = el('button', { type: 'button', class: 'btn quiet', text: 'Generate summary' });
+    const refresh = el('button', { type: 'button', class: 'btn rd-pill rd-pill-primary', text: 'Generate summary' });
     let shownState = null;
     markSummaryStale = messageCount => {
       if (!shownState?.summary || messageCount === shownState.summarized_count) return;
       shownState = { ...shownState, stale: true };
       renderSummary(shownState, body, meta, refresh);
     };
-    const header = el('div', { class: 'chat-summary-header' }, [
-      el('div', {}, [el('span', { class: 'chat-summary-eyebrow', text: 'THIS CONVERSATION' }),
-        el('h2', { text: 'Chat summary' })]), close,
-    ]);
-    panel.append(header, meta, body, el('div', { class: 'chat-summary-footer' }, [refresh]));
-    backdrop.append(panel);
-    backdrop.addEventListener('click', event => { if (event.target === backdrop) closeSummary(); });
-    const onKey = event => {
-      if (event.key === 'Escape') { event.preventDefault(); closeSummary(); }
-      if (event.key !== 'Tab') return;
-      const controls = [close, refresh].filter(button => !button.hidden && !button.disabled);
-      if (event.shiftKey && document.activeElement === controls[0]) {
-        event.preventDefault(); controls.at(-1).focus();
-      } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
-        event.preventDefault(); controls[0].focus();
-      }
-    };
-    backdrop.addEventListener('keydown', onKey);
-    dialog = backdrop;
     suppressBrowser();
-    document.body.append(backdrop);
-    close.focus();
+    dialog = openPanelDialog({ title: 'Chat summary', opener: summaryButton, className: 'chat-summary-dialog', initialFocus: refresh,
+      body: el('div', { class: 'chat-summary-wrap' }, [meta, body]), footer: el('div', {}, [refresh]), onClose: onSummaryClosed });
 
     const generate = async force => {
       refresh.disabled = true;
@@ -117,14 +98,27 @@ export function mountChatTimeline(main, messages, getSessionId) {
   }
   summaryButton.addEventListener('click', openSummary);
 
-  function syncCurrent() {
-    const position = messages.scrollTop + 64;
+  // The space the transcript keeps under a header that floats over it (redesign-chat.css, scroll-padding-top).
+  const headerRoom = () => parseFloat(getComputedStyle(messages).scrollPaddingTop) || 0;
+
+  // Every read before any write: a point's style.top or class written between two reads made the next read restyle the
+  // page again, so placing 17 points on a just-opened 140-message chat took 17 style passes, 443 ms on the main thread
+  // (chat-speed-checks, 2026-12-03). Reading all the cards first costs one.
+  function cardTops() {
+    const base = messages.getBoundingClientRect().top - messages.scrollTop;
+    return entries.map(entry => entry.card.getBoundingClientRect().top - base);
+  }
+
+  let markedIndex = -1;
+  function markCurrent(tops) {
+    const position = messages.scrollTop + headerRoom() + 64;
+    const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40;
     let current = 0;
-    entries.forEach((entry, index) => {
-      const target = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop;
-      if (target <= position) current = index;
-    });
-    if (messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40) current = entries.length - 1;
+    tops.forEach((top, index) => { if (top <= position) current = index; });
+    if (atEnd) current = entries.length - 1;
+    // Only the marker that stops being current and the one that becomes current change.
+    if (current === markedIndex && entries[current]?.button.classList.contains('active')) return;
+    markedIndex = current;
     entries.forEach((entry, index) => {
       entry.button.classList.toggle('active', index === current);
       if (index === current) entry.button.setAttribute('aria-current', 'location');
@@ -132,15 +126,23 @@ export function mountChatTimeline(main, messages, getSessionId) {
     });
   }
 
+  // Scroll notifications (the page's own, and the ones dispatched after streamed content lands) are answered once per frame: the
+  // browser sends the real ones just before animation frames, so the highlight is as current as before.
+  let syncFrame = 0;
+  function syncCurrent() {
+    if (syncFrame) return;
+    syncFrame = requestAnimationFrame(() => { syncFrame = 0; if (!disposed && entries.length) markCurrent(cardTops()); });
+  }
+
   function positionPoints() {
-    rail.hidden = candidateCount < 8 || messages.scrollHeight <= messages.clientHeight + 50;
+    showRail(!(candidateCount < 8 || messages.scrollHeight <= messages.clientHeight + 50));
     if (rail.hidden) return;
     const transcriptHeight = Math.max(1, messages.scrollHeight);
-    entries.forEach(entry => {
-      const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop;
-      entry.button.style.top = `${Math.min(100, Math.max(0, top / transcriptHeight * 100))}%`;
+    const tops = cardTops();
+    entries.forEach((entry, index) => {
+      entry.button.style.top = `${Math.min(100, Math.max(0, tops[index] / transcriptHeight * 100))}%`;
     });
-    syncCurrent();
+    markCurrent(tops);
   }
 
   function update(session) {
@@ -154,8 +156,8 @@ export function mountChatTimeline(main, messages, getSessionId) {
     candidateCount = candidates.length;
     summaryButton.hidden = !session?.id || !candidates.length;
     track.replaceChildren();
-    entries = [];
-    rail.hidden = candidates.length < 8;
+    entries = []; markedIndex = -1;
+    showRail(candidates.length >= 8);
     if (rail.hidden) return;
     const selected = candidates.filter((_, index) => index === 0 || index === candidates.length - 1 ||
       index % Math.max(1, Math.ceil(candidates.length / 16)) === 0);
@@ -166,7 +168,7 @@ export function mountChatTimeline(main, messages, getSessionId) {
         title: `${date} · ${snippet}`, 'aria-label': `Jump to message ${entry.index + 1}: ${snippet}` });
       button.append(el('span', { class: 'chat-timeline-preview', text: snippet }));
       button.addEventListener('click', () => {
-        const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop - 20;
+        const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop - headerRoom() - 20;
         messages.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       });
       track.append(button);
@@ -176,12 +178,12 @@ export function mountChatTimeline(main, messages, getSessionId) {
   }
 
   function reset() {
-    cancelAnimationFrame(positionFrame);
+    cancelAnimationFrame(positionFrame); cancelAnimationFrame(syncFrame); syncFrame = 0;
     closeSummary();
     renderedSessionId = null;
     candidateCount = 0;
     summaryButton.hidden = true;
-    rail.hidden = true;
+    showRail(false);
     track.replaceChildren();
     entries = [];
   }

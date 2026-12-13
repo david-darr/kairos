@@ -108,6 +108,10 @@ class StreamFilter:
 
     def __init__(self, goal: bool = False):
         self.goal = goal
+        self.reset()
+
+    def reset(self) -> None:
+        """Discard parser state at an interim text boundary."""
         self.held = ""          # a possible opening or closing tag
         self.inside = False     # inside a tagged block
         self.bare = ""          # a possible bare block

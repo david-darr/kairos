@@ -5,7 +5,13 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   const title = 'A clearer direction for the workspace';
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const reset = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
-  const select = index => js(`document.querySelectorAll('.chat-layout .artifact-tab-label')[${index}].click()`);
+  // The Makes pane lists what is open in its picker (the tab strip is gone): pick, count and close go through it.
+  const openPicker = async () => { await js("document.querySelector('.chat-layout .makes-picker-btn').click()"); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')"); };
+  const select = async index => { await openPicker(); await js(`document.querySelector('.makes-picker-menu [data-tab-index="${index}"] .makes-pick').click()`); await waitFor("!document.querySelector('.makes-picker-menu')"); };
+  const closeTab = async index => {
+    await openPicker(); await js(`document.querySelector('.makes-picker-menu [data-tab-index="${index}"] .makes-pick-close').click()`);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await waitFor("!document.querySelector('.makes-picker-menu')");
+  };
   const add = async text => {
     await js(`(() => { const button = document.querySelector('${active} .artifact-select'); if (button.getAttribute('aria-pressed') !== 'true') button.click(); })()`);
     await js(`document.querySelector('${active} [data-pick="md:lines=1-1"]').dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }))`);
@@ -13,9 +19,34 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     await delay(50);
   };
   const send = () => js(`document.querySelector('${active} .artifact-foreign-actions .primary').click()`);
-  const count = () => js("document.querySelectorAll('.chat-layout .artifact-tab-label').length");
+  const count = () => js("Number(document.querySelector('.chat-layout .makes-pane')?.dataset.count || 0)");
   const heading = () => js(`document.querySelector('${active} .artifact-foreign-bar strong').textContent`);
   const assertS2 = async () => assert.equal(await js("document.querySelector('.chat-title').textContent"), 'Planning the week ahead');
+  // Settled layout, never a fixed delay (2026-12-03: both failed under load). The chat column is the saved split
+  // clamped to a share of the chat area, so it moves while the area is still laid out (a rail or sidebar restored
+  // after a restart, the pane's entrance, the width transition): read it once nothing has moved for 10 frames.
+  const settledWidth = () => js(`(async () => {
+    const main = document.querySelector('#chat-main'), layout = main.closest('.chat-layout');
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    let last = '', same = 0;
+    for (let i = 0; i < 1200 && same < 10; i++) {
+      await frame();
+      const busy = layout.classList.contains('pane-opening') || main.getAnimations().some(a => a.playState === 'running');
+      const now = layout.getBoundingClientRect().width + ',' + main.getBoundingClientRect().width;
+      same = !busy && now === last ? same + 1 : 0; last = now;
+    }
+    if (same < 10) throw new Error('the chat layout never settled: ' + last);
+    return main.getBoundingClientRect().width; })()`);
+  // App menus close on any outside scroll: open one only after 10 frames with no scroll anywhere (a restored reading
+  // position, the transcript settling), not after a fixed delay.
+  const scrollQuiet = () => js(`new Promise((resolve, reject) => {
+    let quiet = 0, frames = 0; const onScroll = () => { quiet = 0; };
+    document.addEventListener('scroll', onScroll, true);
+    const tick = () => {
+      if (++frames > 1200 || ++quiet >= 10) { document.removeEventListener('scroll', onScroll, true); return frames > 1200 ? reject(new Error('scrolling never stopped')) : resolve(true); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick); })`);
   const startWrites = writes.length;
   win.setContentSize(1920, 1080);
   await navigate('chat', { sessionId: 's1' }); await reset();
@@ -30,9 +61,9 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   // close on any outside scroll, as a person can't click within that frame.
   // The reopen entrance resizes the chat column, so wait for the settled split too.
   await waitFor("!document.querySelector('.chat-layout.pane-opening')");
-  await delay(100);
-  await click('.artifact-tab-add');
-  await waitFor("[...document.querySelectorAll('.artifact-open-menu .custom-select-item')].some(n => n.textContent === 'weekly-plan.md')");
+  await scrollQuiet();
+  await click('.chat-layout .makes-picker-btn');
+  await waitFor("[...document.querySelectorAll('.artifact-open-menu .makes-pick strong')].some(n => n.textContent === 'weekly-plan.md')");
   assert.equal(await js("document.querySelector('.artifact-open-menu .custom-select-heading').textContent"), 'This chat');
   await js("document.querySelector('.artifact-open-menu input').value='weekly'; document.querySelector('.artifact-open-menu input').dispatchEvent(new Event('input')); document.querySelector('.artifact-open-menu .custom-select-item').click()");
   await waitFor(`document.querySelector('${active} h2')?.textContent === 'weekly-plan.md' && !!document.querySelector('${active} .artifact-document')`);
@@ -40,8 +71,7 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await select(0);
   await capture('artifact-two-chats-origin');
   await js("document.querySelector('.chat-pane-resizer').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))");
-  await delay(250);
-  const width = await js("document.querySelector('#chat-main').getBoundingClientRect().width");
+  const width = await settledWidth();
   await click('.artifact-maximize');
   await navigate('home');
   assert.equal(await js("!!document.querySelector('.chat-layout .artifact-viewer')"), false);
@@ -53,8 +83,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     max: document.querySelector('${active} .artifact-preview').scrollHeight - document.querySelector('${active} .artifact-preview').clientHeight })`);
   assert.ok(restored.retained && restored.scroll > 0 && restored.scroll < 250,
     'Maximized document keeps its DOM and reading position: ' + JSON.stringify(restored));
-  await click('.artifact-maximize'); await delay(250);
-  assert.ok(Math.abs(await js("document.querySelector('#chat-main').getBoundingClientRect().width") - width) < 2);
+  await click('.artifact-maximize');
+  assert.ok(Math.abs(await settledWidth() - width) < 2, 'Restoring from maximize keeps the chat width');
   await add('Make this plan clearer.');
   assert.equal(await js("document.querySelectorAll('.artifact-comment-chip').length"), 0);
   assert.equal(await heading(), `1 comment for ${title}`);
@@ -64,12 +94,12 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await capture('artifact-foreign-comment-bar');
   // Drafts restore; only the selected tab has a renderer after restart.
   const readStart = reads.length;
-  await win.loadURL(base); await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   await navigate('chat', { sessionId: 's2' });
   await waitFor(`!!document.querySelector('${active} .artifact-document')`);
   assert.equal(await count(), 2); assert.equal(await heading(), `1 comment for ${title}`);
-  await delay(250);
-  assert.ok(Math.abs(await js("document.querySelector('#chat-main').getBoundingClientRect().width") - width) < 2, 'Restart restores the chat width');
+  const restarted = await settledWidth();
+  assert.ok(Math.abs(restarted - width) < 2, `Restart restores the chat width: ${restarted} vs ${width}`);
   assert.equal(await js(`document.querySelector('${active} [aria-label="Note for the chat"]').value`), 'Please revise the plan.');
   assert.equal(reads.slice(readStart).filter(read => read.path === '/api/chat/artifacts/content' && read.query.url.endsWith('weekly-plan.md')).length, 0);
   await send();
@@ -111,8 +141,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     demoState.artifactReviewNewer = true;
     await navigate('home'); liveControls.emit('s1', { done: true });
     await navigate('chat', { sessionId: 's2' });
-    await waitFor(`[...document.querySelectorAll('${active} .artifact-toolbar button')].some(button => button.textContent === 'Newer version' && !button.hidden)`);
-    assert.equal(await js(`document.querySelector('${active} .artifact-toolbar button:not(.artifact-select)').textContent`), 'Newer version');
+    await waitFor(`document.querySelector('${active} .makes-stepper')?.hidden === false && !document.querySelector('${active} .makes-step-next').disabled`);
+    assert.equal(await js(`document.querySelector('${active} .makes-step-label').textContent`), 'v1 of 2', 'the stepper offers the newer version');
     assert.equal(await js(`document.querySelector('${active} .artifact-foreign-actions [role="status"]').textContent`), 'Done');
     await assertS2();
   } finally {
@@ -120,17 +150,17 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     demoState.artifactReviewNewer = false;
   }
   // Background opens preserve the selected document.
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))");
   assert.equal(await count(), 2);
   assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md', 'Control-click keeps the selected tab');
   // Replacing the visible pane only parks documents; the header restores it.
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await click('.chat-files-toggle'); await waitFor("!!document.querySelector('.chat-file-row')");
   await js("document.querySelector('.chat-file-row').dispatchEvent(new MouseEvent('auxclick', {button:1, bubbles:true, cancelable:true}))");
   assert.equal(await count(), 2);
   assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md');
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await click('.chat-files-toggle'); await waitFor("!!document.querySelector('.chat-file-row')");
   await click('.chat-files-group-heading button');
   assert.equal(await count(), 2, 'Open all adds the group without changing the active document');
@@ -148,14 +178,16 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   win.setContentSize(1920, 1080); await delay(200);
   const stale = '/generated-files/012345abcdef_deleted.md'; demoState.staleArtifacts = [stale];
   await js(`(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane')); saved.tabs.push({sessionId:'s1', url:${JSON.stringify(stale)}, name:'deleted.md'}); const foreign = saved.tabs.find(t => t.sessionId === 's1' && t.url !== ${JSON.stringify(stale)}); foreign.comments = [{kind:'artifact_comment', url: foreign.url, comment:'Queued before restart', label: foreign.name, picks:['text:line=1']}]; foreign.queued = true; localStorage.setItem('jarvis:artifact-pane', JSON.stringify(saved)); })()`);
-  await win.loadURL(base); await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))"); await navigate('chat', {sessionId:'s2'});
+  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')"); await navigate('chat', {sessionId:'s2'});
   assert.equal(await count(), 2);
   // A send queued before a restart comes back as a draft and never fires on its own.
   const queuedWrites = writes.length;
   await waitFor("[...document.querySelectorAll('.artifact-foreign-bar .meta')].some(n => n.textContent.includes('Not sent: the app closed'))");
   await delay(300);
   assert.equal(writes.slice(queuedWrites).filter(w => w.path === '/api/chat/live').length, 0, 'restored queued comments are not auto-sent');
-  assert.ok(await js("[...document.querySelectorAll('.chat-layout .artifact-tab-label')].some(button => button.textContent === 'shared-notes.txt')"), 'Chat-file uploads survive restart too');
+  await openPicker();
+  assert.ok(await js("[...document.querySelectorAll('.makes-picker-menu .makes-pick strong')].some(name => name.textContent === 'shared-notes.txt')"), 'Chat-file uploads survive restart too');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await waitFor("!document.querySelector('.makes-picker-menu')");
   assert.equal(await js("[...document.querySelectorAll('.toast')].filter(n => n.textContent.includes('1 saved document removed')).length"), 1);
   demoState.staleArtifacts = [];
   // Moving the parked DOM must keep an HTML iframe's browsing context too.

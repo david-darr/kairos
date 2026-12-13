@@ -279,31 +279,33 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const inserted = await js("document.querySelector('#chat-input').value");
   assert.ok(inserted.startsWith('Summarise:\n\n[Document: ') && inserted.includes('Make the important things easy to find.'), 'the document text is appended to the draft');
   assert.equal(inserted.split('[Document: ').length, 2, 'inserted exactly once');
-  assert.equal(await js("!!document.querySelector('.documents-popover')"), false, 'the picker closes after insertion');
+  // The popup fades out on the menu token before it leaves the page (chat popups round, 2026-11-24).
+  await waitFor("!document.querySelector('.documents-popover')");
   assert.equal(livePosts().length, afterAttachSend, 'inserting a document does not send');
   await js("document.querySelector('#chat-input').value = ''; true");
 
   await plus('Workspace');
-  await waitFor("!document.querySelector('.workspace-path-input').closest('.modal-backdrop').classList.contains('hidden') && document.querySelectorAll('.workspace-row').length > 1");
+  await waitFor("!!document.querySelector('.workspace-path-input')?.closest('.modal-backdrop') && document.querySelectorAll('.workspace-row').length > 1");
   assert.equal(await js("document.querySelector('.workspace-path-input').value"), 'C:\\Users\\Alex\\Documents');
   await js("document.querySelectorAll('.workspace-row')[1].click()");
   await js("[...document.querySelectorAll('.modal-footer button')].find(b => b.textContent === 'Use this folder').click()");
   await delay(300);
   const ws = writes.findLast(w => /\/api\/sessions\/s1\/workspace$/.test(w.path));
   assert.ok(ws && JSON.parse(ws.body).path, 'Use this folder saves the chosen folder to this chat');
-  assert.equal(await js("document.querySelector('.workspace-path-input').closest('.modal-backdrop').classList.contains('hidden')"), true, 'the modal closes after saving');
+  // The workspace picker is the app's panel dialog now (api.js openPanelDialog): closing removes it.
+  assert.equal(await js("!document.querySelector('.workspace-path-input')"), true, 'the modal closes after saving');
   assert.ok(await js("!!document.querySelector('.workspace-pill')"), 'the workspace pill shows the folder');
   await js("document.querySelector('.workspace-pill button').click()");
   await delay(300);
   assert.equal(JSON.parse(writes.findLast(w => /\/api\/sessions\/s1\/workspace$/.test(w.path)).body).path, null, 'clearing the pill clears the workspace');
 
-  await plus('Integrations');
-  await waitFor("[...document.querySelectorAll('.workspace-row input[type=checkbox]')].length >= 2");
-  await js("[...document.querySelectorAll('.workspace-row')].find(r => r.textContent.includes('Sentry')).querySelector('input').click()");
-  await js("[...document.querySelectorAll('.modal-footer button')].find(b => b.textContent === 'Save').click()");
+  // + > Connectors is a popover since feat/connector-accounts (2026-12-03): a row switches a connector for this chat at once.
+  await plus('Connectors');
+  await waitFor("document.querySelectorAll('.connectors-popover .connectors-row').length >= 2");
+  await js("[...document.querySelectorAll('.connectors-popover .connectors-row')].find(r => r.textContent.includes('Sentry')).click()");
   await delay(300);
   const integ = writes.findLast(w => /\/api\/sessions\/s1\/integrations$/.test(w.path));
-  assert.ok(integ, 'Save posts this chat\'s integration selection');
+  assert.ok(integ, 'switching a connector posts this chat\'s integration selection');
   assert.ok(Array.isArray(JSON.parse(integ.body).enabled_integration_ids) || JSON.parse(integ.body).enabled_integration_ids === null, 'a selection or the ordinary default is sent');
 
   await plus('Browse the web');
@@ -321,10 +323,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await openChat(); await resetVoice();
   assert.equal(await js("document.querySelector('#chat-mic').hidden"), false, 'recording is supported here');
   if (await js("matchMedia('(min-width: 769px)').matches")) {
-    // Desktop redesign: no idle mic on the prompt; Dictate is in the + menu.
-    assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'the desktop prompt has no idle mic');
+    // 2026-11-30: Dictate is a round button beside Send on the desktop prompt (it was a row in the + menu that showed a button only while recording).
+    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'the desktop prompt shows Dictate');
+    assert.ok(await js("(() => { const mic = document.querySelector('#chat-mic'), send = document.querySelector('#chat-send'); return mic.getClientRects().length > 0 && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left; })()"), 'Dictate is left of Send');
     await js("document.body.click(); document.querySelector('#overflow-plus-btn').click()");
-    assert.ok(await js("(() => { const d = [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === 'Dictate'); return !!d && !d.hidden && d.getClientRects().length > 0; })()"), 'Dictate is in the + menu');
+    assert.equal(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Dictate')"), false, 'Dictate is not a second time in the + menu');
     await js("document.body.click()");
   }
   const livePostsBefore = livePosts().length;
@@ -526,14 +529,60 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const openReads = tally(mark);
   console.log('EFFICIENCY chat_open_requests total=' + Object.values(openReads).length + ' GETs=' + (reads.length - mark) + ' writes=' + (writes.length - wmark) + ' ' + JSON.stringify(openReads));
   noRepeats(openReads, 'opening a chat from Home');
-  assert.ok(reads.length - mark <= 12, 'opening a chat from Home is at most 12 GETs (3 are the closed computer), got ' + (reads.length - mark));
+  assert.ok(reads.length - mark <= 13, 'opening a chat from Home is at most 13 GETs (3 are the closed computer, 1 is the Recently deleted count, 2026-12-06), got ' + (reads.length - mark));
   assert.equal(writes.length - wmark, 0, 'opening a chat writes nothing');
+  // Only what the switch itself reads counts (2026-12-11). The app's own timed refreshes (Kip every 30 s, the Bots badge
+  // every 30 s, the rings every 6 s, the shell's inbox, bots, triggers and devices poll) run on timers set at start, and on
+  // a busy machine they landed inside this window and made it 14. The browser says what led to each request: the code
+  // that called it (the whole stack) and the async steps before (promises, timers). A request is a timed refresh only
+  // when that chain never passes through the switch below (g2ChatSwitch), is known all the way (not cut short), and
+  // starts in one of those refreshers. Everything else counts, whatever its address.
+  const TIMED = new Set(['again@kipCompanion.js', 'refreshAgentBadge@app.js', 'tick@ringHost.js', 'poll@redesignShell.js']);
   mark = reads.length;
-  await navigate('chat', { sessionId: 's2' }).catch(() => {}); await quiet(2600);
-  const switchReads = tally(mark);
-  console.log('EFFICIENCY chat_switch_requests GETs=' + (reads.length - mark) + ' ' + JSON.stringify(switchReads));
-  noRepeats(switchReads, 'switching chats');
-  assert.ok(reads.length - mark <= 9, 'switching chats is at most 9 GETs, got ' + (reads.length - mark));
+  const net = win.webContents.debugger, sent = [];
+  const onMessage = (_event, method, params) => {
+    if (method !== 'Network.requestWillBeSent' || params.request.method !== 'GET') return;
+    const url = new URL(params.request.url);
+    if (url.pathname.startsWith('/api/')) sent.push({ path: url.pathname, stack: params.initiator?.stack || null });
+  };
+  const origin = stack => {
+    let last = null;
+    for (let s = stack; s; s = s.parent) {
+      if (s.callFrames.some(f => f.functionName === 'g2ChatSwitch')) return 'the switch';
+      if (!s.parent && s.parentId) return 'cut short';
+      if (s.callFrames.length) last = s.callFrames.at(-1);
+    }
+    return last ? last.functionName + '@' + last.url.split('/').pop() : 'unknown';
+  };
+  net.on('message', onMessage);
+  await net.sendCommand('Network.enable');
+  await net.sendCommand('Runtime.enable');
+  await net.sendCommand('Runtime.setMaxCallStackSizeToCapture', { size: 64 });
+  await net.sendCommand('Debugger.enable');   // for the async steps; nothing may pause the page
+  await net.sendCommand('Debugger.setSkipAllPauses', { skip: true });
+  await net.sendCommand('Debugger.setAsyncCallStackDepth', { maxDepth: 64 });
+  try {
+    await js("(function g2ChatSwitch() { return import('/static/js/app.js').then(m => m.switchTab('chat', { sessionId: 's2' })); })()").catch(() => {});
+    await delay(100);
+    await waitFor("!document.documentElement.classList.contains('tab-transition') && !document.documentElement.classList.contains('tab-fade')");
+    await quiet(2600);
+  } finally {
+    await net.sendCommand('Debugger.setAsyncCallStackDepth', { maxDepth: 0 });
+    await net.sendCommand('Debugger.disable');
+    await net.sendCommand('Runtime.disable');
+    await net.sendCommand('Network.disable');
+    net.removeListener('message', onMessage);
+  }
+  const refreshes = [], own = {};
+  for (const r of sent) {
+    const from = r.stack ? origin(r.stack) : 'unknown';
+    if (TIMED.has(from)) refreshes.push(r.path + ' (' + from + ')'); else own[r.path] = (own[r.path] || 0) + 1;
+  }
+  const ownCount = Object.values(own).reduce((a, n) => a + n, 0);
+  console.log('EFFICIENCY chat_switch_requests GETs=' + ownCount + ' ' + JSON.stringify(own) + ' (all ' + (reads.length - mark) + '; timed refreshes left out: ' + JSON.stringify(refreshes) + ')');
+  assert.equal(sent.length, reads.length - mark, 'the browser saw every GET the server did (' + sent.length + ' and ' + (reads.length - mark) + ')');
+  noRepeats(own, 'switching chats');
+  assert.ok(ownCount <= 9, 'switching chats is at most 9 GETs, got ' + ownCount + ' ' + JSON.stringify(own));
   await navigate('chat', { sessionId: 's1' }); await waitFor("document.querySelectorAll('#chat-messages > .msg').length > 0"); await quiet(3000);
   mark = reads.length; wmark = writes.length;
   const idleStart = Date.now(); await quiet(30000);
@@ -551,7 +600,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const hiddenReads = tally(mark);
   await js("delete document.hidden; true");
   console.log('EFFICIENCY chat_hidden_8s GETs=' + (reads.length - mark) + ' ' + JSON.stringify(hiddenReads));
-  assert.deepEqual(Object.keys(hiddenReads), [], 'a hidden tab makes no requests: ' + JSON.stringify(hiddenReads));
+  // The one exception is the Bots badge's 30 s inbox read (app.js refreshAgentBadge): it keeps running while hidden
+  // on purpose so bot notifications still arrive (2026-10-14). It lands in this 8 s window only sometimes.
+  const hiddenOwn = Object.fromEntries(Object.entries(hiddenReads).filter(([path]) => path !== '/api/agents/inbox'));
+  assert.ok((hiddenReads['/api/agents/inbox'] || 0) <= 1, 'the hidden Bots badge reads the inbox at most once in 8 s: ' + JSON.stringify(hiddenReads));
+  assert.deepEqual(Object.keys(hiddenOwn), [], 'a hidden tab makes no other requests: ' + JSON.stringify(hiddenReads));
   // api.js read sharing (E2): concurrent identical GETs make one request; a write clears the share; a signal opts out.
   await delay(1200);
   const share = await js(`(async () => { const m = await import('/static/js/api.js'); const real = window.fetch; let n = 0;

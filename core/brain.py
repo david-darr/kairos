@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import time
 from typing import Optional
@@ -32,14 +33,14 @@ from claude_agent_sdk import (
     ResultMessage,
     TextBlock,
 )
-from claude_agent_sdk.types import StreamEvent
+from claude_agent_sdk.types import StreamEvent, UserMessage
 
 from core import accounts, chat_tasks, claude_cli, cli_env, custom_tabs, hive_mind_server, image_gen, integrations, mcp_oauth, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry
-from core.constants import DATA_DIR, REPO_CODE_DIRS
+from core.constants import DATA_DIR, REPO_CODE_DIRS, repo_code_grants
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import TurnTaint
-from core import bot_tool_catalog, tool_access
+from core import bot_tool_catalog, connector_accounts, connector_modes, make_drafts, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -51,11 +52,76 @@ logger = logging.getLogger(__name__)
 BOT_PROXY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mcp_servers", "bot_mcp_proxy.py")
 
 TURN_MESSAGE_TIMEOUT_SECONDS = 180
+# Claude Code sends nothing while a shell command runs, so a command that declares its own time limit
+# (Bash/PowerShell `timeout`, in ms) gets that limit plus a margin before the silence counts as a stall,
+# up to this ceiling. The limit is the command's own window, counted from when it was called: once that has
+# passed the call no longer holds the turn open, whether or not its result ever arrived. Time spent waiting
+# for the person's approval is not counted (the wait is checked this often). Stop still ends the turn at any moment.
+TOOL_WAIT_MARGIN_SECONDS = 60
+TOOL_WAIT_CEILING_SECONDS = 30 * 60
+APPROVAL_POLL_SECONDS = 5
+_TIMED_TOOLS = ("Bash", "PowerShell")
+
+
+def _declared_tool_seconds(name, tool_input):
+    """The time limit a shell tool call declares for itself, in seconds, or None."""
+    if name not in _TIMED_TOOLS or not isinstance(tool_input, dict):
+        return None
+    if tool_input.get("run_in_background"):
+        return None
+    value = tool_input.get("timeout")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return value / 1000
+
+
+def _tool_window(declared):
+    """How long an open shell call may keep the turn quiet: its declared limit plus the margin, capped."""
+    return min(declared + TOOL_WAIT_MARGIN_SECONDS, TOOL_WAIT_CEILING_SECONDS)
+
+
+def _silence_left(tool_limits, now, quiet_since):
+    """Seconds left before the silence counts as a stall.
+
+    `tool_limits`: open shell call -> [window, deadline]. The base limit runs from the last message
+    (`quiet_since`); each call adds its own deadline. A call whose deadline has passed is dropped here.
+    """
+    for call in [call for call, (_, deadline) in tool_limits.items() if deadline <= now]:
+        del tool_limits[call]
+    return max([quiet_since + TURN_MESSAGE_TIMEOUT_SECONDS, *(deadline for _, deadline in tool_limits.values())]) - now
+
+
+def _restart_tool_clocks(tool_limits, now):
+    for entry in tool_limits.values():
+        entry[1] = now + entry[0]
+
+
 FOLLOWUP_GRACE_SECONDS = 15
+# A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
+# 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
+# verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
+# One rule with the Connectors page's default tool modes (core/connector_modes.plain_read): a looking verb, and not
+# query, fetch or download (review S2), so a named connector's database query or fetch of any address waits too.
+
+
+def connector_key(name: str) -> str:
+    """One spelling for a connector, as an owner writes it ("Gmail", "claude.ai Gmail") or as Claude Code names its
+    server ("claude_ai_Gmail")."""
+    key = "".join(ch if ch.isalnum() else "_" for ch in str(name or "").strip().lower())
+    for prefix in ("claude_ai_", "claudeai_"):
+        key = key.removeprefix(prefix)
+    return key.strip("_")
+
+
+def connector_named(server: str, allowed) -> bool:
+    return bool(server) and connector_key(server) in {connector_key(a) for a in (allowed or []) if connector_key(a)}
+
 
 # The SDK transport's per-JSON-line cap, read by services/chat_service.py as
 # well so the failure message can tell a user which attachment was over it.
 MAX_CLI_LINE_BYTES = 32 * 1024 * 1024
+# How long a turn waits for Claude Code's context breakdown before going without it.
+CONTEXT_REPORT_SECONDS = 5
 
 
 def _is_user_tab_source_path(path: str) -> bool:
@@ -125,17 +191,27 @@ class Brain:
     # The account whose Claude sign-in this brain's turns use; None is the current account. The chat builder
     # sets the OWNER's account on a shared connection (core/cli_env.py).
     cli_account: str | None = None
+    # The claude.ai connectors (or other Claude Code MCP servers) the owner named for this unattended task. A run
+    # nobody watches loads none unless named here (Chris item 41); task_scheduler sets it from the task record.
+    allowed_connectors: list[str] | None = None
+    # The MCP servers Kairos itself handed this connection (_options), which a fenced run may always use.
+    _explicit_servers: frozenset = frozenset()
+    # Built for a chat turn nobody started by hand (a nested chat's, services/chat_family.py): fenced like a task.
+    unattended_turn: bool = False
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  integration_ids: list[str] | None = None, session_id: str | None = None,
                  model: str | None = None, is_admin: bool = False, project_id: str | None = None,
                  effort: str | None = None, resume_session_id: str | None = None,
-                 agent_id: str | None = None, agent_prompt: str = "", read_only: bool = False):
+                 agent_id: str | None = None, agent_prompt: str = "", read_only: bool = False,
+                 reply_style: bool | None = None):
         self.vault_dir = vault_dir or resolve_vault_dir()
         # A chat with an agent: its frozen identity and notes, appended to the
         # system prompt (core/session_manager.py set_agent).
         self.agent_prompt = agent_prompt
         self.read_only = read_only
+        # Whether this connection was told to write replies directly (system_prompt.REPLY_STYLE); fixed for its life.
+        self.reply_style = reply_style
         # The agent this brain works for (services/agent_service.py), if any:
         # agent-only tools, and permission requests to that agent's inbox.
         self.agent_id = agent_id
@@ -153,17 +229,26 @@ class Brain:
         # caller (routes/session_routes.py) validates the value against
         # core/model_catalog.py before it ever reaches here.
         self.effort = effort
-        # Set on every completed turn from the SDK's own ResultMessage.usage
+        # Last request and whole reply are separate measurements.
         # (David's ask 2026-09-01: per-model token usage on Home) — read by
         # services/chat_service.py right after run_turn()/run_turn_stream()
         # finishes, since Brain itself doesn't know which model_endpoint_id
         # it's associated with.
         self.last_usage: dict | None = None
+        self.last_turn_usage: runs.Usage | None = None
+        self.context_model: str | None = None
+        # Claude Code's own context breakdown for the turn just finished (core/context_report.py), None when it
+        # could not be read.
+        self.context_report: dict | None = None
+        self.compact_handler = None
+        self.pending_compaction = None
         # Claude Code compacts its own context, inside a turn, when it decides
         # to. Kairos shows nothing for it; it only notes each one here
         # (trigger, tokens before) so chat_service can record it for Chat
         # details, then clears the list.
         self.cli_compactions: list[dict] = []
+        self._model_usage_snapshot = None if resume_session_id else {}
+        self._model_usage_session = resume_session_id
         # Only used to exclude this session's own history from cross-session
         # search results (David's ask 2026-08-31, shared memory + cross-
         # session awareness — see core/hive_mind_server.py) — a session
@@ -194,8 +279,9 @@ class Brain:
         # the natural handle: the chat that asked is the chat that answers. A
         # turn with no session (a scheduled task, say) has no one watching, so
         # the broker denies rather than hanging - see core/permissions.py.
+        # A plain scheduled task asks as itself ("task:<id>"), in its owner's Inbox (Chris item 41, 2026-12-02).
         self.surface = (f"chat:{session_id}" if session_id
-                        else f"agent:{agent_id}" if agent_id else "none")
+                        else f"agent:{agent_id}" if agent_id else permissions.resolve_surface("none"))
         # The Claude Code CLI session to reopen on connect, when this chat has
         # one (services/chat_service.py reads it from the session record).
         # Resuming keeps the real conversation - its turns, tool results and
@@ -215,6 +301,8 @@ class Brain:
         self._proxy_token: str | None = None
         # tool_use_id -> (owner, invocation id) for calls that took a unit of the bot's send allowance.
         self._allowances: dict = {}
+        # tool_use_ids of connector calls the owner allowed from the Inbox in the tool hook (one card per call).
+        self._connector_approved: set = set()
         self._client: ClaudeSDKClient | None = None
         self.turn_taint = TurnTaint()
         self.pending_reference_taint = False
@@ -252,8 +340,9 @@ class Brain:
         # lists the server's tools itself, so the held ones are refused here
         # by name; this list feeds the fingerprint, so an open chat picks up
         # a hold or an acceptance on its next message.
+        # A tool turned Off on the Connectors page (core/connector_modes.py) is refused the same way.
         disabled = [*disabled, *sorted(integrations.claude_tool_name(server, tool)
-                                       for server, tools in integrations.held_tools(self.integration_ids).items()
+                                       for server, tools in integrations.hidden_tools(self.integration_ids).items()
                                        for tool in tools)]
         # Real gap found live: acceptEdits only auto-approves file-edit-type
         # prompts — a custom in-process MCP tool like search_sessions still
@@ -381,6 +470,12 @@ class Brain:
         mostly safety switches."""
         return self._client is not None and self._fingerprint(*self._tool_config()) != self.tool_fingerprint
 
+    def kairos_instructions(self) -> str:
+        """What Kairos appends to Claude Code's own system prompt (also measured for the context readout)."""
+        return (system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id))
+                + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)
+                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style))
+
     def _options(self) -> ClaudeAgentOptions:
         disabled, allowed_tools, mcp_servers = self._tool_config()
         self.tool_fingerprint = self._fingerprint(disabled, allowed_tools, mcp_servers)
@@ -397,6 +492,12 @@ class Brain:
                 "env": {"JARVIS_TOOL_TOKEN": self._proxy_token, "JARVIS_API_BASE": local_api_base()}}}
         mcp_servers = {**mcp_servers, "hive_mind": hive_mind_server.get_hive_mind_server(
             self.session_id, self.is_admin, self.turn_taint, self.agent_id)}
+        self._explicit_servers = frozenset(mcp_servers)
+        if self._unattended() and not self.agent_id:
+            # No connector tool is pre-approved in a run nobody watches: each call reaches can_use_tool, where a
+            # sending or changing one runs only with the owner's Inbox answer (fix pass 2, S-new-2).
+            allowed_tools = [name for name in allowed_tools if not name.startswith("mcp__")
+                             or name.split("__")[1] in self._explicit_servers]
 
         # A generated file needs somewhere to be built that isn't the vault
         # (David's ask 2026-09-12, after a live test found Claude writing a
@@ -405,10 +506,16 @@ class Brain:
         # the SDK will grant access to it.
         os.makedirs(image_gen.generated_files_dir(), exist_ok=True)
 
+        from core.compaction_limits import claude_window
+        self.auto_compact_window = claude_window(self.model) if self.session_id else None
+        env = cli_env.homes(self.cli_account)
+        if self.auto_compact_window:
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(self.auto_compact_window)
+
         return ClaudeAgentOptions(
             cli_path=claude_cli.preferred_cli_path(),
             # This account's own Claude sign-in ({} for the first admin: the machine default).
-            env=cli_env.homes(self.cli_account),
+            env=env,
             can_use_tool=self._permission,
             cwd=self.cwd_override or self.vault_dir,
             # Full read/write on jarvis-app's own source (David's ask
@@ -420,7 +527,8 @@ class Brain:
             # requested deliverable can be built there directly instead of
             # in the vault. User-built tab source is the one narrow data/
             # exception: generated tabs live there and need file-tool access.
-            add_dirs=REPO_CODE_DIRS + [image_gen.generated_files_dir(), custom_tabs.USER_TABS_DIR],
+            # In an installed app there is no source to work on (repo_code_grants is empty): its files are signed.
+            add_dirs=repo_code_grants() + [image_gen.generated_files_dir(), custom_tabs.USER_TABS_DIR],
             # Found live 2026-09-08: the SDK's own default here is 1MB, and
             # a handful of real photos read back through a file tool (see
             # core/attachments.py) easily produces one JSON message from the
@@ -442,7 +550,14 @@ class Brain:
             permission_mode="plan" if self.read_only else "default",
             disallowed_tools=disabled,
             mcp_servers=mcp_servers,
-            strict_mcp_config=self.read_only or bool(self.agent_id),
+            # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
+            # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
+            # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
+            # (_unattended_refusal) admits only those, never their send or forward. A chat the person is in keeps
+            # their claude.ai connectors even after they tick Kairos connectors in + > Connectors (review S2): that
+            # list chooses Kairos's servers, it never silently drops the person's own.
+            strict_mcp_config=(self.read_only or bool(self.agent_id)
+                               or (self._unattended() and not self.allowed_connectors)),
             allowed_tools=allowed_tools,
             model=self.model,
             effort=self.effort,
@@ -455,11 +570,12 @@ class Brain:
             # conventions aren't lost) rather than relying purely on tool
             # *descriptions* to imply a model should proactively check
             # memory.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id)) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": self.kairos_instructions()},
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.
-            hooks={"PreToolUse": [HookMatcher(hooks=[self._hook_before_tool])],
+            # A run nobody watches may wait in its hook for the owner's OK on a connector call (up to the unattended wait).
+        hooks={"PreToolUse": [HookMatcher(hooks=[self._hook_before_tool], timeout=self._hook_timeout())],
                    "PostToolUse": [HookMatcher(hooks=[self._hook_after_tool])]},
         )
 
@@ -471,7 +587,12 @@ class Brain:
         if self.read_only and not self._plan_tool(input_data.get('tool_name', '')):
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': 'Forge Plan mode is read-only.'}}
-        refusal = self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+        refusal = (self._unattended_refusal(input_data.get('tool_name', ''))
+                   or self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+                   or self._recipient_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {}))
+        if not refusal and self._connector_needs_ok(input_data.get('tool_name', '')):
+            refusal = await self._connector_ok(input_data.get('tool_name', ''), input_data.get('tool_input') or {},
+                                               tool_use_id)
         if refusal:
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': refusal}}
@@ -486,6 +607,85 @@ class Brain:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": f"Blocked by a hook: {reason}"}}
+
+    def _unattended(self) -> bool:
+        """A run nobody is watching: no chat behind it (a scheduled task, a built-in brief, a bot's run), or a nested
+        chat's turn that no person started (services/chat_family.py)."""
+        return not self.session_id or self.unattended_turn
+
+    def _hook_timeout(self) -> Optional[float]:
+        if self._unattended() and not self.agent_id:
+            from core import bot_policy
+            return float(bot_policy.UNATTENDED_WAIT_SECONDS + 120)
+        return None
+
+    def _connector_needs_ok(self, tool_name: str) -> bool:
+        """A named connector's call in a plain task that is not plainly a read: it waits for the owner (review M2)."""
+        if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__") or tool_name.count("__") < 2:
+            return False
+        server = tool_name.split("__")[1]
+        if server in self._explicit_servers or not connector_named(server, self.allowed_connectors):
+            return False
+        return not connector_modes.plain_read(tool_name.rsplit("__", 1)[-1])
+
+    async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
+        """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
+        decision = await permissions.decide(
+            surface=self.surface, tool=tool_name, arguments=args if isinstance(args, dict) else {},
+            title=f"Let this scheduled task use {tool_name.split('__')[1]}: {tool_name.rsplit('__', 1)[-1]}",
+            description="A connector step that may send, share, post or change something outside Kairos.",
+            is_admin=self.is_admin, force_prompt=True)
+        if decision.behavior != "allow":
+            return decision.reason or f"{tool_name} was not approved."
+        if tool_use_id:
+            self._connector_approved.add(tool_use_id)
+        return None
+
+    def _recipient_refusal(self, tool_name: str, args: dict) -> Optional[str]:
+        """Any connector or app call (not Kairos's own tools, which check for themselves) that names email recipients is
+        checked against the blocked-recipient list, in every chat and run (review S4)."""
+        if not tool_name.startswith("mcp__") or tool_name.startswith("mcp__hive_mind__") or not isinstance(args, dict):
+            return None
+        from core import safety_controls
+        try:
+            found = safety_controls.recipients_in(args)   # refuses a list past the cap (Re-review 2, N1)
+            if not found:
+                return None
+            safety_controls.check_recipients(found, user=self._owner_user(), what="send")
+        except safety_controls.Blocked as problem:
+            return str(problem)
+        return None
+
+    def _owner_user(self) -> Optional[str]:
+        from core import task_scope
+        owner = task_scope.current_owner(self.agent_id)
+        if owner:
+            return owner
+        if self.session_id:
+            from core.session_manager import session_manager
+            return (session_manager.get_session(self.session_id) or {}).get("owner_user")
+        return None
+
+    def _unattended_refusal(self, tool_name: str) -> Optional[str]:
+        """Checked on every Claude tool call, pre-approved or not (Chris item 41, 2026-12-02): the kill switch holds
+        outside actions (and everything but reading in a run nobody watches), and a plain task reaches only the MCP
+        servers Kairos handed it plus the connectors its owner named, never a connector's send or forward."""
+        from core import safety_controls
+        unattended = self._unattended() or self._self_turn or bool(self.agent_id)   # any bot's work (review S1)
+        if (safety_controls.held_tool(tool_name, unattended=unattended)
+                or (unattended and (not self._plan_tool(tool_name) or tool_name in ("WebFetch", "WebSearch")))):
+            held = safety_controls.halted()
+            if held:
+                return held
+        if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__"):
+            return None
+        server = tool_name.split("__")[1] if tool_name.count("__") >= 2 else ""
+        if server in self._explicit_servers:
+            return None
+        if not connector_named(server, self.allowed_connectors):
+            return (f"{tool_name} is a connector this scheduled task was not given. Runs nobody watches use only "
+                    "Kairos's own tools, which ask in the Inbox; the task's owner can name a connector on the task.")
+        return None   # a named connector: reads go ahead, anything else waits for the owner (_connector_needs_ok)
 
     def _grant_refusal(self, tool_name: str, args: dict):
         """A bot's grants judge every Claude tool call, pre-approved or not, native or Kairos's.
@@ -520,8 +720,20 @@ class Brain:
         guess made in this app. Falling back to a derived scope keeps the
         prompt useful when no suggestion arrives.
         """
-        if self._self_turn:
-            return PermissionResultDeny(message='No approval channel is open for a background turn.', interrupt=False)
+        # A background turn (the CLI's own, after a background job ended) no longer denies everything: its requests
+        # and questions wait in the owner's Inbox (permissions.begin_background, Chris item 8, 2026-12-02).
+        refusal = self._unattended_refusal(tool_name)
+        if refusal:
+            return PermissionResultDeny(message=refusal, interrupt=False)
+        approved_id = getattr(context, "tool_use_id", None)
+        if approved_id and approved_id in self._connector_approved:
+            self._connector_approved.discard(approved_id)   # the owner already allowed this exact call from the Inbox
+            return PermissionResultAllow()
+        if self._connector_needs_ok(tool_name):
+            # Only the owner's Inbox answer lets a connector's sending or changing call run in a run nobody watches:
+            # never a saved rule, and never this path if the tool hook's wait did not come back (fix pass 2, S-new-2).
+            return PermissionResultDeny(message=f"{tool_name} needs the owner's OK in the Inbox and did not get it, "
+                                                "so it did not run.", interrupt=False)
         if tool_name == "AskUserQuestion":
             return await self._ask_person(arguments)
         if self.read_only and not self._plan_tool(tool_name):
@@ -555,6 +767,10 @@ class Brain:
             tool_name in ("Bash", "PowerShell") or user_tab_write
         ))
         use_id = getattr(context, "tool_use_id", None)
+        # A connector tool's mode from the Connectors page (core/connector_modes.py): Off refuses, Ask always asks, Allowed
+        # runs without asking in a chat the person is in. A bot's tools come through its proxy, judged by its grants.
+        connector_mode = None if self.agent_id else connector_modes.claude_mode(
+            tool_name, self.integration_ids, self.turn_taint.tainted)
         decision = await permissions.decide(
             surface=self.surface,
             tool=tool_name,
@@ -564,7 +780,7 @@ class Brain:
             agent_id=self.agent_id,
             title=getattr(context, "title", None) or getattr(context, "display_name", None) or tool_name,
             description=getattr(context, "description", None) or getattr(context, "decision_reason", None) or "",
-            force_prompt=force_prompt,
+            force_prompt=force_prompt, connector_mode=connector_mode,
             bot_context=({"provider": "claude", "invocation_id": use_id, "cwd": self.cwd_override or self.vault_dir,
                           "outer": tool_name.startswith(bot_tool_catalog.HIVE_PREFIX)} if self.agent_id else None),
         )
@@ -623,10 +839,17 @@ class Brain:
                 f"{', and the agent' + chr(39) + 's own folder' if self.agent_id else ''}).")
 
     async def connect(self) -> None:
+        from core.provider_usage import claude_resume_snapshot, find_claude_log
+
         # Signed-in MCP servers need a live token in the header the CLI is
         # started with (core/mcp_oauth.py).
         await mcp_oauth.refresh_due(self.integration_ids)
         self._client = ClaudeSDKClient(options=self._options())
+        self._model_usage_snapshot = {}
+        if self.resume_session_id:
+            path = find_claude_log(cli_env.claude_dir(self.cli_account), self.resume_session_id)
+            self._model_usage_snapshot = await asyncio.to_thread(claude_resume_snapshot, path, self.resume_session_id)
+        self._model_usage_session = self.resume_session_id
         await self._client.connect()
 
     async def run_turn(self, user_text: str) -> str:
@@ -635,8 +858,7 @@ class Brain:
         return "".join(parts).strip()
 
     def run_turn_stream(self, user_text: str):
-        """Stream visible text deltas, never reasoning or tool-input events:
-        the text of events()."""
+        """Yield the answer text from events(), excluding intermediate tool rounds."""
         return runs.text_only(self.events(user_text))
 
     async def cancel(self) -> runs.StopResult:
@@ -649,8 +871,7 @@ class Brain:
         return runs.StopResult(False, "Claude Code's connection was closed; it does not confirm the turn stopped")
 
     async def events(self, user_text: str, stream: bool = True):
-        """The turn as typed events (core/runs.py): visible text deltas
-        (completed blocks remain a fallback for CLI versions without deltas),
+        """The turn as typed events (core/runs.py): live text and interim boundaries,
         each tool call started and finished, the turn's usage, an account
         quota reading when the CLI sends one, then RESULT. One transport
         either way, so `stream` changes nothing here."""
@@ -663,11 +884,13 @@ class Brain:
             self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str)
                                  else "selected reference")
             self.pending_reference_taint = False
+        self.context_report = None
         await self._client.query(user_text)
 
         async for item in self._message_events(self._client.receive_response().__aiter__()):
             yield item
-        if self._background or self._pending_followups or self._pending_notifications:
+        listen_for_compaction = self.compact_handler and hasattr(self._client, "receive_messages")
+        if listen_for_compaction or self._background or self._pending_followups or self._pending_notifications:
             self._idle = asyncio.create_task(self._between_turns())
 
     def _observe(self, message):
@@ -713,6 +936,8 @@ class Brain:
                         type(message).__name__ in ('AssistantMessage', 'UserMessage', 'StreamEvent')):
                     self._self_turn = True
                     self._self_turn_done.clear()
+                    if self.session_id:
+                        permissions.begin_background(self.surface)
                     # One CLI turn can answer several completed tasks. New
                     # notifications observed during it belong to a later turn.
                     self._known_background.difference_update(self._pending_followups)
@@ -734,10 +959,16 @@ class Brain:
                             await self.followup_handler(''.join(tally.parts).strip(), tally,
                                                         {**(tally.finished.data if tally.finished else {}), 'started_at': began})
                     finally:
+                        if self.session_id:
+                            permissions.end_background(self.surface)
                         self._self_turn = False
                         self._self_turn_done.set()
                         self._followup_changed.set()
                 else:
+                    if self.compact_handler and getattr(message, "subtype", None) == "compact_boundary":
+                        self.compact_handler(self._compaction_notice(message))
+                    if isinstance(message, ResultMessage):
+                        self._result_model_usage(message)
                     self._observe(message)
         except (StopAsyncIteration, asyncio.CancelledError):
             pass
@@ -777,38 +1008,129 @@ class Brain:
         self._pending_notifications.clear()
 
     async def _message_events(self, response_iter):
+        from dataclasses import replace
+        from core.provider_usage import same_usage, usage_covers
+        from core.token_usage import extract_context_tokens
+
+        self.last_usage = self.last_turn_usage = self.context_model = None
+        requests = {}
+        turn_compactions = []
+        post_compaction = self.pending_compaction[1] if self.pending_compaction else None
+
+        def measure_after(raw):
+            if post_compaction is not None and post_compaction["tokens_after"] is None:
+                post_compaction["tokens_after"] = extract_context_tokens(raw)
+
+        last_main_request = None
         streamed_blocks = {}
+        streamed_tool_edges = set()
         has_text = False
+
+        def end_segment():
+            nonlocal has_text
+            had_text, has_text = has_text, False
+            return had_text
+
+        drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
+        tool_round = False
+        used_tools = False
+        answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
         untrusted_tool_ids: dict[str, str] = {}
         open_tools: set[str] = set()
+        tool_limits: dict[str, list] = {}   # open shell calls -> [window, deadline], see _silence_left
         pending_next = None
         try:
             while True:
                 try:
                     pending_next = asyncio.ensure_future(response_iter.__anext__())
+                    quiet_since = time.monotonic()
                     while True:
-                        done, _ = await asyncio.wait({pending_next}, timeout=TURN_MESSAGE_TIMEOUT_SECONDS)
+                        now = time.monotonic()
+                        if permissions.waiting(self.surface):
+                            # Nothing runs while the person is being asked: neither the silence nor an open
+                            # command's own limit counts until they have answered.
+                            quiet_since = now
+                            _restart_tool_clocks(tool_limits, now)
+                        left = _silence_left(tool_limits, now, quiet_since)
+                        if left <= 0:
+                            raise asyncio.TimeoutError
+                        done, _ = await asyncio.wait({pending_next}, timeout=min(left, APPROVAL_POLL_SECONDS))
                         if done:
                             message = pending_next.result()
                             pending_next = None
                             break
-                        if not permissions.waiting(self.surface):
-                            raise asyncio.TimeoutError
                 except StopAsyncIteration:
                     raise RuntimeError("Claude Code ended before reporting completion")
                 except asyncio.TimeoutError:
                     raise RuntimeError("Claude Code timed out waiting for a response")
 
                 self._observe(message)
+                if (tool_round and type(message).__name__ == "TaskStartedMessage"
+                        and (getattr(message, "data", None) or {}).get("is_backgrounded")):
+                    # A background launch can hand back control before a tool-result
+                    # message arrives. Drop the launch preamble but allow the reply
+                    # that confirms the job is now running.
+                    if end_segment():
+                        yield runs.interim()
+                    streamed_blocks.clear()
+                    streamed_tool_edges.clear()
+                    tool_round = False
                 if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
-                    meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}
-                    self.cli_compactions.append({"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens")})
+                    if self.pending_compaction and self.pending_compaction[1]["tokens_after"] is None:
+                        self.pending_compaction = None  # a newer compaction happened before any measurement
+                    post_compaction = self._compaction_notice(message)
+                    self.cli_compactions.append(post_compaction)
+                    turn_compactions.append(post_compaction)
+                    last_main_request = None
+                    if end_segment():
+                        yield runs.interim()
                 if isinstance(message, StreamEvent):
                     if message.parent_tool_use_id:
                         continue
                     event = message.event
                     if event.get("type") == "message_start":
+                        start = event.get("message") or {}
+                        if start.get("id"):
+                            last_main_request = start["id"]
+                            self.context_model = start.get("model") or self.context_model
+                            if start.get("usage"):
+                                requests[last_main_request] = {**requests.get(last_main_request, {}), **start["usage"]}
+                                measure_after(requests[last_main_request])
                         streamed_blocks = {}
+                        streamed_tool_edges.clear()
+                        drafting = {}
+                        if tool_round and end_segment():
+                            yield runs.interim()
+                        tool_round = False
+                    elif event.get("type") == "message_delta":
+                        if last_main_request in requests:
+                            requests[last_main_request].update(event.get("usage") or {})
+                        if (event.get("delta") or {}).get("stop_reason") == "tool_use":
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
+                    elif event.get("type") == "content_block_start":
+                        # A make or a board the model is about to write (Makes unit C): its arguments are passed on
+                        # piece by piece so the Makes pane fills while it writes (core/make_drafts.py). Other tools' are not.
+                        block = event.get("content_block") or {}
+                        block_type = block.get("type") or ""
+                        if block_type in ("tool_use", "server_tool_use"):
+                            streamed_tool_edges.add(("start", block.get("id")))
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
+                        elif block_type.endswith("_tool_result") and block.get("tool_use_id"):
+                            streamed_tool_edges.add(("finish", block["tool_use_id"]))
+                            if tool_round and end_segment():
+                                yield runs.interim()
+                            tool_round = False
+                        if block.get("type") == "tool_use" and block.get("id") and make_drafts.wanted(block.get("name")):
+                            drafting[event.get("index", 0)] = (block["id"], block["name"])
+                            yield runs.tool_input(block["id"], block["name"], "")
+                    elif event.get("type") == "content_block_delta" and event.get("delta", {}).get("type") == "input_json_delta":
+                        call = drafting.get(event.get("index", 0))
+                        if call and event["delta"].get("partial_json"):
+                            yield runs.tool_input(*call, event["delta"]["partial_json"])
                     elif event.get("type") == "content_block_delta" and event.get("delta", {}).get("type") == "text_delta":
                         chunk = event["delta"].get("text", "")
                         index = event.get("index", 0)
@@ -822,14 +1144,29 @@ class Brain:
                 # MCP servers do not all pass through JARVIS's own tool registry.
                 # Pair tool requests with their results so only returned content
                 # taints the rest of this turn.
+                main_message = not getattr(message, "parent_tool_use_id", None)
                 for block in getattr(message, "content", ()) or ():
                     block_type = type(block).__name__
-                    if block_type == "ToolUseBlock":
-                        name = getattr(block, "name", "") or ""
+                    if isinstance(block, TextBlock) and isinstance(message, AssistantMessage) and main_message:
+                        if block.text and block.text not in streamed_blocks.values():
+                            if has_text:
+                                yield runs.text("\n\n")
+                            has_text = True
+                            yield runs.text(block.text)
+                    elif block_type in ("ToolUseBlock", "ServerToolUseBlock"):
                         block_id = getattr(block, "id", None)
+                        if main_message and ("start", block_id) not in streamed_tool_edges:
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
+                        name = getattr(block, "name", "") or ""
                         tool_input = getattr(block, "input", {}) or {}
                         if block_id and block_id not in open_tools:
                             open_tools.add(block_id)
+                            declared = _declared_tool_seconds(name, tool_input)
+                            if declared:
+                                window = _tool_window(declared)
+                                tool_limits[block_id] = [window, time.monotonic() + window]
                             yield runs.tool_started(block_id, name, tool_input)
                         if block_id and name.startswith("mcp__"):
                             untrusted_tool_ids[block_id] = "MCP output"
@@ -840,42 +1177,152 @@ class Brain:
                             if isinstance(path, str) and _untrusted_claude_read_path(
                                     path, self.cwd_override or self.vault_dir):
                                 untrusted_tool_ids[block_id] = "file content"
-                    elif block_type == "ToolResultBlock":
+                    elif block_type in ("ToolResultBlock", "ServerToolResultBlock"):
                         tool_use_id = getattr(block, "tool_use_id", None)
+                        if main_message and tool_round and ("finish", tool_use_id) not in streamed_tool_edges:
+                            if end_segment():
+                                yield runs.interim()
+                            tool_round = False
+                            if isinstance(message, UserMessage):
+                                streamed_blocks.clear()
+                                streamed_tool_edges.clear()
                         source = untrusted_tool_ids.pop(tool_use_id, None)
                         if source and not getattr(block, "is_error", False):
                             self.turn_taint.mark(source)
+                        tool_limits.pop(tool_use_id, None)
                         if tool_use_id in open_tools:
                             open_tools.discard(tool_use_id)
                             yield runs.tool_finished(tool_use_id, not getattr(block, "is_error", False),
                                                      getattr(block, "content", ""))
                 if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            if block.text in streamed_blocks.values():
-                                continue
-                            if has_text:
-                                yield runs.text("\n\n")
-                            has_text = True
-                            yield runs.text(block.text)
+                    answered_by = getattr(message, "model", None) or answered_by
+                if isinstance(message, AssistantMessage) and getattr(message, "message_id", None):
+                    ident = message.message_id
+                    if getattr(message, "usage", None):
+                        merged = {**requests.get(ident, {}), **message.usage}
+                        old_output = requests.get(ident, {}).get("output_tokens")
+                        if isinstance(old_output, int) and old_output > (merged.get("output_tokens") or 0):
+                            merged["output_tokens"] = old_output
+                        requests[ident] = merged
+                    if not getattr(message, "parent_tool_use_id", None):
+                        last_main_request = ident
+                        self.context_model = message.model
+                        measure_after(requests.get(ident))
+                if isinstance(message, AssistantMessage) and main_message and message.stop_reason == "tool_use":
+                    tool_round = used_tools = True
+                    if end_segment():
+                        yield runs.interim()
                 if type(message).__name__ == "RateLimitEvent":
                     quota = runs.claude_quota(message)
                     if quota:
                         yield runs.event(runs.EventKind.QUOTA, **quota)
                 if isinstance(message, ResultMessage):
-                    self.last_usage = message.usage
+                    self.last_usage = requests.get(last_main_request)
+                    measured = runs.total(runs.normalize_usage(raw) for raw in requests.values())
+                    reported = runs.normalize_usage(message.usage)
+                    billed = self._result_model_usage(message)
+                    # No per-request usage seen (an SDK that sends none): the result's own total is the reply's
+                    # usage, as it always was, marked partial since no request confirmed it; it is a sum over
+                    # calls, so it never becomes a context reading.
+                    complete = same_usage(measured, reported)
+                    self.last_turn_usage = measured or reported
+                    if turn_compactions:
+                        # The summary calls can be absent from both the stream and ResultMessage.usage.
+                        # Replace the measured sum with the reconciled billing delta, never add the full delta.
+                        complete = (billed is not None and usage_covers(billed, measured)
+                                    and usage_covers(billed, reported)
+                                    and not same_usage(billed, measured))
+                        if complete:
+                            count = measured.requests if measured else 0
+                            self.last_turn_usage = replace(billed, requests=count + len(turn_compactions))
+                        elif reported is not None and usage_covers(reported, measured) and not same_usage(measured, reported):
+                            self.last_turn_usage = reported
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
-                        raise RuntimeError("Claude Code reported an unsuccessful turn")
-                    usage = runs.usage_event(message.usage)
+                        # The result text says why. It is kept in the error only for a prompt that
+                        # did not fit, so the chat can tell the person to compact (chat_service.user_error_message).
+                        why = message.result if isinstance(message.result, str) else ""
+                        raise RuntimeError("Claude Code reported an unsuccessful turn"
+                                           + (f": {why[:300]}" if runs.error_class(why) == "overflow" else ""))
+                    if tool_round and end_segment():
+                        yield runs.interim()
+                    elif not has_text and not used_tools and message.result:
+                        yield runs.text(message.result)
+                    usage = runs.usage_event(self.last_turn_usage, answered_by)
                     if usage:
                         yield usage
-                    yield runs.result(usage is not None, cli_session_id=self.cli_session_id)
+                    yield runs.result(complete, cli_session_id=self.cli_session_id)
+                    await self._read_context_report()
                     break
         finally:
             if pending_next is not None:
                 pending_next.cancel()
                 await asyncio.gather(pending_next, return_exceptions=True)
+
+    async def _read_context_report(self):
+        """Ask Claude Code for its own context breakdown (the Agent SDK's get_context_usage, what /context shows),
+        right after a turn. Best effort: it never fails or holds up a reply for long; unread, there is simply no
+        breakdown and the chat shows its total (core/context_report.py)."""
+        from core import context_report
+        self.context_report = None
+        client = self._client
+        if client is None or not hasattr(client, "get_context_usage"):
+            return
+        try:
+            self.context_report = context_report.claude_report(
+                await asyncio.wait_for(client.get_context_usage(), CONTEXT_REPORT_SECONDS))
+        except Exception:
+            logger.info("Claude Code gave no context breakdown for chat %s", self.session_id, exc_info=True)
+
+    def _result_model_usage(self, message):
+        from core.provider_usage import claude_model_delta, claude_model_snapshot
+
+        current = claude_model_snapshot(message.model_usage)
+        session = message.session_id or self._model_usage_session
+        previous = self._model_usage_snapshot
+        if self._model_usage_session and session != self._model_usage_session:
+            previous = None
+        self._model_usage_session = session
+        # Some error/local results carry an empty placeholder instead of the running counters.
+        self._model_usage_snapshot = current if current or not previous else None
+        return claude_model_delta(previous, current)
+
+    async def compact(self):
+        """Claude Code's own compaction of the resumed session, between turns: the Agent SDK's `/compact` slash
+        command, answered by a compact_boundary system message and a result. Returns (notice, usage of the call).
+        Raises when Claude Code does not confirm it, so nothing is recorded for a compaction that did not happen."""
+        from core.provider_usage import usage_covers
+
+        await self.settle_background()
+        if self._client is None:
+            raise RuntimeError("Claude Code is not connected")
+        await self._client.query("/compact")
+        notice = usage = None
+        async for message in self._client.receive_response():
+            if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
+                notice = self._compaction_notice(message)
+            if isinstance(message, ResultMessage):
+                self.cli_session_id = message.session_id or self.cli_session_id
+                billed = self._result_model_usage(message)
+                if message.is_error:
+                    raise RuntimeError("Claude Code could not compact the session")
+                usage = runs.normalize_usage(message.usage)
+                if usage is not None and not usage.total_tokens:
+                    usage = None
+                if billed is not None and usage_covers(billed, usage):
+                    usage = billed
+                break
+        if notice is None:
+            raise RuntimeError("Claude Code did not confirm the compaction")
+        if self.compact_handler and hasattr(self._client, "receive_messages"):
+            self._idle = asyncio.create_task(self._between_turns())
+        return notice, usage
+
+    @staticmethod
+    def _compaction_notice(message):
+        meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}
+        # post_tokens from Claude Code measures messages only, omitting the fixed prompt and tools.
+        return {"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens"), "tokens_after": None}
 
     def _revoke_proxy(self) -> None:
         if self._proxy_token:

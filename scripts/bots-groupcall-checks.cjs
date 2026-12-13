@@ -14,7 +14,7 @@ module.exports = async ({ js, waitFor, delay, win, demoState, base, capture }) =
   let roomId = null, preferences = {};
   try {
     await win.loadURL(base); win.setContentSize(1440, 1000);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const names = [`Call Ada ${unique}`, `Call Bo ${unique}`];
     for (const name of names) botIds.push((await call('/api/agents', 'POST', { name })).body.id);
     const [ada, bo] = botIds;

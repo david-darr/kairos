@@ -15,8 +15,22 @@ export function drawSheet(g, data) {
   const { spec, layout, version, status } = data, L = layout;
   g.fillStyle = L.background; g.fillRect(0, 0, L.w, L.h);
   label(g, spec.name, 60, 84, 64, LABEL, 'left', 700);
-  label(g, `Character sheet, version ${version}${status ? ` (${status})` : ''}. Family: ${spec.family}. Accessory: ${spec.accessory}. Outline ${spec.outline}/1000 of height.`,
-    60, 124, 26, DIM, 'left', 500);
+  const role = spec.form === 'role', flat = spec.form === 'flat' || role, o = spec.outfit || {};
+  const words = v => String(v).replaceAll('_', ' ');
+  // A flat character (flatpeople.js, retired) or a role figure (rolefigures.js) is described by its outfit and build; its
+  // palette swatches are its outfit colours.
+  const about = role ? `Role figure: ${words(spec.role)}, ${spec.build} build; ${words(o.costume)}, ${o.headwear === 'none' ? 'no headwear' : words(o.headwear)}, `
+      + `${o.hair_style === 'none' ? 'no hair' : `${words(o.hair_style)} hair`}${o.facial_hair === 'none' ? '' : `, ${words(o.facial_hair)}`}${o.glasses === 'none' ? '' : `, ${o.glasses} glasses`}, `
+      + `${o.prop === 'none' ? 'no prop' : `holds a ${words(o.prop)}`}.`
+    : !flat ? `Family: ${spec.family}. Accessory: ${spec.accessory}.`
+    : spec.kind === 'robot' ? `Flat robot, ${spec.build} build (retired form).`
+    : `Flat person, ${spec.build} build (retired form): ${o.hair_style === 'bald' ? 'bald' : `${o.hair_style} hair`}, ${o.top_style}, ${o.shoe_style}.`;
+  const line = spec.outline ? `Outline ${spec.outline}/1000 of height.` : 'No outline.';
+  // A flat character's shape (Reference Video Styles unit 3) gets its own line under the header, only when it has one.
+  const shape = flat && spec.shape && Object.keys(spec.shape).length
+    ? 'Shape: ' + Object.entries(spec.shape).map(([key, value]) => `${key.replace('_', ' ')} ${value}`).join(', ') + '.' : '';
+  label(g, `Character sheet, version ${version}${status ? ` (${status})` : ''}. ${about} ${line}`, 60, shape ? 112 : 124, shape ? 22 : 26, DIM, 'left', 500);
+  if (shape) label(g, shape, 60, 142, 20, DIM, 'left', 500);
   g.strokeStyle = '#ddd5ca'; g.lineWidth = 2;
   for (const cell of [...L.views, ...L.expressions, ...L.mouths]) g.strokeRect(cell.x + 8, cell.y + 8, cell.w - 16, cell.h - 16);
   for (const cell of L.views) {
@@ -38,12 +52,13 @@ export function drawSheet(g, data) {
   }
   const P = L.palette;
   label(g, 'Palette', P.x, P.y + 30, 26, LABEL, 'left');
-  P.keys.forEach((key, i) => {
+  const swatches = flat ? Object.entries(o).filter(([, v]) => /^#[0-9a-f]{6}$/.test(v)) : P.keys.map(key => [key, spec.palette[key]]);
+  swatches.forEach(([key, colour], i) => {
     const col = i % 3, row = Math.floor(i / 3), x = P.x + col * P.cw, y = P.y + 48 + row * P.ch;
-    g.fillStyle = spec.palette[key]; g.beginPath(); g.roundRect(x, y, 64, P.ch - 18, 10); g.fill();
-    g.strokeStyle = spec.palette.outline; g.lineWidth = 2; g.stroke();
+    g.fillStyle = colour; g.beginPath(); g.roundRect(x, y, 64, P.ch - 18, 10); g.fill();
+    g.strokeStyle = flat ? '#cfc6ba' : spec.palette.outline; g.lineWidth = 2; g.stroke();
     label(g, key.replace('_', ' '), x + 78, y + 26, 22, LABEL, 'left');
-    label(g, spec.palette[key], x + 78, y + 52, 20, DIM, 'left', 500);
+    label(g, colour, x + 78, y + 52, 20, DIM, 'left', 500);
   });
   const p = spec.proportions;
   label(g, `Head ${p.head}, body width ${p.body_width}, limbs ${p.limb_length}, limb width ${p.limb_width}, eyes ${p.eye_size} (of height).`,

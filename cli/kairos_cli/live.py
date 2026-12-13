@@ -4,9 +4,9 @@ Chat turns belong to the server and are broadcast to every viewer
 (services/chat_live.py), so a turn started here shows in the app window and
 the reverse. This module keeps the connection open, reconnects with the
 snapshot route after a drop, and reduces packets into per-session turn state
-the same way static/js/chatStream.js does: `started` opens a turn, `chunk`,
-`tool_event` and `tool_step` append in revision order, `update` changes
-status, permission and errors, and a `snapshot` replaces what it covers.
+in revision order. `started` opens a turn, `chunk` appends text, and
+`interim` clears the current text segment. `update` changes status,
+permission and errors. A `snapshot` replaces what it covers.
 
 Consumers get TurnEvent objects on a queue; they never see raw packets.
 """
@@ -36,6 +36,7 @@ class Turn:
     started_at: float = 0.0
     prompt: str = ""
     title: str = ""
+    interim_revision: int = 0
 
 
 @dataclass
@@ -58,7 +59,8 @@ class TurnBook:
                     text=run.get("text", ""), revision=run.get("revision", 0), permission=run.get("permission"),
                     error=run.get("error"), tool_events=list(run.get("toolEvents") or []),
                     tool_steps=list(run.get("toolSteps") or []), started_at=run.get("startedAt") or 0.0,
-                    prompt=run.get("prompt") or "", title=run.get("sessionTitle") or "")
+                    prompt=run.get("prompt") or "", title=run.get("sessionTitle") or "",
+                    interim_revision=run.get("interimRevision", 0))
 
     def apply(self, packet: dict) -> list[TurnEvent]:
         kind = packet.get("type")
@@ -85,6 +87,10 @@ class TurnBook:
         if kind == "chunk":
             turn.text += packet.get("chunk", "")
             return [TurnEvent("text", session_id, turn, text=packet.get("chunk", ""))]
+        if kind == "interim":
+            turn.text = ""
+            turn.interim_revision = revision
+            return [TurnEvent("interim", session_id, turn)]
         if kind == "tool_event":
             turn.tool_events.append(packet.get("value"))
             return [TurnEvent("tool_event", session_id, turn, value=packet.get("value"))]
@@ -130,6 +136,10 @@ class TurnBook:
                         out.append(TurnEvent("permission", session_id, fresh, value=fresh.permission))
                 continue
             # Same turn: catch up on what a dropped connection missed.
+            if fresh.interim_revision > known.interim_revision:
+                known.text = ""
+                known.interim_revision = fresh.interim_revision
+                out.append(TurnEvent("interim", session_id, known))
             if len(fresh.text) > len(known.text) and fresh.text.startswith(known.text):
                 missing = fresh.text[len(known.text):]
                 known.text = fresh.text

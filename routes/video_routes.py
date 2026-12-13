@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_export, video_longform,
-                  video_media, video_plan, video_render, three_vendor, video_store)
+from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_delivery, video_export,
+                  video_longform, video_lookfix, video_media, video_plan, video_render, video_shots, three_vendor, video_store)
 from core.auth import auth_manager
 from core.middleware import get_current_user, require_user
 from core.constants import STATIC_DIR
@@ -32,6 +32,7 @@ class VideoBody(BaseModel):
     cast: Optional[list[dict[str, Any]]] = None      # Pack A: characters pinned to versions
     palette: Optional[str] = Field(None, max_length=24)
     style_pack: Optional[dict[str, Any]] = None       # a user-made style pack, {id, version}
+    style_preset: Optional[str] = None
     chapters: Optional[list[dict[str, Any]]] = Field(None, max_length=video_store.MAX_CHAPTERS)   # a long video's chapters
     renderer: Optional[str] = Field(None, max_length=10)   # Pack B's 3D stage beats: threejs (built in) or blender (when installed)
     tracks: Optional[list[dict[str, Any]]] = Field(None, max_length=8)   # overlay and audio tracks over the beats (core/video_tracks.py)
@@ -45,7 +46,7 @@ class VideoBody(BaseModel):
 
     def project(self):
         return {k: v for k, v in self.model_dump().items()
-                if k in video_store.FIELDS and (k not in ("id", "narration", "cast", "palette", "style_pack", "chapters", "renderer", "tracks") or v is not None)}
+                if k in video_store.FIELDS and (k not in ("id", "narration", "cast", "palette", "style_pack", "style_preset", "chapters", "renderer", "tracks") or v is not None)}
 
 
 class RenderBody(BaseModel):
@@ -54,6 +55,8 @@ class RenderBody(BaseModel):
     format: str = Field("mp4", pattern=r"^(mp4|webm|mov|gif)$")   # step 6: other formats are encoded from the MP4
     start: Optional[float] = Field(None, ge=0, le=1200)             # a GIF's stretch (the editor's work area)
     end: Optional[float] = Field(None, ge=0, le=1200)
+    # Workprint then master: "workprint" is the fast half-size baseline, "master" (the default) the full render.
+    mode: str = Field("master", pattern=r"^(master|workprint)$")
 
 
 class CopyAsset(BaseModel):
@@ -155,11 +158,15 @@ def player_page(project):
     if not system:
         raise HTTPException(422, "look: this video's look is no longer available.")
     data = {k: v for k, v in project.items() if k in video_store.FIELDS}
+    from core.style_packs import SCENE_PRESETS
+    preset = SCENE_PRESETS.get(project.get("style_preset"))
+    if preset:
+        data["pack"] = preset["render_look"]
     if project.get("cast"):
         # Each cast member's spec at its pinned version: the rig draws only from these numbers.
         from core import character_store
         try:
-            data["characters"] = {cid: {"version": c["version"], "spec": c["spec"]}
+            data["characters"] = {cid: {"version": c["version"], "spec": c["spec"], "project_local": c.get("project_local", False)}
                                   for cid, c in character_store.resolve(project["cast"]).items()}
         except LookupError as error:
             raise HTTPException(422, "cast: " + str(error).strip("'")) from None
@@ -405,8 +412,10 @@ async def narrate(video_id: str, user: str = Depends(require_user)):
 async def render_video(video_id: str, body: RenderBody, user: str = Depends(require_user)):
     _video(video_id, user)
     if body.format != "mp4":
+        if body.mode != "master":
+            raise HTTPException(422, "mode: other formats are made from the master; a workprint is an MP4.")
         return _call(video_export.start, video_id, body.aspect, body.format, body.start, body.end)
-    return _call(video_render.start, video_id, body.aspect)
+    return _call(video_render.start, video_id, body.aspect, None, body.mode)
 
 
 def _job(job_id, user):
@@ -430,18 +439,164 @@ async def cancel_job(job_id: str, user: str = Depends(require_user)):
 @router.get("/api/videos/{video_id}/renders/{file}")
 async def download(video_id: str, file: str, user: str = Depends(require_user)):
     _video(video_id, user)
-    if not re.fullmatch(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)", file):
+    return FileResponse(_render_file(video_id, file), filename=file)
+
+
+RENDER_FILE = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:16-9|9-16|1-1)-w[1-9][0-9]*\.mp4|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
+
+
+def _render_file(video_id, file):
+    if not RENDER_FILE.fullmatch(file):
         raise HTTPException(404, "Render not found")
     path = video_store._folder(video_id) / "renders" / file
     if not path.is_file():
         raise HTTPException(404, "Render not found")
-    return FileResponse(path, filename=file)
+    return path
+
+
+# -- delivery checks (core/video_delivery.py): a finished file's report, its sheets and stills, and a frame at a time ---
+
+@router.get("/api/videos/{video_id}/renders/{file}/delivery")
+async def delivery_report(video_id: str, file: str, user: str = Depends(require_user)):
+    """What was checked on this finished file, what failed, and where its contact sheets and stills are."""
+    _video(video_id, user)
+    report = video_delivery.public(video_delivery.load(_render_file(video_id, file)), video_id)
+    if not report:
+        raise HTTPException(404, "This render has no delivery report.")
+    return report
+
+
+@router.post("/api/videos/{video_id}/renders/{file}/check")
+async def check_render_file(video_id: str, file: str, user: str = Depends(require_user)):
+    """Check this file: runs the delivery checks on a render that is already on disk (one made before Kairos checked
+    finished files) and stores its report, so it can be posted or is shown with its problems."""
+    project = _video(video_id, user)
+    path = _render_file(video_id, file)
+    if path.suffix not in (".mp4", ".webm", ".mov", ".gif"):
+        raise HTTPException(404, "Render not found")
+    if any(j.get("file") == file and j.get("status") not in ("ready", "paused") and not str(j.get("status", "")).startswith("failed")
+           for j in video_render.jobs_for(video_id)):
+        raise HTTPException(409, "This file is still being made. Check it when the render is done.")
+    try:
+        report = await asyncio.to_thread(video_delivery.check_existing, path, project)
+    except Exception as error:
+        raise HTTPException(409, f"The checks could not run on this file ({video_delivery.why(error, path)}).") from None
+    return video_delivery.public(report, video_id)
+
+
+@router.get("/api/videos/{video_id}/renders/{file}/delivery/{name}")
+async def delivery_picture(video_id: str, file: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return FileResponse(_call(video_delivery.picture, _render_file(video_id, file), name),
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/api/videos/{video_id}/renders/{file}/frame")
+async def render_frame(video_id: str, file: str, t: float = 0, user: str = Depends(require_user)):
+    """The frame a finished MP4 shows at `t` seconds: Studio compares a workprint and a master at the same time."""
+    _video(video_id, user)
+    path = _render_file(video_id, file)
+    if path.suffix != ".mp4" or not 0 <= t <= 1200:
+        raise HTTPException(404, "Render not found")
+    try:
+        raw = await asyncio.to_thread(video_delivery.frame_at, path, t)
+    except LookupError as error:
+        raise HTTPException(404, str(error).strip("'")) from None
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+# -- Studio's shot list (core/video_shots.py, S7): each shot's own video, the preview's sound, the render route --------
+
+class ShotBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aspect: str = "16:9"
+
+
+@router.get("/api/videos/{video_id}/shots")
+async def shot_videos(video_id: str, aspect: str = "16:9", user: str = Depends(require_user)):
+    """Each shot's own short workprint for one aspect, and whether it still shows the saved version of that shot."""
+    _video(video_id, user)
+    return {"aspect": aspect, "shots": await asyncio.to_thread(_call, video_shots.segments, video_id, aspect)}
+
+
+@router.post("/api/videos/{video_id}/shots/{beat_id}/render")
+async def render_shot(video_id: str, beat_id: str, body: ShotBody, user: str = Depends(require_user)):
+    """Draw one shot again as a short workprint with its stretch of the soundtrack (polled at /api/video-jobs/<id>)."""
+    _video(video_id, user)
+    return _call(video_shots.start_segment, video_id, body.aspect, beat_id)
+
+
+@router.get("/api/videos/{video_id}/shots/{name}")
+async def shot_video(video_id: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return FileResponse(_call(video_shots.segment_file, video_id, name), media_type="video/mp4", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.get("/api/videos/{video_id}/preview-sound")
+async def preview_sound(video_id: str, user: str = Depends(require_user)):
+    """The saved version's real soundtrack for the editor's preview (lines not spoken yet are silent and listed)."""
+    _video(video_id, user)
+    return await asyncio.to_thread(_call, video_shots.preview_sound, video_id)
+
+
+@router.get("/api/videos/{video_id}/preview-sound/{name}")
+async def preview_sound_file(video_id: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    path = _call(video_shots.preview_sound_file, video_id, name)
+    return FileResponse(path, media_type="audio/mp4" if path.suffix == ".m4a" else "audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/videos/{video_id}/render-route")
+async def render_route(video_id: str, aspect: Optional[str] = None, user: str = Depends(require_user)):
+    """Which route a workprint and a master take on this computer: size, what draws the 3D shots, the encoder."""
+    project = _video(video_id, user)
+    return await asyncio.to_thread(video_shots.render_route, project, aspect)
 
 
 @router.get("/api/videos/{video_id}/history")
 async def history(video_id: str, user: str = Depends(require_user)):
     _video(video_id, user)
-    return video_store.history(video_id)
+    notes = video_lookfix.version_notes(video_id)     # each look-and-fix pass's version says what it found and fixed
+    return [{**p, "lookfix": notes[p["version"]]} if p.get("version") in notes else p for p in video_store.history(video_id)]
+
+
+# -- the look-and-fix loop (Studio Film and Video Upgrade, S6; core/video_lookfix.py) ---------------------------------------
+
+class LookFixBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aspect: str = "16:9"
+    endpoint_id: Optional[str] = Field(None, max_length=80)
+
+
+def _lookfix_public(run):
+    return {k: run.get(k) for k in ("id", "aspect", "status", "started", "ended", "vision", "route", "stopped", "summary",
+                                    "start_version", "end_version", "final_workprint")} | {"passes": [
+        {k: p.get(k) for k in ("n", "closing", "reviewed_version", "version_after", "workprint", "rendered", "reused", "delivered",
+                               "looked", "findings", "changes", "error")} for p in run.get("passes") or []]}
+
+
+@router.get("/api/videos/{video_id}/lookfix")
+async def lookfix_state(video_id: str, aspect: Optional[str] = None, endpoint_id: Optional[str] = None, user: str = Depends(require_user)):
+    """The estimate before a run (looks, pictures, tokens, price where known, render time) and the latest runs."""
+    project = _video(video_id, user)
+    aspect = aspect if aspect in project["aspects"] else project["aspects"][0]
+    runs = video_lookfix.load(video_id)["runs"][-5:][::-1]
+    return {"estimate": _call(video_lookfix.estimate, video_id, aspect, endpoint_id), "runs": [_lookfix_public(r) for r in runs]}
+
+
+@router.post("/api/videos/{video_id}/lookfix")
+async def lookfix_start(video_id: str, body: LookFixBody, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return _call(video_lookfix.start, video_id, body.aspect, body.endpoint_id)
+
+
+@router.get("/api/videos/{video_id}/lookfix/{run_id}.md")
+async def lookfix_page(video_id: str, run_id: str, user: str = Depends(require_user)):
+    project = _video(video_id, user)
+    run = next((r for r in video_lookfix.load(video_id)["runs"] if r.get("id") == run_id), None)
+    if run is None:
+        raise HTTPException(404, "No such look-and-fix run.")
+    return Response(video_lookfix.markdown(run, project.get("title")), media_type="text/markdown; charset=utf-8")
 
 
 @router.post("/api/videos/{video_id}/restore/{version}")

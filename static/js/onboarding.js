@@ -109,7 +109,7 @@ export async function run(overlay, identity, onComplete) {
       });
       const buildStatus = el("div", { class: "meta", style: "margin-top:8px;" });
       const questionnaireWrap = el("div", { style: "display:none;margin-top:12px;" }, [
-        el("div", { class: "sub", text: "What do you want Kairos tracking for you? (Tasks and daily notes are included either way.)" }),
+        el("div", { class: "sub", text: "What do you want Kairos tracking for you? (Automations and daily notes are included either way.)" }),
         ...checkboxes.map((c) => c.row),
         profileInput,
         el("button", { class: "btn", style: "margin-top:10px;", text: "Build My Vault", onclick: async () => {
@@ -156,12 +156,12 @@ export async function run(overlay, identity, onComplete) {
         if (!tokenInput.value.trim()) return;
         // Named generically here — multiple named bots (David's ask
         // 2026-09-01) and picking this one's default model both happen in
-        // Settings > Channels afterward, not during this quick-setup step.
+        // Settings > Connectors > Messaging afterward, not during this quick-setup step.
         await api("/api/settings/discord-bots", {
           method: "POST",
           body: JSON.stringify({ name: "Discord Bot", token: tokenInput.value.trim(), allowed_user_id: allowedInput.value.trim() || null }),
         });
-        statusEl.textContent = "Connected. Pick its default model later in Settings > Channels.";
+        statusEl.textContent = "Connected. Pick its default model later in Settings > Connectors > Messaging.";
       }});
       return el("div", {}, [
         el("h2", { text: "Talk to Kairos from Discord" }),
@@ -179,7 +179,7 @@ export async function run(overlay, identity, onComplete) {
     // whole multi-step setup inside the wizard — installing and signing into
     // Tailscale happens outside this app, so pushing someone through it here
     // would mean a dead-end step for anyone who doesn't have it yet. The
-    // full guided checklist lives in Settings > Remote Access, which this
+    // full guided checklist lives in Settings > Connections > Remote access, which this
     // links to; onboarding's job is making sure users know it exists.
     remote: () => {
       const statusEl = el("div", { class: "meta", style: "margin:10px 0;line-height:1.6;", text: "Checking this machine…" });
@@ -189,15 +189,15 @@ export async function run(overlay, identity, onComplete) {
           if (s.running_now && s.url) {
             statusEl.textContent = `Already on — reachable at ${s.url}`;
           } else if (s.installed && s.logged_in) {
-            statusEl.textContent = `Tailscale is installed and signed in on this machine (${s.hostname || "ready"}). You can switch remote access on in Settings → Remote Access whenever you want it.`;
+            statusEl.textContent = `Tailscale is installed and signed in on this machine (${s.hostname || "ready"}). You can switch remote access on in Settings > Connections > Remote access whenever you want it.`;
           } else if (s.installed) {
-            statusEl.textContent = "Tailscale is installed here but not signed in yet. Sign in, then finish setup in Settings → Remote Access.";
+            statusEl.textContent = "Tailscale is installed here but not signed in yet. Sign in, then finish setup in Settings > Connections > Remote access.";
           } else {
-            statusEl.textContent = "Tailscale isn't installed on this machine yet. It's free, and it's what makes the connection private — install it, then finish setup in Settings → Remote Access.";
+            statusEl.textContent = "Tailscale isn't installed on this machine yet. It's free, and it's what makes the connection private — install it, then finish setup in Settings > Connections > Remote access.";
           }
         })
         .catch(() => {
-          statusEl.textContent = "You can set this up any time from Settings → Remote Access.";
+          statusEl.textContent = "You can set this up any time from Settings > Connections > Remote access.";
         });
 
       return el("div", {}, [

@@ -6,18 +6,19 @@ access, validate input, call `services/` or `core/`.
 ## Where things are
 
 Chat: `chat_routes.py`, `session_routes.py`, `background_task_routes.py`,
-`run_routes.py`. Agents and work: `agent_routes.py`, `task_routes.py`,
+`run_routes.py`, `chat_workspace_routes.py` (a chat's read-only workspace). Agents and work: `agent_routes.py`, `task_routes.py`,
 `trigger_routes.py`, `hook_routes.py`, `swarm_routes.py`. Forge:
 `forge_routes.py`, `checkpoint_routes.py`. Skills and store: `skills_routes.py`,
 `store_routes.py`, `addon_routes.py`. Integrations: `integrations_routes.py`,
-`connector_routes.py`, `channels_routes.py`, `google_routes.py`,
-`email_routes.py`. Models: `model_routes.py`, `model_setup_routes.py`,
+`connectors_page_routes.py` (Settings > Connectors), `connector_routes.py`, `channels_routes.py`, `google_routes.py`,
+`microsoft_routes.py` (Microsoft 365 accounts),
+`email_routes.py`. Models: `model_routes.py`, `model_setup_routes.py`, `model_sign_in_routes.py`,
 `cookbook_routes.py`. Accounts and settings: `auth_routes.py`,
-`settings_routes.py`, `permission_routes.py`, `system_routes.py`,
-`remote_routes.py`. Tools for Codex: `tool_routes.py`. The Kairos iPhone app:
+`settings_routes.py`, `permission_routes.py`, `safety_routes.py` (kill switch, blocked recipients), `system_routes.py`,
+`remote_routes.py`. Tools for Codex: `tool_routes.py`. A chat's makes, an app's sandboxed frame, Library > Makes, copies, an app's storage and the export: `make_routes.py`. The Kairos iPhone app:
 `phone_app_routes.py` (pairing, session, paired phones, home, native push;
-`specs/phone-api.md`). It shares the /api/phone prefix with the telephone
-connection, `phone_routes.py`, and nothing else.
+`specs/phone-api.md`) and `phone_tab_routes.py` (its tab list and the page a tab runs in; the page's one script is `static/phone/phoneTabHost.js`, outside `static/js` because it is not part of the web app or its demo). It shares the /api/phone prefix with the telephone
+connection, `phone_routes.py`, and nothing else. A paired Mac's tool channel, Turn off and wipe: `device_routes.py`.
 
 ## Rules
 

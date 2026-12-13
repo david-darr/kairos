@@ -81,8 +81,18 @@ def publish(session_id: str, source: str) -> dict:
         raise HTTPException(404, "session not found")
     root = Path(session.get("workspace_dir") or resolve_vault_dir()).resolve()
     path = (root / source).resolve()
+    # The generated files folder is where the prompt tells Codex to build a deliverable (core/system_prompt.py), so it
+    # is publishable too; so is the shared one an older thread's first instructions still name (CS-477 chat,
+    # 2026-12-04: the publisher refused it and the reply linked two .kt files by local path).
+    from core import accounts
+    from services.chat_workspace import generated_roots
+    for folder in generated_roots(accounts.has_machine_access()):
+        candidate = Path(source) if Path(source).is_absolute() else None
+        if candidate is not None and candidate.resolve().is_relative_to(folder.resolve()):
+            root, path = folder.resolve(), candidate.resolve()
+            break
     if not path.is_relative_to(root) or not path.is_file():
-        raise HTTPException(400, "Only files in this chat's workspace can be published")
+        raise HTTPException(400, "Only files in this chat's workspace or its generated files folder can be published")
     if any(part.startswith('.') for part in path.relative_to(root).parts):
         raise HTTPException(400, "Hidden files cannot be published as chat artifacts")
     if path.stat().st_size > 25 * 1024 * 1024:

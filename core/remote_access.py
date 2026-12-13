@@ -4,7 +4,7 @@ another computer, without exposing anything to the open internet.
 David's ask (2026-09-03): users setting up the downloaded app should be able
 to turn this on themselves, the way scripts/run_remote.py does it by hand
 here. That script stays as the dev/CLI path; this module is the in-app
-equivalent, driven from Settings > Remote Access and offered during
+equivalent, driven from Settings > Connections > Remote access and offered during
 onboarding.
 
 Security model, unchanged from the script and deliberately strict:

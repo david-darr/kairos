@@ -45,7 +45,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, re
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     const call = (path, method, body) => js(`fetch(${q(path)}, { method: ${q(method)}, headers: { 'Content-Type': 'application/json' }, body: ${q(JSON.stringify(body))} }).then(r => r.json())`);
     const bot = await call('/api/agents', 'POST', { name: `Phone Probe ${Date.now() % 100000}`, role: 'Checks phones' });
@@ -71,15 +71,17 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, re
         await waitFor("!document.querySelector('#bots-convos').hidden");
         await check(`${at} conversations list`, '#bots-convos');
         await escape();
-        await js("document.querySelector('.bots-head-pill').click()");
+        await js("document.querySelector('.bots-hero-more').click()");
+        await waitFor("!!document.querySelector('.bots-menu .bots-menu-row')");
+        await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('All settings')).click()");
         await waitFor("!!document.querySelector('#bots-panel .bots-panel-body *')");
         await delay(400);
         await check(`${at} panel`, '#bots-panel');
         await js("document.querySelector('#bots-panel .bots-panel-close').click()");
         await waitFor("!document.querySelector('#bots-panel')");
         await navigate('botsHome');
-        await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-        await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+        await waitFor("!!document.querySelector('.bots-new-card')");
+        await js("document.querySelector('.bots-new-card').click()");
         await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
         await check(`${at} new bot`, '.bots-create-dialog');
         await js("document.querySelector('.bots-create-dialog .modal-close-btn')?.click()");

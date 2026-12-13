@@ -439,8 +439,13 @@ class BrowserRouteTests(RealtimeCase):
             if socket.of("audio") and socket.of("error"):
                 break
             await asyncio.sleep(0.02)
-        socket.hang_up()
-        await asyncio.wait_for(route, 5)
+        with patch.object(realtime_session, "RESUME_SECONDS", 0.05):
+            socket.hang_up()
+            await asyncio.wait_for(route, 5)
+            for _ in range(100):                                         # the dropped socket's hold runs out
+                if self.call["ended"]:
+                    break
+                await asyncio.sleep(0.02)
         everything = json.dumps(socket.sent)
         for key in KEYS.values():
             self.assertNotIn(key, everything)
@@ -450,6 +455,142 @@ class BrowserRouteTests(RealtimeCase):
         raw = json.dumps(calls.view(self.call)) + Path(calls._path(self.call["id"])).read_text(encoding="utf-8")
         for key in KEYS.values():
             self.assertNotIn(key, raw)
+
+    # -- a dropped socket (Cloudflare plan U3b) ------------------------------------------------------------------
+
+    async def started(self, mock, socket):
+        socket.say(type="start", endpoint_id=self.endpoints["openai"], voice="cedar", consent=True)
+        route = asyncio.create_task(self.run_route(socket))
+        await mock.connected.wait()
+        for _ in range(200):
+            if socket.of("ready"):
+                break
+            await asyncio.sleep(0.02)
+        self.assertTrue(socket.of("ready"))
+        return route
+
+    async def test_a_dropped_socket_reconnects_to_the_same_provider_session(self):
+        mock = await self.provider("openai")
+        first = FakeWS()
+        route = await self.started(mock, first)
+        provider_socket, session = mock.ws, realtime_session.SESSIONS[self.call["id"]]
+        first.hang_up()                                                  # a Cloudflare restart, Wi-Fi changing...
+        await asyncio.wait_for(route, 5)
+        self.assertFalse(self.call["ended"])
+        self.assertTrue(session.detached and not session.closed)
+        await mock.push(openai_text("Still here."))                     # said while no socket was attached
+        await mock.push(openai_audio(tone16(100, 24000)))
+        await asyncio.sleep(0.1)
+        second = FakeWS()
+        second.say(type="resume")
+        resumed = asyncio.create_task(self.run_route(second))
+        for _ in range(100):
+            if second.of("resumed"):
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(second.of("resumed")[0]["voice"], "cedar")
+        self.assertEqual([m["delta"] for m in second.of("assistant_text")], ["Still here."])
+        self.assertEqual(second.of("audio"), [], "audio said while no one listened is not played late")
+        self.assertIs(realtime_session.SESSIONS[self.call["id"]], session)
+        self.assertIs(mock.ws, provider_socket, "the provider session is the same one")
+        second.audio(tone16(100))                                        # the new socket carries the microphone
+        await mock.wait_for(lambda m: m.get("type") == "input_audio_buffer.append")
+        await mock.push(openai_audio(tone16(100, 24000)))
+        for _ in range(100):
+            if second.of("audio"):
+                break
+            await asyncio.sleep(0.02)
+        self.assertTrue(second.of("audio"))
+        second.say(type="end")                                           # hanging up still ends it at once
+        await asyncio.wait_for(resumed, 5)
+        self.assertTrue(self.call["ended"] and session.closed)
+        self.assertNotIn(self.call["id"], realtime_session.SESSIONS)
+
+    async def test_a_drop_with_no_reconnect_ends_the_call_and_counts_to_the_drop(self):
+        now = [0.0]
+        mock = await self.provider("xai")
+        socket = FakeWS()
+        socket.say(type="start", endpoint_id=self.endpoints["xai"], voice="", consent=True)
+        with patch.object(realtime_session, "RESUME_SECONDS", 0.1):
+            session_clock = realtime_session.RealtimeSession.__init__.__kwdefaults__["clock"]
+            realtime_session.RealtimeSession.__init__.__kwdefaults__["clock"] = lambda: now[0]
+            try:
+                route = asyncio.create_task(self.run_route(socket))
+                for _ in range(200):
+                    if socket.of("ready"):
+                        break
+                    await asyncio.sleep(0.02)
+                session = realtime_session.SESSIONS[self.call["id"]]
+                now[0] = 40.0
+                socket.hang_up()
+                await asyncio.wait_for(route, 5)
+                now[0] = 100.0                                           # the hold ran on; no one was on the call
+                for _ in range(100):
+                    if self.call["ended"]:
+                        break
+                    await asyncio.sleep(0.02)
+            finally:
+                realtime_session.RealtimeSession.__init__.__kwdefaults__["clock"] = session_clock
+        self.assertTrue(self.call["ended"] and session.closed)
+        self.assertEqual(self.call["realtime"]["seconds"], 40.0)
+
+    async def test_a_resume_needs_a_held_session(self):
+        socket = FakeWS()
+        socket.say(type="resume")
+        await self.run_route(socket)
+        self.assertEqual(socket.of("error")[0]["message"], "This realtime call has ended.")
+        self.assertFalse(self.call["ended"])
+
+    async def test_a_new_socket_takes_over_before_the_old_one_notices_it_is_gone(self):
+        # A network change: the browser's socket is gone, but the desktop's end stays open until its ping gives up.
+        mock = await self.provider("openai")
+        first = FakeWS()
+        route = await self.started(mock, first)
+        session = realtime_session.SESSIONS[self.call["id"]]
+        second = FakeWS()
+        second.say(type="resume")
+        resumed = asyncio.create_task(self.run_route(second))
+        for _ in range(100):
+            if second.of("resumed"):
+                break
+            await asyncio.sleep(0.02)
+        self.assertTrue(second.of("resumed"))
+        await mock.push(openai_text("To the new socket."))
+        for _ in range(100):
+            if second.of("assistant_text"):
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(second.of("assistant_text")[0]["delta"], "To the new socket.")
+        first.audio(tone16(100))                                         # the old socket's next message ends its handler
+        await asyncio.wait_for(route, 5)
+        self.assertFalse(self.call["ended"] or session.closed or session.detached, "the old handler leaves the call alone")
+        second.say(type="end")
+        await asyncio.wait_for(resumed, 5)
+        self.assertTrue(self.call["ended"] and session.closed)
+
+    async def test_a_provider_drop_during_a_hold_ends_the_call(self):
+        mock = await self.provider("openai")
+        socket = FakeWS()
+        route = await self.started(mock, socket)
+        session = realtime_session.SESSIONS[self.call["id"]]
+        socket.hang_up()
+        await asyncio.wait_for(route, 5)
+        self.assertTrue(session.detached)
+        await session.close()                                            # what _receive does when the provider goes
+        for _ in range(100):
+            if self.call["ended"]:
+                break
+            await asyncio.sleep(0.02)
+        self.assertTrue(self.call["ended"], "no 20 s wait and no reaper needed")
+
+    async def test_signing_out_ends_the_call_at_once(self):
+        mock = await self.provider("openai")
+        socket = FakeWS()
+        route = await self.started(mock, socket)
+        socket.inbound.put_nowait({"type": "websocket.disconnect", "code": 4401})
+        await asyncio.wait_for(route, 5)
+        self.assertTrue(self.call["ended"])
+        self.assertNotIn(self.call["id"], realtime_session.SESSIONS)
 
     async def test_the_paid_consent_is_required(self):
         socket = FakeWS()
@@ -474,7 +615,7 @@ class BrowserRouteTests(RealtimeCase):
         socket = FakeWS()
         socket.say(type="start", endpoint_id=plain, voice="", consent=True)
         await self.run_route(socket)
-        self.assertIn("Settings > Models", socket.of("error")[0]["message"])
+        self.assertIn("Settings > Models and voice > Models and connections", socket.of("error")[0]["message"])
 
     async def test_the_browser_report_of_played_audio_truncates(self):
         mock = await self.provider("openai")

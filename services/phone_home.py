@@ -8,6 +8,7 @@ it gets.
 """
 import asyncio
 import logging
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -25,17 +26,22 @@ def iso(moment) -> str:
 
 
 async def _usage() -> list:
-    """Each connected plan's fullest window: {"provider", "percent", "resets_at"}."""
+    """Each account's fullest window, with a label when the provider has multiple accounts."""
     from core import quota_usage
     rows = []
     overlay = await quota_usage.get_usage_overlay_async()
-    for reading in overlay.get("providers") or []:
+    providers = overlay.get("providers") or []
+    counts = Counter(reading.get("provider") for reading in providers)
+    for reading in providers:
         windows = [w for w in reading.get("windows") or [] if isinstance(w.get("used_percent"), (int, float))]
         if not windows:
             continue
         fullest = max(windows, key=lambda w: w["used_percent"])
-        name = str(reading.get("provider") or "")
+        provider = reading.get("provider")
+        name = str(provider or "")
+        account = reading.get("account") or {}
         rows.append({"provider": PROVIDER_NAMES.get(name, name.capitalize()),
+                     "account_name": account.get("name") if counts[provider] > 1 else None,
                      "percent": max(0, min(100, round(fullest["used_percent"]))),
                      "resets_at": iso(fullest["resets_at"]) if fullest.get("resets_at") else None})
     return rows

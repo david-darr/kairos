@@ -30,7 +30,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.tab_test_support import TemporaryDirectory
+from scripts.tab_test_support import TemporaryDirectory, mark_delivered
 
 _DATA = TemporaryDirectory(prefix="kairos-pack-c-", dir=tempfile.gettempdir())
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -187,7 +187,7 @@ class Beats(unittest.TestCase):
         self.assertIn("three.js only", str(caught.exception))
 
     def test_mouth_shapes_come_from_the_lines_own_audio_for_voxel_and_stage_beats(self):
-        self.assertEqual(video_narration.TALKING, ("scene", "stage", "voxel", "story"))
+        self.assertEqual(video_narration.TALKING, ("scene", "stage", "voxel", "story", "world"))
         project = video_store.create("Mouths", look="nordic", owner="test", beats=[self.voxel()], cast=[{"character": self.pip, "version": 1}],
                                      narration={"voice": "af_heart", "captions": True})
         rate = video_narration.RATE
@@ -312,6 +312,7 @@ class Studio(unittest.TestCase):
         renders = video_store._folder("aaaaaaaaaaaa") / "renders"
         renders.mkdir(parents=True, exist_ok=True)
         (renders / "16-9-v1.mp4").write_bytes(b"stand-in video")
+        mark_delivered(renders / "16-9-v1.mp4")      # its delivery checks passed (publishing refuses a file without them)
         Image.new("RGB", (1920, 1080), (40, 90, 200)).save(renders / "thumb-16-9.png")
         self.studio.edit_channel(self.channel["id"], aspect="16:9")
         post = self.post(render_ref="/api/videos/aaaaaaaaaaaa/renders/16-9-v1.mp4", render_status="ok")

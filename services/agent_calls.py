@@ -600,7 +600,7 @@ def _in_owners_account(call):
     from core import accounts
     if accounts.current_account():
         return contextlib.nullcontext()
-    account = accounts.account_for_user(call.get('owner'))
+    account = accounts.account_for_owner(call.get('owner'))
     return accounts.as_account(account) if account else contextlib.nullcontext()
 
 

@@ -78,7 +78,7 @@ function assertMonth(host) {
   const cells = host.querySelectorAll('.cal-day');
   const dates = cells.map(c => new Date(c.getAttribute('aria-label'))).filter(d => !isNaN(d));
   const month = dates.find(d => d.getDate() === 1);
-  const offset = (month.getDay() + 6) % 7;
+  const offset = month.getDay();  // weeks start on Sunday
   const expected = Math.ceil((offset + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()) / 7) * 7;
   assert.equal(cells.length, expected, 'Month uses precisely the weeks it needs');
   if (phone) for (const cell of cells.filter(c => c.classList.contains('other-month'))) {
@@ -178,7 +178,7 @@ const flush = async () => { await new Promise(resolve => setImmediate(resolve));
   assert.equal(phoneHeader.querySelectorAll('button').length, 2, 'Only calendars and Add lead the phone page');
   assert.equal(createBar.querySelector('button').getAttribute('aria-label'), 'Add');
   assert.equal(host.querySelector('.cal-nav').parentElement, phoneHeader.parentElement, 'Period and view controls follow the header');
-  assert.equal(host.querySelectorAll('.cal-weekday')[0].textContent, 'M');
+  assert.equal(host.querySelectorAll('.cal-weekday')[0].textContent, 'S', 'Weeks run Sunday to Saturday');
   assert.equal(host.querySelector('.cal-phone-days').children.length, 7);
   const currentDates = host.querySelector('.cal-phone-days').children.filter(b => b.getAttribute('aria-current') === 'date');
   assert.equal(currentDates.length, 1, 'Only today is marked current, independently of the selected day');
@@ -202,7 +202,7 @@ const flush = async () => { await new Promise(resolve => setImmediate(resolve));
   const strip = host.querySelector('.cal-phone-days');
   const pick = strip.children[0];
   const pickedDate = new Date(pick.getAttribute('aria-label'));
-  assert.equal(pickedDate.getDay(), 1);
+  assert.equal(pickedDate.getDay(), 0, "the phone week strip starts on Sunday");
   pick.onclick(); await flush();
   const pickedRange = new URL(requests.filter(u => u.startsWith('/api/calendar/events?')).at(-1), 'http://test');
   assert.equal(new Date(pickedRange.searchParams.get('start')).toDateString(), pickedDate.toDateString());
@@ -247,7 +247,7 @@ const flush = async () => { await new Promise(resolve => setImmediate(resolve));
       assert.equal(monthHost.querySelectorAll('.cal-day').length, 0);
       if (mode === 'Week') {
         const first = new Date(monthHost.querySelectorAll('.cal-week-day')[0].getAttribute('aria-label'));
-        assert.equal(first.getDay(), 1, 'Both desktop and phone weeks begin Monday');
+        assert.equal(first.getDay(), 0, 'Both desktop and phone weeks begin Sunday');
         assert.ok(monthHost.querySelector('.cal-legend'));
         if (isPhone) assert.ok(!/\d{4}/.test(monthHost.querySelector('.cal-month-label').textContent), 'Phone range omits the year');
       }
@@ -256,7 +256,7 @@ const flush = async () => { await new Promise(resolve => setImmediate(resolve));
       month.click(); await flush();
       assert.ok(requests.slice(before).some(url => url.startsWith('/api/calendar/events?')));
       assertMonth(monthHost);
-      assert.equal(monthHost.querySelectorAll('.cal-weekday')[0].textContent, isPhone ? 'M' : 'Mon');
+      assert.equal(monthHost.querySelectorAll('.cal-weekday')[0].textContent, isPhone ? 'S' : 'Sun');
       assert.ok(monthHost.querySelector('.cal-selected-agenda'));
       assert.ok(monthHost.querySelector('.cal-upcoming'));
       if (!isPhone) {

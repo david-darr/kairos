@@ -17,8 +17,8 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
 const output = path.join(root, 'data/ui-review', 'studio-content-' + Date.now());
-const lock = path.join(root, 'data/electron.lock');
-let ownsLock = false, win, server;
+const slots = require('./electron-slots.cjs');
+let heldSlot = null, slotBase = null, win, server;
 const errors = [], outside = [], writes = [];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const now = Date.now() / 1000;
@@ -65,7 +65,9 @@ const NEXT = { drafted: ['team', 'The Script Writer writes the script.'], awaiti
   waiting_for_you: ['you', 'Check the TikTok page and press Post yourself, then paste the live link (Mark posted).'], posted: ['team', 'Its numbers are tracked.'],
   failed: ['you', 'Fix it and try again: The upload page could not be filled.'], rejected: ['you', 'Redraft it or leave it.'] };
 function pubData() {
-  const items = store.pubItems.map(i => ({ ...i, next: { who: NEXT[i.state][0], what: NEXT[i.state][1] }, week: monday }));
+  // A video file delivered with problems, or never checked, holds an approved or prepared post (services/content_studio/publishing.py).
+  const held = i => i.render_check && i.render_check.state !== 'ok' && ['approved', 'prepared'].includes(i.state);
+  const items = store.pubItems.map(i => ({ ...i, next: held(i) ? { who: 'you', what: i.render_check.text } : { who: NEXT[i.state][0], what: NEXT[i.state][1] }, week: monday }));
   const counts = {}; for (const i of items) counts[i.state] = (counts[i.state] || 0) + 1;
   return { items, counts, labels: {}, now, this_week: monday, page_reads: pageReadsData() };
 }
@@ -195,6 +197,8 @@ function content(method, p, body) {
   if (p === '/analytics/pages/read' || p === '/analytics/pages/try-again') return [200, { started: true, ...pageReadsData() }];
   if (/^\/preparations\/\d+$/.test(p)) return [200, prepFor(id)];
   if (/^\/posts\/\d+\/prepare$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); Object.assign(i, { state: 'prepared', prep_id: 40 + id, route: 'api', routes: ['api', 'browser'], checklist }); return [200, prepFor(40 + id)]; }
+  if (/^\/posts\/\d+\/check-render$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); i.render_check = { state: 'ok', text: '', file: '16-9-v1.mp4' };
+    return [200, { post_id: id, files: [{ name: '16-9-v1.mp4', checked: true, status: 'delivered', failures: [], notes: [], blocker: null }], blocker: null, audio_note: 'The audio was measured, not listened to.' }]; }
   if (/^\/posts\/\d+\/schedule$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); i.scheduled_at = body.at; i.when = body.at || i.approved_at; return [200, prepFor(i.prep_id)]; }
   if (p === '/approvals') return [200, { posts: store.approvals, characters: pending(), style_packs: pendingPacks(), plans: store.plans }];
   if (p === '/watch') return [200, { findings: store.findings }];
@@ -265,6 +269,15 @@ function characters(method, p, body) {
     const c = { id: 'bbbbbbbbbbbb', name: body.name || 'Bo', family: body.family, approved_version: null, versions: [{ version: 1, status: 'draft', note: 'First version.', reason: '', sheet: false, sheet_url: null }] };
     cast.characters.push(c); return [200, c];
   }
+  // The one-click conversion of a retired flat person (2026-12-08): a new draft version that is a role figure.
+  const toRole = /^\/api\/characters\/([a-f0-9]{12})\/to-role$/.exec(p);
+  if (toRole && method === 'POST') {
+    const c = cast.characters.find(x => x.id === toRole[1]);
+    if (!c || !c.retired) return [409, { detail: 'Only a flat person is converted.' }];
+    Object.assign(c, { form: 'role', retired: false });
+    c.versions.push({ version: c.versions.length + 1, status: 'draft', form: 'role', note: 'Converted from a flat person to a role figure.', reason: '', sheet: false, sheet_url: null });
+    return [200, c];
+  }
   const m = /^\/api\/characters\/([a-f0-9]{12})(?:\/versions(?:\/(\d+))?(?:\/(sheet|approve|reject))?)?$/.exec(p);
   const c = m && cast.characters.find(x => x.id === m[1]);
   if (!c) return [404, { detail: 'No such character.' }];
@@ -289,8 +302,13 @@ const styles = { packs: [
     versions: [packVersion('aaaaaaaaaaaa', 1, 'approved', { note: 'The starter pack.' })] },
   { id: 'cccccccccccc', name: 'Night mode', origin: { kind: 'brief', from: 'david' }, approved_version: null, spec: packSpec('Night mode'),
     versions: [packVersion('cccccccccccc', 1, 'draft', { note: 'From a brief.' })] }],
-  built_in: [{ id: 'motion-type', name: 'Motion type', available: true, note: 'Kinetic type.' }, { id: 'glossy-3d', name: 'Glossy 3D mascot', available: false, note: 'Not built yet (build unit 5).' }],
-  available: [{ id: 'motion-type', name: 'Motion type' }, { id: 'flat-2d', name: 'Flat 2D explainer' }, { id: 'aaaaaaaaaaaa', name: 'Flat science explainer' }],
+  built_in: [{ id: 'motion-type', name: 'Motion type', available: true, note: 'Kinetic type.' }, { id: 'glossy-3d', name: 'Glossy 3D mascot', available: false, note: 'Not built yet (build unit 5).' },
+    { id: 'illustrated-stories', name: 'Illustrated Stories', available: true, episode_cast: true, note: 'Episode casts and illustrated scenes.' },
+    { id: 'crayon-explainers', name: 'Crayon Explainers', available: true, episode_cast: true, note: 'Paper cutaways and episode casts.' }],
+  available: [{ id: 'motion-type', name: 'Motion type' }, { id: 'illustrated-stories', name: 'Illustrated Stories' },
+    { id: 'crayon-explainers', name: 'Crayon Explainers' },
+    { id: 'flat-2d', name: 'Flat 2D explainer' }, { id: 'aaaaaaaaaaaa', name: 'Flat science explainer' }],
+  illustrated_mascots: [{ id: '222222222222', name: 'Guide', version: 2 }],
   starters: [{ id: 'flat-science-explainer', name: 'Flat science explainer', summary: 'Flat science.' }] };
 const pendingPacks = () => styles.packs.flatMap(k => k.versions.filter(v => v.status === 'awaiting_approval').map(v => ({ id: k.id, name: k.name, ...v })));
 function stylePacks(method, p, body) {
@@ -299,6 +317,20 @@ function stylePacks(method, p, body) {
     const id = 'dddddddddddd'.slice(0, 11) + styles.packs.length;
     const k = { id, name: body?.name || 'New pack', origin: { kind: body?.source || 'import' }, approved_version: null, spec: packSpec(body?.name || 'New pack'), versions: [packVersion(id, 1, 'draft')] };
     styles.packs.push(k); return [200, k];
+  }
+  // An exact match of a reference is the person's own click (Reference Video Styles, third review): Match exactly makes
+  // the next version and records the grant; Keep it original declines.
+  const exact = /^\/api\/style-packs\/([a-f0-9]{12})\/versions\/(\d+)\/exact-choice$/.exec(p);
+  if (exact) {
+    const pack = styles.packs.find(x => x.id === exact[1]), v = pack && pack.versions.find(x => x.version === Number(exact[2]));
+    if (!v?.exact_request || v.exact_request.status !== 'pending') return [409, { detail: 'There is no exact match waiting for your choice on this version.' }];
+    v.exact_request.status = body.choice === 'exact' ? 'granted' : 'declined';
+    if (body.choice === 'exact') {
+      const version = pack.versions.length + 1;
+      pack.versions.push(packVersion(pack.id, version, 'draft', { note: 'Exact match of the reference.' }));
+      pack.origin.exact_grants = [{ version, from_version: v.version, by: 'david', surface: 'desktop', at: 1 }];
+    }
+    return [200, pack];
   }
   const m = /^\/api\/style-packs\/([a-f0-9]{12})\/versions(?:\/(\d+)\/(sample|approve|reject))?$/.exec(p);
   const k = m && styles.packs.find(x => x.id === m[1]);
@@ -311,6 +343,42 @@ function stylePacks(method, p, body) {
   return [200, k];
 }
 
+// Deleting and restoring (routes/content_trash_routes.py): the page asks for a one-time code; the stand-in desktop shell
+// below acts on it, as electron/content-trash.js does after its own prompt. Flat science explainer is in use by a channel.
+const trash = { items: [], codes: {} };
+function contentTrash(method, p, body) {
+  if (p === '/api/content-trash' && method === 'GET') return [200, { items: trash.items, retention_days: 30 }];
+  if (p === '/api/content-trash/ask') {
+    const list = body.kind === 'character' ? cast.characters : styles.packs;
+    const item = body.action === 'restore' ? trash.items.find(i => i.id === body.id) : list.find(x => x.id === body.id);
+    if (!item) return [404, { detail: 'Not found.' }];
+    const out = { action: body.action, kind: body.kind, id: body.id, name: item.name };
+    if (body.action === 'delete' && body.id === 'aaaaaaaaaaaa') {
+      return [200, { ...out, switchable: true, uses: [{ kind: 'channel', id: 1, label: 'the default style of @cooks on Youtube' },
+        { kind: 'post', id: 31, label: 'the post "Why bread rises" for @cooks (drafted)' }] }];
+    }
+    const nonce = 'c'.repeat(24) + Object.keys(trash.codes).length;
+    trash.codes[nonce] = { ...body, name: item.name };
+    return [200, { ...out, nonce, ...(body.to ? { to: body.to, to_name: styles.available.find(x => x.id === body.to)?.name } : {}) }];
+  }
+  if (p === '/api/content-trash/internal/act') {
+    const held = trash.codes[body.nonce];
+    if (!held) return [409, { detail: 'This has expired. Reload Studio and try again.' }];
+    delete trash.codes[body.nonce];
+    const list = held.kind === 'character' ? cast.characters : styles.packs;
+    if (held.action === 'restore') {
+      const item = trash.items.find(i => i.id === held.id);
+      trash.items = trash.items.filter(i => i !== item); list.push(item.record);
+      return [200, { kind: held.kind, id: held.id, name: item.name, renamed: false, message: `Restored the ${held.kind === 'character' ? 'character' : 'style'} ${item.name}.` }];
+    }
+    const index = list.findIndex(x => x.id === held.id), [record] = list.splice(index, 1);
+    const item = { kind: held.kind, id: held.id, name: record.name, deleted_at: Date.now() / 1000, days_left: 30, record };
+    trash.items.unshift(item);
+    return [200, { kind: item.kind, id: item.id, name: item.name, days_left: 30, ...(held.action === 'switch' ? { switched_to: { id: held.to } } : {}) }];
+  }
+  return [404, { detail: 'Not found.' }];
+}
+
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
 async function serve(req, res) {
   const url = new URL(req.url, 'http://localhost'), p = url.pathname;
@@ -319,12 +387,17 @@ async function serve(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       let raw = ''; for await (const chunk of req) raw += chunk;
       body = (req.headers['content-type'] || '').startsWith('multipart/form-data') ? { multipart: raw.includes('kairos.style-pack') } : raw ? JSON.parse(raw) : {};
-      writes.push({ path: p, method: req.method, body });
+      writes.push({ path: p, method: req.method, body, headers: req.headers });
     }
     if (/^\/api\/characters\/[a-f0-9]{12}\/versions\/\d+\/sheet\.png$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
     if (p.startsWith('/api/characters')) { const [status, value] = characters(req.method, p, body); return json(res, value, status); }
     if (/^\/api\/style-packs\/[a-f0-9]{12}\/versions\/\d+\/sample(\.mp4|-sheet\.png)$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
     if (p.startsWith('/api/style-packs')) { const [status, value] = stylePacks(req.method, p, body); return json(res, value, status); }
+    if (p.startsWith('/api/content-trash')) {
+      const [status, value] = contentTrash(req.method, p, body);
+      if (p === '/api/content-trash') return json(res, { ...value, items: value.items.map(({ record, ...item }) => item) }, status);
+      return json(res, value, status);
+    }
     // A long video's plan decision is the person's own route on the video (routes/video_routes.py).
     if (/^\/api\/videos\/[a-f0-9]{12}\/plan\/(approve|reject)$/.test(p)) { store.plans = store.plans.filter(v => !p.includes(v.video_id)); return json(res, { status: p.endsWith('approve') ? 'approved' : 'rejected' }); }
     if (p.startsWith('/api/content-studio/')) { const [status, value] = content(req.method, p.slice('/api/content-studio'.length), body); return json(res, value, status); }
@@ -352,17 +425,23 @@ async function serve(req, res) {
   } catch { res.writeHead(404); res.end(); }
 }
 async function acquireLock() {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  // Started by run-electron-test.cjs or test_changed.py, which already hold the machine-wide lock (2026-12-08).
+  if (process.env.JARVIS_ELECTRON_LOCK_HELD) return;
+  // Run directly: one Electron test slot (scripts/electron-slots.cjs, 2026-12-10), the same slots the runner takes.
+  slotBase = slots.lockBase();
+  let waiting = [];
   for (let n = 0; n < 120; n++) {
-    try { fs.mkdirSync(lock); ownsLock = true; return; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    waiting = [];
+    heldSlot = slots.tryTakeOne({ base: slotBase, suite: 'studio-content-checks', waiting });
+    if (heldSlot) return;
     await pause(1000);
   }
-  throw Error('Another Electron test holds data/electron.lock');
+  throw Error('Every Electron test slot is taken: ' + waiting.join('; '));
 }
 function cleanup() {
   if (win && !win.isDestroyed()) win.destroy();
   server?.close();
-  if (ownsLock) { fs.rmdirSync(lock); ownsLock = false; }
+  if (heldSlot) { slots.releaseSlot(slotBase, heldSlot); heldSlot = null; }
 }
 app.setPath('userData', path.join(output, 'profile'));
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
@@ -565,9 +644,16 @@ app.whenReady().then(async () => {
     await wait("!!document.querySelector('[aria-label=\"Look id\"]')");
     assert.ok(await js("document.querySelector('[data-channel-id=\"1\"]').textContent.includes('No look set')"));
     assert.deepEqual(await js("[...document.querySelector('[aria-label=\"Style pack\"]').options].map(o=>o.textContent)"),
-      ['Motion type (default)', 'Flat 2D explainer', 'Flat science explainer'], 'Only approved packs are offered');
+      ['Motion type (default)', 'Illustrated Stories', 'Crayon Explainers', 'Flat 2D explainer', 'Flat science explainer'], 'Built-in and approved custom packs are offered');
+    await fill('Style pack', 'illustrated-stories');
+    assert.deepEqual(await js("[...document.querySelector('[aria-label=\"Recurring mascot\"]').options].map(o=>o.textContent)"),
+      ['New cast in each video', 'Guide · v2']);
+    assert.equal(await js("document.querySelector('[aria-label=\"Recurring mascot\"]').closest('.set-row').hidden"), false);
+    await fill('Style pack', 'crayon-explainers');
+    assert.equal(await js("document.querySelector('[aria-label=\"Recurring mascot\"]').closest('.set-row').hidden"), false);
     await fill('Look id', 'sport'); await fill('Aspect', '16:9'); await fill('Voice notes', 'Calm, curious.'); await fill('Narrator voice', 'af_heart');
     await fill('Style pack', 'aaaaaaaaaaaa');
+    assert.equal(await js("document.querySelector('[aria-label=\"Recurring mascot\"]').closest('.set-row').hidden"), true);
     assert.equal(await js("document.querySelector('[aria-label=\"Long videos a week\"]').value"), '1', 'One long video a week on YouTube by default');
     await fill('Long videos a week', '2');
     // Pack B: the 3D renderer is shown plainly; without Blender on the computer it cannot be picked.
@@ -918,6 +1004,28 @@ app.whenReady().then(async () => {
     for (let n = 0; n < 100 && !last('/publish-tiktok'); n++) await pause(50);
     assert.deepEqual(last('/publish-tiktok').body, { privacy_level: 'SELF_ONLY', allow_comment: true, allow_duet: false, allow_stitch: false, consent: true });
     store.pubItems = store.pubItems.filter(i => i.post_id !== 37); store.social.connections = [];
+    // Delivery checks hold a post (David, 2026-12-07): a render never checked shows Check this file and no Prepare post; a
+    // render delivered with problems names the failed check and offers no Post button. Check this file runs the checks.
+    const unchecked = "This video file has not had its delivery checks, so it cannot be posted yet (it was made before Kairos checked finished files, or it changed since). Press Check this file, in Publishing or in Studio's Render tab, or render it again.";
+    const problems = 'This video was delivered with problems, so it cannot be posted. The sound runs 3.00 s and the picture 4.00 s. Fix this in Studio and render it again.';
+    store.pubItems.push(pubItem(38, 'Old render', 'youtube', 'approved', { approved_at: at(2, 12), render_check: { state: 'unchecked', text: unchecked, file: '16-9-v1.mp4' } }),
+      pubItem(39, 'Bad render', 'youtube', 'prepared', { prep_id: 12, route: 'api', routes: ['api', 'browser'], approved_at: at(2, 13), render_check: { state: 'problems', text: problems, file: '16-9-v2.mp4' } }));
+    await openContent(); await tab('publishing');
+    await wait("!!document.querySelector('.sc-pub[data-pub=\"38\"]') && !!document.querySelector('.sc-pub[data-pub=\"39\"]')");
+    const actionsOf = n => js(`[...document.querySelectorAll('[data-pub="${n}"] .sc-actions button')].map(b=>b.textContent)`);
+    assert.ok((await actionsOf(38)).includes('Check this file'), 'an unchecked render offers Check this file');
+    assert.ok(!(await actionsOf(38)).includes('Prepare post'), 'an unchecked render cannot be prepared');
+    assert.ok(!(await actionsOf(39)).includes('Post to YouTube'), 'a render with problems offers no Post');
+    assert.ok(!(await actionsOf(39)).includes('Check this file'), 'a render already checked is not offered the check again');
+    assert.ok((await js("document.querySelector('[data-pub=\"39\"]').textContent")).includes('The sound runs 3.00 s and the picture 4.00 s'), 'the failed check is named');
+    assert.ok((await js("document.querySelector('[data-pub=\"38\"]').textContent")).includes('has not had its delivery checks'));
+    await capture('publishing-delivery-held'); await noOverflow(); await labels();
+    await js("document.querySelector('button[aria-label=\"Check the video file of Old render on YouTube\"]').click()");
+    for (let n = 0; n < 100 && !last('/posts/38/check-render'); n++) await pause(50);
+    assert.deepEqual(last('/posts/38/check-render').body, {});
+    await wait("[...document.querySelectorAll('[data-pub=\"38\"] .sc-actions button')].some(b=>b.textContent==='Prepare post')");
+    assert.ok(!(await actionsOf(38)).includes('Check this file'), 'checked and passed: ready to prepare');
+    store.pubItems = store.pubItems.filter(i => i.post_id !== 38 && i.post_id !== 39);
     await openContent();
 
     // 5b. Formats: cards with every number and its date, ports with what changes and the checks. It only reads.
@@ -962,12 +1070,33 @@ app.whenReady().then(async () => {
     await wait("!document.querySelector('.sc-dialog')");
     assert.deepEqual(last('/api/characters/abcdefabcdef/versions').body, { changes: { accessory: 'cap' }, note: 'A cap for winter' });
     await click('.sc button', 'New character');
-    await wait("!!document.querySelector('.sc-dialog [aria-label=Family]')");
-    await fill('Family', 'square'); await fill('Name', 'Bo');
+    await wait("!!document.querySelector('.sc-dialog [aria-label=\"Starting design\"]')");
+    // Role figures (2026-12-08; flat people are retired): a starting design is a form and a family, here Rivet the robot,
+    // and a role figure may take another role (its costume, headwear and hand prop). The role picker shows only for one.
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-dialog [aria-label=\"Starting design\"] option')].some(o => o.value.startsWith('flat:'))")), 'no flat person is offered');
+    assert.ok(await js("document.querySelector('.sc-dialog [aria-label=\"Role\"]').closest('.set-row').hidden"), 'no role picker for a mascot');
+    await fill('Starting design', 'role:square'); await fill('Name', 'Bo');
+    assert.ok(!(await js("document.querySelector('.sc-dialog [aria-label=\"Role\"]').closest('.set-row').hidden")), 'the role picker shows for a role figure');
+    await fill('Role', 'detective');
     await click('.sc-dialog-panel button', 'Make character');
     await wait("!document.querySelector('.sc-dialog')");
-    assert.deepEqual(last('/api/characters').body, { family: 'square', name: 'Bo' });
+    assert.deepEqual(last('/api/characters').body, { form: 'role', family: 'square', name: 'Bo', changes: { role: 'detective' } });
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
+    await pause(1100);
+    // A retired flat person: marked retired, with no new version and no video use, and one click makes it a role figure.
+    cast.characters.push({ id: 'dddddddddddd', name: 'Old Flat', family: 'round', form: 'flat', retired: true, approved_version: null, versions: [
+      { version: 1, status: 'approved', form: 'flat', note: 'First version.', reason: '', sheet: true, sheet_url: '/api/characters/dddddddddddd/versions/1/sheet.png' }] });
+    await scopeTo('lib:styles'); await scopeTo('lib:characters');
+    await wait("[...document.querySelectorAll('.sc-character')].some(g => g.textContent.includes('Old Flat (flat person, retired)'))");
+    const oldFlat = await js("[...document.querySelectorAll('.sc-character')].find(g => g.textContent.includes('Old Flat')).textContent");
+    assert.ok(oldFlat.includes('flat people are retired, so no video uses it'), oldFlat);
+    assert.ok(!(await js("!!document.querySelector('[aria-label=\"New version of Old Flat\"]')")), 'a retired flat person gets no new version');
+    await capture('library-characters-retired'); await labels();
+    await click('.sc button', 'Convert Old Flat to a role figure');
+    for (let n = 0; n < 100 && !last('/api/characters/dddddddddddd/to-role'); n++) await pause(50);
+    assert.ok(last('/api/characters/dddddddddddd/to-role'), 'the conversion is asked of the server');
+    await wait("![...document.querySelectorAll('.sc-character')].some(g => g.textContent.includes('(flat person, retired)'))");
+    cast.characters.splice(cast.characters.findIndex(c => c.id === 'dddddddddddd'), 1);
     await pause(1100);
 
     // 5d. Styles: the account's own style packs. Make one from a brief, duplicate, edit the brief, import, render a sample,
@@ -977,7 +1106,8 @@ app.whenReady().then(async () => {
     const stext = await bodyText();
     for (const part of ['Flat science explainer', 'Starter pack. Channels and videos use version 1.', 'Night mode',
       'Made from a written brief (david). Not approved yet', 'Draft, no sample yet', 'Not approved yet, so no channel can use it.', 'Show the brief', 'Built into Kairos',
-      'Flat 2D with characters, its own palette, glow light', 'You approve each pack from its sample']) assert.ok(stext.includes(part), part);
+      'Flat 2D with characters, its own palette, glow light', 'approve a custom style from its sample',
+      'Illustrated Stories', 'Crayon Explainers']) assert.ok(stext.includes(part), part);
     assert.ok(!stext.includes('Add Flat science explainer'), 'The starter pack is offered only until it is added');
     assert.ok(!stext.includes('—'), 'No em-dashes in the copy');
     assert.equal(await js("document.querySelector('a[aria-label=\"Export Flat science explainer\"]').getAttribute('href')"), '/api/style-packs/aaaaaaaaaaaa/export?v=1');
@@ -1026,7 +1156,76 @@ app.whenReady().then(async () => {
     await click('.sc-dialog-panel button', 'Import');
     await wait("!document.querySelector('.sc-dialog')");
     assert.deepEqual(last('/api/style-packs/import').body, { multipart: true });
+    // An exact match waiting for the person: the card shows the rights notice and the two choices; Match exactly makes
+    // the exact version and the card then names who chose it, where.
+    const night = styles.packs.find(x => x.id === 'cccccccccccc'), latestNight = night.versions.at(-1);
+    night.origin.reference = { id: 'eeeeeeeeeeee', match: 'inspired', matched: ['palette', 'shot lengths'], notice: false };
+    latestNight.exact_request = { status: 'pending', reference: 'eeeeeeeeeeee', nonce: 'n'.repeat(32), notice: 'A plain note before you use this: matching the characters of another creator this closely can infringe their rights.' };
+    await pause(1100); await scopeTo('all'); await scopeTo('lib:styles');   // past api()'s 1 s shared GET
+    await wait(`!!document.querySelector('[data-exact-choice="${latestNight.version}"]')`);
+    const exactCard = await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').textContent`);
+    for (const part of ['Exact match of the reference', 'can infringe their rights', 'Until you choose, this style is inspired', 'Match exactly', 'Keep it original'])
+      assert.ok(exactCard.includes(part), part);
+    assert.ok((await bodyText()).includes('Inspired by it, with original characters. Matched: palette, shot lengths.'));
+    await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').scrollIntoView({ block: 'center' })`); await pause(150);
+    await capture('library-styles-exact-choice'); await labels();
+    // The card hands the choice to the desktop shell (electron/exact-choice.js), never to an HTTP route; here a stand-in
+    // shell records the request and answers as main would after its own prompt.
+    await js(`window.__exactAsked = []; window.jarvis = { ...(window.jarvis || {}), styleExact: { choose: async request => {
+      window.__exactAsked.push(request); await fetch('/api/style-packs/' + request.pack_id + '/versions/' + request.version + '/exact-choice',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice: request.choice, nonce: request.nonce }) });
+      return { ok: true }; } } }; true`);
+    await click('.sc button', 'Match exactly');
+    await wait("!document.querySelector('[data-exact-choice]')");
+    assert.deepEqual(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).body, { choice: 'exact', nonce: 'n'.repeat(32) });
+    assert.deepEqual(await js('window.__exactAsked'), [{ pack_id: 'cccccccccccc', version: latestNight.version, choice: 'exact', nonce: 'n'.repeat(32) }],
+      'the card asks the desktop shell, with its one-time code');
+    await wait("document.body.innerText.includes('Exact match chosen by david on the desktop')");
     await noOverflow(); await labels();
+    assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
+    await pause(1100);
+
+    // 5e. Delete and restore (Delete Characters and Styles): the card asks the backend for a one-time code and hands it to
+    // the desktop shell (electron/content-trash.js), never acting over HTTP itself; here a stand-in shell records the code
+    // and acts as main would after its own prompt naming the item. A style in use lists where and offers to switch.
+    await js(`window.__trashAsked = []; window.jarvis = { ...(window.jarvis || {}), contentTrash: { act: async request => {
+      window.__trashAsked.push(request); const r = await fetch('/api/content-trash/internal/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+      const data = await r.json(); return r.ok ? { ok: true, result: data } : { ok: false, message: data.detail }; } } }; true`);
+    await click('.sc button', 'Delete Ocean calm');
+    await wait("!!document.querySelector('[data-trash-item=\"ddddddddddd2\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'delete', kind: 'style_pack', id: 'ddddddddddd2' });
+    assert.deepEqual(await js('window.__trashAsked'), [{ nonce: 'c'.repeat(24) + '0' }], 'the card hands only the code to the shell');
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-style-pack')].some(g => g.textContent.includes('Ocean calm'))")), 'gone from the styles');
+    const trashRow = await js("document.querySelector('[data-trash-item=\"ddddddddddd2\"]').closest('.sc-trash').textContent");
+    for (const part of ['Recently deleted', 'Restore within 30 days', 'Ocean calm', '30 days left to restore it.']) assert.ok(trashRow.includes(part), part);
+    await js("document.querySelector('.sc-trash').scrollIntoView({ block: 'center' })"); await pause(150);
+    await capture('library-styles-recently-deleted'); await noOverflow(); await labels();
+    // A style in use: the refusal lists where, and Switch and delete moves those uses to another style first.
+    await click('.sc button', 'Delete Flat science explainer');
+    await wait("!!document.querySelector('[data-in-use=\"aaaaaaaaaaaa\"]')");
+    const inUse = await js("document.querySelector('.sc-dialog-panel').textContent");
+    for (const part of ['Flat science explainer is in use', 'is still used here, so it was not deleted', 'the default style of @cooks on Youtube',
+      'the post "Why bread rises" for @cooks (drafted)', 'Posted posts and rendered videos keep their style']) assert.ok(inUse.includes(part), part);
+    assert.equal(await js('window.__trashAsked.length'), 1, 'nothing goes to the shell while it is in use');
+    await capture('library-styles-in-use'); await labels();
+    assert.deepEqual(await js("[...document.querySelector('.sc-dialog-panel [aria-label=\"Switch to\"]').options].map(o => o.value)"),
+      styles.available.filter(p => p.id !== 'aaaaaaaaaaaa').map(p => p.id), 'every usable style but itself');
+    await click('.sc-dialog-panel button', 'Switch the uses of Flat science explainer and delete it');
+    await wait("!document.querySelector('[data-in-use]') && !!document.querySelector('[data-trash-item=\"aaaaaaaaaaaa\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'switch', kind: 'style_pack', id: 'aaaaaaaaaaaa', to: 'motion-type' });
+    // Restore puts it back and says so.
+    await click('.sc button', 'Restore Ocean calm');
+    await wait("![...document.querySelectorAll('[data-trash-item]')].some(n => n.dataset.trashItem === 'ddddddddddd2') && [...document.querySelectorAll('.sc-style-pack')].some(g => g.textContent.includes('Ocean calm'))");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'restore', kind: 'style_pack', id: 'ddddddddddd2' });
+    // A character: Delete on its card, then it is in Recently deleted under Characters.
+    await scopeTo('lib:characters');
+    await click('.sc button', 'Delete Bo');
+    await wait("!!document.querySelector('[data-trash-item=\"bbbbbbbbbbbb\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'delete', kind: 'character', id: 'bbbbbbbbbbbb' });
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-character')].some(g => g.querySelector('.set-section-title')?.textContent === 'Bo')")), 'gone from the characters');
+    assert.ok(!(await js("!!document.querySelector('[data-trash-item=\"aaaaaaaaaaaa\"]')")), 'Characters shows only deleted characters');
+    await capture('library-characters-recently-deleted'); await noOverflow(); await labels();
+    assert.equal(await js('window.__trashAsked.length'), 4);
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
     await pause(1100);
 
@@ -1263,7 +1462,7 @@ app.whenReady().then(async () => {
     store.forbidden = false;
 
     assert.deepEqual(errors, []); assert.deepEqual(outside, []);
-    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
+    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'delete, in use and switch, recently deleted, restore', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
   } catch (error) {
     console.error(error.stack);
     if (win && !win.isDestroyed()) fs.writeFileSync(path.join(output, 'failure.png'), (await win.webContents.capturePage()).toPNG());

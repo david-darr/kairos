@@ -6,8 +6,8 @@ const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 class Node {
   constructor(tag, attrs = {}, children = []) {
-    this.tag = tag; this.attrs = attrs; this.children = []; this.listeners = {}; this.dataset = {}; this.style = {};
-    this.text = attrs.text || ''; this.classList = { add() {}, contains: () => true };
+    this.tag = tag; this.attrs = attrs; this.children = []; this.listeners = {}; this.dataset = {}; this.style = { setProperty() {} };
+    this.text = attrs.text || ''; this.classList = { add() {}, toggle() {}, contains: () => true };
     for (const [key, value] of Object.entries(attrs)) {
       if (key.startsWith('on')) this.addEventListener(key.slice(2), value);
       if (key.startsWith('data-')) this.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
@@ -49,6 +49,10 @@ const context = vm.createContext({
   startRename: (_row, session) => { renamed = session.id; }, deleteSession: async session => { deleted = session.id; return false; },
   setTimeout: fn => fn(),
 });
+// The chat lists' nesting (chatFamilyTree.js) is shared by both files below; loaded as it is.
+// "Open in new tab" (chatTabOpen.js) shows only with window tabs on; here they are off, so the menu is the one these lines test.
+vm.runInContext('var chatTabsOn = () => false, sessionRoute = () => null, openSessionInTab = () => null;', context);
+vm.runInContext(read('static/js/chatFamilyTree.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
 const source = read('static/js/redesignConversations.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source, context);
 const chat = read('static/js/views/chat.js');
@@ -62,7 +66,8 @@ const key = key => document.dispatch('keydown', { key });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   let exposed;
-  vm.runInNewContext(read('electron/preload.js'), { require: name => {
+  // The preload reads process.argv to pick the main-window bridge over the detached Browse one.
+  vm.runInNewContext(read('electron/preload.js'), { process: { argv: [], platform: 'win32' }, require: name => {
     assert.equal(name, 'electron');
     return { contextBridge: { exposeInMainWorld(name, api) { assert.equal(name, 'jarvis'); exposed = api; } },
       ipcRenderer: { invoke: async (...args) => { calls.push(args); return { ok: true }; }, on() {}, send() {} } };
@@ -114,7 +119,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const main = read('electron/main.js');
   assert(main.indexOf('const chatWindows = installChatWindows(') < main.indexOf('async function createWindow('));
   const app = read('static/js/app.js');
-  assert(app.includes("if (chatWindow) await switchTab('chat', chatWindow)"));
+  assert(app.includes("if (chatWindow) await switchTab('chat', { ...chatWindow, navHistory: 'replace' })"));
   assert(app.includes('mod.render(nextView, tabId, { ...options,'));
   assert(chat.includes('if (options.sessionId) await openSession(options.sessionId, sessionsList, messages)'));
   assert(read('static/js/chatPaneToolbar.js').includes('window.jarvis?.openChatWindow?.(getSessionId())'), 'header uses the same preload API');

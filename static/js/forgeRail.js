@@ -1,7 +1,7 @@
 import { api, el, openOptionMenu, confirmDialog, toast } from './api.js';
 import { openProjectForm } from './forgeProjectForms.js';
 import { forgeOverview, navigateForge, sessionStatus, changeTotals, diffCounts } from './forgeUi.js';
-import { subscribeAll } from './chatStream.js';
+import { subscribeState } from './chatStream.js';
 
 export function mountForgeRail(nav) {
   let disposed = false, version = 0, groups = [], selected = null;
@@ -65,9 +65,10 @@ export function mountForgeRail(nav) {
     } catch { if (!disposed && at === version) list.replaceChildren(el('p', { class: 'meta forge-rail-message', text: 'Projects could not load.' })); }
   }
   const selection = event => { selected = event.detail.projectId; draw(); };
-  const unsubscribe = subscribeAll(() => { draw(); });
+  const unsubscribe = subscribeState(() => { draw(); });
   document.addEventListener('kairos:forge-project-selected', selection);
   document.addEventListener('kairos:forge-projects', refresh);
+  document.addEventListener('kairos:forge-unlocked', refresh);
   // The Forge shell already read every session's changes and publishes them: take those instead of
   // reading again. An event without them (a file save) still means "read fresh".
   const reviewed = event => {
@@ -94,5 +95,5 @@ export function mountForgeRail(nav) {
   // While the Forge shell is open its own poll reads the changes and publishes them above.
   const timer = setInterval(() => { if (!document.hidden && !document.querySelector('.forge-shell')) refresh(); }, 30000);
   refresh(true);
-  return () => { disposed = true; ++version; clearInterval(timer); unsubscribe(); document.removeEventListener('kairos:forge-project-selected', selection); document.removeEventListener('kairos:forge-projects', refresh); document.removeEventListener('kairos:forge-review', reviewed); document.removeEventListener('kairos:forge-apps', appsChanged); section.remove(); };
+  return () => { disposed = true; ++version; clearInterval(timer); unsubscribe(); document.removeEventListener('kairos:forge-project-selected', selection); document.removeEventListener('kairos:forge-projects', refresh); document.removeEventListener('kairos:forge-unlocked', refresh); document.removeEventListener('kairos:forge-review', reviewed); document.removeEventListener('kairos:forge-apps', appsChanged); section.remove(); };
 }

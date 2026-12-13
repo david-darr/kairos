@@ -27,7 +27,7 @@ const GESTURE_MS = 5000;
 function hostOf(url) { try { return new URL(url).host; } catch { return ""; } }
 
 function createPopups({ host, session: partitionSession, safe, openTab = () => {} }) {
-  const windows = new Set();
+  const windows = new Map();
 
   function webPreferences() {
     return {
@@ -60,7 +60,7 @@ function createPopups({ host, session: partitionSession, safe, openTab = () => {
   // that opened it, for anything the pop-up opens as a tab.
   function wire(child, openerTab) {
     if (!child || child.isDestroyed()) return;
-    windows.add(child);
+    windows.set(child, openerTab);
     child.on("closed", () => windows.delete(child));
     try { child.setMenu(null); } catch { /* no menu */ }
     const wc = child.webContents;
@@ -94,11 +94,11 @@ function createPopups({ host, session: partitionSession, safe, openTab = () => {
   }
 
   function closeAll() {
-    for (const win of [...windows]) { try { if (!win.isDestroyed()) win.destroy(); } catch { /* gone */ } }
+    for (const win of [...windows.keys()]) { try { if (!win.isDestroyed()) win.destroy(); } catch { /* gone */ } }
     windows.clear();
   }
 
-  return { allow, wire, closeAll, list: () => [...windows].filter((w) => !w.isDestroyed()), _webPreferences: webPreferences };
+  return { allow, wire, closeAll, hasOpener: (tabId) => [...windows.values()].includes(tabId), list: () => [...windows.keys()].filter((w) => !w.isDestroyed()), _webPreferences: webPreferences };
 }
 
 module.exports = { createPopups, _hostOf: hostOf };

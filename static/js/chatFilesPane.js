@@ -1,6 +1,7 @@
 import { mountChatPane } from './chatPaneLayout.js';
 import { api, el } from './api.js';
 import { openArtifact } from './chatContent.js';
+import { panelHead, iconButton } from './popupKit.js';
 
 let pane = null;
 
@@ -20,24 +21,24 @@ function sizeLabel(size) {
 
 async function loadFiles(current) {
   const body = current.body;
-  body.replaceChildren(el('div', { class: 'meta', text: 'Loading files…' }));
+  body.replaceChildren(el('div', { class: 'meta rd-menu-empty', text: 'Loading files…' }));
   try {
     const files = await api(`/api/chat/files?session_id=${encodeURIComponent(current.sessionId)}`);
     if (pane !== current) return;
     body.replaceChildren();
     if (!files.length) {
-      body.append(el('div', { class: 'empty-state', text: 'No files in this chat yet' }));
+      body.append(el('div', { class: 'empty-state rd-menu-empty', text: 'No files in this chat yet' }));
       return;
     }
     for (const [origin, heading] of [['attachment', 'Sent to this chat'], ['created', 'Created by a model'], ['generated', 'Generated files']]) {
       const group = files.filter(file => file.origin === origin);
       if (!group.length) continue;
-      body.append(el('div', { class: 'chat-files-group-heading' }, [el('h3', { class: 'chat-files-heading', text: heading }),
-        el('button', { type: 'button', class: 'btn quiet', text: 'Open all', onclick: async () => {
+      body.append(el('div', { class: 'chat-files-group-heading' }, [el('h3', { class: 'chat-files-heading rd-panel-label', text: heading }),
+        el('button', { type: 'button', class: 'rd-pill rd-pill-quiet chat-files-open-all', text: 'Open all', onclick: async () => {
           for (const file of group.filter(file => file.exists)) await openArtifact(current.sessionId, file.url, file.name, null, { background: true });
         } })]));
       for (const file of group) {
-        const button = el('button', { type: 'button', class: 'chat-file-row', disabled: !file.exists,
+        const button = el('button', { type: 'button', class: 'chat-file-row rd-press rd-press-row', disabled: !file.exists,
           title: file.exists ? `Preview ${file.name}` : `${file.name} is no longer available` }, [
           el('span', { class: 'chat-file-name', text: file.name }),
           el('span', { class: 'meta', text: file.exists ? sizeLabel(file.size) : 'No longer available' }),
@@ -66,13 +67,11 @@ export function openChatFiles(sessionId) {
   if (pane?.sessionId === sessionId) return;
   const host = document.querySelector('.chat-layout');
   if (!host) return;
-  const body = el('div', { class: 'chat-files-body' });
-  const refresh = el('button', { type: 'button', class: 'btn quiet', text: 'Refresh' });
-  const close = el('button', { type: 'button', class: 'btn quiet', text: '×', 'aria-label': 'Close chat files', onclick: closeChatFiles });
-  const panel = el('aside', { class: 'artifact-panel chat-files-panel', role: 'region', 'aria-label': 'Files in this chat' }, [
-    el('header', { class: 'artifact-header' }, [el('h2', { text: 'Chat files' }), el('div', { class: 'card-row' }, [refresh, close])]),
-    body,
-  ]);
+  const body = el('div', { class: 'chat-files-body rd-panel-body' });
+  const refresh = iconButton({ label: 'Refresh', text: '\u21BB' });
+  const head = panelHead({ title: 'Chat files', actions: [refresh], onClose: closeChatFiles, closeLabel: 'Close chat files' });
+  head.head.classList.add('artifact-header');
+  const panel = el('aside', { class: 'artifact-panel chat-files-panel', role: 'region', 'aria-label': 'Files in this chat' }, [head.head, body]);
   const onKey = event => {
     if (event.defaultPrevented) return;
     const focusedPane = event.target.closest?.('.chat-stacked-pane');

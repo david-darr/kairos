@@ -96,4 +96,6 @@ def home_cards(user):
     return [{"id": "follow-ups", "title": "Follow-ups", "kind": "list", "rows": rows,
              "empty_text": "No open follow-ups."},
             {"id": "open-count", "title": "Open follow-ups", "kind": "stat", "value": len(tasks),
-             "label": "open", "detail": f"{sum(overdue(t) for t in tasks)} overdue"}]
+             "label": "open", "detail": f"{sum(overdue(t) for t in tasks)} overdue",
+             # Every open task due today, not just the five rows above (Home's chip row).
+             "due_today": sum(1 for t in tasks if deadline(t) and deadline(t).date() == now.date())}]

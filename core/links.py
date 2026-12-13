@@ -37,6 +37,26 @@ def is_link(item) -> bool:
         bool(getattr(info, "st_reparse_tag", 0) & NAME_SURROGATE)
 
 
+def link_within(root, path, linked=is_link) -> bool:
+    """Whether root, or any part of path below it, is a link. Links ABOVE root are not looked at: they belong to the
+    system or the person (macOS's /var -> /private/var and /tmp -> /private/tmp, a home folder on another disk), and
+    refusing them refused every skill path, and failed the backend's start, for a data folder under one (mac-plan-v2
+    H1, CI run 48451451020). Inside the tree a link is still caught, at any depth. Paths are compared as written
+    (absolute, never resolved, so resolving cannot hide a link); a path outside root raises ValueError."""
+    root = os.path.abspath(root)
+    relative = os.path.relpath(os.path.abspath(path), root)
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+        raise ValueError("path is outside its root")
+    current = root
+    if linked(current):
+        return True
+    for part in ([] if relative == os.curdir else relative.split(os.sep)):
+        current = os.path.join(current, part)
+        if linked(current):
+            return True
+    return False
+
+
 def kind(path: str) -> str:
     """"junction" or "symlink" for a link."""
     try:

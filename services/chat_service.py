@@ -25,16 +25,16 @@ from fastapi import HTTPException
 
 from claude_agent_sdk import CLIJSONDecodeError
 
-from core import attachments, chat_files, cli_env, file_checkpoints, helpers, logs as log_files, mcp_oauth, model_catalog, model_endpoints, model_marks, permissions, runs, token_usage
+from core import attachments, chat_files, cli_env, compaction_limits, file_checkpoints, helpers, logs as log_files, mcp_oauth, model_catalog, model_endpoints, model_marks, permissions, runs, token_usage
 from core import brain as brain_module
-from core import goal_block, voice_style
+from core import connector_products, goal_block, system_prompt, voice_style, work_steps
 from core.brain import Brain
 from core.codex_brain import CodexBrain
 from core.antigravity_brain import AntigravityBrain
 from core.external_brain import ExternalBrain
 from core import session_manager_store as session_store
 from core import tool_registry
-from core.session_manager import sent_text, session_manager
+from core.session_manager import family_note, sent_text, session_manager
 from core.vault import resolve_vault_dir
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,8 @@ async def session_operation(session_id: str):
     """Claim before the first await; never replace a running session brain."""
     claim_session(session_id)
     try:
+        # An idle compaction never makes a message wait: it is stopped (and tried again after this turn).
+        await _stop_native_compaction(session_id)
         yield
     finally:
         release_session(session_id)
@@ -74,6 +76,18 @@ async def session_operation(session_id: str):
 # Set by services/chat_live.py for the turns it runs: their tool steps go out
 # on the live feed for every chat, not only Forge's.
 LIVE_STEPS: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_live_steps", default=False)
+# The live turn reads this event after its checkpoint has finished, including on Stop.
+LIVE_CHECKPOINT: contextvars.ContextVar[dict | None] = contextvars.ContextVar("chat_live_checkpoint", default=None)
+
+# Set by services/chat_live.py for a turn nobody started by hand (a nested chat's turn, a report waking its parent,
+# services/chat_family.py): its approvals and questions wait in the owner's Bots Inbox instead of the chat window,
+# and a Claude brain built for it loads no claude.ai connectors (core/brain.py). This task's own context only.
+UNATTENDED_TURN: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_unattended_turn", default=False)
+
+# Sessions whose turn could not begin although it raised nothing (no model chosen): session id -> why, in words
+# for the person. chat_live reads and clears it when the turn ends (Bots B3c, 2026-11-17).
+START_REFUSED: dict[str, str] = {}
+NO_MODEL_REASON = "No model is chosen for this bot, so the turn could not start."
 
 NO_MODEL_MESSAGE = (
     "You haven't added a model yet. Go to Settings → Add Models to connect "
@@ -145,11 +159,18 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     fresh connection with no live conversation state yet, so it's the one
     moment a Claude-CLI Brain needs its prior transcript primed back in (see
     _prime_with_history)."""
+    from core.compaction_limits import claude_window
+
     principal_changed = session_manager.bind_execution_admin(session_id, is_admin)
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
     plan = (session.get('forge') or {}).get('mode') == 'plan'
-    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan):
+    unattended = UNATTENDED_TURN.get()
+    # Only compare reply style when the connection records which prompt it uses.
+    cached_reply_style = getattr(brain, 'reply_style', None)
+    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
+                              or bool(getattr(brain, 'unattended_turn', False)) != unattended
+                              or (cached_reply_style is not None and cached_reply_style != system_prompt.direct_replies())):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
@@ -168,13 +189,22 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
             if brain.model != expected_model or getattr(brain, 'effort', None) != expected_effort:
                 await close_session_brain(session_id)
                 brain = None
+    # 2026-12-04: a chat that starts designing moves to the strongest model and high effort (core/design_turns.py);
+    # reconnect at this turn boundary, resuming the same conversation, as a bot's changed model does above.
+    if brain is not None and not session.get('agent_id'):
+        from core import design_turns
+        wanted = design_turns.expected(endpoint, session_id, session)
+        if wanted and (brain.model, getattr(brain, 'effort', None)) != wanted:
+            await close_session_brain(session_id)
+            brain = None
     if brain is not None:
         # A signed-in MCP server's token renewed here changes the header the
         # open Claude connection was built with, so the check below
         # reconnects it (resuming the session) before the old token lapses.
         if isinstance(brain, Brain):
             await mcp_oauth.refresh_due(brain.integration_ids)
-        if not (isinstance(brain, Brain) and brain.tool_config_changed()):
+        if not (isinstance(brain, Brain) and (brain.tool_config_changed() or
+                getattr(brain, 'auto_compact_window', None) != claude_window(brain.model))):
             return brain, False
         # Settings changed this chat's tools since it connected (a disabled
         # tool, an MCP server). Apply it now, at a turn boundary, rather than
@@ -185,6 +215,7 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
         await close_session_brain(session_id)
 
     brain = _build_brain(endpoint, session_id=session_id, is_admin=is_admin)
+    brain.unattended_turn = unattended  # fixed for the brain's life: an attended turn later builds a new one
     try:
         await brain.connect()
     except Exception:
@@ -206,7 +237,8 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
 
 
 def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = False,
-                 agent_id: Optional[str] = None, recovery_selection: Optional[dict] = None) -> AnyBrain:
+                 agent_id: Optional[str] = None, recovery_selection: Optional[dict] = None,
+                 *, task: bool = False) -> AnyBrain:
     """Construct (but do not connect) a brain for an endpoint.
 
     session_id=None builds one detached from any conversation: no cross-session
@@ -227,6 +259,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
     mode_note = ('\nForge mode: Plan (read-only).' if plan else '\nForge mode: Build.') if forge else ''
     agent_prompt = ((session or {}).get('agent_prompt') or '') + mode_note
     forge_options = {'read_only': plan} if forge else {}
+    reply_style = system_prompt.direct_replies() if session or agent_id or task else None
     if forge:
         from services.forge_sessions import forge_sessions
         forge_sessions.workspace(session_id)  # Re-vet before any provider gets its cwd.
@@ -261,8 +294,14 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
         # 2026-10-14: a session's level was validated against the connection
         # default. If the bot supplies a different version, an incompatible
         # level must not reach the provider; keep the bot's supported level.
-        if effort is None or not model_catalog.validate_effort(endpoint["kind"], cli_model or None, effort):
+        if effort is None or not model_catalog.validate_effort(endpoint["kind"], cli_model or None, effort,
+                                                               cli_env.account_for_endpoint(endpoint)):
             effort = agent.get("model_effort")
+    if recovery_selection is None and session_id and not agent_id:
+        from core import design_turns
+        wanted = design_turns.expected(endpoint, session_id, session)
+        if wanted:
+            cli_model, effort = wanted
     # A turn on a connection shared with this account signs in as the OWNER (core/cli_env.py); fixed here, when
     # the brain is built, so a reconnect later in some other context cannot change whose login it uses.
     cli_account = cli_env.account_for_endpoint(endpoint)
@@ -271,15 +310,18 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
                       session_id=session_id, model=cli_model or None, is_admin=is_admin,
                       project_id=project_id, effort=effort,
                       resume_session_id=(session or {}).get("claude_session_id"), agent_id=agent_id,
-                      agent_prompt=agent_prompt, **forge_options)
+                      agent_prompt=agent_prompt, reply_style=reply_style, **forge_options)
         brain.cli_account = cli_account
+        if session_id:
+            brain.compact_handler = lambda notice: _record_claude_idle_compaction(session_id, brain, notice)
         return brain
     if endpoint["kind"] in ("codex_cli", "antigravity_cli"):
         brain_class = AntigravityBrain if endpoint["kind"] == "antigravity_cli" else CodexBrain
         brain = brain_class(cwd_override=workspace_dir, session_id=session_id, integration_ids=integration_ids,
                             model=cli_model or None, is_admin=is_admin, project_id=project_id,
                             effort=effort, agent_prompt=agent_prompt,
-                            agent_auto=bool(agent_id and session is None), agent_id=agent_id, **forge_options)
+                            agent_auto=bool(agent_id and session is None), agent_id=agent_id,
+                            reply_style=reply_style, **forge_options)
         brain.cli_account = cli_account
         return brain
     base_url, model, api_key, num_ctx = model_endpoints.resolve_runtime(endpoint["id"])
@@ -287,7 +329,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
         model = override or endpoint["model"]
     # The model's window, when known: a local connection's own cap, or the
     # catalog's for an API model. A small one gets the core tools only.
-    capacity = model_catalog.context_capacity(endpoint["kind"], model) if endpoint["kind"] == "api" else None
+    capacity = model_catalog.api_context_capacity(base_url, model) if endpoint["kind"] == "api" else None
     # A local model with no num_ctx set is Ollama-class (a few thousand tokens by
     # default), so it is treated as small and gets the deferred tool list (E5a, 2026-10-27).
     window = (num_ctx or tool_registry.SMALL_WINDOW) if endpoint["kind"] == "local" else (capacity or {}).get("window")
@@ -295,12 +337,86 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
     # is built, and run_turn() adds it itself. Loading it here too sent it to
     # the model twice on every fresh connection (found 2026-09-22), and the
     # doubled request could never match the one rebuilt after a reconnect.
-    return ExternalBrain(base_url, model, api_key, history=session_manager.effective_messages(session_id, exclude_last=True),
+    return ExternalBrain(base_url, model, api_key, history=session_manager.effective_messages(
+                             session_id, exclude_last=True, native_model=(endpoint["id"], model, base_url)),
                          session_id=session_id, num_ctx=num_ctx, is_admin=is_admin, project_id=project_id,
                          endpoint_id=endpoint["id"], integration_ids=integration_ids,
                          allow_user_tab_source=(endpoint.get("kind") == "api" and model_marks.mark_for(endpoint) == "openai"),
                          supports_images=bool(endpoint.get("supports_images")), agent_id=agent_id,
-                         agent_prompt=agent_prompt, window=window, **forge_options)
+                         agent_prompt=agent_prompt, window=window, reply_style=reply_style, **forge_options)
+
+
+REPLAY_WINDOW_SHARE = 3  # a replay or one summary request may fill at most 1/3 of the model's window
+DEFAULT_REPLAY_WINDOW = 200_000  # tokens, when the model's window is not known
+COMPACTED_NOTE_MARKER = "[Earlier parts of this conversation were compacted"  # core/session_manager.py::effective_messages
+
+
+def _model_window_tokens(endpoint: dict, session_id: Optional[str] = None) -> int:
+    """The model window, in tokens, that a replay or summary request must fit: the catalog's for a Claude
+    Code model (core/compaction_limits.py caps a 1M one at its usable window), a local connection's own cap,
+    an API model's known capacity, else a conservative DEFAULT_REPLAY_WINDOW. Found live 2026-12-06: a chat
+    of ~1,000,000 characters from Codex was replayed whole into Sonnet and could never be answered."""
+    model = ((session_manager.get_session(session_id) or {}).get("model_override") if session_id else None) or endpoint.get("model")
+    window = None
+    try:
+        if endpoint.get("kind") == "claude_cli":
+            window = compaction_limits.claude_window(model) or (model_catalog.get_model("claude_cli", model) or {}).get("context_window")
+            # The catalog says 1M for current models, yet that same chat (~250k-330k tokens) was refused as
+            # "Prompt is too long": a subscription session can run on a smaller window. Replay against the
+            # standard window, never more.
+            window = min(window or DEFAULT_REPLAY_WINDOW, DEFAULT_REPLAY_WINDOW)
+        elif endpoint.get("kind") == "local":
+            window = endpoint.get("num_ctx")
+        elif endpoint.get("kind") == "api":
+            window = (model_catalog.api_context_capacity(endpoint.get("base_url"), model) or {}).get("window")
+    except Exception:
+        logger.exception("could not look up the window of %s", model)
+    return window if isinstance(window, int) and window > 0 else DEFAULT_REPLAY_WINDOW
+
+
+def _replay_budget_chars(endpoint: dict, session_id: Optional[str] = None) -> int:
+    """How many characters of earlier conversation one request may carry: a third of the model's window."""
+    return _model_window_tokens(endpoint, session_id) * CHARS_PER_TOKEN // REPLAY_WINDOW_SHARE
+
+
+def _clip_middle(text: str, limit: int) -> str:
+    """`text` cut to about `limit` characters, keeping its start and its end around a marker."""
+    if len(text) <= limit:
+        return text
+    marker = f"\n[... clipped {len(text) - limit:,} characters from the middle ...]\n"
+    room = max(0, limit - len(marker))
+    head = room * 2 // 3
+    return text[:head] + marker + (text[len(text) - (room - head):] if room - head else "")
+
+
+def _fit_replay(messages: list[dict], budget: int) -> tuple[str, int]:
+    """(the transcript text, how many earlier messages were left out) for `messages` replayed into a fresh
+    model session within `budget` characters. The newest messages are kept whole; a compaction summary
+    (always first) is always kept; the newest message alone is clipped rather than dropped when it is too
+    big. Within budget the text is exactly what a full replay was."""
+    lines = [f'{m["role"]}: {sent_text(m)}' for m in messages]
+    if sum(len(line) + 2 for line in lines) <= budget:
+        return "\n\n".join(lines), 0
+    pinned = 1 if messages and (messages[0].get("content") or "").startswith(COMPACTED_NOTE_MARKER) else 0
+    room = budget - sum(len(line) + 2 for line in lines[:pinned])
+    kept: list[str] = []
+    for line in reversed(lines[pinned:]):
+        if len(line) + 2 <= room:
+            kept.append(line)
+            room -= len(line) + 2
+        elif not kept:
+            kept.append(_clip_middle(line, max(room, budget // 4)))
+            break
+        else:
+            break
+    kept.reverse()
+    return "\n\n".join(lines[:pinned] + kept), len(lines) - pinned - len(kept)
+
+
+def _omitted_note(count: int) -> str:
+    return (f"[{count} earlier message{'s' if count != 1 else ''} of this chat are not included here to fit the "
+            "model's context. They are still stored; search them with search_sessions and this_chat set "
+            "(--this_chat for the command-line tool) if you need a detail.]\n\n")
 
 
 def _prime_with_history(session_id: str, just_created: bool, endpoint: dict, full_text: str,
@@ -330,18 +446,18 @@ def _prime_with_history(session_id: str, just_created: bool, endpoint: dict, ful
         unseen = [m for m in unseen if m.get("content")]
         if not unseen:
             return full_text
-        transcript = "\n\n".join(f'{m["role"]}: {sent_text(m)}' for m in unseen)
+        transcript, omitted = _fit_replay(unseen, _replay_budget_chars(endpoint, session_id))
         return (
             "[Messages added to this chat since your last turn, for context:]\n\n"
-            f"{transcript}\n\n[End of added messages. Current message:]\n{full_text}"
+            f"{_omitted_note(omitted) if omitted else ''}{transcript}\n\n[End of added messages. Current message:]\n{full_text}"
         )
     prior = session_manager.effective_messages(session_id, exclude_last=True)
     if not prior:
         return full_text
-    transcript = "\n\n".join(f'{m["role"]}: {sent_text(m)}' for m in prior)
+    transcript, omitted = _fit_replay(prior, _replay_budget_chars(endpoint, session_id))
     return (
         "[This chat has history from before this connection — context from "
-        f"earlier in this same conversation, for your reference:]\n\n{transcript}"
+        f"earlier in this same conversation, for your reference:]\n\n{_omitted_note(omitted) if omitted else ''}{transcript}"
         f"\n\n[End of prior context. Current message:]\n{full_text}"
     )
 
@@ -371,6 +487,38 @@ def _remember_claude_session(session_id: str, brain: Optional[AnyBrain], cancell
         session_manager.set_claude_session(session_id, cli_id, len(session.get("messages", [])))
 
 
+def _chip_owner(session_id: str) -> Optional[str]:
+    """The chat's owner (trusted state, as the tools resolve it), so a chip names the account a call really used."""
+    try:
+        return tool_registry._tab_task_owner(tool_registry.ToolContext(session_id=session_id))
+    except Exception:
+        return None
+
+
+def _connector_chips(tally, session_id: Optional[str] = None, is_admin: bool = False) -> dict:
+    """The connector calls a turn made, kept on its reply for the chat's inline chips (core/connector_products.py):
+    product, account and what each did, never what it returned. Nothing when it used no connector."""
+    try:
+        chips = connector_products.chips_for_timeline(tally.timeline, _chip_owner(session_id) if session_id else None, is_admin)
+    except Exception:
+        logger.exception("could not describe a turn's connector calls")
+        chips = []
+    return {"connectors": chips} if chips else {}
+
+
+def _work_extra(tally, reply: str, session_id: Optional[str] = None, is_admin: bool = False) -> dict:
+    """The steps a turn took (core/work_steps.py), kept on its reply for the chat's work strip: names, kinds, targets
+    and outcomes, never what a tool returned. Nothing when it made no tool call."""
+    try:
+        owner = _chip_owner(session_id) if session_id else None
+        work = work_steps.build(tally.timeline, tally.chars_at, reply, _forge_tool_summary,
+                                lambda name, detail: connector_products.chip_for(name, detail, owner, is_admin))
+    except Exception:
+        logger.exception("could not describe a turn's steps")
+        return {}
+    return {"work": work} if work else {}
+
+
 def _tool_rounds(brain: Optional[AnyBrain], endpoint: dict) -> Optional[dict]:
     """An OpenAI-compatible turn's tool calls and results, as saved on its
     reply so a reconnect can replay them (see ExternalBrain._seed). Tagged
@@ -383,6 +531,29 @@ def _tool_rounds(brain: Optional[AnyBrain], endpoint: dict) -> Optional[dict]:
     return {"tool_rounds": {"endpoint_id": endpoint["id"], "messages": list(rounds)}}
 
 
+_STALL_WORDS = ("produced no output", "without finishing a message", "timed out waiting for a response")
+_USAGE_WORDS = ("usage limit", "limit reached", "exceeded your")
+
+
+def stall_error(error: BaseException) -> bool:
+    """True when a brain's own watchdog stopped the turn for going quiet (Codex's silence limit, the Claude
+    watchdog), not because the provider returned an error."""
+    text = str(error).lower()
+    return any(word in text for word in _STALL_WORDS)
+
+
+def start_refusal(error: BaseException) -> str | None:
+    """Words for the person when a turn failed before it began for a reason that is theirs to fix (machine access
+    refused, a usage limit), else None. Coarse on purpose: never the raw error text."""
+    from core import accounts, bot_policy
+    if isinstance(error, (accounts.MachineAccessDenied, bot_policy.MachineAccessNeeded)):
+        return "This account has no machine access, so the turn could not start."
+    text = str(error).lower()
+    if any(word in text for word in _USAGE_WORDS):
+        return "A usage limit stopped the turn from starting."
+    return None
+
+
 def failure_kind(error: BaseException) -> str:
     """Expose only a coarse provider failure category, never raw exception text."""
     if isinstance(error, (HTTPException, ValueError)):
@@ -390,6 +561,18 @@ def failure_kind(error: BaseException) -> str:
     detail = f"{type(error).__name__} {error}".lower()
     return "rate_limited" if any(term in detail for term in
                                   ("429", "rate limit", "rate_limit", "ratelimit", "too many requests")) else "model_error"
+
+
+CONTEXT_TOO_LONG_MESSAGE = ("This chat is too long for the selected model to read. Press Compact to shorten it, "
+                            "or start a new chat. Nothing was lost; the full chat is still stored.")
+
+
+def user_error_message(error: BaseException) -> Optional[str]:
+    """Plain words for the one failure the person can fix: a Claude Code turn whose prompt did not fit the
+    model's window. None for every other error, which keeps its usual message."""
+    if isinstance(error, RuntimeError) and "unsuccessful turn" in str(error) and runs.error_class(str(error)) == "overflow":
+        return CONTEXT_TOO_LONG_MESSAGE
+    return None
 
 
 def _user_message_extra(references: list[dict] | None, attachment_ids: list[str] | None) -> dict:
@@ -447,7 +630,7 @@ def validate_image_attachments(session_id: str, attachment_ids: list[str] | None
     if not endpoint:
         raise ValueError("Choose a model before sending an image.")
     if endpoint["kind"] in ("local", "api") and not endpoint.get("supports_images", False):
-        raise ValueError("This model is not marked as accepting images. Enable image input for it in Settings > Models, or choose a vision model.")
+        raise ValueError("This model is not marked as accepting images. Enable image input for it in Settings > Models and voice > Models and connections, or choose a vision model.")
     return images
 
 
@@ -523,6 +706,13 @@ BOT_SETUP_INSTRUCTIONS = (
 )
 
 
+def session_manager_store_message(session_id: str, index: int) -> Optional[dict]:
+    try:
+        return session_store.get_message(session_id, index)
+    except Exception:
+        return None
+
+
 def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: list[str] | None,
                        reference_context: str = "", turn_note: str = "") -> str:
     """The user message as the model receives it - the attachment note and
@@ -546,6 +736,10 @@ def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: l
         agent = agent_service.get(session_manager.get_session(session_id)["agent_id"])
         if agent:
             model_text = bot_setup.brief(agent, job.strip())
+    # A nested chat's brief or report header (services/chat_family.py) goes out as an attributed note, as every
+    # replay of it does (session_manager.family_note), never as the person's words.
+    stored = session_manager_store_message(session_id, index)
+    model_text = (family_note(stored) if stored else None) or model_text
     sent = _apply_open_mic_discipline(session_id, _apply_attachments(session_id, model_text, attachment_ids) + reference_context)
     sent += turn_note  # a private instruction for this turn only (goal mode), kept with the message
     if (session_manager.get_session(session_id) or {}).get('forge'):
@@ -587,13 +781,13 @@ async def send_message(session_id: str, text: str, attachment_ids: list[str] | N
 def _taint_turn(session_id: str, brain, reference_context: str) -> None:
     """Untrusted text in this turn's input makes its shell commands ask first:
     an attached reference, or a chat a tab marked as carrying outside text in
-    its own history (session_manager.set_untrusted_context). Codex's own
-    shell runs outside Kairos's permission path, so this covers the Claude
-    and local/API brains only, as reference taint always has."""
+    its own history (session_manager.set_untrusted_context). Codex bots whose
+    tools go through Kairos's broker (core/codex_app_turn.py) read it too
+    (security re-review, 2026-11-17)."""
     if isinstance(brain, _BotRecovery):
         brain.reference_context = reference_context
         return
-    if not isinstance(brain, (Brain, ExternalBrain)):
+    if not isinstance(brain, (Brain, ExternalBrain, CodexBrain)):
         return
     marked = (session_manager.get_session(session_id) or {}).get("untrusted_context")
     if marked:
@@ -636,7 +830,7 @@ async def _send_message(session_id: str, text: str, attachment_ids: list[str] | 
     image_ids = validate_image_attachments(session_id, attachment_ids)
     await _refresh_bot_prompt(session_id)
     scope = await _memory_turn_start(session_id, text)
-    await _compact_if_nearly_full(session_id)
+    await _compact_if_nearly_full(session_id, text)
     index = session_manager.append_message(session_id, "user", text,
                                            extra=_user_message_extra(references, attachment_ids))
     endpoint = _resolve_endpoint(session_id)
@@ -654,10 +848,18 @@ async def _send_message(session_id: str, text: str, attachment_ids: list[str] | 
     full_text = _vision_input(endpoint, bot_turn_context.apply(prepared, primed), image_ids)
     session = session_manager.get_session(session_id) or {}
     usage = None
+    tally = runs.Tally()
+    writes = runs.SuccessfulWrites()
     try:
         async with file_checkpoints.around_turn(f"chat:{session_id}", session.get("workspace_dir"),
-                                                 bot=bool(session.get("agent_id"))):
-            outcome = await runs.complete(brain, full_text, context)
+                                                 bot=bool(session.get("agent_id"))) as checkpoint:
+            async def note_write(item):
+                if checkpoint and (targets := writes.targets(item)):
+                    from services import chat_workspace
+                    await asyncio.to_thread(chat_workspace.note_write, session_id, checkpoint["id"], targets,
+                                            checkpoint_id=checkpoint["id"])
+
+            outcome = await runs.complete(brain, full_text, context, tally, on_event=note_write)
         reply, usage = outcome.text, outcome.usage
         if not _goal_turn(text):
             reply = goal_block.strip(reply)      # Discord, Telegram and other channel replies (core/goal_block.py)
@@ -675,7 +877,8 @@ async def _send_message(session_id: str, text: str, attachment_ids: list[str] | 
     _record_turn_telemetry(session_id, endpoint, brain, usage)
     session_manager.append_message(session_id, "assistant", reply,
                                    extra={**(_tool_rounds(brain, endpoint) or {}), "run_id": context.run_id,
-                                          **_recovery_extra(brain)})
+                                          **_recovery_extra(brain), **_connector_chips(tally, session_id, is_admin),
+                                          **_work_extra(tally, reply, session_id, is_admin)})
     _remember_claude_session(session_id, brain)
     _turn_done(scope, context, "done", text, reply)
     _reply_hook(session_id, endpoint, text, reply)
@@ -788,7 +991,7 @@ async def _turn_resources(scope: Optional[dict], text: str, endpoint: dict, just
     except Exception:
         logger.exception("resource context failed for %s", scope.get("session_id"))
         return None
-    if prepared.taint and isinstance(brain, (Brain, ExternalBrain)) and not brain.pending_reference_taint:
+    if prepared.taint and isinstance(brain, (Brain, ExternalBrain, CodexBrain)) and not brain.pending_reference_taint:
         brain.pending_reference_taint = prepared.taint
     return prepared
 
@@ -824,14 +1027,15 @@ async def stream_message(session_id: str, text: str, attachment_ids: list[str] |
     again. turn_note: a private line sent to the model with this message only."""
     tag = log_files.set_log_tag(session_id)  # see send_message
     try:
+        stream = _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
+                                 references, accepted_index, turn_note)
         if claimed:
-            async for chunk in _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
-                                               references, accepted_index, turn_note):
-                yield chunk
+            async with contextlib.aclosing(stream):
+                async for chunk in stream:
+                    yield chunk
         else:
-            async with session_operation(session_id):
-                async for chunk in _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
-                                                   references, accepted_index, turn_note):
+            async with session_operation(session_id), contextlib.aclosing(stream):
+                async for chunk in stream:
                     yield chunk
     finally:
         session = session_manager.get_session(session_id) or {}
@@ -855,7 +1059,7 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
     image_ids = validate_image_attachments(session_id, attachment_ids)
     await _refresh_bot_prompt(session_id)
     scope = await _memory_turn_start(session_id, text)
-    await _compact_if_nearly_full(session_id)
+    await _compact_if_nearly_full(session_id, text)
     if accepted_index is None:
         index = session_manager.append_message(session_id, "user", text,
                                                extra=_user_message_extra(references, attachment_ids))
@@ -863,6 +1067,8 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         index = accepted_index
     endpoint = _resolve_endpoint(session_id)
     if endpoint is None:
+        if LIVE_STEPS.get():   # only a turn chat_live runs reads and clears the flag, so only it may set it
+            START_REFUSED[session_id] = NO_MODEL_REASON
         session_manager.append_message(session_id, "assistant", NO_MODEL_MESSAGE)
         yield NO_MODEL_MESSAGE
         return
@@ -890,10 +1096,13 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         full_text = _vision_input(endpoint, bot_turn_context.apply(prepared, primed), image_ids)
         session = session_manager.get_session(session_id) or {}
         async with file_checkpoints.around_turn(f"chat:{session_id}", session.get("workspace_dir"),
-                                                 bot=bool(session.get("agent_id"))):
+                                                 bot=bool(session.get("agent_id"))) as checkpoint:
+            if LIVE_STEPS.get():
+                LIVE_CHECKPOINT.set(checkpoint)
             # Closed here, not left to garbage collection, so a stopped turn
             # has finished stopping before the code below judges the stop.
-            async with contextlib.aclosing(_stream_with_permission_prompts(session_id, brain, full_text, tally)) as stream:
+            async with contextlib.aclosing(_stream_with_permission_prompts(
+                    session_id, brain, full_text, tally, checkpoint['id'] if checkpoint else None)) as stream:
                 async for item in stream:
                     if isinstance(item, str):
                         reply_parts.append(item)
@@ -901,6 +1110,10 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
                             item = shown.feed(item)
                             if not item:
                                 continue
+                    elif isinstance(item, dict) and item.get("type") == "interim":
+                        reply_parts.clear()
+                        if shown is not None:
+                            shown.reset()
                     yield item
                 tail = shown.flush() if shown is not None else ""
                 if tail:
@@ -926,9 +1139,12 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
                           "failure_model_endpoint_id": endpoint["id"],
                           "failure_model_name": endpoint["name"], "failure_had_tools": bool(extra)})
         extra["run_id"] = context.run_id
+        extra.update(_connector_chips(tally, session_id, is_admin))
+        partial = _reply_text(reply_parts, goal_turn)
+        extra.update(_work_extra(tally, partial, session_id, is_admin))
         # Helpers this turn handed work to stop with it (core/helpers.py).
         helpers.stop_parent(f"chat:{session_id}")
-        session_manager.append_message(session_id, "assistant", _reply_text(reply_parts, goal_turn),
+        session_manager.append_message(session_id, "assistant", partial,
                                        status="failed" if failed else "interrupted", extra=extra)
         _remember_claude_session(session_id, brain, succeeded=False,
                                  cancelled=isinstance(exc, (asyncio.CancelledError, GeneratorExit)))
@@ -954,6 +1170,7 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
     session_manager.append_message(session_id, "assistant", reply,
                                    status="failed" if provider_failed else None,
                                    extra={**(_tool_rounds(brain, endpoint) or {}), "run_id": context.run_id, **_recovery_extra(brain),
+                                          **_connector_chips(tally, session_id, is_admin), **_work_extra(tally, reply, session_id, is_admin),
                                           **({"failure_kind": "model_error", "failure_model_endpoint_id": endpoint["id"],
                                               "failure_model_name": endpoint["name"]} if provider_failed else {})})
     _remember_claude_session(session_id, brain)
@@ -963,7 +1180,8 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         prepare_compaction_ahead(session_id)
 
 
-async def _stream_with_permission_prompts(session_id: str, brain, full_text: str, tally: runs.Tally):
+async def _stream_with_permission_prompts(session_id: str, brain, full_text: str, tally: runs.Tally,
+                                          checkpoint_id=None):
     """Reply text, plus any permission request raised while producing it.
 
     A model waiting on approval produces nothing, so simply iterating the
@@ -975,6 +1193,11 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     The brain's turn is read as events (core/runs.py): text goes out, and
     every event is counted into `tally` (usage, tools, the result).
     """
+    unattended = UNATTENDED_TURN.get()
+    if unattended:
+        # A turn nobody started by hand: its requests show in this chat while the person has it open
+        # (core/chat_watch.py), else wait in the owner's Inbox (core/permissions.py background surfaces).
+        permissions.begin_background(f"chat:{session_id}")
     queue = permissions.open_channel(f"chat:{session_id}")
     replies = brain.events(full_text)
     next_chunk = asyncio.ensure_future(anext(replies))
@@ -986,7 +1209,12 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     # whose viewers include the desktop notch's step list. The plain
     # /api/chat/stream protocol keeps its text-only bytes.
     steps = LIVE_STEPS.get() or bool((session_manager.get_session(session_id) or {}).get("forge"))
+    live_drafts = LIVE_STEPS.get()
+    drafted: set = set()
     tool_summaries = {}
+    writes = runs.SuccessfulWrites()
+    tool_chips = {}
+    chip_owner = _chip_owner(session_id)
     try:
         while True:
             done, _ = await asyncio.wait({next_chunk, next_ask, next_computer}, return_when=asyncio.FIRST_COMPLETED)
@@ -1006,8 +1234,19 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                     return
                 before = len(tally.timeline)
                 tally.add(item)
+                if targets := writes.targets(item):
+                    if live_drafts:
+                        yield {"workspace_write": (checkpoint_id, targets)}
+                    elif checkpoint_id:
+                        from services import chat_workspace
+                        await asyncio.to_thread(chat_workspace.note_write, session_id, checkpoint_id, targets,
+                                                checkpoint_id=checkpoint_id)
                 if item.kind is runs.EventKind.TEXT:
                     yield item.data["text"]
+                elif item.kind is runs.EventKind.INTERIM:
+                    yield {"type": "interim"}
+                elif live_drafts and item.kind is runs.EventKind.PROVIDER_WAIT:
+                    yield {"waiting_on_openai": item.data["waiting"]}
                 elif steps and len(tally.timeline) > before and item.kind in (runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED):
                     # Project ONLY the kept timeline detail, never raw provider
                     # arguments/meta. This shares its clipping and any redaction.
@@ -1016,14 +1255,41 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                     started = item.kind is runs.EventKind.TOOL_STARTED
                     if started:
                         tool_summaries[call_id] = _forge_tool_summary(step["detail"])
+                        # A connector's call: its product, account and what it did, for the chat's inline chip
+                        # (core/connector_products.py).
+                        tool_chips[call_id] = connector_products.chip_for(step["name"], step["detail"], chip_owner,
+                                                                          bool(getattr(getattr(brain, "actual", brain), "is_admin", False)))
                     yield {"run_id": context.run_id if context else None, "tool_step": {
                         "phase": "started" if started else "finished", "id": call_id,
                         "name": step["name"], "summary": tool_summaries.get(call_id, ""),
                         "ok": step["ok"], "output": "" if started else step["detail"],
                         "at": step["at"], "seconds": step["seconds"],
+                        "kind": work_steps.kind_of(step["name"]), "text_at": tally.chars,
+                        **({"connector": tool_chips[call_id]} if tool_chips.get(call_id) else {}),
                     }}
                     if not started:
                         tool_summaries.pop(call_id, None)
+                        tool_chips.pop(call_id, None)
+                # Makes unit C: the pieces of a make the model is writing, and when that call starts and finishes,
+                # for the live feed's make_draft packets (services/chat_live.py, core/make_drafts.py). Only a turn
+                # chat_live runs reads them; any other reader of this stream never sees the key.
+                if live_drafts:
+                    call_id = item.data.get("id")
+                    if item.kind is runs.EventKind.TOOL_INPUT and call_id and item.data.get("dropped"):
+                        # An API model's streamed round that failed and was asked again plainly
+                        # (core/providers/tool_stream.py): this call id never runs, so its draft closes as a failed call's.
+                        drafted.discard(call_id)
+                        yield {"tool_input": {"id": call_id, "phase": "finished", "ok": False, "output": ""}}
+                    elif item.kind is runs.EventKind.TOOL_INPUT and call_id:
+                        drafted.add(call_id)
+                        yield {"tool_input": {"id": call_id, "name": item.data.get("name") or "",
+                                              "fragment": item.data.get("fragment") or ""}}
+                    elif call_id in drafted and item.kind in (runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED):
+                        started = item.kind is runs.EventKind.TOOL_STARTED
+                        if not started:
+                            drafted.discard(call_id)
+                        yield {"tool_input": {"id": call_id, "phase": "started" if started else "finished",
+                                              "ok": bool(item.data.get("ok")), "output": item.data.get("output") or ""}}
                 next_chunk = asyncio.ensure_future(anext(replies))
     finally:
         next_ask.cancel()
@@ -1033,6 +1299,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
         # When the turn ends, any unanswered request is denied. Browser
         # departures no longer close this channel while the turn is running.
         permissions.close_channel(f"chat:{session_id}")
+        if unattended:
+            permissions.end_background(f"chat:{session_id}")
         await asyncio.gather(next_ask, next_chunk, next_computer, return_exceptions=True)
         await replies.aclose()
 
@@ -1230,18 +1498,147 @@ AUTO_COMPACT_WAIT_PERCENT = 95
 _ahead: dict[str, dict] = {}  # session id -> {"task": the summary being written, "pruned": characters}
 
 
+_native_jobs: dict[str, asyncio.Task] = {}
+
+
+async def _stop_native_compaction(session_id):
+    """Stop an idle compaction so a message can start now. Each job cleans up its own provider process or
+    connection on cancel; a stopped compaction records nothing and is tried again once the next turn ends."""
+    job = _native_jobs.get(session_id)
+    if job is not None and not job.done():
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+
+
+def _idle_held(session_id: str) -> bool:
+    """The kill switch holds background compaction too: it is model work (and spend) nobody asked for just now.
+    A held chat simply stays as it is; the next message after the switch is off compacts as usual."""
+    from core import safety_controls
+    owner = (session_manager.get_session(session_id) or {}).get("owner_user")
+    return bool(safety_controls.halted(owner))
+
+
+def prepare_native_compaction(session_id: str) -> None:
+    """Give an idle Claude Code session or Codex thread one compaction of its own, by the provider, once its
+    measured context passes Kairos's threshold."""
+    from core import codex_compaction, compaction_limits, settings
+    if session_id in _native_jobs or session_id in _busy or not settings.get_setting("auto_compact"):
+        return
+    if _idle_held(session_id):
+        return
+    brain = _brains.get(session_id)
+    session = session_manager.get_session(session_id) or {}
+    state = session.get("context_state") or {}
+    if state.get("measurement") != "request":
+        return
+    if isinstance(brain, Brain):
+        _prepare_claude_compaction(session_id, brain, state)
+        return
+    thread = session.get("codex_thread_id")
+    if type(brain) is not CodexBrain or not thread or thread != brain.thread_id or brain.forge:
+        return
+    limit = compaction_limits.codex_idle_threshold(state.get("model"), state.get("capacity_tokens"))
+    if limit is None or state["used_tokens"] < limit:
+        return
+
+    async def work():
+        try:
+            if (session_id in _busy or _idle_held(session_id)
+                    or (session_manager.get_session(session_id) or {}).get("context_state") != state):
+                return
+            after, usage = await codex_compaction.compact(brain)
+            current = session_manager.get_session(session_id) or {}
+            if current.get("codex_thread_id") != thread:
+                return
+            record = {"trigger": "cli", "method": "cli", "by": "Codex", "tokens_before": state["used_tokens"],
+                      "tokens_after": after, "tokens_after_estimated": after is not None, "written_ahead": True}
+            endpoint = _resolve_endpoint(session_id)
+            context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=state.get("model"))
+            context.counters["compaction"] = record
+            with runs.SideRun("compact", context=context) as side:
+                if usage:
+                    side.usage(usage)
+            reading = token_usage.build_context_state(
+                {"input_tokens": after}, {"effective": state.get("capacity_tokens"), "source": state.get("capacity_source"),
+                                          "estimated": state.get("estimated_capacity")},
+                state.get("model"))
+            if reading:
+                session_manager.set_context_state(session_id, {**reading, "measurement": "occupancy",
+                                                               "estimated_occupancy": True})
+            else:
+                session_manager.clear_context_state(session_id)
+        except asyncio.CancelledError:
+            # codex_compaction.compact() ended its app-server process on the way out; the thread is as it was.
+            logger.info("Codex idle compaction of chat %s stopped for a new message", session_id)
+        except Exception:
+            logger.exception("Codex idle compaction failed for chat %s", session_id)
+        finally:
+            _native_jobs.pop(session_id, None)
+
+    _native_jobs[session_id] = asyncio.create_task(work())
+
+
+def _prepare_claude_compaction(session_id, brain, state):
+    """Give an idle session a chance to /compact before Claude Code's native trigger."""
+    from core import compaction_limits
+    capacity = state.get("capacity_tokens")
+    window = (getattr(brain, "auto_compact_window", None)
+              or compaction_limits.claude_window(state.get("model") or brain.model))
+    if capacity:
+        window = min(window or capacity, capacity)
+    threshold = compaction_limits.claude_idle_threshold(window)
+    if (brain._client is None or getattr(brain, "read_only", False) or threshold is None
+            or state["used_tokens"] < threshold):
+        return
+
+    async def work():
+        try:
+            if session_id in _busy or _brains.get(session_id) is not brain or _idle_held(session_id):
+                return
+            notice, usage = await brain.compact()
+            record = {"trigger": "cli", "method": "cli", "by": "Claude Code", "cli_trigger": "idle",
+                      "tokens_before": notice.get("pre_tokens") or state["used_tokens"],
+                      "tokens_after": None, "written_ahead": True}
+            endpoint = _resolve_endpoint(session_id)
+            context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=state.get("model"))
+            context.counters["compaction"] = record
+            with runs.SideRun("compact", context=context) as side:
+                if usage:
+                    side.usage(usage)
+            brain.pending_compaction = (context.run_id, record)
+            session_manager.clear_context_state(session_id)
+        except asyncio.CancelledError:
+            # Mid-/compact the connection is mid-reply: close it, so the message reconnects and resumes the session.
+            logger.info("Claude idle compaction of chat %s stopped for a new message", session_id)
+            if _brains.get(session_id) is brain:
+                _brains.pop(session_id, None)
+            try:
+                await brain.disconnect()
+            except Exception:
+                logger.exception("could not close Claude Code after a stopped compaction (chat %s)", session_id)
+        except Exception:
+            logger.exception("Claude idle compaction failed for chat %s", session_id)
+        finally:
+            _native_jobs.pop(session_id, None)
+
+    _native_jobs[session_id] = asyncio.create_task(work())
+
+
 def _auto_due(session_id: str) -> Optional[tuple[dict, dict]]:
     """(endpoint, context reading) when this chat compacts itself now: a local or API chat over
-    AUTO_COMPACT_PERCENT of its window with auto-compaction on (Settings > Added Models). Else None."""
+    AUTO_COMPACT_PERCENT of its window with auto-compaction on (Settings > Models and voice > Models and connections). Else None."""
     from core import settings as settings_store
     if not settings_store.get_setting("auto_compact"):
         return None
     endpoint = _resolve_endpoint(session_id)
     state = (session_manager.get_session(session_id) or {}).get("context_state") or {}
-    if (endpoint is None or endpoint.get("kind") not in AUTO_COMPACT_KINDS
-            or not isinstance(state.get("percent"), (int, float)) or state["percent"] < AUTO_COMPACT_PERCENT):
+    from core.compaction_limits import external_threshold
+    if endpoint is None or endpoint.get("kind") not in AUTO_COMPACT_KINDS or state.get("estimated_occupancy"):
         return None
-    return endpoint, state
+    threshold = external_threshold(state.get("model") or endpoint.get("model"), state.get("capacity_tokens"))
+    if threshold is None or (state.get("used_tokens") or 0) < threshold:
+        return None
+    return endpoint, {**state, "compact_threshold": threshold}
 
 
 def _auto_plan(session_id: str, state: dict) -> dict:
@@ -1256,7 +1653,7 @@ def _auto_plan(session_id: str, state: dict) -> dict:
     after = max(0, int(before or 0) - saved // CHARS_PER_TOKEN)
     return {"keep": keep, "tail_start": tail_start, "saved": saved, "before": before, "after": after,
             "capacity": capacity, "percent": state["percent"],
-            "prune_clears": bool(saved and capacity and after * 100 / capacity < AUTO_COMPACT_PERCENT)}
+            "prune_clears": bool(saved and capacity and after < (state.get("compact_threshold") or capacity * AUTO_COMPACT_PERCENT / 100))}
 
 
 def _start_summary_ahead(session_id: str, endpoint: dict, plan: dict) -> Optional[dict]:
@@ -1266,6 +1663,9 @@ def _start_summary_ahead(session_id: str, endpoint: dict, plan: dict) -> Optiona
     job = _ahead.get(session_id)
     if job and (not job["task"].done() or _ready_fold(session_id, job)):
         return job
+    if job and not job["task"].cancelled() and job["task"].exception() is None and not job["task"].result():
+        if time.monotonic() - job.get("failed_at", 0) < 90:
+            return None
     _ahead.pop(session_id, None)
     try:
         fold = _fold_plan(session_id, plan["keep"])
@@ -1283,9 +1683,13 @@ def _start_summary_ahead(session_id: str, endpoint: dict, plan: dict) -> Optiona
             raise
         except Exception:
             logger.exception("background summary of chat %s failed; the chat goes on uncompacted", session_id)
+        job["failed_at"] = time.monotonic()
         return None
 
-    job = {"task": asyncio.create_task(write()), "pruned": 0}
+    session = session_manager.get_session(session_id) or {}
+    job = {"task": asyncio.create_task(write()), "pruned": 0,
+           "selection": (session.get("model_endpoint_id"), session.get("model_override")),
+           "leaf": (session.get("thread") or {}).get("active_leaf_id")}
     _ahead[session_id] = job
     return job
 
@@ -1303,6 +1707,11 @@ def _ready_fold(session_id: str, job: dict) -> Optional[dict]:
         current = _fold_view(session_id)
     except HTTPException:
         return None
+    session = session_manager.get_session(session_id) or {}
+    if job.get("selection") != (session.get("model_endpoint_id"), session.get("model_override")):
+        return None
+    if job.get("leaf") and all(m.get("bot_message_id") != job["leaf"] for m in current["messages"]):
+        return None
     fold = result["fold"]
     if (current["prior_through"] != fold["prior_through"] or len(current["compactions"]) != len(fold["compactions"])
             or _fold_key(current["messages"], fold["prior_through"], fold["through_index"]) != fold["key"]):
@@ -1315,6 +1724,8 @@ def prepare_compaction_ahead(session_id: str) -> None:
     so the next message finds it ready. A chat the no-model prune alone will bring back under the line
     needs no summary; the prune is applied, instantly, when the next message goes in. Never raises."""
     try:
+        if _idle_held(session_id):
+            return
         due = _auto_due(session_id)
         if due is None:
             return
@@ -1340,9 +1751,9 @@ async def _apply_ready_summary(session_id: str, endpoint: dict, state: dict, job
     return True
 
 
-async def _compact_if_nearly_full(session_id: str) -> bool:
+async def _compact_if_nearly_full(session_id: str, next_message: str = "") -> bool:
     """Compact a local/API chat near a full window as the next message goes
-    in, without making that message wait (Settings > Added Models; on by
+    in, without making that message wait (Settings > Models and voice > Models and connections; on by
     default). Nothing is deleted and nothing is added to the transcript: only
     what is sent to the model shrinks. A compaction that fails or has nothing
     new to fold never blocks the message.
@@ -1355,8 +1766,9 @@ async def _compact_if_nearly_full(session_id: str) -> bool:
     AUTO_COMPACT_WAIT_PERCENT or more, whose request would otherwise overflow,
     waits for it. Each step is recorded on a run (trigger, method, tokens
     before and after), which Chat details shows."""
+    await _stop_native_compaction(session_id)
     try:
-        return await _compact_now(session_id)
+        return await _compact_now(session_id, projected=len(next_message) // CHARS_PER_TOKEN)
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -1364,7 +1776,7 @@ async def _compact_if_nearly_full(session_id: str) -> bool:
         return False
 
 
-async def _compact_now(session_id: str) -> bool:
+async def _compact_now(session_id: str, projected: int = 0) -> bool:
     due = _auto_due(session_id)
     if due is None:
         return False
@@ -1384,7 +1796,7 @@ async def _compact_now(session_id: str) -> bool:
                         session_id, plan["percent"], plan["saved"])
             return True
     job = _start_summary_ahead(session_id, endpoint, plan)
-    wait = plan["capacity"] and plan["after"] * 100 / plan["capacity"] >= AUTO_COMPACT_WAIT_PERCENT
+    wait = plan["capacity"] and (plan["after"] + projected) * 100 / plan["capacity"] >= AUTO_COMPACT_WAIT_PERCENT
     if job is not None and wait:
         logger.info("chat %s is at %s%% with no summary ready: this message waits for the one being written",
                     session_id, plan["percent"])
@@ -1405,6 +1817,18 @@ async def _compact_now(session_id: str) -> bool:
                                         "chars_pruned": plan["saved"], "percent_before": plan["percent"]})
         return True
     return False
+
+
+def _record_claude_idle_compaction(session_id, brain, notice):
+    if _brains.get(session_id) is not brain:
+        return
+    record = {"trigger": "cli", "method": "cli", "by": "Claude Code",
+              "cli_trigger": notice.get("trigger"), "tokens_before": notice.get("pre_tokens"),
+              "tokens_after": None, "written_ahead": True}
+    run_id = _record_compaction(session_id, record, endpoint=_resolve_endpoint(session_id), model=brain.model)
+    if run_id:
+        brain.pending_compaction = (run_id, record)
+    session_manager.clear_context_state(session_id)
 
 
 def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -> None:
@@ -1438,8 +1862,17 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
     except Exception:
         logger.exception("record_usage failed for endpoint %s", endpoint.get("id"))
     try:
-        model_id = getattr(brain, "model", None) or endpoint.get("model") or None
-        capacity = model_catalog.context_capacity(endpoint.get("kind"), model_id)
+        model_id = getattr(brain, "context_model", None) or getattr(brain, "model", None) or endpoint.get("model")
+        window = getattr(brain, "context_window", None)
+        capacity = (model_catalog.api_context_capacity(endpoint.get("base_url"), model_id)
+                    if endpoint.get("kind") == "api" else model_catalog.context_capacity(endpoint.get("kind"), model_id))
+        if type(window) is int and window > 0:
+            capacity = {"effective": window, "source": "provider_thread", "estimated": False}
+        compact_window = getattr(getattr(brain, "actual", brain), "auto_compact_window", None)
+        if capacity and endpoint.get("kind") == "claude_cli" and type(compact_window) is int and 0 < compact_window < capacity["effective"]:
+            # Claude Code is told to treat this as its window (CLAUDE_CODE_AUTO_COMPACT_WINDOW) and compacts near it,
+            # so the footer measures against it rather than the model's 1M, or a chat would compact at "37%".
+            capacity = {**capacity, "effective": compact_window, "source": "claude_code_window"}
         if capacity is None and endpoint.get("kind") == "local" and endpoint.get("num_ctx"):
             # A local endpoint's configured num_ctx IS its real context
             # ceiling (core/model_endpoints.py sets and enforces it), so
@@ -1448,6 +1881,8 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
             capacity = {"effective": int(endpoint["num_ctx"]), "estimated": False, "source": "endpoint_num_ctx"}
         state = token_usage.build_context_state(usage, capacity, model_id)
         if state:
+            if getattr(brain, "context_occupancy", False) is True:
+                state.update(measurement="occupancy", estimated_occupancy=True)
             # What fills the window, by part (unit 5): local and API chats only, an estimate that sums to the
             # measured total (core/context_breakdown.py).
             from core import context_breakdown
@@ -1455,17 +1890,34 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
             parts = context_breakdown.for_brain(live, state.get("used_tokens"))
             if parts:
                 state["parts"] = parts
+            # Claude Code and Codex build their own requests: what the engine reports by part, and what Kairos itself
+            # sends, each measured (core/context_report.py). Nothing is split by guess.
+            if endpoint.get("kind") in ("claude_cli", "codex_cli"):
+                from core import context_report
+                state.update(context_report.for_brain(live))
         session_manager.set_context_state(session_id, state)
     except Exception:
         logger.exception("context state update failed for session %s", session_id)
-    # Claude Code compacted its own context during the turn: nothing was shown in the chat; record it so
-    # Chat details can say it happened.
+    # Native compaction boundaries are recorded for Chat details. Claude's compacting turn already carries
+    # its full measured usage, so these boundary records carry no additional tokens.
     live = brain.actual if isinstance(brain, _BotRecovery) else brain
+    pending = getattr(live, "pending_compaction", None)
+    if isinstance(pending, tuple) and pending[1]["tokens_after"] is not None:
+        run_id, record = pending
+        _record_compaction(session_id, record, run_id)
+        live.pending_compaction = None
     noted = getattr(live, "cli_compactions", None)
     if isinstance(noted, list) and noted:
+        claude = endpoint.get("kind") == "claude_cli"
         for item in noted:
-            _record_compaction(session_id, {"trigger": "cli", "method": "cli", "by": "Claude Code",
-                                            "cli_trigger": item.get("trigger"), "tokens_before": item.get("pre_tokens")})
+            record = {"trigger": "cli", "method": "cli", "by": item.get("by", "Claude Code"),
+                      "cli_trigger": item.get("trigger"), "tokens_before": item.get("pre_tokens"),
+                      "tokens_after": item.get("tokens_after", item.get("post_tokens")),
+                      "tokens_after_estimated": item.get("post_tokens_estimated", False)}
+            run_id = _record_compaction(session_id, record, endpoint=endpoint if claude else None,
+                                        model=getattr(live, "context_model", None) if claude else None)
+            if claude and run_id and item is noted[-1] and record["tokens_after"] is None:
+                live.pending_compaction = (run_id, record)
         noted.clear()
 
 
@@ -1473,6 +1925,17 @@ async def close_session_brain(session_id: str) -> None:
     brain = _brains.pop(session_id, None)
     if brain is not None:
         await brain.disconnect()
+
+
+async def close_sign_in_brains(sign_in: str) -> list[str]:
+    """Close every open chat brain signed in through one sign-in (core/cli_sign_ins.py), before it is removed:
+    its CLI stops using the folder, and the chat's next turn finds the connection gone. The chats' ids."""
+    from core.cli_env import SignInHome
+    closing = [sid for sid, brain in list(_brains.items())
+               if isinstance(getattr(brain, "cli_account", None), SignInHome) and brain.cli_account.sign_in == sign_in]
+    for session_id in closing:
+        await close_session_brain(session_id)
+    return closing
 
 
 async def shutdown() -> None:
@@ -1604,7 +2067,7 @@ def _compaction_transcript(messages: list[dict]) -> list[str]:
     for m in messages:
         parts = []
         if m.get("content"):
-            parts.append(f'{m["role"]}: {m["content"]}')
+            parts.append(f'{m["role"]}: {family_note(m) or m["content"]}')
         for name, result in session_store.tool_round_entries(m):
             result = " ".join(str(result).split())
             if len(result) > COMPACTION_TOOL_RESULT_CLIP:
@@ -1620,25 +2083,29 @@ async def compact_session(session_id: str) -> dict:
         return await _compact_session(session_id)
 
 
-def _record_compaction(session_id: str, record: dict, run_id: Optional[str] = None) -> None:
-    """A compaction's record on its run (unit 6): on the summary's own run, or, for a prune that made no model
-    call, on a run of its own that names no model and costs nothing. Never fails the compaction."""
+def _record_compaction(session_id: str, record: dict, run_id: Optional[str] = None, *,
+                       endpoint: Optional[dict] = None, model: Optional[str] = None) -> Optional[str]:
+    """Annotate an existing summary run or record a standalone compaction boundary."""
     try:
         if run_id:
             from core import session_manager_store
             session_manager_store.annotate_run(run_id, compaction=json.dumps(record))
-            return
-        context = runs.RunContext(runs.SIDE, purpose="compact", session_id=session_id)
+            return run_id
+        context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=model)
         context.counters["compaction"] = record
         runs.record(context, runs.Tally(), "finished")
+        return context.run_id
     except Exception:
         logger.exception("could not record the compaction of chat %s", session_id)
+        return None
 
 
 def _estimated_tokens_sent(session_id: str, endpoint: dict, fixed_chars: int) -> int:
     """About how many tokens the next request carries before the new message: what is replayed plus the
     fixed system prompt and tools, characters over four. An estimate, and recorded as one."""
-    replayed = ExternalBrain._seed(session_manager.effective_messages(session_id), endpoint.get("id"))
+    model = (session_manager.get_session(session_id) or {}).get("model_override") or endpoint.get("model")
+    replayed = ExternalBrain._seed(session_manager.effective_messages(
+        session_id, native_model=(endpoint.get("id"), model, endpoint.get("base_url"))), endpoint.get("id"))
     return (len(json.dumps(replayed, ensure_ascii=False)) + fixed_chars) // CHARS_PER_TOKEN
 
 
@@ -1688,20 +2155,85 @@ def _fold_plan(session_id: str, keep_tail: int = COMPACTION_TAIL_KEEP) -> dict:
             "to_fold_in": to_fold_in, "key": _fold_key(messages, prior_through, through_index)}
 
 
+async def _write_native_summary(session_id, endpoint, fold, brain):
+    import httpx
+    from core.providers import native_api
+
+    provider = native_api.mode(brain.base_url)
+    if not provider or not brain.api_key:
+        return None, None
+    selection = [endpoint["id"], brain.model, brain.base_url]
+    previous = fold["compactions"][-1] if fold["compactions"] else {}
+    checkpoint = previous.get("native") or {}
+    incoming = fold["to_fold_in"]
+    if checkpoint.get("selection") == selection:
+        prefix = [checkpoint["message"]]
+    elif previous.get("summary"):
+        prefix = [{"role": "assistant", "content": previous["summary"]}]
+    else:
+        prefix = []
+        if previous:
+            incoming = _fold_view(session_id)["messages"][:fold["through_index"]]
+    # The existing summary path scrubs credentials from the copy sent to a summarizer.
+    copy = [{"role": msg["role"], "content": log_files.scrub_credentials(
+        sent_text(msg) + "\n" + "\n".join(_compaction_transcript([{**msg, "content": ""}]))).strip()}
+        for msg in incoming if msg.get("role") in ("user", "assistant") and not msg.get("display_only")]
+    copy = [msg for msg in copy if msg["content"]]
+    static = brain._messages[:1] if brain._messages and brain._messages[0].get("role") == "system" else []
+    # Responses /compact returns the entire canonical input. The system prompt
+    # is supplied as instructions so it isn't duplicated when replaying that input.
+    context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=brain.model)
+    with runs.SideRun("compact", context=context) as side:
+        async with httpx.AsyncClient(timeout=120) as client:
+            result = await native_api.compact(client, provider, brain.model, brain.api_key,
+                                              static + prefix + copy, brain.tools, side.usage)
+    if result:
+        result["selection"] = selection
+    return result, context.run_id
+
+
 async def _write_summary(session_id: str, endpoint: dict, fold: dict) -> tuple[str, Optional[str]]:
     """The summary of what `fold` folds, from a detached brain, recorded as a "compact" side run.
     Changes nothing stored. Returns (summary, the side run's id)."""
-    transcript = (chr(10) * 2).join(_compaction_transcript(fold["to_fold_in"]))
-    prompt = COMPACTION_PROMPT
-    if fold["compactions"]:
-        prompt = (
-            f"[Summary of everything before this point:]\n{fold['compactions'][-1]['summary']}"
-            "\n\n[New conversation since then, to fold into that summary:]\n"
-        ) + prompt
-    prompt += transcript
+    live = _brains.get(session_id)
+    if isinstance(live, ExternalBrain) and endpoint["id"] == (session_manager.get_session(session_id) or {}).get("model_endpoint_id"):
+        native, run_id = await _write_native_summary(session_id, endpoint, fold, live)
+        if native:
+            fold["native"] = native
+            if native["summary"]:
+                return native["summary"], run_id
+            # OpenAI's checkpoint is encrypted and replays only on the same model. A text summary beside it is
+            # what a switch to another model carries (review N2); without one the checkpoint still serves this
+            # model, as before.
+            try:
+                return await _write_text_summary(session_id, endpoint, fold)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("text summary beside the provider checkpoint failed for chat %s", session_id)
+                return "", run_id
+    return await _write_text_summary(session_id, endpoint, fold)
+
+
+async def _write_text_summary(session_id: str, endpoint: dict, fold: dict) -> tuple[str, Optional[str]]:
+    checkpoints = fold["compactions"]
+    incoming = fold["to_fold_in"]
+    if checkpoints and not checkpoints[-1].get("summary"):
+        checkpoints = [checkpoint for checkpoint in checkpoints if checkpoint.get("summary")]
+        view = _fold_view(session_id)
+        start = checkpoints[-1]["through_index"] if checkpoints else 0
+        incoming = view["messages"][start:fold["through_index"]]
+    lines = _compaction_transcript(incoming)
+    transcript = (chr(10) * 2).join(lines)
+    previous = checkpoints[-1]["summary"] if checkpoints else ""
+    prompt = _compaction_prompt(previous, transcript)
     # Credentials never travel to the summariser. Only this copy is scrubbed;
     # stored history is untouched.
     prompt = log_files.scrub_credentials(prompt)
+    budget = _replay_budget_chars(endpoint, session_id)
+    # A transcript too big for one request (a long Codex chat switched to a smaller model, 2026-12-06) is
+    # summarised in order, each call carrying the summary so far plus the next piece that fits.
+    prompts = [prompt] if len(prompt) <= budget else None
 
     # Detached brain, same reasoning as summarise_open_mic above: the live
     # session brain already holds this conversation in its own state, so
@@ -1710,15 +2242,55 @@ async def _write_summary(session_id: str, endpoint: dict, fold: dict) -> tuple[s
     brain = _build_brain(endpoint, session_id=None, is_admin=False)
     try:
         await brain.connect()
-        side = runs.side_context("compact", session_id=session_id, endpoint=endpoint,
-                                 model=getattr(brain, "model", None) if isinstance(getattr(brain, "model", None), str) else None)
-        summary = (await runs.side_call(brain, prompt, "compact", session_id=session_id, endpoint=endpoint,
-                                        context=side)).strip()
+
+        async def summarise(text: str):
+            side = runs.side_context("compact", session_id=session_id, endpoint=endpoint,
+                                     model=getattr(brain, "model", None) if isinstance(getattr(brain, "model", None), str) else None)
+            return (await runs.side_call(brain, text, "compact", session_id=session_id, endpoint=endpoint,
+                                         context=side)).strip(), side
+
+        if prompts:
+            summary, side = await summarise(prompt)
+        else:
+            summary = previous
+            for chunk in _compaction_chunks(lines, previous, budget):
+                # One "compact" side run per chunk; the last one is the run the compaction is recorded on.
+                summary, side = await summarise(log_files.scrub_credentials(_compaction_prompt(summary, chunk)))
+                if not summary:
+                    break
     finally:
         await brain.disconnect()
     if not summary:
         raise HTTPException(status_code=502, detail="the summary came back empty")
     return summary, side.run_id
+
+
+def _compaction_prompt(previous: str, transcript: str) -> str:
+    """One summary request: the instructions, the summary so far when there is one, then the transcript."""
+    prompt = COMPACTION_PROMPT
+    if previous:
+        prompt = (
+            f"[Summary of everything before this point:]\n{previous}"
+            "\n\n[New conversation since then, to fold into that summary:]\n"
+        ) + prompt
+    return prompt + transcript
+
+
+def _compaction_chunks(lines: list[str], previous: str, budget: int) -> list[str]:
+    """`lines` grouped, in order, into transcripts that each fit one summary request of `budget` characters
+    beside the instructions and a summary as long as the last one. A line bigger than a chunk is clipped."""
+    room = max(budget - len(_compaction_prompt(previous, "")) - 200, budget // 2)
+    chunks, current, used = [], [], 0
+    for line in lines:
+        line = _clip_middle(line, room)
+        if current and used + len(line) + 2 > room:
+            chunks.append((chr(10) * 2).join(current))
+            current, used = [], 0
+        current.append(line)
+        used += len(line) + 2
+    if current:
+        chunks.append((chr(10) * 2).join(current))
+    return chunks
 
 
 async def _compact_session(session_id: str, keep_tail: int = COMPACTION_TAIL_KEEP, trigger: str = "manual",
@@ -1743,8 +2315,9 @@ async def _apply_compaction(session_id: str, endpoint: dict, fold: dict, summary
     automatic compaction leaves the chat exactly as the person sees it."""
     through_index, prior_through = fold["through_index"], fold["prior_through"]
     fixed = _fixed_prompt_chars(session_id)
-    session_manager.compact_session(session_id, through_index, summary)
-    record = {"trigger": trigger, "method": "prune+summary" if pruned else "summary", "tokens_before": before,
+    session_manager.compact_session(session_id, through_index, summary, **({"native": fold["native"]} if fold.get("native") else {}))
+    method = "provider" if fold.get("native") else "prune+summary" if pruned else "summary"
+    record = {"trigger": trigger, "method": method, "tokens_before": before,
               "messages_folded": through_index - prior_through, **(extra or {})}
     if pruned:
         record["chars_pruned"] = pruned
@@ -1773,7 +2346,7 @@ async def _apply_compaction(session_id: str, endpoint: dict, fold: dict, summary
         # The person asked for this one, so the chat shows what it now carries.
         session_manager.append_message(
             session_id, "assistant",
-            "**Conversation compacted**" + chr(10) * 2 + summary,
+            "**Conversation compacted**" + (chr(10) * 2 + summary if summary else ""),
             extra={"display_only": True},
         )
     return {"compacted_through": through_index, "archived": through_index - prior_through, "summary": summary}

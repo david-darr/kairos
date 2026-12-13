@@ -15,6 +15,7 @@ size stays true to it:
   running header and page numbers (Creative Output Quality spec, Phase 2):
   one board is the whole document, as wide as its page, height grows;
 - banner: a site header, leaderboard, billboard, skyscraper or LinkedIn cover;
+- graphic: a 16:10 sheet for a logo, an icon set or a diagram, or a 1:1 icon (2026-12-04);
 - email: 600 wide, height grows;
 - custom: exact pixel sizes, only when the person asks for exact dimensions.
 
@@ -86,6 +87,12 @@ FORMATS: dict[str, dict] = {
                          "linkedin": {"label": "LinkedIn cover", "w": 1584, "h": 396},
                          "skyscraper": {"label": "Skyscraper", "w": 160, "h": 600, "only": "portrait"}},
                "hint": "a web banner, ad unit or profile cover"},
+    "graphic": {"label": "Graphic", "grow": False, "orientations": ("landscape", "portrait", "square"),
+                "default_size": "sheet", "default_orientation": "landscape",
+                "sizes": {"sheet": {"label": "Sheet 16:10", "w": 1600, "h": 1000},
+                          "icon": {"label": "Icon 1:1", "w": 1024, "h": 1024, "only": "square"}},
+                "hint": "a logo or logo sheet, an icon or icon set, a diagram, flowchart or infographic, drawn as "
+                        "vector art (size icon for one app icon)"},
     "email": {"label": "Email", "grow": True, "orientations": (), "default_size": "600",
               "sizes": {"600": {"label": "600 wide", "w": 600, "h": 800}},
               "hint": "an email or newsletter, 600 wide"},

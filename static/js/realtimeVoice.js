@@ -94,6 +94,52 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
     else if (message.type === 'work') onInfo?.({ work: message });
   }
 
+  // A socket that drops mid-call (a Cloudflare address restarts its connections, Wi-Fi changes) is opened again and
+  // picks up the same provider session, which the desktop holds for 20 s (Cloudflare plan U3b). The call goes on;
+  // only after RECONNECT_MS of failed tries does it say the connection was lost, as before.
+  const RECONNECT_MS = deps.reconnectMs ?? 15000;
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function reconnect(mine, url) {
+    stopSources(); tracker.reset(); if (speaking) { speaking = false; onState('listening'); }
+    const deadline = Date.now() + RECONNECT_MS; let delay = deps.reconnectDelay ?? 250, refused = '';
+    while (mine === generation && Date.now() < deadline && !refused) {
+      await wait(delay); delay = Math.min(delay * 2, 2000);
+      if (mine !== generation) return;
+      const next = makeSocket(url);
+      const resumed = await new Promise(resolve => {
+        // A try that hangs while connecting (packets dropped after a network change) gives up in time for the next.
+        const limit = setTimeout(() => resolve(false), Math.max(250, Math.min(deps.tryMs ?? 5000, deadline - Date.now())));
+        const settle = resolve; resolve = value => { clearTimeout(limit); settle(value); };
+        next.onopen = () => next.send(JSON.stringify({ type: 'resume' }));
+        next.onerror = () => resolve(false);
+        next.onclose = () => resolve(false);
+        next.onmessage = event => {
+          let message; try { message = JSON.parse(event.data); } catch { return; }
+          if (message.type === 'resumed') { resolve(true); return; }
+          if (message.type === 'error') { refused = message.message || ''; resolve(false); return; }
+          handle(mine, message);                               // what was said while away, right after "resumed"
+        };
+      });
+      if (mine !== generation) { try { next.close(); } catch { /* closed */ } return; }
+      if (resumed) {
+        socket = next; wire(mine, next, url);
+        if (microphoneMuted) next.send(JSON.stringify({ type: 'mute', value: true }));
+        return;
+      }
+      try { next.close(); } catch { /* closed */ }
+    }
+    if (mine === generation) onError(refused || 'Realtime voice connection lost. End the call and reconnect.');
+  }
+  function wire(mine, live, url) {
+    live.onmessage = event => {
+      let message; try { message = JSON.parse(event.data); } catch { return; }
+      if (message.type === 'error') lastError = message.message || '';
+      handle(mine, message);
+    };
+    live.onerror = null;
+    live.onclose = () => { if (mine === generation && live === socket) reconnect(mine, url); };
+  }
+
   return {
     // The same arguments as liveVoice.start; `endpoint` is the realtime connection.
     async start(id, endpoint, voice, paidConsent) {
@@ -108,7 +154,8 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
         master = playback.createGain(); analyser = playback.createAnalyser(); analyser.fftSize = 256;
         master.connect(analyser); analyser.connect(playback.destination);
         const scheme = (deps.location || location).protocol === 'https:' ? 'wss' : 'ws';
-        socket = makeSocket(`${scheme}://${(deps.location || location).host}/api/agent-calls/${id}/realtime`);
+        const url = `${scheme}://${(deps.location || location).host}/api/agent-calls/${id}/realtime`;
+        socket = makeSocket(url);
         const opened = new Promise((resolve, reject) => { rejectStart = reject; socket.onopen = resolve; socket.onerror = () => reject(new Error('Realtime voice could not connect.')); });
         opened.catch(() => {});
         await opened;
@@ -122,7 +169,7 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
         };
         socket.onclose = () => { if (mine === generation) { clearTimeout(timeout); rejectStart?.(new Error(lastError || 'Realtime call ended.')); onError('Realtime voice connection lost. End the call and reconnect.'); } };
         socket.send(JSON.stringify({ type: 'start', endpoint_id: endpoint, voice, consent: !!paidConsent }));
-        await ready; rejectStart = null;
+        await ready; rejectStart = null; wire(mine, socket, url);
         const source = capture.createMediaStreamSource(stream);
         node = new (deps.WorkletNode || AudioWorkletNode)(capture, 'kairos-realtime-capture', { channelCount: 1, numberOfInputs: 1, numberOfOutputs: 0 });
         node.port.onmessage = ({ data }) => {

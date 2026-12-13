@@ -183,6 +183,35 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(req.url.params["text"], "Lunch tomorrow")
             self.assertFalse(google._calendar_cache)
 
+    async def test_a_slow_write_answers_within_its_budget_and_says_it_may_have_been_made(self):
+        # Cloudflare plan U4: a Cloudflare address gives up after about 125 s, so a calendar write answers sooner.
+        self.assertLess(google.WRITE_BUDGET_SECONDS, 110)
+        body = {"action": "create", "calendar_id": CALENDAR["id"], "event": EVENT}
+        async def slow_token(*_args, **_kwargs):
+            await asyncio.sleep(5)
+            return "access"
+        with patch.object(google, "WRITE_BUDGET_SECONDS", 0.2), patch.object(google, "_token", slow_token):
+            started = asyncio.get_running_loop().time()
+            response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertLess(asyncio.get_running_loop().time() - started, 3)
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(response.json()["detail"], google.NOT_CONFIRMED)
+        # A Google answer that is slower than what is left of the budget stops the same way.
+        def slow_google(req):
+            if req.method == "POST":
+                raise httpx.ReadTimeout("slow", request=req)
+        self.response_override = slow_google
+        response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertEqual((response.status_code, response.json()["detail"]), (504, google.NOT_CONFIRMED))
+        self.response_override = None
+        # Outside a budget (reads, chat tools) nothing changes: a time-out is still "Google could not be reached".
+        self.response_override = lambda req: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=req))
+        with self.assertRaises(google.GoogleOffline):
+            await google.request("calendar", "POST", f"/calendars/{CALENDAR['id']}/events", body={})
+        self.response_override = None
+        response = await self.web("/api/google/calendar/action", "POST", body)
+        self.assertEqual(response.status_code, 200, "a quick write is unchanged")
+
     async def test_a_range_started_before_invalidation_cannot_refill_the_cache(self):
         def invalidate_during_read(req):
             if req.url.path.endswith("/events"):
@@ -313,7 +342,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Not run", await google_chat_tools.execute("calendar", args, ctx))
             self.assertFalse(self.requests)
 
-    async def test_calendar_chat_reads_taint_and_are_registered_for_all_admin_surfaces(self):
+    async def test_calendar_chat_reads_taint_and_are_registered_for_every_surface(self):
         for action in ("list_calendars", "list_events"):
             ctx = tool_registry.ToolContext(is_admin=True, turn_taint=TurnTaint())
             with patch.object(google_chat_tools.permissions, "decide", AsyncMock()) as decide:
@@ -323,7 +352,8 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         for surface in tool_registry.ALL:
             admin = {s.name: s for s in tool_registry.specs(surface, is_admin=True)}
             self.assertEqual(admin["google_calendar"].effect, tool_registry.EXTERNAL)
-            self.assertNotIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
+            # Runs and bots too since 2026-12-02 (owner-scoped; scripts/test_google_runs.py).
+            self.assertIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
 
     async def test_upcoming_tool_includes_google_and_taints_only_admin(self):
         with patch.object(tool_registry.memory_tools, "list_upcoming_events", return_value=[]):

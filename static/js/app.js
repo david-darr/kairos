@@ -1,6 +1,7 @@
 import { ICONS } from "./icons.js";
-import { WORDMARK, ICON as KAIROS_MARK } from "./brand.js";
+import { WORDMARK } from "./brand.js";
 import { api, toast, useAppMenusForSelects } from "./api.js";
+import { desktopOnlyHere, hostName } from "./hostCheck.js";
 import * as onboarding from "./onboarding.js";
 import * as auth from "./auth.js";
 import * as commandPalette from "./commandPalette.js";
@@ -10,28 +11,35 @@ import { setupSidebar, restoreSidebar } from "./sidebar.js";
 import { parseChatWindow } from './chatWindowRoute.js';
 import { setPaneUser } from './chatPaneStack.js';
 import { closeBrowser, openBrowser, openInBrowse } from "./browserPane.js";
-import { initAppearance } from "./appearance.js";
-import { initLayout, setKnownTabs, sidebarLayout, pinnedTabs } from "./layout.js";
+import { initAppearance, setAppearanceBrandDefaults } from "./appearance.js";
+import { loadBusinessBrand, brandAppearanceDefaults, decorateBrandButton, businessBrand, businessHidesTab, businessHidesMode } from "./businessBrand.js";
+import { initLayout, setKnownTabs, sidebarLayout, pinnedTabs, topTabs } from "./layout.js";
+import { initNeedsSnooze } from "./needsSnooze.js";
 import { renderDesktopNav, clearDesktopNav, mountSearchRow } from "./sidebarNav.js";
 import { registration as notificationRegistration } from './mobileNotifications.js';
 import { mountMobileChrome } from './mobileChrome.js';
 import { mountPageSearch } from './mobilePageSearch.js';
 import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
+import { kipBotId, onCompanion } from './kipCompanion.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
-import { mountBotsRail } from './botsRail.js';
-import { MODES, FORGE_NAV, BOTS_NAV, MODE_SWITCH, MODE_BADGES, TAB_LABELS, restoreMode, modeForTab, homeTabFor, railLabel, nextRailMode } from './appModes.js';
-import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
+import { MODES, FORGE_NAV, BOTS_NAV, restoreMode, modeForTab, homeTabFor } from './appModes.js';
+import { createSwitcher } from './appSwitcher.js';
+import { normalizeBotsTarget, sessionTarget } from './botsNavigation.js';
 import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
 import './cliPair.js'; // terminal pairing prompts (Kairos CLI)
 import { mascotPng } from './mascot.js';
 import { avatarSpec } from './agentAvatar.js';
 import { notchNavigation, whenReady } from './notchNavigate.js';
 import { mountAccountSwitcher, refreshSwitcher, followOtherWindows, paintAccountColor, addAccount, signOutAll, leaveAccount } from './accountSwitcher.js';
+import { BUILT_IN, parseRoute } from './routes.js';
+import { initRouter, noteRoute, startRoute, setAddressAccount, openedOnAnotherAccountsPage } from './router.js';
+import { initTabs, installTabKeys, tabsEnabled } from './tabSwitcher.js';
+import { installTabStrip, markFadeParts } from './windowTabStrip.js';
+import { installGoTo, openGoTo } from './goToBox.js';
 
 let forgeRailCleanup = () => {};
-let botsRailCleanup = () => {};
 let forgeSearchCleanup = null;
 restoreSidebar();
 if (window.jarvis?.browser) document.documentElement.classList.add("electron-shell");
@@ -54,7 +62,7 @@ const NAV = [
   { id: "library", label: "Library", icon: "library" },
   { id: "calendar", label: "Calendar", icon: "calendar" },
   { id: "email", label: "Email", icon: "email" },
-  { id: "tasks", label: "Tasks", icon: "tasks" },
+  { id: "tasks", label: "Automations", icon: "tasks" },  // renamed from Tasks (2026-11-17); the id stays,
   { id: "tool-store", label: "Tool Store", icon: "store" },
   { id: "cookbook", label: "Cookbook", icon: "cookbook" },
 ];
@@ -65,6 +73,8 @@ const NAV = [
 // still the honest place a future genuinely-deferred tab would go, matching
 // the project's "no fake UI" rule.
 const STUB_TABS = new Set();
+// The built-in tabs this install shows: all of them, less what a business install leaves out.
+const shownNav = () => NAV.filter((item) => !businessHidesTab(item.id));
 // Tabs either mode may open without switching mode (none since the Design tab
 // moved into Library, David 2026-10-22).
 const SHARED_TABS = new Set();
@@ -79,7 +89,8 @@ try { appMode = restoreMode(localStorage.getItem('kairos:app-mode'), true, true,
 // The marker must match a mode restored at startup, not only one switched to.
 document.documentElement.dataset.appMode = appMode;
 // Bots is for every account; Forge needs machine access (it builds and runs apps on this computer).
-function modeAllowed(mode) { return mode === 'kairos' || mode === 'bots' || (mode === 'forge' && forgeAccess) || (mode === 'browse' && browseDesktop); }
+// A business install has no Forge at all (businessBrand.js).
+function modeAllowed(mode) { return mode === 'kairos' || mode === 'bots' || (mode === 'forge' && forgeAccess && !businessHidesMode('forge')) || (mode === 'browse' && browseDesktop); }
 function allowedModes() { return MODES.filter(modeAllowed); }
 function rememberMode(mode) {
   appMode = mode;
@@ -89,12 +100,13 @@ function rememberMode(mode) {
 export async function switchMode(mode) {
   if (!modeAllowed(mode)) return;
   rememberMode(MODES.includes(mode) ? mode : 'kairos');
-  const requested = navigationRequests;
-  await buildSidebar();
-  // A screen asked for while the sidebar was rebuilding (a chat link, a notification, a quick click) is where
-  // the person is going: the mode's home must not land on top of it afterwards (2026-11-10).
-  if (requested !== navigationRequests) return;
-  return switchTab(homeTabFor(appMode));
+  // 2026-11-29 (David: tab changes feel slow): the sidebar redraws from what it last knew (buildSidebar), in the same
+  // moment as the page is asked for, so the mode's home does not wait on the network. A navigation asked for later wins
+  // by navigationVersion, as it does for every tab change.
+  const built = rebuildSidebar();
+  const shown = switchTab(homeTabFor(appMode));
+  await built;
+  return shown;
 }
 
 const modules = {};
@@ -102,6 +114,8 @@ const modules = {};
 // Their manifest supplies the module and optional stylesheet URLs.
 const customViewUrls = {};
 const customStyleUrls = {};
+// A tab whose tab.json says "style": "own" opts out of the shared tab look (2026-11-17); its view root says so.
+const customStyleModes = {};
 const customStyles = new Map();
 
 async function loadModule(tabId) {
@@ -137,14 +151,16 @@ let activeUnmount = null; // set by a view's render() if it needs teardown (e.g.
 // View modules must preserve this id and use classes for their layouts.
 let view = document.getElementById("view-content");
 let navigationVersion = 0;
+// A reload or close cuts off the reads of the view still opening: that is not a failure to show or log. If the page
+// stays (a leave guard said no), the mark clears a second later.
+let unloading = false;
+addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { unloading = false; }, 1000); });
 
-// Home and Chat (David, 2026-10-07): Home's halftone card grows into the
-// chat background, and shrinks back into the card on the way home, through
-// the browser's view transitions. Both are named `kairos-backdrop` only
-// while it runs (style.css, :root.tab-transition). The new screen is
-// captured once the arriving view has drawn its halftone (and the chat has
-// opened any chat it was asked for), or after 800 ms at most.
+// Home is the New chat screen (2026-11-17): the route `home` renders the chat view's start screen, so
+// the old Home-to-Chat halftone transition is gone and every tab change cross-fades (fadeSwitch).
 export function switchTab(tabId, options = {}) {
+  // A tab a business install leaves out (Cookbook) opens Home instead, from any old link or command.
+  if (businessHidesTab(tabId)) tabId = 'home';
   // Unsaved edits (leaveGuard.js): the view on screen may ask first.
   if (hasLeaveGuard()) return canLeaveView().then(ok => ok ? switchTabNow(tabId, options) : undefined);
   return switchTabNow(tabId, options);
@@ -154,6 +170,12 @@ export function switchTab(tabId, options = {}) {
 // the mode and the phone route are worked out (Phase 1 design, section 7). The
 // normalizer keeps only the fields it knows; the panel page and card ride along.
 function routeLegacy(tabId, options = {}) {
+  // Kip is one place (2026-12-04): its row, its Bots card, a notification and a link all open the Kip page in Kairos, not
+  // a bot page in Bots mode. A bot id that is not Kip, or an id not known yet, goes on as before (botsShell sends Kip on).
+  if (tabId === 'botsShell' && options.agentId && options.agentId === kipBotId()) {
+    const { agentId, ...rest } = options;
+    return { tab: 'kip', options: rest };
+  }
   if (tabId !== 'agents') return { tab: tabId, options };
   const { tab, ...rest } = normalizeBotsTarget('agents', options);
   for (const key of ['panelPage', 'panelCard']) if (tab === 'botsShell' && typeof options[key] === 'string') rest[key] = options[key];
@@ -165,39 +187,154 @@ function switchTabNow(tabId, options) {
   ({ tab: tabId, options } = routeLegacy(tabId, options));
   // Designs live in Library > Designs (David, 2026-10-22): the old Design tab and its links open there.
   if (tabId === 'design') { options = { ...options, section: 'designs' }; tabId = 'library'; }
+  if (tabId === 'home') options = { ...options, home: true };
+  // The address follows the page (router.js): pushed for a navigation, replaced for a redirect, left alone for Back and
+  // Forward, which already moved it. Worked out before the phone route, which shows some pages differently, not elsewhere.
+  const { navHistory = 'push', tabChange = false, ...shown } = options || {};
+  options = shown;
+  if (navHistory !== 'none' && modeAllowed(SHARED_TABS.has(tabId) ? appMode : modeForTab(tabId))) noteRoute(tabId, options, { replace: navHistory === 'replace' });
   ({ tab: tabId, options } = phoneRoute(tabId, options));
   if (tabId === 'forgeSession') tabId = 'forgeShell';
   if (tabId === 'forgeShell' && activeTab === 'forgeShell' && modules.forgeShell) {
     closeMobileMenu();
     return modules.forgeShell.open(options);
   }
-  const homeAndChat = (activeTab === "home" && tabId === "chat") || (activeTab === "chat" && tabId === "home");
-  if (isPhoneShell() || !homeAndChat || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches
-      || document.documentElement.dataset.halftone !== "on") {
-    return performSwitch(tabId, options);
-  }
-  let landed;
-  const ready = new Promise((resolve) => { landed = resolve; });
+  // A window tab change (the tab strip, Ctrl+Tab, Go to) always cross-fades: two chats are two tabs (2026-12-11).
+  const fades = !isPhoneShell() && activeTab && document.startViewTransition;
+  if (!isPhoneShell() && activeTab && tabChange) return tabFade(tabId, options, navigationRequests);
+  // Home and Chats are one surface (the New chat start screen): moving between them does not fade; opening a conversation does.
+  if (['home', 'chat'].includes(tabId) && ['home', 'chat'].includes(activeTab) && !options.sessionId) return performSwitch(tabId, options);
+  // Every other tab change cross-fades (below); the phone shell changes tabs without it.
+  if (fades && tabId !== activeTab) return fadeSwitch(tabId, options, navigationRequests);
+  return performSwitch(tabId, options);
+}
+
+// Tab change (2026-11-17, the mock's "tab change" curve): the old tab fades out and settles to .985 while the new
+// one fades in from .985, 120 ms on the quick ease-out since 2026-11-29 (redesign-shell.css :root.tab-fade; reduced
+// motion: a plain fade). Only #view-content is captured, so the sidebar and the rest of the page stay put. The
+// new tab is captured once it has drawn, or after FIRST_DRAW_WAIT at most, so a slow tab never freezes the screen: it
+// fades in as "Loading" and fills as it arrives. Changing to the same tab (a chat opening another chat) is
+// not a tab change and does not fade.
+let fadeRun = 0;
+// The fade waits for the new tab's first draw, but never longer than this (2026-11-29: was 220 ms; the new tab
+// is on screen within about 100 ms of the click, and a slow one fades in as "Loading" and fills as it arrives).
+const FIRST_DRAW_WAIT = 80;
+// A sidebar rebuild that logs its failure (the console check of the UI tests sees it) instead of hiding it.
+const rebuildSidebar = () => buildSidebar().catch(error => { console.error('Sidebar rebuild failed', error); });
+// The new page shows something real: its own #view-content, with content that is not the "Loading" placeholder.
+function newPageShows(before) {
+  const view = document.getElementById("view-content");
+  return !!view && view !== before && view.childElementCount > 0 && !view.querySelector(":scope > .empty-state[role=status]");
+}
+function fadeSwitch(tabId, options, request) {
   const root = document.documentElement;
-  root.classList.add("tab-transition");
+  const before = document.getElementById("view-content");
+  root.classList.remove("tab-fade-go");
+  root.classList.add("tab-fade");
+  const run = ++fadeRun;   // a quick second change skips the first transition; only the latest may end the fade
+  // A window-tab fade this one cut short can no longer end itself (its end() sees a newer run and returns), so its
+  // observer and wt-fade-* classes would stay, leaving the parts of a chat page transparent: this change clears them.
+  cancelWindowTabFade(root);
   return new Promise((resolve) => {
-    const transition = document.startViewTransition(() => {
-      const run = performSwitch(tabId, { ...options, transitionReady: landed });
-      run.then(resolve, resolve);
-      // Not `run`: a view can finish rendering before its halftone is drawn.
-      return Promise.race([ready, new Promise((r) => setTimeout(r, 800))]);
-    });
-    // A transition is skipped when another starts (a second click mid-way);
-    // the switch itself still happens, so that's not an error.
+    let transition;
+    try {
+      transition = document.startViewTransition(() => {
+        // The transition calls back a frame later. A navigation asked for in the meantime has already run (Home from
+        // Chats does not fade) or is queued after this one; either way it is where the person is going, so this one is
+        // dropped. Without this a quick Forge then Kairos switched to Kairos Home and then back to Forge (2026-12-01).
+        if (request !== navigationRequests) { root.classList.add("tab-fade-go"); resolve(); return; }
+        const ctx = {};
+        const drawn = performSwitchNow(tabId, options, ctx);
+        drawn.then(() => ctx.rebuild).then(resolve, resolve);
+        // 2026-12-11 (David: "isnt smooth at all"): the callback no longer waits for the new page. The browser stops
+        // drawing until this callback settles, so waiting froze the screen, the tab strip's glide with it, for up to
+        // FIRST_DRAW_WAIT plus a frame on every switch. Now it returns at once: the old page's picture holds still
+        // (redesign-shell.css: the fade waits, paused, for .tab-fade-go) while the new page builds live underneath at
+        // opacity 0, and the cross-fade starts on the frame after it has drawn (or FIRST_DRAW_WAIT at most).
+        // 2026-12-11 (shell-speed: Home, Library and Tool Store took 6 to 8 frames from drawn to half visible): the fade
+        // starts on the first frame the new page shows real content, not when its whole switch has settled (Home waits
+        // for its data after it first draws). Added inside the frame's callback, the class takes effect in that same
+        // frame. The settled switch and FIRST_DRAW_WAIT stay as the latest it can start.
+        let going = false;
+        const go = () => { if (!going && run === fadeRun) { going = true; root.classList.add("tab-fade-go"); } };
+        const watch = () => { if (going || run !== fadeRun) return; if (newPageShows(before)) go(); else requestAnimationFrame(watch); };
+        requestAnimationFrame(watch);
+        Promise.race([drawn, new Promise((r) => setTimeout(r, FIRST_DRAW_WAIT))]).then(() => requestAnimationFrame(go));
+      });
+    } catch (_) { root.classList.remove("tab-fade", "tab-fade-go"); performSwitch(tabId, options).then(resolve, resolve); return; }
     transition.ready.catch(() => {});
-    transition.finished.finally(() => root.classList.remove("tab-transition"));
+    transition.finished.finally(() => { if (run === fadeRun) { root.classList.remove("tab-fade", "tab-fade-go"); document.dispatchEvent(new Event('kairos:tab-fade-end')); } });
   });
 }
 
-async function performSwitch(tabId, options = {}) {
+// A window tab switch (the tab strip, Ctrl+Tab, Go to) cross-fades without a view transition (2026-12-11, David: "the
+// switching to different tab or adding new tab transition isnt smooth at all"). A view transition takes a picture of
+// the page first, and that picture cost a dropped frame (33 to 83 ms) on every switch into or out of a chat. Here the
+// page fades out on its own layer (opacity and transform only), the new page is built and drawn while hidden, and it
+// fades in on the frame after it has drawn (FIRST_DRAW_WAIT at most). The root keeps .tab-fade while it runs, as with
+// fadeSwitch, so what waits for a tab's fade (chatBackdrop.js, the checks) waits for this one too.
+const TAB_OUT_MS = 60;
+// A chat's page (and Home's) holds the tabs in its own header and fades everything beside the way down to them
+// (redesign-shell.css). Those parts carry .wt-fade-part (windowTabStrip.js markFadeParts), so the rules end in a class:
+// ending in :not(), every change of a fade class on the root made the browser work out the whole page again, 10 to 13 ms,
+// twice in one frame opening Notes (2026-12-11). While such a fade runs, a page put in is marked before it is drawn.
+const fadeParts = new MutationObserver(markFadeParts);
+function cancelWindowTabFade(root, ...also) {
+  fadeParts.disconnect();
+  // One write, of the classes that are there: the root's class changes are watched, and removing an absent class still rewrites the attribute.
+  const present = ["wt-fade-in", "wt-fade-out", "wt-fade-wait", ...also].filter(name => root.classList.contains(name));
+  if (present.length) root.classList.remove(...present);
+}
+function tabFade(tabId, options, request) {
+  const root = document.documentElement;
+  const run = ++fadeRun;
+  const midway = root.classList.contains("wt-fade-out") || root.classList.contains("wt-fade-wait");
+  // Leaving or entering a page that holds the tabs (windowTabStrip.js leadPage).
+  const lead = root.classList.contains("wt-in-chat") || ["chat", "home", "kip"].includes(tabId);
+  fadeParts.disconnect();
+  if (lead) { markFadeParts(); fadeParts.observe(document.getElementById("content") || document.body, { childList: true, subtree: true }); }
+  // Read now, while the page's styles are worked out: read after the new page is in, it made the browser work them all
+  // out again in the middle of the switch (11 ms, round 5).
+  const fadeInMs = parseFloat(getComputedStyle(root).getPropertyValue("--rd-dur-tap")) || 120;
+  root.classList.remove("tab-fade-go", "wt-fade-in", "wt-fade-out", "wt-fade-wait");
+  root.classList.add("tab-fade", midway ? "wt-fade-wait" : "wt-fade-out");
+  const end = () => {
+    if (run !== fadeRun) return;
+    cancelWindowTabFade(root, "tab-fade");
+    document.dispatchEvent(new Event("kairos:tab-fade-end"));
+  };
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      // A newer navigation took over while this page faded out: it is where the person is going.
+      if (request !== navigationRequests || run !== fadeRun) { end(); resolve(); return; }
+      root.classList.replace("wt-fade-out", "wt-fade-wait");
+      const ctx = {};
+      const drawn = performSwitchNow(tabId, options, ctx);
+      drawn.then(() => ctx.rebuild).then(resolve, resolve);
+      Promise.race([drawn, new Promise((r) => setTimeout(r, FIRST_DRAW_WAIT))]).then(() => requestAnimationFrame(() => {
+        if (run !== fadeRun) return;
+        root.classList.replace("wt-fade-wait", "wt-fade-in");
+        setTimeout(end, fadeInMs + 20);
+      }));
+    }, midway ? 0 : TAB_OUT_MS);
+  });
+}
+
+// A switch is done when the page is drawn and any sidebar rebuild it started has finished.
+function performSwitch(tabId, options) {
+  const ctx = {};
+  return performSwitchNow(tabId, options, ctx).then(() => ctx.rebuild);
+}
+
+async function performSwitchNow(tabId, options = {}, ctx = {}) {
   const mode = SHARED_TABS.has(tabId) ? appMode : modeForTab(tabId);
   if (!modeAllowed(mode)) return;
-  if (mode !== appMode) { rememberMode(mode); await buildSidebar(); }
+  // 2026-11-29: the sidebar redraws at once from what it last knew (buildSidebar) instead of the page waiting for
+  // the network; this switch is done when the page is drawn and that redraw has finished (ctx.rebuild).
+  if (mode !== appMode) {
+    rememberMode(mode);
+    ctx.rebuild = rebuildSidebar();
+  }
   const version = ++navigationVersion;
   // The side browser's chrome lives in the Chat view's DOM, but in the
   // desktop app the page itself is a NATIVE view owned by the main process.
@@ -213,14 +350,16 @@ async function performSwitch(tabId, options = {}) {
   if (activeUnmount) { activeUnmount(); activeUnmount = null; }
 
   activeTab = tabId;
-  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : null;
-  document.documentElement.dataset.view = tabId;
-  const titlebarTab = document.getElementById("titlebar-tab");
-  if (titlebarTab) titlebarTab.textContent = TAB_LABELS[tabId] || NAV.find((item) => item.id === tabId)?.label || document.querySelector(`.nav-item[data-tab="${tabId}"]`)?.textContent?.trim() || "";
+  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : tabId === 'kip' ? (kipBotId() || null) : null;
+  // Home keeps its own view id (`home`) while it shows the New chat start screen; the chat styles list it beside `chat`.
+  // On a phone Home is the Chats launch page (`mobileLaunch`), so `data-home` says it was reached from the Home row.
+  const viewId = tabId;
+  document.documentElement.dataset.view = viewId;
+  document.documentElement.toggleAttribute('data-home', !!options.home || tabId === 'home');
   document.querySelectorAll(".nav-item").forEach((item) => {
     // The Bots rail marks its own rows: they all share one tab id (botsRail.js).
     if (item.dataset.agentId !== undefined) return;
-    const selected = item.dataset.tab === (tabId === 'mobileLaunch' ? 'chat' : tabId);
+    const selected = item.dataset.tab === navTabFor(tabId);
     item.classList.toggle("active", selected);
     if (selected) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -228,9 +367,12 @@ async function performSwitch(tabId, options = {}) {
   const nextView = document.createElement("div");
   nextView.id = "view-content";
   nextView.className = "view active";
-  nextView.dataset.view = tabId;
+  nextView.dataset.view = viewId;
   // Installed views share a host-level design contract regardless of their ID.
-  if (customViewUrls[tabId]) nextView.dataset.customTab = 'true';
+  if (customViewUrls[tabId]) {
+    nextView.dataset.customTab = 'true';
+    if (customStyleModes[tabId]) nextView.dataset.tabStyle = customStyleModes[tabId];
+  }
   view.replaceWith(nextView);
   view = nextView;
   nextView.innerHTML = `<div class="empty-state" role="status">Loading...</div>`;
@@ -251,7 +393,7 @@ async function performSwitch(tabId, options = {}) {
       activeUnmount = () => { disposeSearch(); previousUnmount?.(); };
     }
   } catch (error) {
-    if (version !== navigationVersion) return;
+    if (version !== navigationVersion || unloading) return;
     if (activeUnmount) { activeUnmount(); activeUnmount = null; }
     nextView.replaceChildren();
     const message = document.createElement("div");
@@ -321,7 +463,7 @@ const botInboxWatcher = watchBotInbox({
 // it is imported lazily, so a tree without it keeps the older inbox poll below.
 let attentionHost = null;
 async function mountAttention() {
-  if (attentionHost) return;
+  if (attentionHost) { await attentionHost; return; }
   attentionHost = import('./botsAttentionHost.js').then(module => { module.mountAttentionHost({ notify: true }); return true; }).catch(() => false);
   await attentionHost;
 }
@@ -343,8 +485,9 @@ async function refreshAgentBadge() {
   // Once the attention host is notifying, the older watcher stays quiet so nothing alerts twice.
   if (inbox && (!attentionHost || await attentionHost.catch(() => false) !== true)) botInboxWatcher(inbox).catch(() => {});
   if (!inbox) return;
-  // In Bots mode the Bots home button carries the count of what waits on the person.
-  for (const item of document.querySelectorAll('#nav .nav-item[data-tab="botsHome"]')) {
+  // The Bots button carries the count of what waits on the person: the Bots row in Kairos's top group (sidebarNav.js)
+  // and, in Bots mode, the Bots home button.
+  for (const item of document.querySelectorAll('#nav .nav-item[data-tab="botsHome"], #rd-primary .nav-item[data-tab="botsHome"]')) {
     const name = 'Bots';
     let badge = item.querySelector(".nav-badge");
     if (!inbox.count) { badge?.remove(); item.setAttribute("aria-label", name); continue; }
@@ -358,112 +501,133 @@ document.addEventListener("jarvis:agents-changed", refreshAgentBadge);
 const desktopSidebar = matchMedia("(min-width: 769px)");
 desktopSidebar.addEventListener("change", () => { if (document.getElementById("nav")?.childElementCount) buildSidebar(); });
 
-async function buildSidebar() {
-  const identity = await api('/api/auth/status').catch(() => null);
+// A business install's own apps sit at the top of the sidebar, under Home and Chats (businessBrand.js).
+function businessTop(top, items) {
+  const brand = businessBrand();
+  if (!brand) return top;
+  const apps = Object.keys(brand.apps || {}).filter(id => items.has(id) && !top.includes(id));
+  return [...apps, ...top];
+}
+
+// The sidebar row a tab lights: a phone's Chats launch page is Chats, and every Bots page is the Bots row.
+function navTabFor(tabId) {
+  if (tabId === 'mobileLaunch') return 'chat';
+  return tabId && tabId !== 'botsHome' && modeForTab(tabId) === 'bots' ? 'botsHome' : tabId;
+}
+
+// The Bots row on a desktop (2026-11-20): opens Bots home with the Bots popup beside the sidebar; again, closes it.
+async function openBotsPopup() {
+  const popup = await import('./botsPopout.js');
+  if (popup.isBotsPopoutOpen()) { popup.closeBotsPopout(true); return; }
+  const opener = document.activeElement;
+  if (appMode !== 'bots') await switchTab('botsHome');
+  if (appMode === 'bots') popup.openBotsPopout({ opener });
+}
+
+// What the sidebar last knew from the server: who is signed in and which installed tabs there are. A rebuild draws
+// from it in the same moment (no wait, so a mode change shows the new sidebar and the page together; Browse's panel
+// docks into a finished sidebar), then asks again and redraws only if the answer changed (2026-11-29, review H1).
+let sidebarData = null;
+let buildGen = 0;     // the newest rebuild; an older one that is still waiting stops instead of drawing over it
+async function sidebarFromServer() {
+  const [identity, customTabs] = await Promise.all([api('/api/auth/status').catch(() => null), api("/api/system/custom-tabs").catch(() => [])]);
+  return { identity, customTabs };
+}
+const installedTabs = tabs => tabs.filter((item) => !NAV.some((builtIn) => builtIn.id === item.id));
+// `fresh`: the caller knows the answer changed (a tab added or removed in the Tool Store), so wait for the server.
+async function buildSidebar({ fresh = false } = {}) {
+  const gen = ++buildGen;
+  let data = fresh ? null : sidebarData;
+  if (!data) {
+    data = await sidebarFromServer();
+    if (gen !== buildGen) return installedTabs(data.customTabs);
+    sidebarData = data;
+  } else {
+    sidebarFromServer().then(next => {
+      if (gen !== buildGen) return;
+      const changed = JSON.stringify(next) !== JSON.stringify(sidebarData);
+      sidebarData = next;
+      if (changed) rebuildSidebar();
+    });
+  }
+  const { identity, customTabs } = data;
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
   if (!modeAllowed(appMode)) rememberMode('kairos');
   if (appMode === 'bots') mountAttention(); else unmountAttention();
-  document.getElementById('forge-mode-switch')?.remove();
-  document.getElementById('titlebar-modes')?.remove();
-  // The desktop app shows the modes in its title bar (David, 2026-11-03,
-  // option C): Kairos, Forge and Bots as tabs, then Browse set apart as a
-  // pill, the same in every mode. The web and phone clients keep the
-  // sidebar switch, which never has Browse.
-  const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');
-  const modeButton = (mode, label, className) => {
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = className; button.dataset.mode = mode;
-    button.setAttribute('aria-pressed', String(appMode === mode));
-    button.classList.toggle('active', appMode === mode); button.textContent = label;
-    if (MODE_BADGES[mode]) { const badge = document.createElement('small'); badge.textContent = MODE_BADGES[mode]; button.append(badge); }
-    button.onclick = () => switchMode(mode);
-    return button;
-  };
+  // The apps this person may use, on the root for the phone drawer (mobileSidebar.js), which has no logo menu.
   const modes = allowedModes();
-  if (titlebar) {
-    const shown = MODE_SWITCH.filter(([mode]) => modes.includes(mode));
-    if (shown.length > 1) {
-      const nav = document.createElement('nav');
-      nav.id = 'titlebar-modes'; nav.className = 'titlebar-modes'; nav.setAttribute('aria-label', 'App mode');
-      for (const [mode, label] of shown.filter(([m]) => m !== 'browse')) nav.append(modeButton(mode, label, 'titlebar-mode'));
-      if (shown.some(([m]) => m === 'browse')) {
-        const divider = document.createElement('span'); divider.className = 'titlebar-modes-divider'; divider.setAttribute('aria-hidden', 'true');
-        const browse = modeButton('browse', 'Browse', 'titlebar-mode titlebar-browse');
-        browse.insertAdjacentHTML('afterbegin', '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>');
-        nav.append(divider, browse);
-      }
-      document.getElementById('titlebar-brand').after(nav);
-    }
-  } else {
-    const control = document.createElement('div');
-    control.id = 'forge-mode-switch';
-    control.className = 'forge-mode-switch';
-    control.setAttribute('role', 'group');
-    control.setAttribute('aria-label', 'App mode');
-    for (const [mode, label] of MODE_SWITCH.filter(([mode]) => mode !== 'browse' && modes.includes(mode))) control.append(modeButton(mode, label, 'segmented-tab'));
-    const rail = document.createElement('button'); rail.type = 'button'; rail.className = 'forge-mode-rail';
-    rail.setAttribute('aria-label', railLabel(appMode, modes));
-    rail.title = rail.getAttribute('aria-label'); rail.innerHTML = KAIROS_MARK; // The Kairos circle mark (David, 2026-10-09).
-    rail.onclick = () => switchMode(nextRailMode(appMode, modes)); control.append(rail);
-    document.querySelector('.sidebar-header').after(control);
-  }
+  document.documentElement.dataset.appModes = modes.join(' ');
   const brand = document.getElementById("brand");
-  brand.setAttribute('role', 'img'); brand.setAttribute('aria-label', 'Kairos');
+  brand.removeAttribute('role'); brand.removeAttribute('aria-label');
   brand.innerHTML = WORDMARK;
   brand.firstElementChild.classList.add("brand-wordmark");
   brand.firstElementChild.setAttribute("role", "img");
   brand.firstElementChild.setAttribute("aria-label", "Kairos");
-  const redesignBrand = document.createElement('span');
-  redesignBrand.className = 'rd-sidebar-brand'; redesignBrand.setAttribute('aria-hidden', 'true');
-  redesignBrand.innerHTML = `<svg width="26" height="26" viewBox="0 0 40 40"><circle cx="20" cy="21" r="15" fill="currentColor"/><circle cx="30" cy="10" r="7" class="rd-kip-cut"/><circle cx="30" cy="10" r="3.4" class="rd-kip-point"/><rect x="13" y="16" width="4" height="9" rx="2" class="rd-kip-cut"/><rect x="21" y="16" width="4" height="9" rx="2" class="rd-kip-cut"/></svg><span>KAIROS</span>`;
-  brand.append(redesignBrand);
-  // In the desktop app the wordmark lives in the title bar instead.
-  const titlebarBrand = document.getElementById("titlebar-brand");
-  if (titlebarBrand) titlebarBrand.innerHTML = brand.innerHTML;
+  // The app switcher (2026-11-17, replacing the Kairos | Forge | Bots switch and the title bar's mode tabs):
+  // the KAIROS logo is a button that opens Kairos, Forge and Browse, whichever this person may use. Bots is
+  // a mode of Kairos, entered from its tile, so in Bots the logo still shows KAIROS (appSwitcher.js).
+  const apps = modes.filter(mode => mode !== 'bots');
+  const shownApp = appMode === 'bots' ? 'kairos' : appMode;
+  // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
+  // Bots keeps the Kairos sidebar on a desktop (2026-11-20), so Home is a row away there; a phone's Bots still needs the logo.
+  const menu = apps.length > 1 || (appMode === 'bots' && !desktopSidebar.matches);
+  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
+  brand.replaceChildren(switcher);
+  decorateBrandButton(switcher);
   // A development copy (scripts/dev_instance.py) says so on every page, so it
-  // is never mistaken for the real app.
+  // is never mistaken for the real app: a small badge under the name in the sidebar's header.
   api("/api/auth/status").then((status) => {
     if (!status?.instance) return;
     const badge = () => Object.assign(document.createElement("span"), { className: "instance-badge", textContent: status.instance.toUpperCase(),
       title: `Development copy "${status.instance}": its own data, separate from your real Kairos` });
-    brand.append(badge());
-    document.getElementById("titlebar-brand")?.append(badge());
+    (brand.querySelector('.rd-brand-name') || brand).append(badge());
     document.title = `Kairos (${status.instance})`;
   }).catch(() => {});
 
   forgeRailCleanup();
-  botsRailCleanup();
   const nav = document.getElementById("nav");
   nav.classList.toggle('rd-stagger', !matchMedia('(max-width: 768px)').matches);
   // Cleared before rebuilding — buildSidebar() now also runs whenever
   // Approved and enabled tabs supply their own sidebar manifests.
-  const customTabs = await api("/api/system/custom-tabs").catch(() => []);
-  for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; }
-  nav.innerHTML = "";
-  const items = new Map(NAV.map((item) => [item.id, { id: item.id, label: item.label, svg: ICONS[item.icon] || "" }]));
+  for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; delete customStyleModes[id]; }
+  // Bots is a mode of Kairos, entered from its own row under Home (2026-11-17) and from All tabs, so on a
+  // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
+  // On a desktop, Bots shows this same Kairos sidebar, with its rail in a popup beside it (botsPopout.js, 2026-11-20).
+  const kairosSidebar = (appMode === 'kairos' || appMode === 'bots') && desktopSidebar.matches;
+  // The desktop Kairos sidebar replaces #nav's children itself (renderDesktopNav), after noting which tab has keyboard
+  // focus so the rebuild can keep it there. Emptying #nav here first threw that focus away; the check only passed while
+  // the rebuild waited on the network (before 2b2e2e7b), and has failed since (2026-12-01).
+  if (!kairosSidebar) nav.innerHTML = "";
+  const items = new Map(shownNav().map((item) => [item.id, { id: item.id, label: item.label, svg: ICONS[item.icon] || "" }]));
   for (const item of customTabs) {
     if (items.has(item.id)) continue;
     if (item.view_url) customViewUrls[item.id] = item.view_url;
     if (item.style_url) customStyleUrls[item.id] = item.style_url;
+    if (item.style === 'own') customStyleModes[item.id] = 'own';
     items.set(item.id, { id: item.id, label: item.label, svg: item.icon_svg || ICONS.library });
   }
+  if (kairosSidebar) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
-  // Browse draws its own sidebar (views/browse.js); the app's is hidden there.
-  const modeNav = appMode === 'forge' ? FORGE_NAV : appMode === 'bots' ? BOTS_NAV : appMode === 'browse' ? [] : null;
+  // Browse is a mode with the normal sidebar (2026-11-24): its own content (address, pins, tabs, tools) is put into #nav
+  // by views/browse.js, so the nav items are none and the view re-adds its part when the sidebar is rebuilt (below).
+  const modeNav = kairosSidebar ? null : appMode === 'forge' ? FORGE_NAV : appMode === 'bots' ? BOTS_NAV : appMode === 'browse' ? [] : null;
   const groups = modeNav ? [{ ids: modeNav.map(item => item.id) }] : sidebarLayout([...items.keys()]);
   if (modeNav) for (const item of modeNav) items.set(item.id, { ...item, svg: ICONS[item.icon] });
   // Desktop Kairos: the redesigned sidebar and rail (sidebarNav.js).
   let desktopNav = null;
   const openSearch = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
   forgeSearchCleanup?.(); forgeSearchCleanup = null;
-  if (appMode === 'kairos' && desktopSidebar.matches) {
-    desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), switchTab, openSearch,
+  if (kairosSidebar) {
+    desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), top: businessTop(topTabs([...items.keys()]), items), switchTab, openSearch,
+      // All tabs also lists the apps behind the logo, with their marks (Bots is a tab above, not an app here).
+      apps: allowedModes().filter(mode => mode === 'forge' || mode === 'browse'), openApp: mode => switchMode(mode),
       openHistory: () => import('./chatHistoryPopout.js').then(module => module.openChatHistory({ switchTab })),
+      openBots: openBotsPopup,
       editPins: () => openSettings({ section: 'layout' }) });
   } else clearDesktopNav();
   // Forge and Bots on a desktop keep their own nav but have Search and collapse where Kairos has them.
-  if (appMode !== 'kairos' && desktopSidebar.matches) forgeSearchCleanup = mountSearchRow(openSearch);
+  if (!kairosSidebar && desktopSidebar.matches) forgeSearchCleanup = mountSearchRow(openSearch);
   for (const group of desktopNav ? [] : groups) {
     if (!group.ids.length) continue;
     if (group.label || group.id === 'main') {
@@ -487,17 +651,19 @@ async function buildSidebar() {
     }
   }
   if (appMode === 'forge') forgeRailCleanup = mountForgeRail(nav);
-  if (appMode === 'bots' && desktopSidebar.matches) botsRailCleanup = mountBotsRail(nav);
   refreshAgentBadge();
 
   document.querySelectorAll("#sidebar .nav-item[data-tab], #rd-all-tabs .nav-item").forEach((item) => {
     if (item.dataset.agentId !== undefined) return;
-    item.classList.toggle("active", item.dataset.tab === (activeTab === 'mobileLaunch' ? 'chat' : activeTab));
-    if (item.dataset.tab === (activeTab === 'mobileLaunch' ? 'chat' : activeTab)) item.setAttribute("aria-current", "page");
+    item.classList.toggle("active", item.dataset.tab === navTabFor(activeTab));
+    if (item.dataset.tab === navTabFor(activeTab)) item.setAttribute("aria-current", "page");
   });
-  await buildSidebarFooter();
+  await buildSidebarFooter(identity);
+  if (gen !== buildGen) return installedTabs(customTabs);   // a newer rebuild has drawn since; it owns the footer and the event below
   if (desktopNav) document.getElementById("sidebar-footer").prepend(desktopNav.allButton);
-  return customTabs.filter((item) => !NAV.some((builtIn) => builtIn.id === item.id));
+  // The sidebar is whole again: a view that lives in it (Browse) puts its part back into #nav.
+  document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));
+  return installedTabs(customTabs);
 }
 
 // Settings' old nav-item slot replaced with the sidebar footer (David's ask
@@ -506,10 +672,10 @@ async function buildSidebar() {
 // menu; the gear button is its own separate click straight into the
 // floating Settings window — they're related but distinct actions, not one
 // thing.
-async function buildSidebarFooter() {
+async function buildSidebarFooter(known) {
   const footer = document.getElementById("sidebar-footer");
 
-  const status = await api("/api/auth/status").catch(() => null);
+  const status = known !== undefined ? known : await api("/api/auth/status").catch(() => null);
   const displayName = !status ? "…" : status.username === "local" ? "Local User" : status.username || "Local User";
 
   const row = document.createElement("div");
@@ -540,13 +706,15 @@ async function buildSidebarFooter() {
     const node = document.createElement("button");
     node.type = "button"; node.className = "overflow-menu-item"; node.textContent = text;
     if (authOff) { node.disabled = true; node.title = "Accounts are off (single local user): nothing to sign in or out of."; }
+    // A remote account is signed in as a device of that computer: its accounts and signing out are that computer's (hostCheck.js).
+    else if (desktopOnlyHere()) { node.disabled = true; node.title = `Change this on ${hostName()}.`; }
     else node.addEventListener("click", onclick);
     return node;
   };
   const addItem = item("Add another account", () => addAccount());
   const logoutItem = item("Log Out", async () => {
     await api("/api/auth/logout", { method: "POST" });
-    await leaveAccount();
+    await leaveAccount({ forget: tabsAccount || null });
   });
   const allItem = item("Sign out of all accounts", () => signOutAll());
   menu.append(addItem, logoutItem, allItem);
@@ -582,9 +750,10 @@ async function buildSidebarFooter() {
 }
 
 // Shared by the sidebar gear button and the command palette (Ctrl+K).
+let settingsModule = null;   // views/settings.js once Settings has opened (Back closes it: router.js)
 async function openSettings(options = {}) {
   if (hasLeaveGuard() && !await canLeaveView()) return;
-  const settings = await import("./views/settings.js");
+  const settings = settingsModule = await import("./views/settings.js");
   // Mobile gets a real full-screen page, not the floating popup window
   // (David's ask 2026-09-01) — same setup switchTab() does (stop any
   // running view's cleanup, clear nav highlighting, reset the shared
@@ -622,9 +791,13 @@ async function boot() {
   await auth.run(overlay);
   const identity = await api('/api/auth/status');
   paintAccountColor(identity.auth_enabled ? identity.color : null);  // whose account is open, from the first frame
+  // A business's own install starts in its brand's look (Kairos Business, businessBrand.js).
+  await loadBusinessBrand();
+  setAppearanceBrandDefaults(brandAppearanceDefaults());
   await initAppearance(identity.username);
   setPaneUser(identity.username);
   initLayout(identity.username);
+  initNeedsSnooze(identity.username);
   overlay.classList.add("hidden");
 
   // An account that cannot read the install's settings still gets its app: an admin's failure is real and surfaces.
@@ -644,18 +817,94 @@ async function boot() {
       overlay.classList.add("hidden");
       overlay.innerHTML = "";
       app.style.display = "";
-      startApp();
+      startApp(identity);
     });
     return;
   }
 
-  startApp();
+  startApp(identity);
 }
 
-async function startApp() {
-  const chatWindow = parseChatWindow(location.search);
+// --- Page addresses (routes plan, 2026-12-09) ------------------------------------------------------------------
+// Whether this window may open a page: its mode (Forge needs machine access, Browse the desktop app) and, for an
+// installed tab, that it is installed for this account.
+function pageAllowed(tab) {
+  if (!modeAllowed(SHARED_TABS.has(tab) ? appMode : modeForTab(tab))) return false;
+  return BUILT_IN.has(tab) || !!sidebarData?.customTabs?.some(item => item.id === tab);
+}
+function pageRefusal(tab) {
+  const mode = modeForTab(tab);
+  if (mode === 'forge') return 'Forge needs access to this computer. Ask an admin for it.';
+  if (mode === 'browse') return 'Browse is only in the Kairos desktop app.';
+  return 'That tab is not installed for this account.';
+}
+const goneNote = 'That chat is gone or is not in this account.';
+// The Tool Store opened on a search (/tool-store?q=<text>&category=<name>, or a link inside the app).
+function fillToolStore(options = {}) {
+  if (!options.query && !options.category) return;
+  const search = document.querySelector('.tool-store-search');
+  if (search && options.query) { search.value = options.query; search.dispatchEvent(new Event('input')); }
+  [...document.querySelectorAll('.tool-store-filters button')].find(b => b.textContent === options.category)?.click();
+}
+// Opens what an address names (routes.js parseRoute), at start-up (history 'replace') or from a notification or a tab
+// ('push'). Old links land on their new address. A chat link is looked up first, since a bot's or Forge's chat opens
+// in its own place; one that is gone opens Chats with a note, never a blank screen.
+async function openRoute(route, { history = 'push', restored = null, tabChange = false } = {}) {
+  const open = (tab, options = {}) => switchTabNow(tab, { ...options, navHistory: history, ...(tabChange ? { tabChange } : {}) });
+  if (route.kind === 'legacy' && route.ring) {
+    if (await (await import('./ringHost.js')).answerRingFromLink(route.ring, undefined, { exp: route.exp })) return;
+  }
+  if (route.kind === 'legacy' && route.unknown) toast('That page does not exist.');
+  if (route.kind === 'unknown') {
+    if (!route.foreign && (location.pathname !== '/' || history === 'push')) toast('That page does not exist.');
+    return open('home');
+  }
+  if (route.kind === 'settings') {
+    const under = restored ? parseRoute(restored, location.origin) : null;
+    await (under?.kind === 'page' && pageAllowed(under.tab) ? open(under.tab, under.options) : open(homeTabFor(appMode)));
+    return openSettings({ section: route.settings || undefined });
+  }
+  let { tab, options } = route;
+  // "/" is Home, and on a cold start the Home of this window's mode (Bots Home in Bots). A restart lands back on the
+  // page it left through its address: Electron loads the last one (electron/lastAddress.js), a browser its own.
+  if (history === 'replace' && route.kind === 'page' && tab === 'home') tab = homeTabFor(appMode);
+  if (tab === 'chat' && options.sessionId && (route.lookup || history === 'replace')) {
+    const session = await api(`/api/sessions/${options.sessionId}`).catch(() => null);
+    if (!session) { toast(goneNote); return open('chat'); }
+    // A chat that belongs to a bot or Forge opens inside it, wherever the link came from.
+    const { tab: next, ...rest } = session.bots_target || (session.agent_id || session.forge ? sessionTarget(session, options.sessionId) : { tab: 'chat', sessionId: options.sessionId });
+    // A message to land on only means something in a bot's conversation (its messages have ids; a plain chat's do not).
+    return open(next, { ...rest, ...(next !== 'chat' && options.messageId && !rest.messageId ? { messageId: options.messageId } : {}) });
+  }
+  if (tab === 'studio' && !customViewUrls.studio) ({ tab, options } = { tab: 'tool-store', options: { category: 'Tabs', query: 'Studio' } });
+  if (!pageAllowed(tab)) { toast(pageRefusal(tab)); return open('home'); }
+  await open(tab, options);
+  // Studio is an add-on: without it, its links open the Tool Store on it.
+  if (tab === 'tool-store') fillToolStore(options);
+}
+// The tab strip's way to show an address in this window (tabSwitcher.js has already asked the page on screen).
+async function openAddress(address) {
+  // A window tab change: the page cross-fades even between two pages of one kind (two chats), as any tab change does.
+  await openRoute(parseRoute(address, location.origin), { history: 'push', tabChange: true });
+  return true;
+}
+
+let tabsAccount = '';   // whose window tabs this page keeps (tabSwitcher.js); forgotten when that account logs out
+async function startApp(identity = null) {
+  const chatWindow = parseChatWindow(location.search, location.pathname);
   if (chatWindow) document.documentElement.classList.add('single-chat-window');
+  if (!chatWindow && window.jarvis?.browse) {
+    window.jarvis.browse.onShowKairos?.(async ({ id, destination }) => {
+      if (destination === "bot" && id) await switchTab("botsShell", { agentId: id });
+      else {
+        await switchMode("kairos");
+        if (id) await switchTab("chat", { sessionId: id });
+      }
+    });
+    window.jarvis.browse.restoreWindows?.().catch(console.error);
+  }
   const customTabs = await buildSidebar();
+  onCompanion(() => {});  // Kip's row and the phone drawer read Kip's name, face and count from one shared read (kipCompanion.js)
   setupSidebar();
   setupMobileMenu();
   mountAccountSwitcher(await api('/api/auth/status').catch(() => null)).catch(() => {});
@@ -667,11 +916,14 @@ async function startApp() {
     const { tab, ...options } = event.detail;
     if (tab === "settings") { openSettings(options); return; }
     await switchTab(tab, options);
-    if (tab === 'tool-store' && options.query) {
-      const search = document.querySelector('.tool-store-search');
-      if (search) { search.value = options.query; search.dispatchEvent(new Event('input')); }
-      [...document.querySelectorAll('.tool-store-filters button')].find(b => b.textContent === options.category)?.click();
+    // Review on Home or the sidebar comes from outside Bots mode, where the attention host is not mounted yet when this
+    // event fires: mount it and open the named panel (and report), or the drawer would never appear.
+    if (options.attention && tab === 'botsShell') {
+      await mountAttention();
+      const host = await import('./botsAttentionHost.js');
+      host.openAttention(options.attention, { agentId: options.agentId, sessionId: options.sessionId, ...(options.sourceId ? { sourceId: options.sourceId } : {}) });
     }
+    if (tab === 'tool-store') fillToolStore(options);
   });
   window.jarvis?.usageOverlay?.onNavigate?.((target, detail) => {
     const { tab, options, then } = notchNavigation(target, detail);
@@ -687,47 +939,23 @@ async function startApp() {
   // appears immediately instead of after a reload.
   document.addEventListener("jarvis:tabs-changed", async () => {
     for (const id of Object.keys(customViewUrls)) delete modules[id];
-    const tabs = await buildSidebar();
-    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
+    const tabs = await buildSidebar({ fresh: true });
+    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && activeTab !== 'kip' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
   });
   document.addEventListener("kairos:layout", () => { buildSidebar(); });
-  commandPalette.init({ nav: NAV, customTabs: customTabs || [], switchTab, openSettings });
+  commandPalette.init({ nav: shownNav(), customTabs: customTabs || [], switchTab, openSettings });
   floatingProgress.init({ switchTab });
   initMobileShell();
   import('./redesignShell.js').then(shell => shell.init()).catch(() => {}); // the redesign preview's sidebar row; inert with the switch off
   await chatStream.connect();
   notificationRegistration().catch(() => {});
+  // A notification tapped while this window is open (static/sw.js): its old-form link opens like any address.
   const openNotificationChat = async url => {
-    // A ringing bot (push notification or link): answer it, which opens that bot's call screen (ringHost.js).
-    // It answers once and only while it rings; a used or ended link opens that bot like any bot link.
-    try {
-      const link = new URL(url, location.origin), ringId = link.searchParams.get('ring');
-      if (/^[0-9a-f]{32}$/.test(ringId || '')) {
-        if (await (await import('./ringHost.js')).answerRingFromLink(ringId, undefined, { exp: link.searchParams.get('exp') })) return true;
-        link.searchParams.delete('ring'); link.searchParams.delete('exp'); url = link.href;
-      }
-    } catch (_) { /* a malformed link falls through to the ordinary handling */ }
-    // A bot link opens that bot, and its conversation when it names one (2026-10-14);
-    // botsNavigation.js refuses another origin or a malformed id.
-    const target = notificationTarget(url, location.origin);
-    if (target && target.tab !== 'chat') {
-      const { tab, ...options } = target;
-      await switchTab(tab, options);
-      history.replaceState(null, '', '/');
-      return true;
-    }
-    const link = new URL(url, location.origin);
-    if (link.origin !== location.origin || link.pathname !== '/') return false;
-    const id = link.searchParams.get('chat');
-    if (!/^[a-f0-9]{12}$/.test(id || '')) return false;
-    try {
-      const session = await api(`/api/sessions/${id}`);
-      // A chat that belongs to a bot opens inside that bot, wherever the link came from.
-      const { tab, ...options } = session.bots_target || (session.agent_id || session.forge ? sessionTarget(session, id) : { tab: 'chat', sessionId: id });
-      await switchTab(tab, options);
-      history.replaceState(null, '', '/');
-      return true;
-    } catch (_) { return false; }
+    const route = parseRoute(url, location.origin);
+    if (route.foreign) return false;
+    if (hasLeaveGuard() && !await canLeaveView()) return false;
+    await openRoute(route, { history: 'push' });
+    return true;
   };
   navigator.serviceWorker?.addEventListener('message', event => {
     if (event.data?.type === 'kairos:open-chat') openNotificationChat(event.data.url);
@@ -766,34 +994,39 @@ async function startApp() {
       window.jarvis.screenGrab.replyQuickDraft(draft.requestId, { ok: false, error: error.message });
     }
   });
-  // A design link: #/library/designs/<id>, or the older #/design/<id>; both open in Library > Designs.
-  const DESIGN_LINK = /^#\/(?:design|library\/designs)\/([a-f0-9]{12})$/;
-  const designLink = DESIGN_LINK.exec(location.hash);
-  const STUDIO_LINK = /^#\/studio(?:\/([a-f0-9]{12}))?$/;
-  const openStudioLink = async match => {
-    if (customViewUrls.studio) await switchTab('studio', { videoId: match[1] });
-    else {
-      document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'tool-store', category: 'Tabs', query: 'Studio' } }));
-    }
-  };
+  // An old hash link followed inside the page (#/library/makes/<id>, #/library/designs/<id>, #/design/<id>, #/studio/<id>):
+  // it opens like any address, which writes its new address in place of the hash.
   window.addEventListener('hashchange', () => {
-    const studio = STUDIO_LINK.exec(location.hash);
-    if (studio) { openStudioLink(studio); return; }
-    const match = DESIGN_LINK.exec(location.hash);
-    if (match && !(activeTab === 'library' && document.querySelector(`.design-page[data-design-id="${match[1]}"]`))) {
-      switchTab('library', { section: 'designs', designId: match[1] });
-    }
+    const route = parseRoute(location.href, location.origin);
+    if (route.kind === 'legacy' && location.hash) openRoute(route, { history: 'replace' }).catch(error => console.error('Link failed', error));
   });
-  if (chatWindow) await switchTab('chat', chatWindow);
-  else if (STUDIO_LINK.test(location.hash)) await openStudioLink(STUDIO_LINK.exec(location.hash));
-  else if (designLink) await switchTab('library', { section: 'designs', designId: designLink[1] });
-  else if (!await openNotificationChat(location.href)) {
-    const launch = new URL(location.href).searchParams;
-    const target = launch.get('newchat') === '1' ? 'chat' : launch.get('view');
-    await switchTab(['chat', 'home', 'library', 'notes', 'tasks', 'calendar'].includes(target)
-      ? target : homeTabFor(appMode), { mobileNew: launch.get('newchat') === '1' });
-    // A chat or bot link that could not open falls back here; drop it too, or every reload retries it.
-    if (['newchat', 'view', 'chat', 'agent'].some(key => launch.has(key))) history.replaceState(null, '', '/');
+  // Back, Forward and Settings' address (router.js), then the page this window was opened on.
+  initRouter({
+    open: (tab, options = {}, { history = 'none' } = {}) => switchTabNow(tab, { ...options, navHistory: history }),
+    openSettings: section => openSettings({ section: section || undefined }),
+    closeSettings: () => {
+      if (document.documentElement.dataset.view === 'settings') return 'rerender';   // the phone's Settings page
+      settingsModule?.closeSettings?.();
+      return null;
+    },
+    hasGuard: hasLeaveGuard, canLeave: canLeaveView, note: text => toast(text), allowed: pageAllowed, refusal: pageRefusal,
+  }, { singleChatWindow: !!chatWindow });
+  // This window's open tabs, per account (tabSwitcher.js). A popped-out chat window has none.
+  tabsAccount = identity?.username || 'local';
+  const restored = !chatWindow && tabsEnabled() ? initTabs({ account: tabsAccount, open: openAddress }) : null;
+  if (!chatWindow && tabsEnabled()) {
+    installTabKeys();
+    // The tabs drawn (T1 strip or T3 count and shelf, windowTabStrip.js) and Ctrl+L's Go to box (goToBox.js).
+    installGoTo({ openSettings: section => openSettings({ section }) });
+    installTabStrip({ goTo: openGoTo });
+  }
+  // A popped-out chat window shows its one chat as before (no lookup, no redirect); its address is the chat's own.
+  if (chatWindow) await switchTab('chat', { ...chatWindow, navHistory: 'replace' });
+  else {
+    // Another account's last page (a restart after that account's session ended) is not reopened for this one.
+    setAddressAccount(tabsAccount);
+    const start = startRoute();
+    await openRoute(openedOnAnotherAccountsPage(start) ? parseRoute('/', location.origin) : start, { history: 'replace', restored });
   }
 }
 

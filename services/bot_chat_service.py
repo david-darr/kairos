@@ -326,6 +326,15 @@ def turn_ended(sid: str, run: dict) -> None:
         store.terminal(sid, generation, pause=pause)
     except KeyError:
         return
+    # The incident feed's two other turn failures (services/bot_incidents.py), sent before the turn's own event so the
+    # ledger files the more exact kind: a turn a watchdog stopped for going quiet, and one that could not begin.
+    refused = run.get("_could_not_start")
+    if refused:
+        events.emit("bot.turn.could_not_start", refused, level="warn", agent_id=bot_id, session_id=sid, owner=owner,
+                    turn_id=generation, run_id=run.get("runId"))
+    elif run.get("_stalled"):
+        events.emit("bot.turn.stalled", "The model went quiet, so the turn was stopped.", level="warn",
+                    agent_id=bot_id, session_id=sid, owner=owner, turn_id=generation, run_id=run.get("runId"))
     kind = {"done": "bot.turn_done", "failed": "bot.turn_failed", "stopped": "bot.turn_stopped"}.get(status)
     if kind:
         events.emit(kind, f"Bot turn {status}", level="warn" if status == "failed" else "info",
@@ -572,12 +581,31 @@ _HIDDEN_KEYS = ("tool_rounds", "sent", "image_attachment_ids")
 _TYPED_ROWS = ("handoff", "fd_card", "bot_created")
 
 
+def _with_media_fields(items: list) -> list:
+    """A sent file's `name` and `mime` beside its stored `filename` and `url`, so a
+    page draws a picture, video or audio file as a playable tile (the type comes from the
+    name; the files are still served only through the chat's own routes)."""
+    from pathlib import PurePath
+    from core import chat_artifacts
+    result = []
+    for item in items:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        name = item.get("name") or item.get("filename") or ""
+        mime = item.get("mime") or chat_artifacts.MEDIA_MIMES.get(PurePath(name).suffix.lower())
+        result.append({**item, "name": name, **({"mime": mime} if mime else {})})
+    return result
+
+
 def client_message(row: dict, owner: str, versions: dict | None = None) -> dict:
     message = {key: value for key, value in row.items() if key not in _HIDDEN_KEYS}
     # Rows other services post with a `type` (a handoff, a front-desk card, a bot made from the chat) draw as that kind.
     if not message.get("kind") and row.get("type") in _TYPED_ROWS:
         message["kind"] = row["type"]
     message["id"] = row.get("bot_message_id")
+    if row.get("attachments"):
+        message["attachments"] = _with_media_fields(row["attachments"])
     message["reply_to"] = row.get("reply_to_id")
     message["reactions"] = reaction_list(row.get("reactions"), owner)
     if versions and row.get("bot_message_id") in versions:
@@ -870,7 +898,7 @@ def _search_worker(owner: str, q: str, bot_id: str | None, sid: str | None, limi
     needle = q.lower()
     with _SEARCH_SLOTS:
         with sstore.transaction() as conn:
-            clauses, args = ["s.agent_id IS NOT NULL", "m.role IN ('user','assistant')",
+            clauses, args = ["s.agent_id IS NOT NULL", "s.trashed_at IS NULL", "m.role IN ('user','assistant')",
                              "instr(lower(m.content), ?) > 0"], [needle]
             if bot_id:
                 clauses.append("s.agent_id = ?")

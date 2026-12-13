@@ -94,7 +94,7 @@ export function sizeFor(info, w, h) {
 }
 const boardUrl = (id, slug, extra = '') => `/api/designs/${encodeURIComponent(id)}/boards/${encodeURIComponent(slug)}/render${extra}`;
 
-export function mountDesignCanvas(host, { designId, compact = false, onSelection = null, onComments = null, onOpenChat = null, onLoaded = null } = {}) {
+export function mountDesignCanvas(host, { designId, compact = false, onSelection = null, onComments = null, onOpenChat = null, onLoaded = null, onState = null } = {}) {
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   let design = null, comments = [], versions = [], renderAvailable = false;
@@ -123,17 +123,20 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
   for (const [id, label] of [['tokens', 'Tokens'], ['versions', 'Versions'], ['comments', 'Comments']]) {
     panelBtns[id] = el('button', { type: 'button', class: 'btn quiet', text: label, 'aria-pressed': 'false', 'aria-controls': `design-panel-${designId}`, onclick: () => togglePanel(id) });
   }
-  const exportBtn = el('button', { type: 'button', class: 'btn quiet', text: 'Export', 'aria-haspopup': 'menu', onclick: () => openExport(exportBtn) });
+  const exportBtn = el('button', { type: 'button', class: 'btn quiet design-export-btn', text: 'Export', 'aria-haspopup': 'menu', onclick: () => openExport(exportBtn) });
   const addBtn = el('button', { type: 'button', class: 'btn quiet', text: 'Add board', 'aria-haspopup': 'menu', onclick: () => addBoard(addBtn) });
   // Designs made before formats keep their sizes until the person fits them (core/design_formats.py infer).
   const fitFormatBtn = el('button', { type: 'button', class: 'btn quiet design-fit-format', text: 'Fit to format', hidden: true, 'aria-haspopup': 'menu',
     title: 'Put boards made before formats into their nearest natural size', onclick: () => fitFormatMenu(fitFormatBtn) });
   const systemNode = el('span', { class: 'design-system-name meta', text: '' });
   const viewBtn = el('button', { type: 'button', class: 'btn quiet design-view-toggle', text: 'Canvas', onclick: () => { chosenView = true; setView(view === 'list' ? 'canvas' : 'list'); } });
+  // In the Makes pane's narrow width the toolbar keeps one row: these go into a More menu (CSS, makes-pane.css, hides them there).
+  for (const node of [addBtn, fitFormatBtn, fitBtn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments]) node.classList.add('design-secondary');
+  const moreBtn = el('button', { type: 'button', class: 'btn quiet design-more-btn', text: 'More', 'aria-haspopup': 'menu', onclick: () => openMore(moreBtn) });
   const toolbar = el('div', { class: 'design-toolbar', role: 'toolbar', 'aria-label': 'Design tools' }, [
     el('div', { class: 'design-toolbar-start' }, [titleNode, systemNode]),
     modeGroup,
-    el('div', { class: 'design-toolbar-end' }, [addBtn, fitFormatBtn, fitBtn, zoomOut, zoomLabel, zoomIn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments, exportBtn, viewBtn]),
+    el('div', { class: 'design-toolbar-end' }, [addBtn, fitFormatBtn, fitBtn, zoomOut, zoomLabel, zoomIn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments, exportBtn, moreBtn, viewBtn]),
   ]);
   const banner = el('div', { class: 'design-banner', role: 'status', hidden: true });
   const world = el('div', { class: 'design-world' });
@@ -160,6 +163,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     build();
     if (first) { view === 'list' ? paintList() : requestAnimationFrame(() => fitAll(false)); onLoaded?.(data); }
     if (panel.dataset.kind) renderPanel(panel.dataset.kind);
+    onState?.();
     return data;
   }
   const openComments = () => comments.filter(c => c.status !== 'resolved');
@@ -240,9 +244,18 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     return node;
   }
 
+  // A phone's floating pills show the zoom and which view is up (makesPane.js createMakesPhoneBar): told when either changes.
+  let viewKey = '';
+  function viewChanged() {
+    const key = `${view}:${Math.round(zoom * 100)}`;
+    if (key === viewKey) return;
+    viewKey = key;
+    queueMicrotask(() => root.dispatchEvent(new CustomEvent('design-view', { bubbles: true })));
+  }
   function applyTransform() {
     world.style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    viewChanged();
     root.style.setProperty('--design-zoom', zoom);
     // Below these zooms a label would be under 8px (row labels) or 7px (titles) on screen.
     root.dataset.zoomTier = zoom < 0.06 ? 'tiny' : zoom < 0.08 ? 'small' : 'normal';
@@ -456,6 +469,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     for (const [name, node] of boardNodes) node.wrap.classList.toggle('selected', name === slug);
     focusBtn.disabled = !order().length;
     if (slug) status.textContent = `${manifest().boards[slug]?.title} selected`;
+    onState?.();
   }
 
   // -- keyboard ----------------------------------------------------------------
@@ -495,6 +509,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     popover.hidden = true;
     broadcast();
     schedule();
+    onState?.();
   }
   const viewerMode = () => ({ pan: 'browse', select: 'select', comment: 'comment', text: 'text' })[mode];
   function post(win, message) { try { win.postMessage(message, '*'); } catch { /* A frame that is gone. */ } }
@@ -627,6 +642,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
         comments.push(comment); popover.hidden = true; sheet?.close?.(); paintPins(); broadcast();
         panelBtns.comments.textContent = `Comments (${openComments().length})`;
         if (panel.dataset.kind === 'comments') renderPanel('comments');
+        onState?.();
         toast('Comment pinned', 'success');
       } catch { save.disabled = false; }
     };
@@ -725,26 +741,36 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     viewBtn.textContent = view === 'list' ? 'Canvas' : 'Boards';
     viewBtn.setAttribute('aria-label', view === 'list' ? 'Show the pan and zoom canvas' : 'Show the board list');
     if (view === 'list') paintList(); else requestAnimationFrame(() => { fitAll(false); });
+    viewChanged();
   }
   function paintList() {
     if (!design) return;
     const data = manifest();
+    releaseListPreviews();
     list.replaceChildren(...order().map((slug, n) => {
       const info = data.boards[slug];
       const preview_ = el('div', { class: 'design-list-preview', 'data-frame': info.frame, style: `aspect-ratio:${info.w} / ${Math.min(info.h, info.w * 2.2)}` });
       if (renderAvailable && !preview) {
         const img = el('img', { alt: '', loading: 'lazy', src: `/api/designs/${designId}/boards/${slug}/thumb?k=${stamp.get(slug) || 0}` });
-        img.addEventListener('error', () => img.replaceWith(liveThumb(slug, info, preview_)));
+        img.addEventListener('error', () => { if (img.isConnected) img.replaceWith(liveThumb(slug, info, preview_)); });
         preview_.append(img);
       } else preview_.append(liveThumb(slug, info, preview_));
       return el('button', { type: 'button', class: 'design-list-card', role: 'listitem', 'aria-label': `Open ${info.title}`, onclick: () => openFocus(slug) }, [
         preview_, el('span', { class: 'design-list-label' }, [el('strong', { text: `${n + 1}. ${info.title}` }), el('span', { class: 'meta', text: sizeText(info) })])]);
     }));
   }
+  // The list's live previews (the fallback when there are no thumbnails): each has a size watcher and a frame registration, let go of
+  // when the list is drawn again or the canvas closes, so a repaint does not leave the old frames and watchers behind.
+  const listPreviews = new Set();
+  function releaseListPreviews() {
+    for (const { frame, watcher } of listPreviews) { watcher.disconnect(); if (frame.contentWindow) frames.delete(frame.contentWindow); }
+    listPreviews.clear();
+  }
   function liveThumb(slug, info, holder) {
     const frame = el('iframe', { sandbox: 'allow-scripts', title: `Preview ${info.title}`, tabindex: '-1', loading: 'lazy', src: src(slug), style: `width:${info.w}px;height:${info.h}px` });
     const scale = () => { const w = holder.getBoundingClientRect().width; if (w) frame.style.transform = `scale(${w / info.w})`; };
-    new ResizeObserver(scale).observe(holder); requestAnimationFrame(scale);
+    const watcher = new ResizeObserver(scale); watcher.observe(holder); requestAnimationFrame(scale);
+    listPreviews.add({ frame, watcher });
     frame.addEventListener('load', () => frames.set(frame.contentWindow, slug));
     return frame;
   }
@@ -756,7 +782,8 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
       sheet?.close?.();
       sheetContent = el('div', { class: 'design-panel design-panel-sheet' }); panel.dataset.kind = kind; renderPanel(kind, sheetContent);
       sheet = openMobileSheet({ title: { tokens: 'Tokens', versions: 'Versions', comments: 'Comments' }[kind], content: sheetContent, fullHeight: kind !== 'tokens',
-        onClose: () => { delete panel.dataset.kind; sheet = null; sheetContent = null; } });
+        onClose: () => { delete panel.dataset.kind; sheet = null; sheetContent = null; onState?.(); } });
+      onState?.();
       return;
     }
     const open = !force && panel.dataset.kind === kind ? null : kind;
@@ -765,6 +792,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     if (open) { panel.dataset.kind = open; renderPanel(open); } else delete panel.dataset.kind;
     root.classList.toggle('design-panel-open', !!open);
     schedule();
+    onState?.();
   }
   function renderPanel(kind, target = sheetContent || panel) {
     if (kind === 'tokens') tokensPanel(target);
@@ -833,8 +861,12 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     });
     target.replaceChildren(el('h3', { text: 'Versions' }), el('p', { class: 'meta', text: 'Every change is a version. Restoring adds a new one, so nothing is lost. Naming a version keeps it.' }), ...rows);
   }
+  // The newest request wins: a version that loads after a later step or Back to current is dropped.
+  let previewTicket = 0;
   async function previewVersion(n) {
+    const ticket = ++previewTicket;
     const entry = await api(`/api/designs/${designId}/versions/${n}`);
+    if (ticket !== previewTicket) return;
     preview = { n, manifest: { ...design, ...entry.manifest } };
     banner.hidden = false;
     banner.replaceChildren(el('span', { text: `Previewing version ${n}, read only.` }),
@@ -842,8 +874,9 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
       el('button', { type: 'button', class: 'btn primary', text: 'Back to current', onclick: endPreview }));
     setMode('pan'); build(); updateLive();
     if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel);
+    onState?.();
   }
-  function endPreview() { preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); }
+  function endPreview() { previewTicket++; preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); onState?.(); }
   async function restore(n) {
     try { await api(`/api/designs/${designId}/versions/${n}/restore`, { method: 'POST' }); toast(`Restored version ${n} as a new version`, 'success'); preview = null; banner.hidden = true; await reloadAll(); }
     catch { /* api shows it. */ }
@@ -920,16 +953,32 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     paintPins(); broadcast();
     panelBtns.comments.textContent = openComments().length ? `Comments (${openComments().length})` : 'Comments';
     if (panel.dataset.kind === 'comments') renderPanel('comments');
+    onState?.();
+  }
+
+  // The toolbar's secondary buttons as one menu (the narrow Makes pane).
+  function openMore(anchor) {
+    const items = [['Add board', () => addBoard(anchor)]];
+    if (!fitFormatBtn.hidden) items.push(['Fit to format', () => fitFormatMenu(anchor)]);
+    items.push(['Fit all boards', () => fitAll()], ['Focus', () => openFocus(selected || order()[0])],
+      ...['tokens', 'versions', 'comments'].map(id => [panelBtns[id].textContent, () => togglePanel(id)]));
+    const menu = el('div', { class: 'design-menu design-more-menu', role: 'menu', 'aria-label': 'More design tools' }, items.map(([text, run]) =>
+      el('button', { type: 'button', role: 'menuitem', class: 'design-menu-item', text, onclick: () => { menu.remove(); run(); } })));
+    showMenu(menu, anchor);
   }
 
   // -- export and add ---------------------------------------------------------------
   // PowerPoint is editable (native text, shapes, pictures, charts) unless the person wants exact pictures;
   // Word is for document boards and needs no desktop app (core/design_export.py).
-  function openExport(anchor) {
+  function exportItems() {
     const hasDocument = order().some(slug => design.boards[slug]?.format === 'document');
     const items = [['html', 'HTML zip (opens offline)', true], ['png', 'PNG images', renderAvailable], ['pdf', 'PDF', renderAvailable],
       ['pptx', 'PowerPoint (editable)', renderAvailable], ['pptx-pictures', 'PowerPoint (exact picture slides)', renderAvailable]];
     if (hasDocument) items.push(['docx', 'Word (document boards)', true]);
+    return { items, hasDocument };
+  }
+  function openExport(anchor) {
+    const { items, hasDocument } = exportItems();
     const keepFonts = el('input', { type: 'checkbox', class: 'design-keep-fonts' });
     const menu = el('div', { class: 'design-menu design-export-menu', role: 'menu', 'aria-label': 'Export' }, items.map(([format, label, ok]) =>
       el('button', { type: 'button', role: 'menuitem', class: 'design-menu-item', 'data-export': format, text: label, disabled: !ok,
@@ -1025,11 +1074,22 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
       toast(result.message?.replace(/^Version \d+: /, '') || 'Fitted to format', 'success');
     } catch { /* api shows the error. */ }
   }
+  // The menu sits in the canvas under its own toolbar button. From a button outside the canvas (the Makes pane's header Export) it is fixed
+  // to the window under that button instead, kept inside the window, with its own scroll if the window is short.
   function showMenu(menu, anchor) {
     root.querySelectorAll('.design-menu').forEach(m => m.remove());
+    document.querySelectorAll('body > .design-menu').forEach(m => m.remove());
     const r = anchor.getBoundingClientRect(), base = root.getBoundingClientRect();
-    menu.style.top = `${r.bottom - base.top + 4}px`; menu.style.left = `${Math.max(8, Math.min(r.left - base.left, base.width - 260))}px`;
-    root.append(menu); menu.querySelector('button:not([disabled])')?.focus();
+    if (root.contains(anchor)) {
+      menu.style.top = `${r.bottom - base.top + 4}px`; menu.style.left = `${Math.max(8, Math.min(r.left - base.left, base.width - 260))}px`;
+      root.append(menu);
+    } else {
+      const top = Math.min(r.bottom + 4, innerHeight - 120);
+      Object.assign(menu.style, { position: 'fixed', zIndex: '1500', top: `${top}px`, left: `${Math.max(8, Math.min(r.right - 260, innerWidth - 268))}px`,
+        maxHeight: `${innerHeight - top - 8}px`, overflowY: 'auto' });
+      document.body.append(menu);
+    }
+    menu.querySelector('button:not([disabled])')?.focus();
     const off = e => { if (!menu.contains(e.target) && e.target !== anchor) { menu.remove(); document.removeEventListener('pointerdown', off, true); } };
     document.addEventListener('pointerdown', off, true);
     menu.addEventListener('keydown', e => { if (e.key === 'Escape') { menu.remove(); anchor.focus(); } });
@@ -1050,7 +1110,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
   async function reloadAll() { await load(); reloadBoards(order()); }
   document.addEventListener('kairos:design-changed', async event => {
     const packet = event.detail || {};
-    if (packet.designId !== designId || signal.aborted) return;
+    if (packet.designId !== designId || signal.aborted || packet.listChanged) return;  // listChanged: the design joined or left a chat's list; nothing to redraw
     // A measured height (fit-height): positions only, nothing to announce or reload.
     if (packet.quiet) { await load(); return; }
     await load();
@@ -1079,13 +1139,22 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     root, ready,
     get design() { return design; },
     reload: reloadAll,
-    fit: fitAll, zoomTo, zoomToBoard, openFocus, closeFocus, setMode, setView, togglePanel, addBoard: () => addBoard(addBtn), fitFormat,
+    // The Makes pane's header drives these (2026-11-25): its Export button, the board its Code view shows, and its version stepper.
+    openExport: anchor => openExport(anchor),
+    // A phone lists these in its Share and export sheet (makesPane.js openMakesSheet, 2026-12-07).
+    exportChoices: () => (design ? exportItems().items.map(([format, label, ok]) => ({ format, label, ok })) : []), exportAs,
+    commentCount: () => openComments().length,
+    board: () => (selected && manifest()?.boards?.[selected] ? selected : order()[0] || null),
+    previewVersion, endPreview, previewState: () => preview?.n || null,
+    fit: fitAll, zoomTo, zoomToBoard, openFocus, closeFocus, setMode, setView, togglePanel, addBoard: anchor => addBoard(anchor || addBtn), fitFormat,
     fitBoards: slugs => { fitRect(bounds(slugs), 48, false); autoFit = false; },
-    state: () => ({ zoom, tx, ty, mode, view, selected, focus: focus?.slug || null, live: Number(root.dataset.live || 0), preview: preview?.n || null }),
+    state: () => ({ zoom, tx, ty, mode, view, selected, focus: focus?.slug || null, live: Number(root.dataset.live || 0), preview: preview?.n || null, panel: panel.dataset.kind || null }),
+    // The Library tab's header (libraryDesign.js) draws its own Add board, Fit to format and Export: these open the same menus.
+    fitFormatMenu: anchor => fitFormatMenu(anchor), canFitFormat: () => !fitFormatBtn.hidden, hasDocumentBoard: () => exportItems().hasDocument,
     clearSelection: () => clearPicked(false),
     // Unsaved here: token knobs not yet saved, or a comment being written.
     hasUnsaved: () => tokenDraft.size > 0 || (!popover.hidden && !!popover.querySelector('textarea')?.value.trim()),
-    dispose() { lifetime.abort(); resize.disconnect(); closeFocus(true); sheet?.close?.(); cancelAnimationFrame(liveFrame); cancelAnimationFrame(paintFrame); root.remove(); },
+    dispose() { document.querySelectorAll('body > .design-menu').forEach(m => m.remove()); lifetime.abort(); resize.disconnect(); closeFocus(true); sheet?.close?.(); cancelAnimationFrame(liveFrame); cancelAnimationFrame(paintFrame); releaseListPreviews(); root.remove(); },
   };
   root.designCanvas = controller;  // For the UI checks (scripts/ui-smoke.cjs) and devtools.
   return controller;

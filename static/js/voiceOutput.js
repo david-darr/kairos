@@ -129,7 +129,7 @@ export function isSpeechOutputSupported() {
 // machine has none - only Microsoft David and Zira (en-US), plus Mark exposed
 // to Chromium - so the preference below is aspirational until an English (UK)
 // voice pack is installed, at which point it is selected automatically with no
-// further change here. See the Settings > Speech panel, which says as much
+// further change here. See the Settings > Models and voice > Speech and voice panel, which says as much
 // rather than silently offering a choice that cannot be honoured.
 const VOICE_KEY = 'jarvis:speech-voice';
 

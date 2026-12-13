@@ -1,0 +1,15 @@
+{
+  "name": "kairos-forms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Receives the kairos-agents.com contact and demo forms and emails them to the site owner (Cloudflare Worker, no runtime dependencies).",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --experimental-test-isolation=none --test test/*.test.js",
+    "check": "wrangler deploy --dry-run --outdir .wrangler/dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

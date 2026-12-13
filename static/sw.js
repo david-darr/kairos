@@ -103,6 +103,18 @@ self.addEventListener('push', event => {
   })());
 });
 
+// The server paths that are never an app page, read once from the one list (core/app_pages.py reads it too); null when
+// it cannot be read, and then only "/" counts as the app.
+let reservedList = null;
+async function reservedPrefixes() {
+  if (reservedList) return reservedList;
+  try {
+    const list = (await (await fetch('/static/reserved-paths.json', { credentials: 'same-origin' })).json()).prefixes;
+    if (Array.isArray(list) && list.every(item => typeof item === 'string' && item.startsWith('/'))) reservedList = list;
+  } catch { /* offline or blocked */ }
+  return reservedList;
+}
+
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
@@ -115,8 +127,13 @@ self.addEventListener('notificationclick', event => {
     // Answer, or a tap on the banner: open Kairos on the deep link, which answers the ring once (ringHost.js).
     const url = chatUrl(event.notification.data?.url);
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const reserved = await reservedPrefixes();
     for (const client of windows) {
-      if (new URL(client.url).origin === self.location.origin && new URL(client.url).pathname === '/') {
+      // Any open page of the app (every page has its own address now: /calendar, /chats/<id>), but not a popped-out
+      // chat window or a server page such as the usage overlay (the one list: static/reserved-paths.json).
+      const at = new URL(client.url);
+      const page = reserved ? !reserved.some(prefix => at.pathname === prefix || at.pathname.startsWith(prefix + '/')) : at.pathname === '/';
+      if (at.origin === self.location.origin && at.searchParams.get('window') !== 'chat' && page) {
         client.postMessage({ type: 'kairos:open-chat', url });
         await client.focus();
         return;

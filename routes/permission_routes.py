@@ -12,8 +12,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import cli_access, permissions
-from core.middleware import require_user
+from fastapi.responses import JSONResponse
+
+from core import approval_confirm, cli_access, permissions, phone_devices
+from core.middleware import phone_device, require_forge_unlock_here, require_user
 from services import chat_live
 
 router = APIRouter(prefix="/api/permissions", tags=["permissions"])
@@ -22,6 +24,8 @@ router = APIRouter(prefix="/api/permissions", tags=["permissions"])
 class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     choice: Annotated[str, Field(min_length=1, max_length=40)]
+    # The one-time code a paired device sends back to confirm a standing approval (core/approval_confirm.py).
+    confirm: str | None = Field(default=None, max_length=32)
 
 
 @router.get("")
@@ -37,7 +41,7 @@ async def list_permissions(user: str = Depends(require_user)) -> dict:
 
 
 @router.post("/{request_id}/answer")
-async def answer(request_id: str, body: Answer, request: Request, user: str = Depends(require_user)) -> dict:
+async def answer(request_id: str, body: Answer, request: Request, user: str = Depends(require_user)):
     # A request id is server-made and lives only while something is waiting on
     # it, so a stale or invented id answers nothing.
     pending = permissions.pending_request(request_id)
@@ -47,15 +51,41 @@ async def answer(request_id: str, body: Answer, request: Request, user: str = De
         raise HTTPException(404, "request not found")
     if pending and pending.tool == "creative_tools" and pending.arguments.get("account_owner") != user:
         raise HTTPException(403, "Only this creative account's owner can approve the request.")
-    if pending and pending.surface.startswith("chat:"):
+    if pending and pending.background:
+        # Work nobody watched asks its owner only (a plain task, a chat's background turn): no other admin answers
+        # it (review S3, 2026-12-02).
+        if pending.owner != user:
+            raise HTTPException(404, "request not found")
+    elif pending and pending.surface.startswith("chat:"):
         from services.chat_live import require_session
-        require_session(pending.surface.removeprefix("chat:"), user)
+        if require_session(pending.surface.removeprefix("chat:"), user).get("forge"):
+            require_forge_unlock_here(request)   # a Forge session's tool call, on the public address
+    elif pending and pending.surface.startswith("chat-app:"):
+        from core.auth import auth_manager
+        from services import chat_workspace
+        try:
+            if not auth_manager.is_admin(user):
+                raise KeyError("request not found")
+            chat_workspace.owned(pending.surface.removeprefix("chat-app:"), user)
+        except KeyError as error:
+            raise HTTPException(404, "request not found") from error
     elif pending:
         from core.auth import auth_manager
         if not auth_manager.is_admin(user):
             raise HTTPException(404, "request not found")
+        if pending.surface.startswith("forge"):
+            require_forge_unlock_here(request)   # Forge's git push and merge, its apps (forge-git:, forge-app:)
     behavior = next((c["behavior"] for c in (pending.choices if pending else []) if c["id"] == body.choice), None)
-    if not permissions.answer(request_id, body.choice, user):
+    device = phone_device(request) if pending else None
+    scope = next((c.get("scope") for c in (pending.choices if pending else []) if c["id"] == body.choice), None)
+    if device is not None and approval_confirm.needs_confirmation(scope):
+        # A standing approval from a paired device is sent twice, the second time with the code the first one returned.
+        if not approval_confirm.redeem(device["id"], request_id, body.choice, body.confirm):
+            code = approval_confirm.issue(device["id"], request_id, body.choice)
+            return JSONResponse({"detail": "This approval lasts beyond this one request. Send the same answer again with the "
+                                           "confirm code to make it.", "code": "confirm_required", "confirm": code},
+                                status_code=428, headers={"Cache-Control": "no-store"})
+    if not permissions.answer(request_id, body.choice, user, via="device" if device is not None else None):
         raise HTTPException(409, "That request is no longer waiting for an answer.")
     if behavior:
         permissions._card_settle(request_id, "allowed" if behavior == "allow" else "denied",
@@ -78,11 +108,13 @@ class Response(BaseModel):
 
 
 @router.post("/{request_id}/respond")
-async def respond(request_id: str, body: Response, user: str = Depends(require_user)) -> dict:
+async def respond(request_id: str, body: Response, user: str = Depends(require_user), request: Request = None) -> dict:
     from core.auth import SINGLE_USER, auth_manager
     missing = "That question is no longer waiting for an answer."
     pending = permissions.pending_request(request_id)
     if not pending or pending.kind != "question" or not pending.surface.startswith("chat:"):
+        raise HTTPException(404, missing)
+    if pending.background and pending.owner != user:   # a background turn's question is its owner's (review S3)
         raise HTTPException(404, missing)
     session = chat_live.chat_service.session_manager.get_session(pending.surface.removeprefix("chat:"))
     if not session:
@@ -92,6 +124,8 @@ async def respond(request_id: str, body: Response, user: str = Depends(require_u
         raise HTTPException(404, missing)
     if session.get("forge") and not auth_manager.is_admin(user):
         raise HTTPException(404, missing)
+    if session.get("forge") and request is not None:
+        require_forge_unlock_here(request)
     error = permissions.respond(request_id, answers=body.answers, skip=body.skip, user=user)
     if error:
         raise HTTPException(409, error)

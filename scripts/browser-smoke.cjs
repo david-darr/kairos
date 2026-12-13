@@ -24,7 +24,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '..');
-app.setPath('userData', path.join(root, 'data', 'browser-smoke-profile'));
+// Per run, and free ports (2026-12-10): two runs side by side (Electron test slots) share neither.
+const { perRunDir, freePortsSync } = require('./run-isolation.cjs');
+app.setPath('userData', perRunDir(path.join(root, 'data', 'browser-smoke-profile'), { removeAtExit: true }));
+const [BACKEND_PORT, BROWSE_PORT, PROXY_PORT] = freePortsSync(3);
 const sideBrowser = require(path.join(root, 'electron', 'browser.js'));
 
 const failures = [];
@@ -38,7 +41,7 @@ async function check(name, fn) {
 
 // Stands in for the backend the app itself talks to — the privileged origin
 // the pane must never reach.
-const BACKEND_PORT = 8477;
+// (BACKEND_PORT, at the top.)
 const BACKEND_ORIGIN = `http://127.0.0.1:${BACKEND_PORT}`;
 
 const server = http.createServer((req, res) => {
@@ -74,9 +77,8 @@ process.on('unhandledRejection', (error) => {
 // checks wait on mock pages and start Python too.)
 setTimeout(() => finish(1, 'FAIL: timed out before finishing.'), process.argv.includes('--live') ? 300000 : 240000).unref();
 
-// Pages for the Browse checks, on their own port.
-const BROWSE_PORT = 8478;
-const PROXY_PORT = 8479; // stands in for the egress proxy, a reserved port
+// Pages for the Browse checks, on their own port (BROWSE_PORT). PROXY_PORT stands in for the egress proxy, a reserved
+// port nothing listens on. Both picked at the top.
 const browseServer = http.createServer((req, res) => {
   const page = (body) => { res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><title>${req.url}</title>${body}`); };
   if (req.url === '/ad.js') { res.setHeader('Content-Type', 'text/javascript'); res.end('window.adLoaded = true;'); return; }
@@ -467,6 +469,12 @@ async function browseIpcChecks(win) {
 app.whenReady().then(async () => {
   console.log(`Runtime: Electron ${process.versions.electron}, Chromium ${process.versions.chrome}`);
   if (process.argv.includes('--verify-failure')) { finish(1, 'EXPECTED FAILURE: exit-code verification'); return; }
+  if (process.argv.includes('--windows-only')) {
+    const host = new BrowserWindow({ show: false, width: 1200, height: 800 });
+    await require('./browse-window-checks.cjs')({ check, root, host });
+    finish(failures.length ? 1 : 0, failures.length ? failures.join('\n') : `PASS: ${checksRun} Browse window checks.`);
+    return;
+  }
   await new Promise(resolve => server.listen(BACKEND_PORT, '127.0.0.1', resolve));
 
   await check('opens original-message links externally with URL validation', async () => {
@@ -681,6 +689,7 @@ app.whenReady().then(async () => {
   // hermetic rule: a local fixture server behind host-rule names.
   await browseChecks(win);
   await browseIpcChecks(win);
+  await require('./browse-window-checks.cjs')({ check, root, host: win });
 
   // -- Content Studio's Prepare post fill and page-read analytics, on local mock pages (scripts/studio-prepare-checks.cjs).
   await require('./studio-prepare-checks.cjs')({ check, assert, root, BrowserWindow, session });

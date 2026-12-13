@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 
-module.exports = async function checkAppearance({ js, win, waitFor, capture, base, delay }) {
+module.exports = async function checkAppearance({ js, win, waitFor, capture, base, delay, navigate }) {
   const open = async () => {
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden) .settings-nav, #view-content.settings-mobile-page .settings-nav')");
@@ -18,7 +18,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   // Keep every visible card row congruent at the reviewed desktop and phone sizes.
   for (const [width, height] of [[900, 800], [1280, 800], [1440, 900], [1920, 1080], [390, 844]]) {
     win.setContentSize(width, height); await delay(250);
-    for (const mode of ['default', 'color', 'image', 'shader', 'glass', 'animated']) {
+    for (const mode of ['night', 'default', 'color', 'image', 'shader', 'glass', 'animated']) {
       await set({ mode }); await delay(250);
       const failures = await js(`(() => {
         const failures = [], panel = document.querySelector('.appearance-panel');
@@ -44,7 +44,18 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
     }
   }
   win.setContentSize(1440, 900); await delay(250); await set({ mode: 'default' });
-  assert.deepEqual(await js("[...document.querySelectorAll('.appearance-mode')].map(n => n.dataset.mode)"), ['default', 'color', 'image', 'shader', 'glass', 'animated']);
+  assert.deepEqual(await js("[...document.querySelectorAll('.appearance-mode')].map(n => n.dataset.mode)"), ['night', 'default', 'color', 'image', 'shader', 'glass', 'animated']);
+  // Night (2026-11-16): the iPhone's warm dark, fixed values from kairos-theme.css, not derived.
+  await set({ mode: 'night' });
+  assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase()"), '#1b1612', 'Night ground');
+  assert.equal(await js("document.documentElement.style.getPropertyValue('--bg')"), '', 'Night leaves its tokens to the stylesheet');
+  assert.equal(await js("getComputedStyle(document.documentElement).colorScheme"), 'dark');
+  await capture('appearance-night');
+  await js("document.querySelector(\".settings-titlebar-btn[title='Close']\")?.click()");
+  await js("import('/static/js/app.js').then(m=>m.switchTab('home'))"); await delay(900);
+  await capture('appearance-night-home');
+  await open();
+  await set({ mode: 'default' });
   // Chat messages (desktop redesign): Plain by default, Cards on request, on the root for the chat CSS.
   assert.equal(await js("document.documentElement.dataset.chatMessages"), 'plain');
   await js("document.querySelector('.appearance-chat-style[data-chat-messages=cards]').click()");
@@ -170,15 +181,25 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   assert.equal(await js("document.querySelector('.appearance-preview-copy strong').textContent"), 'Not more time. The right time.');
   await js("document.querySelector('[data-mode=color]').click()");
   await set({ mode: 'color', color: '#23302e' });
-  assert.equal(await js("getComputedStyle(document.querySelector('#sidebar')).backgroundColor"), 'rgb(29, 39, 38)');
+  // 2026-11-17: the sidebar is glass in every look (David's choice), so a Color theme's "slightly darker" shade is the
+  // glass colour (62% over a blur) instead of a solid fill; the derived shade itself is still checked.
+  assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim()"), 'rgb(29, 39, 38)');
+  assert.ok(await js("getComputedStyle(document.querySelector('#sidebar')).backdropFilter.includes('blur') && getComputedStyle(document.querySelector('#sidebar')).backgroundColor !== 'rgb(29, 39, 38)'"), 'the Color sidebar is glass');
   // Light colors switch foregrounds, including the independently darker rail.
   await set({ color: '#e6dfd1' });
+  await new Promise(r => setTimeout(r, 450));  // the sidebar's rows fade their colour (.18s); measure once they have settled
   const contrast = await js(`(() => {
-    const c = getComputedStyle(document.querySelector('#sidebar'));
+    const c = getComputedStyle(document.querySelector('#sidebar')), root = getComputedStyle(document.documentElement);
     const l = s => s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
-    const a=l(c.backgroundColor), b=l(c.color); return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    // The glass colour is the derived sidebar shade; contrast is measured against it, for the text, the dim and the faint ink.
+    // The Color sidebar shows 62% of its shade over the base, so measure against that composite.
+    const P = t => t.match(/[0-9.]+/g).slice(0,3).map(Number), sb = P(root.getPropertyValue('--sidebar-bg')), base = P(root.getPropertyValue('--bg'));
+    const shown = sb.map((v, i) => .62 * v + .38 * base[i]);
+    const bg = l('rgb(' + shown.join(',') + ')'), ratio = s => { const x = l(s); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
+    const dim = document.querySelector('#sidebar .rd-primary .nav-item'), faint = document.querySelector('#sidebar .nav-group-label');
+    return Math.min(ratio(c.color), ratio(getComputedStyle(dim).color), ratio(getComputedStyle(faint).color));
   })()`);
-  assert.ok(contrast >= 4.5, 'Light sidebar text stays readable');
+  assert.ok(contrast >= 4.5, 'Light sidebar text stays readable: ' + contrast);
   await capture('appearance-light');
 
   // Custom halftone pictures (Build spec, 2026-10-08): Home, New chat
@@ -223,6 +244,9 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   };
   await setHalftoneSlot('home', '#2f6cc2');
   assert.ok(await js(`${halftoneCardSel('home')}.querySelector('img').src.startsWith('blob:')`), 'Home thumbnail shows the custom picture');
+  // Home's banner paints behind the phone's launch page; desktop Home has none (2026-11-17).
+  win.setContentSize(390, 844); await delay(500);
+  await navigate('home');
   await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
   const customBanner = await waitForBannerChange('');
   // Clicking the thumbnail moves the focus point (default centre) and the banner redraws from it.
@@ -237,6 +261,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await waitFor(`${halftoneResetSel('home')}.hidden`);
   assert.ok(await js("!document.querySelector('.dashboard-core').dataset.halftoneSrc.startsWith('blob:')"), 'Reset restores the default picture');
   await waitForBannerChange(focusedBanner);
+  win.setContentSize(1440, 900); await delay(300);
   // Wrong type and over-size pictures are refused; the saved picture is untouched.
   await setHalftoneSlot('home', '#2f6cc2');
   assert.match(await js("import('/static/js/appearance.js').then(m=>m.setHalftoneImage('home', new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'}))).then(()=>'',e=>e.message)"), /PNG/);
@@ -407,12 +432,15 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await set({ tint: .35 });
   await capture('appearance-image-settings');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).mode, 'image'); assert.equal((await state()).hasImage, true, 'Image survives reload');
   // A different signed-in user on this device receives their own preferences.
   await js("import('/static/js/appearance.js').then(m=>m.initAppearance('Other fixture user'))");
-  assert.equal((await state()).mode, 'default'); assert.equal((await state()).hasImage, false);
+  assert.equal((await state()).mode, 'night', 'A new user starts in Night'); assert.equal((await state()).hasImage, false);
   await js("import('/static/js/appearance.js').then(m=>m.initAppearance('Alex'))");
+  // That user's preferences go again: appearance-migration-checks.cjs reads this device's one appearance key, and the order
+  // localStorage lists two in is not fixed (2026-12-09: it picked this user's on one branch and failed).
+  await js("localStorage.removeItem('jarvis:appearance:v1:Other fixture user'); true");
   assert.equal((await state()).hasImage, true);
   await open();
   // Invalid images are rejected without discarding the saved image.
@@ -433,7 +461,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   })()`), 'done');
   assert.equal((await state()).hasImage, true, 'Concurrent image writes leave an image in memory');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, true, 'Concurrent image writes persist consistently');
   // A reset racing an in-flight write must win outright. If the write landed
   // after the delete, the image would come back on the next launch.
@@ -445,9 +473,9 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   })()`), 'done');
   assert.equal((await state()).hasImage, false, 'Reset wins the race in memory');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, false, 'Reset racing a write does not resurrect the image');
-  assert.equal((await state()).mode, 'default');
+  assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await open();
   await set({ mode: 'shader' });
   win.setContentSize(390, 844); await delay(100);
@@ -457,11 +485,11 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await capture('appearance-mobile');
   await js("import('/static/js/appearance.js').then(m=>m.resetAppearance())");
   assert.equal((await state()).hasImage, false);
-  assert.equal((await state()).mode, 'default');
+  assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, false, 'Reset removes persisted image');
-  // The halftone slot cards at phone width (mode is back to Kairos default,
+  // The halftone slot cards at phone width (mode is back to Night, the default,
   // which shows them): the window is already narrow here, with nothing left
   // that depends on real screen coordinates (the CDP mouse drag is done).
   await open();

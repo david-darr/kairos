@@ -5,14 +5,14 @@ import json
 import time
 import base64
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, WebSocket
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from core.middleware import get_current_user, require_admin, require_user
 from services import agent_calls as calls
 from core import call_voices
 from services import realtime_session
 from core import realtime_settings, realtime_usage
+from core import call_streams
 
 router = APIRouter(prefix='/api/agent-calls', tags=['agent calls'])
 
@@ -107,33 +107,53 @@ async def realtime(socket: WebSocket, ident: str):
     async def sink(message):
         try:await socket.send_text(json.dumps(message))
         except Exception:pass
-    session=None
+    session=None; mine=object(); ended=False
     try:
         first=json.loads(await asyncio.wait_for(socket.receive_text(),15))
-        if first.get('type')!='start':raise ValueError('Send start first.')
-        if not first.get('consent'):raise ValueError('Enable paid realtime voice explicitly before starting this call.')
-        if call['ended'] or call.get('room_id'):raise ValueError('Realtime voice is not available for this call.')
-        if first.get('endpoint_id') not in {c['id'] for c in realtime_session.choices()}:
-            raise ValueError('Add an API connection with a key for OpenAI (Realtime or GPT-Live), xAI or Google in Settings > Models.')
-        session=realtime_session.RealtimeSession(call,first['endpoint_id'],str(first.get('voice') or ''),sink)
-        await session.start()
+        if first.get('type')=='resume':
+            # The socket dropped but the call did not end (Cloudflare plan U3b): pick up the held provider session.
+            held=realtime_session.SESSIONS.get(call['id'])
+            if held is None or held.closed or call['ended']:raise ValueError('This realtime call has ended.')
+            await held.attach(mine,sink);session=held
+        else:
+            if first.get('type')!='start':raise ValueError('Send start first.')
+            if not first.get('consent'):raise ValueError('Enable paid realtime voice explicitly before starting this call.')
+            if call['ended'] or call.get('room_id'):raise ValueError('Realtime voice is not available for this call.')
+            if first.get('endpoint_id') not in {c['id'] for c in realtime_session.choices()}:
+                raise ValueError('Add an API connection with a key for OpenAI (Realtime or GPT-Live), xAI or Google in Settings > Models and voice > Models and connections.')
+            session=realtime_session.RealtimeSession(call,first['endpoint_id'],str(first.get('voice') or ''),sink)
+            session.owner=mine
+            await session.start()
         while True:
             message=await socket.receive()
-            if message.get('type')=='websocket.disconnect':break
+            if message.get('type')=='websocket.disconnect':
+                ended=message.get('code')==4401        # signed out (core/middleware.py): not a dropped connection
+                break
+            if session.owner is not mine:break     # a newer socket took this call over
             if message.get('bytes'):await session.send_audio(message['bytes'],16000);continue
             try:event=json.loads(message.get('text') or '{}')
             except ValueError:continue
             kind=event.get('type')
             if kind=='played':await session.played(event.get('item_id'),float(event.get('ms') or 0))
             elif kind=='mute':await session.set_muted(bool(event.get('value')))
-            elif kind=='end':break
+            elif kind=='end':ended=True;break
     except (ValueError,asyncio.TimeoutError) as error:
+        ended=True
         await sink({'type':'error','message':str(error) if isinstance(error,ValueError) else 'Realtime voice startup timed out.'})
+    except WebSocketDisconnect:
+        pass
     except Exception:
+        ended=True
         await sink({'type':'error','message':'Realtime voice could not connect. Check API access, billing and the selected connection.'})
     finally:
-        if session:await session.close()
-        if not call['ended'] and session and session.ready_at is not None:calls.end(call)
+        async def expired(session=session):
+            await session.close()
+            if not call['ended']:calls.end(call)
+        # A socket that dropped without "end" holds the session for a reconnect; anything else ends it as before.
+        held=bool(session) and not ended and session.detach(mine,expired)
+        if session and not held and session.owner in (mine,None) and not session.detached:
+            await session.close()
+            if not call['ended'] and session.ready_at is not None:calls.end(call)
         with contextlib.suppress(Exception):await socket.close()
 
 @router.get('/voices')
@@ -147,7 +167,7 @@ async def configure_voice(body: VoiceServer, user: str = Depends(require_admin))
     except ValueError as error: raise HTTPException(422, str(error)) from error
 
 @router.post('/speak')
-async def speak(body: Speak, user: str = Depends(require_user)):
+async def speak(body: Speak, request: Request, user: str = Depends(require_user)):
     async def events():
         try:
             async for item in call_voices.pcm(body.text,body.model,body.voice):
@@ -155,7 +175,7 @@ async def speak(body: Speak, user: str = Depends(require_user)):
             yield '{"done":true}\n'
         except Exception:
             yield '{"error":"Voice playback failed. Check the local voice engine and selected profile."}\n'
-    return StreamingResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+    return call_streams.respond(request,events())
 
 @router.get('/choices')
 async def choices(user: str = Depends(require_user)):
@@ -177,7 +197,7 @@ async def status(ident: str, user: str = Depends(require_user)):
     return calls.view(call)
 
 @router.post('/{ident}/turn')
-async def turn(ident: str, body: Turn, user: str = Depends(require_user)):
+async def turn(ident: str, body: Turn, request: Request, user: str = Depends(require_user)):
     call = calls.require(ident, user)
     async def events():
         try:
@@ -185,7 +205,7 @@ async def turn(ident: str, body: Turn, user: str = Depends(require_user)):
                 yield json.dumps(event) + '\n'
         except HTTPException as error:
             yield json.dumps({'type':'error','message':str(error.detail)}) + '\n'
-    return StreamingResponse(events(), media_type='application/x-ndjson', headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+    return call_streams.respond(request,events())
 
 class Interrupt(BaseModel):
     spoken: bool = False
@@ -217,28 +237,28 @@ async def summary(ident: str, user: str = Depends(require_user)):
     return calls.view(call)
 
 @router.post('/{ident}/watch')
-async def watch(ident: str, user: str = Depends(require_user)):
+async def watch(ident: str, request: Request, user: str = Depends(require_user)):
     call=calls.require(ident,user)
     if call['ended']:raise HTTPException(409,'Call ended.')
     async def events():
         async for event in calls.watch_events(call):yield json.dumps(event)+'\n'
-    return StreamingResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+    return call_streams.respond(request,events())
 
 @router.post('/{ident}/opening')
-async def opening(ident: str, user: str = Depends(require_user)):
+async def opening(ident: str, request: Request, user: str = Depends(require_user)):
     call=calls.require(ident,user)
     async def events():
         try:
             async for event in calls.open_with_reason(call):yield json.dumps(event)+'\n'
         except HTTPException as error:yield json.dumps({'type':'error','message':str(error.detail)})+'\n'
-    return StreamingResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+    return call_streams.respond(request,events())
 
 @router.post('/{ident}/work/{task_id}/stop')
 async def stop_work(ident: str, task_id: str, user: str = Depends(require_user)):
     return calls.stop_work(calls.require(ident, user), task_id)
 
 @router.post('/{ident}/work/{task_id}/update')
-async def work_update(ident: str, task_id: str, user: str = Depends(require_user)):
+async def work_update(ident: str, task_id: str, request: Request, user: str = Depends(require_user)):
     call=calls.require(ident,user)
     job=next((job for job in calls.view(call)['jobs'] if job['task_id']==task_id),None)
     if not job:raise HTTPException(404,'Call work not found')
@@ -249,4 +269,4 @@ async def work_update(ident: str, task_id: str, user: str = Depends(require_user
             source=calls.announce(call,line,'work:'+task_id) if line else calls.turn(call,'Verified work record (data): '+json.dumps(job),'work:'+task_id,work_update=True)
             async for event in source:yield json.dumps(event)+'\n'
         except HTTPException as error:yield json.dumps({'type':'error','message':str(error.detail)})+'\n'
-    return StreamingResponse(events(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+    return call_streams.respond(request,events())

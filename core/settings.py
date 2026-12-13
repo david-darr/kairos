@@ -43,6 +43,14 @@ DEFAULTS: dict[str, Any] = {
     # Compact a local/API chat near a full context window before its next
     # message (roadmap phase 3, 2026-10-05; services/chat_service.py).
     "auto_compact": True,
+    "auto_compact_tokens": None,
+    # How an ordinary chat's replies are written (chat workspace unit A1, 2026-12-03; core/system_prompt.py REPLY_STYLE):
+    # "direct" (the default) leads with the answer and does not narrate steps, "detailed" leaves that block out. Per account.
+    "chat_reply_style": "direct",
+    # Which model a chat that is designing runs on (2026-12-04; core/design_turns.py): "strongest" (the default) moves
+    # it to the connection's strongest model at high effort unless the person picked a model for the chat; "chat"
+    # leaves the chat's own model alone. Per account.
+    "design_model": "chat",
     # A local/API chat on any window gets the core tools and finds the rest
     # through the tool search (2026-10-28): the whole list resent every turn
     # was about 11,000 tokens. Off restores the full list on a large window.
@@ -94,7 +102,7 @@ DEFAULTS: dict[str, Any] = {
     # writes it any more; "When a bot calls you" reads and sets Reach me's first call way.
     "ring_preference": "app",
     # Where native push for paired iPhones is sent: the Kairos push relay's address (core/phone_push.py). None:
-    # no phone push is queued or sent. Set in Settings > Remote Access by an admin; this whole Kairos shares it.
+    # no phone push is queued or sent. Set in Settings > Connections > Remote access by an admin; this whole Kairos shares it.
     "phone_push_relay_url": None,
 }
 
@@ -147,8 +155,8 @@ def update_settings(**fields) -> dict:
 # The first admin keeps them in the install's settings.json, as before. Everything else is "This Kairos".
 ACCOUNT_KEYS = {"vault_dir", "auto_enabled_builtins", "seeded_skills", "seeded_skill_hashes",
                 "vault_pins", "vault_daily_folder", "vault_daily_template", "forge_root", "design_default_look",
-                "onboarding_complete", "auto_compact", "helper_endpoint_id", "computer_steps_days",
-                "ring_preference"}
+                "onboarding_complete", "auto_compact", "auto_compact_tokens", "helper_endpoint_id", "computer_steps_days",
+                "ring_preference", "chat_reply_style", "design_model"}
 
 
 def _account_file(account_id=None) -> str:

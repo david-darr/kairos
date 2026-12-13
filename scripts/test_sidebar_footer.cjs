@@ -22,7 +22,7 @@ class Element {
     refreshSwitcher() {}, addAccount() {}, signOutAll() {}, leaveAccount() {},
   });
   const source = fs.readFileSync(require('node:path').join(__dirname, '../static/js/app.js'), 'utf8');
-  const start = source.indexOf('async function buildSidebarFooter()');
+  const start = source.indexOf('async function buildSidebarFooter(');
   const end = source.indexOf('// Shared by the sidebar gear', start);
   vm.runInContext(source.slice(start, end), context);
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -34,5 +34,10 @@ class Element {
     assert.equal(footer.children.length, 1, 'rebuild replaces the previous row');
     assert.ok(footer.children[0].children.some(node => node.className === 'sidebar-settings-btn'), 'Settings survives each rebuild');
   }
+  // Since 2b2e2e7b a layout rebuild passes the identity it already knows: the footer draws without asking the server.
+  resolveAuth = null;
+  await context.buildSidebarFooter({ username: 'local', auth_enabled: false });
+  assert.equal(resolveAuth, null, 'a known identity does not ask /api/auth/status');
+  assert.ok(footer.children[0].children.some(node => node.className === 'sidebar-settings-btn'), 'Settings drawn from the known identity');
   console.log('PASS: sidebar Settings remains available through deferred auth and repeated footer rebuilds');
 })().catch(error => { console.error(error); process.exitCode = 1; });

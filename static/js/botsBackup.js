@@ -2,6 +2,7 @@ import { api, el } from './api.js';
 import { Button, loadBotsCss } from './botsUi.js';
 import { request, uploadFile, download } from './botsTemplates.js';
 import { canRestore, failure, plural } from './botsPackageModel.js';
+import { requestRecentAuth } from './recentAuth.js';
 
 export function mountScout(host, { signal, showImport }) {
   let destroyed = false;
@@ -33,7 +34,12 @@ export function mount(host, ctx = {}) {
   const confirm = el('input', { type: 'text', 'aria-label': 'Type REPLACE', placeholder: 'REPLACE', autocomplete: 'off' });
   const status = el('p', { role: 'status' }), preview = el('div');
   const work = async (button, fn) => { button.disabled = true; try { await fn(); } catch (e) { if (!signal.aborted) status.textContent = failure(e); } finally { if (!destroyed) validate(); } };
-  const save = Button({ label: 'Download encrypted backup', onClick: () => work(save, async () => { await download('/backups/export', { password: password.value }, signal, 'workspace.kbackup'); if (!signal.aborted) status.textContent = 'Backup downloaded. Keep the password separately.'; }) });
+  const save = Button({ label: 'Download encrypted backup', onClick: () => work(save, async () => {
+    const headers = await requestRecentAuth('Download workspace backup', { localBackup: true });
+    if (!headers || signal.aborted) return;
+    await download('/backups/export', { password: password.value }, signal, 'workspace.kbackup', headers);
+    if (!signal.aborted) status.textContent = 'Backup downloaded. Keep the password separately.';
+  }) });
   const inspect = Button({ label: 'Preview backup', onClick: () => work(inspect, async () => {
     if (!file.files[0]?.name.toLowerCase().endsWith('.kbackup')) throw new Error('Choose a .kbackup file.');
     const data = await uploadFile('/backups/preview', file.files[0], signal, password.value); if (signal.aborted) return;
@@ -41,7 +47,9 @@ export function mount(host, ctx = {}) {
     status.textContent = 'Preview only. Restore replaces this workspace and pauses all automation.';
   }) });
   const restore = Button({ label: 'Replace workspace', variant: 'danger', onClick: () => work(restore, async () => {
-    const result = await request('/backups/restore', { upload_id: uploadId, password: password.value, confirm: confirm.value }, signal);
+    const headers = await requestRecentAuth('Restore workspace backup', { localBackup: true });
+    if (!headers || signal.aborted) return;
+    const result = await request('/backups/restore', { upload_id: uploadId, password: password.value, confirm: confirm.value }, signal, headers);
     if (signal.aborted) return;
     status.textContent = result.restart_required ? 'Restore is staged. Restart Kairos to apply it. Automation will stay paused.' : 'Restore staged.'; uploadId = ''; password.value = ''; confirm.value = '';
   }) });

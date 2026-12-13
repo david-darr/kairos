@@ -3,7 +3,7 @@
 Kokoro's ONNX model returns audio only (no durations), so a spoken line's words have no times of their own. This
 finds them by forced alignment of the line's own cached WAV against its script, with the speech engine Kairos already
 ships for dictation: whisper.cpp through pywhispercpp (core/speech.py), on this computer, with the ggml model the
-person already downloaded in Settings > Speech. Nothing is installed or downloaded here.
+person already downloaded in Settings > Models and voice > Speech and voice. Nothing is installed or downloaded here.
 
 How, part by part (each caption part is spoken on its own, so a part's first word starts with the part):
 1. whisper.cpp transcribes the part with token timestamps, one word a segment (max_len 1, split on words). No prompt
@@ -68,7 +68,7 @@ def available() -> tuple[bool, str]:
         return False, "speech recognition is not available in this build"
     name, _ = model_path()
     if not name:
-        return False, "no speech model is downloaded (Settings > Speech)"
+        return False, "no speech model is downloaded (Settings > Models and voice > Speech and voice)"
     return True, name
 
 

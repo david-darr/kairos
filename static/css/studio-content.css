@@ -93,8 +93,13 @@
   .sc-board { grid-template-columns: 1fr; }
   .sc-actions > .btn, .sc-alert > .btn, .sc-bar > .btn { flex: 1 1 auto; }
   .sc-dialog-panel input, .sc-dialog-panel select, .sc-dialog-panel textarea, .sc-dialog-panel .btn { min-height: 44px; }
-  .sc .set-row-control > select, .sc .set-row-control > input:not([type=file]) { min-height: 44px; }
+  /* Specific enough to beat redesign-settings.css's 40px field (.kairos-redesign .set-row-control > input:not(...)×4),
+     which left the analytics weight inputs and the report's Upload CSV at 40px on a phone (2026-12-02). */
+  .kairos-redesign .sc .set-row-control > :is(select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])) { min-height: 44px; }
   .sc [data-youtube] .set-row-control > select { width: 100%; }
+  /* A style or character card's tools (Edit, Duplicate, Export, Share, Delete) go under its name and wrap. */
+  .sc :is(.sc-style-pack, .sc-character, .sc-trash) > .set-section-head { flex-direction: column; align-items: stretch; }
+  .sc :is(.sc-style-pack, .sc-character, .sc-trash) .set-section-actions { flex-wrap: wrap; flex-shrink: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .sc * { transition: none; animation: none; } }
 
@@ -211,7 +216,7 @@
 /* The channel dashboard: a rail of channels and libraries beside the scope's header, tabs and cards. */
 .sc-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 24px; align-items: start; }
 .sc-main { min-width: 0; }
-.sc-rail { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-panel-solid); max-height: calc(100vh - 120px); overflow-y: auto; scrollbar-width: thin; }
+.sc-rail { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-panel-solid); max-height: calc(100vh - 120px); overflow-y: auto; }
 .sc-rail-top, .sc-rail-lower { display: grid; gap: 2px; }
 .sc-rail-lower { border-top: 1px solid var(--border); padding-top: 8px; }
 .sc-rail-heading { margin: 10px 10px 4px; font-size: 11px; font-weight: 550; letter-spacing: .05em; text-transform: uppercase; color: var(--text-faint); overflow-wrap: anywhere; }

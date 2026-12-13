@@ -8,11 +8,11 @@ Nothing returned ever holds a saved secret: servers show header and variable nam
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import integrations, mcp_oauth
-from core.middleware import local_api_base, require_admin, require_user
+from core import integrations, mcp_oauth, phone_devices
+from core.middleware import local_api_base, phone_device, require_admin, require_user
 from services import (bot_connections, bot_highlevel, bot_keys, bot_logins, bot_mcp_config, bot_onepassword,
                       bot_setup_import)
 from services.bot_connections import ConnectionError_
@@ -79,6 +79,9 @@ class ImportBody(Body):
     mcp: list[dict] = Field(default_factory=list, max_length=100)
     skills: list[dict] = Field(default_factory=list, max_length=100)
     bot_id: Optional[str] = Field(None, max_length=32)
+    confirm: list[dict] = Field(default_factory=list, max_length=100)   # local commands the person read and confirmed
+    # One of the person's own Claude or ChatGPT sign-ins to import from (core/cli_sign_ins.py); none: the usual places.
+    sign_in: Optional[str] = Field(None, pattern=r"^(first|[0-9a-f]{10})$")
 
 
 class SettingsBody(Body):
@@ -144,17 +147,31 @@ async def list_mcp():
             "defaults": {"call_timeout_minutes": integrations.DEFAULT_CALL_MINUTES, "result_budget": integrations.DEFAULT_RESULT_BUDGET}}
 
 
+def _desktop_only_for_local_commands(request: Request, fields: dict, item_id: Optional[str] = None) -> None:
+    """A paired phone never adds, changes or starts a local-command server (core/phone_devices.local_command_server)."""
+    if phone_device(request) is None:
+        return
+    stored = integrations.get_integration(item_id) if item_id else None
+    if phone_devices.local_command_server(fields.get("transport"), fields.get("command"), fields.get("args"), stored):
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
+
+
 @router.post("/mcp")
-async def add_mcp(body: McpBody):
-    return guarded(lambda: bot_mcp_config.save(body.model_dump(exclude_unset=True)))
+async def add_mcp(body: McpBody, request: Request):
+    fields = body.model_dump(exclude_unset=True)
+    _desktop_only_for_local_commands(request, fields)
+    return guarded(lambda: bot_mcp_config.save(fields))
 
 
 @router.patch("/mcp/{item_id}")
-async def edit_mcp(item_id: str, body: McpBody):
+async def edit_mcp(item_id: str, body: McpBody, request: Request):
     fields = body.model_dump(exclude_unset=True)
-    # A switch alone must not need the rest of the form.
+    # A switch alone must not need the rest of the form. Switching off is open to a phone; switching on a local command is not.
     if set(fields) == {"enabled"} and isinstance(fields["enabled"], bool):
+        if fields["enabled"]:
+            _desktop_only_for_local_commands(request, {}, item_id)
         return guarded(lambda: bot_mcp_config.set_enabled(item_id, fields["enabled"]))
+    _desktop_only_for_local_commands(request, fields, item_id)
     return guarded(lambda: bot_mcp_config.save(fields, item_id))
 
 
@@ -281,13 +298,16 @@ async def remove_login(login_id: str):
 # -- setup import and settings -------------------------------------------------------------------
 
 @router.get("/setup-import", dependencies=[Depends(require_admin)])
-async def preview_import():
-    return await _off_thread(bot_setup_import.scan)
+async def preview_import(sign_in: Optional[str] = Query(None, pattern=r"^(first|[0-9a-f]{10})$")):
+    return await _off_thread(lambda: bot_setup_import.scan(sign_in=sign_in))
 
 
 @router.post("/setup-import", dependencies=[Depends(require_admin)])
-async def apply_import(body: ImportBody):
-    return await _off_thread(lambda: bot_setup_import.apply({"mcp": body.mcp, "skills": body.skills}, bot_id=body.bot_id))
+async def apply_import(body: ImportBody, request: Request):
+    if body.mcp and phone_device(request) is not None:  # imported servers are local commands as often as not
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
+    return await _off_thread(lambda: bot_setup_import.apply({"mcp": body.mcp, "skills": body.skills, "confirm": body.confirm},
+                                                                     bot_id=body.bot_id, sign_in=body.sign_in))
 
 
 async def _off_thread(call):

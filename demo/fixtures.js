@@ -27,6 +27,21 @@
     { id: 'fp1', name: 'Kairos garden', path: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\garden', added_at: now - 90000, last_opened_at: now - 600 },
     { id: 'fp2', name: 'Field notes', path: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\field-notes', added_at: now - 80000, last_opened_at: now - 8000 },
   ];
+  const kipLook = { version: 4, character: "ajar", shape: "round", color: "#B5C7A5", eyes: "round", glasses: "round", extra: "quill", texture: "flat" };
+  const kipState = () => (state.demoKip ||= { name: "Juniper", look: kipLook });
+  const kip = () => {
+    const k = kipState();
+    return { bot_id: "demo-kip", main_thread_id: "", name: k.name, named: true, display_name: k.name, subtitle: "Your Kip", look: k.look, avatar: k.look, picture: null,
+      status: "idle", needs_count: 0, unread: 0, last_check_at: null, onboarding: { step: "done", done_at: 1, mode: "existing", answered: { name: "named", look: "chosen" }, missing: [] } };
+  };
+  // Kip's access (K7), the daily loop (K9) and the running site (W5): the demo's own small copies. Every write stays in this page's memory.
+  const kipAccess = () => (state.demoKipAccess ||= { google: { configured: true, accounts: [{ id: "g1", address: "alex@example.com", read: { mail: true, calendar: true, files: true, contacts: false }, switches: { mail: true, calendar: true, files: false, contacts: false } }] },
+    microsoft: { configured: true, accounts: [] } });
+  const kipAccessRow = (provider, row) => ({ provider, ...row, error: null, unavailable: {} });
+  const kipDaily = () => (state.demoKipDaily ||= { enabled: true, morning_on: true, morning_time: "08:00", zone: "UTC", model_endpoint_id: null });
+  const kipDailyView = () => ({ ...kipDaily(), model: null, models: [{ id: "m1", name: "Synthetic fast model", kind: "api", model: "synthetic-fast" }, { id: "m2", name: "Synthetic strong model", kind: "api", model: "synthetic-strong" }],
+    cost_line: "Recent note turns averaged $0.0009 per priced turn." });
+  const chatApp = () => (state.chatApp ||= {});  // by chat id: { running, ready, command, started_at }
   const forgeSessions = state.forgeSessions ||= {
     fs1: { id: 'fs1', title: 'Tune the garden composer', created_at: now - 800, updated_at: now - 300, model_endpoint_id: 'm2',
       workspace_dir: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\garden-fp1\\composer-abc123',
@@ -217,12 +232,17 @@
   const mediaArtifacts = {
     'harbor.png': { kind: 'image', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAeAAAAFACAIAAADrqjgsAAAEkklEQVR42u3avbGyUBSG0Y1DKQQWYUQFxFZiTUZUQBlGFEMDjnNkdM6Gs1b8/cgbPLPl3u71fAQA+VxMACDQAAg0gEADINAAAg2AQAMg0AACDYBAAwg0AAINgEADCDQAAg0g0AAINIBAAyDQAAg0gEADINAAAg2AQAMg0AACDYBAAwg0AAININAACDQAAg0g0AAINIBAAyDQAAg0gEADINAAAg2AQAMINAACDYBAAwg0AAININAA1NebAJo1jFP5H16X2WICDdTPcclfl2yBBqpFufwfF2uBBup3+fP/qNQCDaToslILNHCANL/9SDIt0KDL2T+hUoffgwZ19mld0IDYeekh0MCJ7lCZDq84QJ09iwsakDOntAsa1NnTuaAB8XJKu6ABp6VTWqBBrTy1QAM65dkFGhTKAgINaJMdBBpUCWsINOiRTQQaUCLLCDRokH0EGgCBBuehlQQa0B1bCTQoDhYTaACBBhyDdhNoUBnrCTQAAg0OQGwo0AACDTifLSnQAAINOPrsKdAALmgABBp8H8eqAg0g0AAINPgmThPbCjSAQAMg0OA7uIUFGgCBBhBoAAQaAIGG8PMrOws0AAININAACDQAAg0g0AAINIBAAyDQAAINgEADINAAAg2AQAMINLDfusxGsLNAAwg0AAININAACDSEn19hYYEGEGgABBp8B6eVbQUaQKABEGjwTdyqAg2AQAMINOD7uD0FGgCBBkefJQUaAIEGp58NBRoAgQYHINYTaFAZuwk0AAINjkGLCTSgOLYSaNAdK4VXHAAINOCIto9AgwZZRqABJbKJQIMeWUOgAVWyg0AD2mQBgQaF8uwCDeiUpxZoUCvPey69CSB5s4ZxkmYXNKBfns4FDTR/SkuzCxoUzbO4oAGntDQLNMj0ETMtzeEVB3jj4dO6oIEs1Ut7TeuyQINSp3vpIc0CDeQ6qHVZoIFcpdZlgQb2d/PnsRZlgQb+1dOvki3HAg14X0z4PWgAgQZAoAEEGgCBBhBoAAQaAIEGEGgABBpAoAEQaAAEGkCgARBoAIEGQKABBBoAgQZAoAEEGgCBBhBoAAQaAIEGEGgABBpAoAEQaACBNgGAQAMg0AACDYBAAwg0AAINgEADCDQAAg0g0AAINAACDSDQAAg0gEADINAALequt7sVAFzQAAg0gEADINAAAg2AQAMg0AACDYBAAwg0AAINgEADCDQAAg0g0AAINIBAAyDQAAg0gEADINAAAg2AQAMg0AACDYBAAwg0AAININAACDQAAg0g0AAINIBAAyDQAAg0gEADINAAAg2AQAMINAACDYBAAwg0AAININAACDQAAg0g0AAINIBAAyDQAAg0gEADINAAAg2AQAMINAACDYBAAwg0AAININAACDQAAg0g0AAINIBAAyDQAAINgEADINAAAg2AQAMINAACDYBAAwg0AAININAACDSAQAMg0AAINIBAAyDQAAINgEADINAAAg2AQAMINAACDYBAAwg0AAININAACDSAQAMg0AAINIBAAyDQAAINgEADINAAAg2AQAMINAACDSDQAOSxAZe29KvciRV4AAAAAElFTkSuQmCC' },
     'skyline.png': { kind: 'image', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAoAAAAFoCAIAAABIUN0GAAAEuklEQVR42u3YsQ2AIBRFUTSMRe04VhSMQMFYDGZrTCxVMOe0di/5ucElbXsAAN61mgAABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYABBgABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAQYAAQYAAQYABAgAFAgAEAAQaA+cS7D60k65zl2o3ALNyv+8ULGAAQYAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgAEGAAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYABBgABBgABBgAECAAUCAAQABBgABBgAEGAAmEk3whFaSES5y7UbA/bpfvIABQIABQIABAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAUCAAQABBgABBgAEGAAEGAAQYAAQYABAgAFAgAFAgAEAAQYAAQYABBgABBgAEGAAEGAAQIABYAjRBAyolWSEi1y7EXC/f7pfL2AACH5BA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAMAAgwAAgwAAgwACDAACDAAIMAAIMAAgAADgAADAAIMAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAAwACDAACDAACDAAIMAAIMAAgwAAgwACAAAOAAAMAAgwAAgwAAgwACDAACDAAIMAAIMAAgAADgAADAAIMAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAAwACDAACDAACDAAIMAAIMAAgwAAgwACAAAOAAAMAAgwAAgwAAgwACDAACDAAIMAAIMAAgAADgAADAAIMAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAAwACDAACDAACDAAIMAAIMAAgwAAgwACAAAOAAAMAAgwAAgwACDAACDAACDAAIMAAIMAAgAADgAADAAIMAAIMAAgwAAgwAAgwACDAACDAAIAAA4AAAwACDAACDAAIMAB85gAaURXGLls+wgAAAABJRU5ErkJggg==' },
+    'fake.png': { kind: 'text', type: 'image/png', body: 'this is not a picture' },
     'clip.webm': { kind: 'video', type: 'video/webm', base64: 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAMBEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggLr7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDBXQYxMYXZmNjMuMS4xMDBEiYhAj0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WIIaaFbzp6xKucgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QF9eEA4JCwgWC6gTaagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/5zc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAwc3PZY8CLY8WIIaaFbzp6xKtnyKRFo4dFTkNPREVSRIeXTGF2YzYzLjEuMTAwIGxpYnZweC12cDlnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QTDngQCj5YEAAICCSYNCAAXwA1YAOCQcGEIAAIBvsQNAq7YAAH4d//8J748Eti5Lq+1Mdd0Jn5UXjVUkho+gQsfwdSSJtaUda68KF8NhoyWsJoXgjUx1i2tQAuNT853dZD+BMty2iYIeb9gAo5SBAGQAhgBAkpwASUAAAyAAAFj2AKOUgQDIAIYAQJKcAErAAAMgAABY9gCjlIEBLACGAECSnABJwAADIAAAWPYAo5SBAZAAhgBAkpwASKAAAyAAAFj2AKOUgQH0AIYAQJKcAEeAAAMgAABY9gCjlIECWACGAECSnABG4AADIAAAWPYAo5SBArwAhgBAkpwARkAAAyAAAFj2AKOUgQMgAIYAQJKcAEXAAAMgAABY9gCjlIEDhACGAECSnABFQAADIAAAWPYAHFO7a5G7j7OBALeK94EB8YIBtfCBAw==' },
     'tone.wav': { kind: 'audio', type: 'audio/wav', base64: 'UklGRsYMAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgATElTVBoAAABJTkZPSVNGVA0AAABMYXZmNjMuMS4xMDAAAGRhdGGADAAAgIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXo=' },
     'icon.svg': { kind: 'text', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" rx="12" fill="#815e1e"/><circle cx="40" cy="40" r="18" fill="#f4ead8"/></svg>' },
     'example.py': { kind: 'text', body: 'focus = "the work that matters"\nprint(focus)\n' },
   };
-  const mediaChatFiles = { '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa': 'harbor.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb': 'skyline.png', '/chat-files/cccccccccccccccccccccccc': 'reference.pdf' };
+  const mediaChatFiles = { '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa': 'harbor.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb': 'skyline.png', '/chat-files/cccccccccccccccccccccccc': 'reference.pdf',
+    // A video sent in a Bots chat (scripts/bots-chat-checks.cjs).
+    '/chat-files/dddddddddddddddddddddddd': 'clip.webm',
+    // A ".png" that is not a picture (scripts/bots-chat-checks.cjs).
+    '/chat-files/eeeeeeeeeeeeeeeeeeeeeeee': 'fake.png' };
   const artifactName = url => {
     const target = url.searchParams.get('url') || '';
     return target === sharedFileURL ? 'shared-notes.txt' : mediaChatFiles[target] || target.split('/').pop().replace(/^[a-f0-9]{12}_/, '');
@@ -237,6 +257,11 @@
     if (/^\/api\/computer\/steps\/[^/]+\/\d+\/(before|after|marker)\.jpg$/.test(url.pathname) && state.computerImage) {
       return { type: 'image/jpeg', base64: state.computerImage };
     }
+    // Kip's custom face (scripts/bots-kip-checks.cjs): a stored picture is served as a real image when a check asks for it.
+    if (state.kipPicture && /^\/api\/agents\/[^/]+\/avatar-image\/[0-9a-f]{32}$/.test(url.pathname)) return { type: 'image/png', base64: mediaArtifacts['harbor.png'].base64 };
+    // A chat workspace page's own picture (the Website view, 2026-12-05): site/img/logo.svg in s1's folder.
+    if (url.pathname === '/api/sessions/s1/workspace/preview-image') return url.searchParams.get('path') === 'site/img/logo.svg'
+      ? { type: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><rect width="22" height="22" rx="6" fill="#1f6feb"/><path d="M6 11h10" stroke="#fff" stroke-width="3"/></svg>' } : null;
     const chatImage = url.pathname.match(/^\/api\/chat\/images\/s1\/(mv-a|mv-b)$/);
     if (chatImage) return { type: 'image/png', base64: mediaArtifacts[chatImage[1] === 'mv-a' ? 'harbor.png' : 'skyline.png'].base64 };
     if (url.pathname === '/api/chat/artifacts/content') {
@@ -294,7 +319,7 @@
     const labels = { app: "In the Kairos app", telegram: "Telegram", discord: "Discord DM", whatsapp: "WhatsApp", imessage: "iMessage (BlueBubbles)", signal: "Signal", sms: "SMS text" };
     const callLabels = { phone: "Phone call", app: "Ring in the Kairos app", discord: "Discord voice channel", telegram: "Telegram voice message" };
     return { ...r, quiet_now: false,
-      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Channels).` })),
+      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connectors > Messaging).` })),
       call_channels: Object.entries(callLabels).map(([id, label]) => ({ id, label, ready: id === "app" || id === "telegram",
         detail: id === "app" ? "Rings any open Kairos window. On a phone it is a notification, not a call screen." : id === "telegram" ? "Sends a voice message in the bot's voice. Telegram bots cannot place calls." : "Not set up." })) };
   }
@@ -312,7 +337,226 @@
     }
     return undefined;
   }
+  // Settings > Safety (core/safety_controls.py): the kill switch and the blocked-recipient list, off and empty to start.
+  function safety() {
+    state.safety = state.safety || { kill_switch: { on: false }, all_accounts: { on: false }, blocked: [], blocked_all: [] };
+    const s = state.safety;
+    const held = s.all_accounts.on ? "An admin turned on the kill switch for every account." : s.kill_switch.on ? "The kill switch is on." : null;
+    return { ...s, held, is_admin: state.isAdmin !== false };
+  }
+  function safetyMutate(route, method, body) {
+    const s = (safety(), state.safety);
+    if (route === "/api/safety/kill-switch" && method === "POST") {
+      s[body.scope === "all" ? "all_accounts" : "kill_switch"] = body.on ? { on: true, at: Date.now() / 1000, by: "Alex" } : { on: false };
+      return { ...safety(), stopped: 0, denied: 0 };
+    }
+    if (route === "/api/safety/blocked" && method === "PUT") {
+      const cleaned = [];
+      for (const raw of body.entries || []) {
+        const value = String(raw).trim().toLowerCase();
+        if (!value) continue;
+        const entry = value.includes("@") && !value.startsWith("@") ? value : "@" + value.replace(/^@/, "");
+        if (!cleaned.includes(entry)) cleaned.push(entry);
+      }
+      s[body.scope === "all" ? "blocked_all" : "blocked"] = cleaned;
+      return safety();
+    }
+    return undefined;
+  }
+  // Settings > Connectors (2026-12-02): a connector's tools with Allowed / Ask / Off (routes/connectors_page_routes.py).
+  // The same default as core/connector_modes.py: a name opening with a looking verb is Allowed, anything else Ask.
+  function connectorTools(id) {
+    const READ = /^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)(?:[_-]|$)/i;
+    const modes = (state.connectorModes ||= {})[id] ||= {};
+    const names = ["search_pages", "get_page", "create_page", "delete_page"];
+    return { tools: names.map((name) => { const kind = READ.test(name) ? "read" : "write"; const fallback = kind === "read" ? "allow" : "ask";
+      return { name, description: `${name.replace(/_/g, " ")}.`, kind, default: fallback, mode: modes[name] || fallback, held: false }; }) };
+  }
+
+  // Settings > Models and connections: the profile's Claude and ChatGPT sign-ins (core/cli_sign_ins.py). Nothing
+  // signs in for real; `state.modelAccounts` starts with a second Claude sign-in, Work, and its connection.
+  function signIns() {
+    if (!state.signIns) {
+      state.signIns = [
+        { id: "first", kind: "claude", name: "Personal", first: true, endpoint_ids: ["m1"], signed_in: true, email: "alex@example.com", plan: "Max", organization: null },
+        { id: "first", kind: "codex", name: "First sign-in", first: true, endpoint_ids: ["m2"], signed_in: true, email: "alex@example.com", plan: "Plus", organization: null },
+      ];
+      state.signInDefaults = { claude: "first", codex: "first" };
+      if (state.modelAccounts) addSignIn("claude", state.modelAccountName || "Work", { signed_in: true, email: "alex@work.example", plan: "Team", organization: "Example Co" });
+    }
+    const rows = state.signIns.map((row) => ({ ...row, default: state.signInDefaults[row.kind] === row.id }));
+    return ["claude", "codex"].flatMap((kind) => rows.filter((r) => r.kind === kind).sort((a, b) => b.default - a.default));
+  }
+  function addSignIn(kind, name, extra = {}) {
+    const id = (state.signInNext = (state.signInNext || 0) + 1).toString(16).padStart(10, "a");
+    const endpoint = { id: "m-" + id, name: `${kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${name})`, model: "", kind: kind + "_cli",
+      mark: kind === "claude" ? "claude" : "openai", cli_sign_in: id };
+    state.setupConnections = (state.setupConnections || []).concat(endpoint);
+    const row = { id, kind, name, first: false, endpoint_ids: [endpoint.id], signed_in: false, email: null, plan: null, organization: null, ...extra };
+    state.signIns.push(row);
+    return row;
+  }
+  function signInNames() {
+    const names = {};
+    for (const row of signIns()) if (signIns().filter((r) => r.kind === row.kind).length > 1) for (const id of row.endpoint_ids) names[id] = row.name;
+    return names;
+  }
+  function signInMutate(route, method, body) {
+    signIns();
+    if (route === "/api/model-sign-ins" && method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name || state.signIns.some((r) => r.kind === body.kind && r.name.toLowerCase() === name.toLowerCase())) return { _status: 400, detail: "Another sign-in already has that name." };
+      return addSignIn(body.kind, name);
+    }
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)(?:\/([a-z-]+))?$/);
+    const row = match && state.signIns.find((r) => r.kind === match[1] && r.id === match[2]);
+    if (!row) return undefined;
+    const action = match[3];
+    if (!action && method === "PATCH") {
+      if (body.name) {
+        row.name = body.name;  // its connection takes the new name, as core/cli_sign_ins.py rename does
+        for (const c of state.setupConnections || []) if (row.endpoint_ids.includes(c.id)) c.name = `${row.kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${row.name})`;
+      }
+      if (body.default) state.signInDefaults[row.kind] = row.id;
+      return signIns().find((r) => r.kind === row.kind && r.id === row.id);
+    }
+    if (action === "sign-in") { row.pending = true; return { ok: true, message: "Finish signing in in the window that opened." }; }
+    if (action === "sign-out") { Object.assign(row, { signed_in: false, email: null, plan: null, organization: null }); return { ok: true, signed_in: false }; }
+    if (action === "remove" && !row.first) {
+      state.signIns = state.signIns.filter((r) => r !== row);
+      state.setupConnections = (state.setupConnections || []).filter((c) => !row.endpoint_ids.includes(c.id));
+      if (state.signInDefaults[row.kind] === row.id) state.signInDefaults[row.kind] = "first";
+      return { ok: true, removed_connections: row.endpoint_ids, folder_left: false };
+    }
+    return undefined;
+  }
+  function signInRead(route) {
+    if (route === "/api/model-sign-ins") return { sign_ins: signIns() };
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)\/(usage|wait)$/);
+    const row = match && (signIns(), state.signIns.find((r) => r.kind === match[1] && r.id === match[2]));
+    if (!row) return undefined;
+    if (match[3] === "wait") {
+      if (row.pending) Object.assign(row, { pending: false, signed_in: true, email: `alex+${row.name.toLowerCase().replace(/\W+/g, "")}@example.com`, plan: row.kind === "claude" ? "Pro" : "Plus" });
+      return { signed_in: row.signed_in };
+    }
+    const used = row.first ? [34, 61] : [12, 18];
+    return { provider: row.kind, status: "ok", note: "", stale: false, updated_at: Date.now() / 1000,
+      windows: [{ name: "5-hour", used_percent: used[0], resets_at: null }, { name: "Weekly", used_percent: used[1], resets_at: null }] };
+  }
+  // Microsoft 365 accounts (static/js/microsoftAccounts.js): a configured registration, a company account with reading and
+  // sending, and a university account whose tenant needs admin approval for the calendar and files.
+  function microsoftState() {
+    const on = (granted, offs = []) => Object.fromEntries(['mail_read', 'mail_write', 'mail_send', 'calendar_read', 'calendar_write', 'files_read', 'files_write']
+      .map(cap => [cap, { granted: granted.includes(cap), on: granted.includes(cap) && !offs.includes(cap) }]));
+    return state.microsoft ||= {
+      configured: true, client_id: '00000000-0000-4000-8000-00000000c1d0', tenant: 'common', redirect_uri: 'http://localhost/api/microsoft/oauth/callback',
+      defaultId: 'msa_company', blocked: [],
+      accounts: [
+        { id: 'msa_company', email: 'demo@company.example', name: 'Demo Person', kind: 'work', error: null, needs_admin: null,
+          switches: on(['mail_read', 'mail_send', 'mail_write', 'calendar_read', 'files_read'], ['mail_write']) },
+        { id: 'msa_school', email: 'demo@university.example', name: 'Demo Person', kind: 'work', error: null,
+          needs_admin: { code: 'AADSTS90094', capabilities: ['calendar_read', 'files_read'], message: "Needs admin approval: demo@university.example's organization lets only an administrator approve apps, so Kairos can't read the calendar, read OneDrive and SharePoint files yet (Microsoft code AADSTS90094). Ask its IT help desk to grant admin consent for your Kairos app registration, then connect again." },
+          switches: on(['mail_read']) },
+      ],
+    };
+  }
+  function microsoftStatus() {
+    const ms = microsoftState();
+    const accounts = ms.accounts.map(a => ({ ...a, default: a.id === (ms.accounts.some(x => x.id === ms.defaultId) ? ms.defaultId : ms.accounts[0]?.id) }));
+    return { configured: ms.configured, client_id: ms.client_id, tenant: ms.tenant, connected: accounts.length > 0, accounts, blocked: ms.blocked,
+      redirect_uri: ms.redirect_uri, capabilities: {} };
+  }
+  function microsoftMutate(route, method, body) {
+    const ms = microsoftState();
+    if (route === '/api/microsoft/app' && method === 'PUT') {
+      if (!/^[0-9a-f-]{36}$/i.test(body.client_id || '')) return { _status: 400, detail: "Enter the Application (client) ID from the app's Overview page in the Azure portal: a GUID like 1a2b3c4d-...." };
+      Object.assign(ms, { configured: true, client_id: body.client_id, tenant: body.tenant || 'common' });
+      return microsoftStatus();
+    }
+    if (route === '/api/microsoft/oauth/start') { ms.started = (ms.started || 0) + 1; return { url: 'https://login.microsoftonline.test/common/oauth2/v2.0/authorize?state=fixture' }; }
+    if (route === '/api/microsoft/device/start') return { id: 'dev_fixture', user_code: 'KAIR-0SDM', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 5 };
+    if (route === '/api/microsoft/accounts/default') { ms.defaultId = body.account; return microsoftStatus(); }
+    const sw = route.match(/^\/api\/microsoft\/accounts\/([^/]+)\/switch$/);
+    if (sw) {
+      const account = ms.accounts.find(a => a.id === sw[1]);
+      if (!account) return { _status: 404, detail: 'Unknown Microsoft account' };
+      const info = account.switches[body.capability];
+      if (body.enabled && !info.granted) return { url: 'https://login.microsoftonline.test/common/oauth2/v2.0/authorize?state=more' };
+      info.on = !!body.enabled;
+      return microsoftStatus();
+    }
+    const gone = route.match(/^\/api\/microsoft\/accounts\/([^/]+)$/);
+    if (gone && method === 'DELETE') { ms.accounts = ms.accounts.filter(a => a.id !== gone[1]); return microsoftStatus(); }
+    const note = route.match(/^\/api\/microsoft\/blocked\/([^/]+)$/);
+    if (note && method === 'DELETE') { ms.blocked = ms.blocked.filter(n => n.id !== note[1]); return microsoftStatus(); }
+    return undefined;
+  }
+  const chatAppStatus = id => { const a = chatApp()[id] || {};
+    return { session_id: id, fixture: true, running: !!a.running, ready: !!a.ready, ports: a.running ? [5173] : [], auto_reload: false, ...(a.command ? { command: a.command.replace("{port}", "5173"), port: 5173, url: a.running ? "http://127.0.0.1:5173/" : null, exit_code: a.running ? null : (a.exit_code ?? null), started_at: a.started_at || null } : {}),
+      ...(a.running ? { fixture_html: '<!doctype html><style>body{font:16px system-ui;background:#f5f0e5;padding:24px;color:#30251e}button{padding:10px}</style><h1>Capstone</h1><p>Your course site, running.</p><button>Enrol</button>' } : {}) }; };
   function mutate(route, method, body = {}, query = {}) {
+    // "Allow sign-in from other Kairos desktops" (routes/auth_routes.py): turning it on asks the password ("demo" here).
+    if (route === "/api/auth/account/desktop-sign-in" && method === "PUT") {
+      if (body.enabled && body.password !== "demo") return { _status: 401, detail: "Wrong password." };
+      state.desktopSignIn = !!body.enabled;
+      return { ok: true, desktop_sign_in: state.desktopSignIn, signed_out: body.enabled ? 0 : 1 };
+    }
+    if (route === "/api/settings/design-model" && method === "POST") { state.designModel = body.mode === "strongest" ? "strongest" : "chat"; return { ok: true, design_model: state.designModel }; }
+    if (route === "/api/front-desk/companion" && method === "POST") {
+      const k = kipState();
+      if (typeof body?.name === "string" && body.name.trim()) k.name = body.name.trim().slice(0, 40);
+      if (body?.look) k.look = { ...kipLook, ...body.look, version: 4, character: "ajar" };
+      return kip();
+    }
+    if (route.startsWith("/api/front-desk/access/") || route === "/api/front-desk/daily") {
+      const start = route.match(/^\/api\/front-desk\/access\/(google|microsoft)\/start$/);
+      if (start && method === "POST") {
+        const side = kipAccess()[start[1]], reads = Array.isArray(body.reads) ? body.reads : [];
+        if (!reads.length) return { _status: 422, detail: "Choose at least one" };
+        const address = start[1] === "google" ? "second@example.com" : "ada@school.example";
+        if (!side.accounts.some(a => a.address === address)) side.accounts.push({ id: start[1][0] + (side.accounts.length + 1), address, read: Object.fromEntries(["mail", "calendar", "files", "contacts"].map(k => [k, reads.includes(k)])), switches: Object.fromEntries(["mail", "calendar", "files", "contacts"].map(k => [k, reads.includes(k)])) });
+        (state.kipAccessStarts ||= []).push({ provider: start[1], reads });
+        return { url: "about:blank" };
+      }
+      const set = route.match(/^\/api\/front-desk\/access\/(google|microsoft)\/([^/]+)$/);
+      if (set && method === "PATCH") {
+        const row = kipAccess()[set[1]].accounts.find(a => a.id === set[2]);
+        if (!row) return { _status: 404, detail: "Item not found" };
+        Object.assign(row.switches, Object.fromEntries(Object.entries(body).filter(([k, v]) => k in row.switches && typeof v === "boolean")));
+        return kipAccessRow(set[1], row);
+      }
+      if (route === "/api/front-desk/daily" && method === "PATCH") { Object.assign(kipDaily(), body); return kipDailyView(); }
+    }
+    // The chat's running site (W5): start and restart ask first (the shim streams the permission), stop is immediate.
+    const chatAppRoute = route.match(/^\/api\/sessions\/([^/]+)\/workspace\/app\/(start|restart|stop|approved)$/);
+    if (chatAppRoute) {
+      const id = chatAppRoute[1], action = chatAppRoute[2], app = chatApp();
+      if (action === "stop") { app[id] = { ...app[id], running: false, ready: false }; return { ...chatAppStatus(id) }; }
+      const command = String(body.command || app[id]?.command || "npm run dev -- --host 127.0.0.1 --port {port}");
+      if (action === "approved" || state.chatAppApproved?.[id] === command) {
+        (state.chatAppApproved ||= {})[id] = command;
+        app[id] = { running: true, ready: true, command, started_at: now };
+        return { _appStart: { status: chatAppStatus(id) } };
+      }
+      const requestId = "app-approval-chat-" + id;
+      forgeAppPending[requestId] = id; delete forgeAppAnswers[requestId]; app[id] = { ...app[id], command };
+      return { _approvedPath: route.replace(/\/(start|restart)$/, "/approved"), _appStart: { permission: { id: requestId, tool: "forge_app_start", title: "Run app?",
+        description: `Command: ${command.replace("{port}", "5173")}\nFolder: C:\\Users\\demo\\Projects\\capstone`,
+        choices: [{ id: "once", label: "Approve command", behavior: "allow" }, { id: "reject", label: "Cancel", behavior: "deny" }] } } };
+    }
+    if (route.startsWith('/api/microsoft/')) { const answer = microsoftMutate(route, method, body); if (answer !== undefined) return answer; }
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
+    const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
+    if (connectorRoute) {
+      if (method === "PUT") for (const [name, mode] of Object.entries(body.modes || {})) ((state.connectorModes ||= {})[connectorRoute[1]] ||= {})[name] = mode;
+      return connectorTools(connectorRoute[1]);
+    }
+    if (route === "/api/mcp-connectors/claude/check") return { available: true, error: "", connectors: [
+      { name: "claude.ai Gmail", host: "gmail.mcp.claude.com", local: false, kind: "claude.ai", state: "connected", status: "Connected" },
+      { name: "claude.ai Slack", host: "mcp.slack.com", local: false, kind: "claude.ai", state: "needs_auth", status: "Needs authentication" }] };
+    if (route === "/api/mcp-connectors/custom") return { connector: { id: "i-custom", kind: "mcp_server", name: body.name, mcp_type: "http", url: body.url, auth: body.auth === "oauth" ? "oauth" : "none",
+      signed_in: false, status: null, held_tools: [] }, sign_in_url: body.auth === "oauth" ? "https://auth.example.test/authorize" : null };
+    if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
     const organization = route.match(/^\/api\/agents\/conversations\/(agent|team)\/([^/]+)$/);
@@ -889,7 +1133,7 @@
       teams: [{ id: "s1", name: "Launch team", state: "active", member_id: "s1-m2", is_lead: 0 }],
       triggers: [{ id: "tr1", name: "GitHub pushes", enabled: true, auto_run: false }] };
   }
-  const docs = ["Design principles", "Project research", "Ideas for next week"].map((title, i) => ({ id: "d" + (i + 1), title, updated_at: now - i * 3600 }));
+  const docs = ["Design principles", "Project research", "Ideas for next week"].map((title, i) => ({ id: "d0c00000000" + (i + 1), title, updated_at: now - i * 3600 }));
   // The Vault (Library Vault Polish, 2026-10-22): five folders of 26 notes,
   // 30 note-to-note links, properties on most notes, dated daily notes, two
   // links to notes that don't exist, and versions so a save can conflict.
@@ -1033,12 +1277,126 @@
     if (route === "/api/file-checkpoints/vault-cp1/restore" && method === "POST") { vaultState().restored = true; return { restored: body.files }; }
     return undefined;
   }
+  // Two Atlassian accounts and what a reply that used connectors keeps (feat/connector-accounts; state.connectorAccounts).
+  const ATLASSIAN = { key: "catalog:atlassian", product: "Atlassian", product_id: "atlassian", description: "Jira issues and Confluence pages", mark: "atlassian", color: "#0052CC", accounts: 2 };
+  function connectorAccountRows() {
+    return [
+      { id: "i-atl", kind: "mcp_server", name: "Atlassian", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
+        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "Northwind", default: true, display: "Atlassian - Northwind" } },
+      { id: "i-atl2", kind: "mcp_server", name: "Atlassian-Work", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
+        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "Work", default: false, display: "Atlassian - Work" },
+        opt_in: !!state.connectorOptIn }];   // a new account starts on only where chosen (core/connector_accounts.py)
+  }
+  const CONNECTOR_CHIPS = [
+    { product: "atlassian", name: "Atlassian", mark: "atlassian", color: "#0052CC", account: "Work", action: "Searched jira issues using jql", kind: "mcp", tool: "mcp__Atlassian-Work__searchJiraIssuesUsingJql", ok: true },
+    { product: "google_calendar", name: "Google Calendar", mark: "google_calendar", color: "#4285F4", account: "alex@example.com", action: "Listed events", kind: "builtin", tool: "mcp__hive_mind__google_calendar", ok: true },
+    { product: "slack", name: "Slack", mark: "slack", color: "#4A154B", account: "via Claude", action: "Used slack send message", kind: "claude_ai", tool: "mcp__claude_ai_Slack__slack_send_message", ok: false }];
+  function connectorAccountGroups(rows) {
+    const groups = new Map();
+    for (const row of rows.filter(r => r.kind === "mcp_server")) {
+      const c = row.connector || { key: row.id, product: row.name, product_id: row.name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), description: "", mark: row.name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), color: "", account: "Account 1", default: true, display: row.name };
+      const group = groups.get(c.key) || { key: c.key, product: c.product, product_id: c.product_id, description: c.description, mark: c.mark, color: c.color, accounts: [] };
+      group.accounts.push({ id: row.id, label: c.account, display: c.display, default: c.default, name: row.name, enabled: row.enabled !== false,
+        auth: row.auth, state: row.auth === "oauth" && !row.signed_in ? "signed_out" : (row.status?.state || "unchecked"), rea: !!row.rea_managed,
+        opt_in: !!row.opt_in, icon: null });
+      groups.set(c.key, group);
+    }
+    return { connectors: [...groups.values()].sort((a, b) => a.product.localeCompare(b.product)),
+      builtin: state.connectorAccounts ? [{ id: "google", name: "Google", description: "Drive, Sheets, Forms and Calendar", mark: "google_drive", color: "#4285F4",
+        accounts: [{ id: "g1", label: "alex@example.com" }] }] : [] };
+  }
+
+  // A chat's workspace (static/js/chatWorkspacePane.js): a small made-up project. state.workspaceEmpty shows a chat that has changed nothing.
+  const VAULT_START = '12 - School/Week 1', VAULT_NOTE = '12 - School/Week 1/W1 SQL-02 Deliverable - Model the Enrollments.md';
+  const VAULT_TEXT = ['# W1 SQL-02 Deliverable', '', 'Model the enrollments.', '', '- Week: 1', '- Status: active', ''].join('\n');
+  const workspaceDemo = (() => {
+    const files = {
+      'README.md': '# Capstone\n\nA course enrollment site.\n',
+      'package.json': '{\n  "name": "capstone",\n  "private": true\n}\n',
+      'src/App.jsx': "import CoursePage from './CoursePage.jsx';\n\nexport default function App() {\n  return <CoursePage course={{ id: 1, title: 'SQL basics' }} />;\n}\n",
+      'src/CoursePage.jsx': "import { useState } from 'react';\nimport { enroll } from './api.js';\n\nexport default function CoursePage({ course }) {\n  const [state, setState] = useState('idle');\n  async function onEnroll() {\n    setState('saving');\n    await enroll(course.id);\n    setState('done');\n  }\n  return (\n    <section>\n      <h1>{course.title}</h1>\n      <button onClick={onEnroll}>{state === 'done' ? 'Enrolled' : 'Enroll'}</button>\n    </section>\n  );\n}\n",
+      'src/api.js': "export async function enroll(courseId) {\n  const reply = await fetch('/api/enroll', { method: 'POST', body: JSON.stringify({ courseId }) });\n  return reply.json();\n}\n",
+      'db/schema.sql': '-- capstone schema\nCREATE TABLE courses (\n  id SERIAL PRIMARY KEY,\n  title TEXT NOT NULL\n);\nCREATE TABLE enrollments (\n  student_id INT REFERENCES students(id),\n  course_id INT REFERENCES courses(id),\n  PRIMARY KEY (student_id, course_id)\n);\n',
+      'db/seed.sql': "INSERT INTO courses (title) VALUES ('SQL basics'), ('Data modeling');\n",
+      'docs/notes.md': '# Notes\n\n- Week 1: schema\n- Week 2: enrollments\n',
+      'docs/SQL-02 write-up.md': '# SQL-02: Relational modeling\n\nThe capstone database tracks students, courses and who is enrolled in what.\n\n## New relationships\n\nEnrollments joins students to courses with a composite key, so a student cannot enroll in the same course twice.\n\n| Table | Key | Purpose |\n| --- | --- | --- |\n| courses | id | One row per course |\n| enrollments | student_id, course_id | Who takes what |\n',
+      'site/index.html': '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Capstone</title>\n  <link rel="stylesheet" href="style.css">\n  <script>document.title = "script ran";</script>\n</head>\n<body>\n  <header><img class=\"logo\" src=\"img/logo.svg\" alt=\"Capstone logo\" width=\"22\" height=\"22\"><img src=\"https://example.com/track.png\" alt=\"\"><span>Capstone</span><span>Courses</span></header>\n  <main>\n    <h1>Intro to Databases</h1>\n    <p>Mondays and Wednesdays · 24 seats left</p>\n    <a class="cta" href="https://example.com/enroll">Enroll</a>\n    <div class="cards"><i></i><i></i><i></i></div>\n  </main>\n</body>\n</html>\n',
+      'site/style.css': 'body { margin: 0; font-family: system-ui, sans-serif; color: #1c2330; }\nheader { display: flex; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid #e7e9ee; font-weight: 600; }\nmain { padding: 26px 18px; }\nh1 { font-size: 24px; margin: 0 0 6px; }\np { color: #5a6475; margin: 0 0 14px; }\n.cta { display: inline-block; background: #2f6fed; color: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 600; }\n.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 18px; }\n.cards i { display: block; height: 64px; border-radius: 10px; background: #eef2fb; }\n',
+    };
+    const changed = { 'src/CoursePage.jsx': { status: 'modified', added: [5, 6, 7, 8, 9], removed: [{ at: 14, text: '      <p>Enrollment opens soon.</p>' }] },
+      'db/schema.sql': { status: 'modified', added: [6, 7, 8, 9, 10], removed: [] }, 'db/seed.sql': { status: 'added', added: [1], removed: [] },
+      'docs/SQL-02 write-up.md': { status: 'modified', added: [5, 7, 12], removed: [{ at: 5, text: '## Relationships' }] },
+      'site/index.html': { status: 'added', added: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], removed: [] },
+      'site/style.css': { status: 'added', added: [1, 2, 3, 4, 5, 6, 7, 8], removed: [] } };
+    // The diff of one changed file, as the server's unified patch: its added lines as "+", the removed ones as "-".
+    const patchOf = path => {
+      const lines = files[path].split('\n').slice(0, -1), mark = changed[path], out = [];
+      lines.forEach((line, index) => {
+        for (const gone of mark.removed) if (gone.at === index + 1) out.push('-' + gone.text);
+        out.push((mark.added.includes(index + 1) ? '+' : ' ') + line);
+      });
+      return `--- a/${path}\n+++ b/${path}\n@@ -1,${lines.length - mark.added.length + mark.removed.length} +1,${lines.length} @@\n${out.join('\n')}\n`;
+    };
+    const row = path => ({ path, status: changed[path].status, added: changed[path].added.length, removed: changed[path].removed.length, binary: false, too_large: false });
+    const firstTurn = ['db/schema.sql', 'db/seed.sql', 'docs/SQL-02 write-up.md', 'site/index.html', 'site/style.css'];
+    const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json', html: 'html', css: 'css' })[path.split('.').pop()] || 'text';
+    const folders = () => { const set = new Set(['']); for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
+    return {
+      // state.workspaceTwoRoots: the chat also wrote a vault note (roots follow the files, 2026-12-04).
+      roots: () => ({ roots: [...(state.workspaceTwoRoots ? [{ id: 'vault', kind: 'vault', label: 'Vault', path: 'C:/Users/you/Vault', start: VAULT_START, branch: null, changed: 1 }] : []),
+        { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '', branch: 'feature/enrollments', changed: Object.keys(changed).length }],
+        changed: state.workspaceEmpty ? 0 : Object.keys(changed).length + (state.workspaceTwoRoots ? 1 : 0), can_pin: false }),
+      // A file as a card names it: the vault note, or a capstone file by its path's end.
+      locate(path) {
+        const clean = String(path).split('\\').join('/');
+        if (state.workspaceTwoRoots && clean.endsWith(VAULT_NOTE.split('/').pop())) return { root: 'vault', path: VAULT_NOTE };
+        const hit = Object.keys(files).find(name => clean === name || clean.endsWith('/' + name));
+        // As the server does: a file this chat's tools never touched is a 404, not a missing fixture.
+        return hit ? { root: 'folder', path: hit } : { _status: 404, detail: "That file is not in this chat's workspace." };
+      },
+      vaultTree: path => (path === '' ? { root: 'vault', path, entries: [{ name: '12 - School', path: '12 - School', directory: true, size: null, changed: 'modified' }], truncated: false }
+        : VAULT_NOTE.startsWith(path + '/') ? (() => { const rest = VAULT_NOTE.slice(path.length + 1), head = rest.split('/')[0], dir = rest.includes('/');
+          return { root: 'vault', path, entries: [{ name: head, path: `${path}/${head}`, directory: dir, size: dir ? null : VAULT_TEXT.length, changed: 'modified' }], truncated: false }; })() : null),
+      vaultFile: path => (path === VAULT_NOTE ? { root: 'vault', path, name: path.split('/').pop(), size: VAULT_TEXT.length, mtime: '1', language: 'markdown', content: VAULT_TEXT, binary: false, too_large: false, lines: VAULT_TEXT.split('\n').length - 1, changed: 'modified', added_lines: [3, 4, 5], removed_lines: [] } : null),
+      vaultChanges: () => ({ root: { id: 'vault', kind: 'vault', label: 'Vault', path: 'C:/Users/you/Vault' }, outside: [], running: false, truncated: false, turns: [],
+        files: [{ path: VAULT_NOTE, status: 'modified', added: null, removed: null, binary: false, too_large: false, turns: 0, last_changed: null, live: false }], totals: { files: 1, added: 0, removed: 0 } }),
+      tree(path) {
+        if (!folders().has(path)) return null;
+        const prefix = path ? path + '/' : '', seen = new Map();
+        for (const name of Object.keys(files)) {
+          if (!name.startsWith(prefix)) continue;
+          const rest = name.slice(prefix.length), head = rest.split('/')[0], full = prefix + head, directory = rest.includes('/');
+          if (!seen.has(full)) seen.set(full, { name: head, path: full, directory, size: directory ? null : files[name].length,
+            changed: state.workspaceEmpty ? null : directory ? (Object.keys(changed).some(c => c.startsWith(full + '/')) ? 'modified' : null) : changed[name]?.status || null });
+        }
+        return { root: 'folder', path, entries: [...seen.values()].sort((a, b) => (b.directory - a.directory) || a.name.localeCompare(b.name)), truncated: false };
+      },
+      file(path) {
+        if (!(path in files)) return null;
+        const mark = state.workspaceEmpty ? null : changed[path];
+        return { root: 'folder', path, name: path.split('/').pop(), size: files[path].length, mtime: '1', language: language(path), content: files[path], binary: false, too_large: false,
+          lines: files[path].split('\n').length - 1, ...(mark ? { changed: mark.status, added_lines: mark.added, removed_lines: mark.removed } : {}) };
+      },
+      changes: () => ({ root: { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone' }, outside: [], running: false, truncated: false,
+        turns: state.workspaceEmpty ? [] : [
+          { id: 't2', created: now - 120, finished: now - 60, running: false, files: [{ ...row('src/CoursePage.jsx'), patch: patchOf('src/CoursePage.jsx'), hunks: [] }] },
+          { id: 't1', created: now - 1900, finished: now - 1800, running: false, files: firstTurn.map(path => ({ ...row(path), patch: patchOf(path), hunks: [] })) }],
+        files: state.workspaceEmpty ? [] : Object.entries(changed).map(([path, mark], index) => ({ path, status: mark.status, added: mark.added.length, removed: mark.removed.length,
+          binary: false, too_large: false, turns: 1, last_changed: now - index * 300, live: false })),
+        totals: { files: state.workspaceEmpty ? 0 : Object.keys(changed).length,
+          added: state.workspaceEmpty ? 0 : Object.values(changed).reduce((sum, mark) => sum + mark.added.length, 0),
+          removed: state.workspaceEmpty ? 0 : Object.values(changed).reduce((sum, mark) => sum + mark.removed.length, 0) } }),
+    };
+  })();
   function fixture(url) {
     if (url.pathname === '/api/chat/live/snapshot') return { type: 'snapshot', runs: {} };
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) return { items: [], notes: [] };
     if (url.pathname === '/api/addons') return state.a13Addons ?? [];
     // The Design canvas: no designs in the demo (its boards are live frames from the backend).
     if (url.pathname === '/api/designs') return [];
+    // A chat's makes (apps, documents, diagrams, code): none in the demo (an app runs in a frame the backend serves).
+    if (url.pathname === '/api/makes') return [];
+    if (url.pathname === '/api/makes/gallery') return [];  // Library > Makes: the demo's designs only
     if (url.pathname === '/api/designs/render-status') return { available: false, message: 'Needs the Kairos desktop app' };
     if (url.pathname === '/api/design-systems') return [{ id: 'kairos', name: 'Kairos', builtin: true }];
     if (url.pathname === '/api/store/catalog') return communityCatalog();
@@ -1051,7 +1409,7 @@
     const list = (data) => state.empty ? [] : data;
     if (route === '/api/home/week') {
       const start = new Date(now * 1000); start.setHours(12, 0, 0, 0);
-      start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+      start.setDate(start.getDate() - start.getDay());  // weeks run Sunday to Saturday
       const iso = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       const slots = Array.from({ length: 14 }, (_, i) => {
         const day = new Date(start); day.setDate(day.getDate() + Math.floor(i / 2));
@@ -1063,19 +1421,50 @@
         totals: { chats: slots.reduce((n, slot) => n + slot.chats, 0), agent_runs: slots.reduce((n, slot) => n + slot.agent_runs, 0), notes_done: 0 },
         busiest: state.empty ? null : 'Thu', unavailable: ['notes_done'] };
     }
-    if (route === '/api/home/tab-cards') return { cards: tabs.some(t => t.slug === 'crm' && t.status === 'on') ? [
-      { id: 'tab:crm:follow-ups', slug: 'crm', tab_name: 'CRM', tab_icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 12 0v2M20 8v6m-3-3h6"/></svg>',
-        title: 'Follow-ups', kind: 'list', empty_text: 'No open follow-ups.', rows: list([
+    // Home's stat tiles (services/home_glance.py). state.glance replaces the whole answer (a source that is missing draws no tile).
+    if (route === '/api/home/glance') return state.glance !== undefined ? state.glance : state.empty ? { notes_week: 0, due_today: 0, overdue: 0, docs_week: 0 }
+      : { notes_week: 4, due_today: 3, overdue: 1, docs_week: 2, mail_flagged: 2 };
+    // The New chat cards for Notes, Library, Mail and Automations (services/home_overview.py): a key is present only
+    // when its source has data. state.overview replaces the whole answer.
+    if (route === '/api/home/overview') return state.overview !== undefined ? state.overview : state.empty ? {} : {
+      notes: { open: 46, overdue: 1, due_today: 2, items: [{ id: 'n1', title: 'Send the invoice', tone: 'danger' }, { id: 'n2', title: 'Prep notes for check-in', tone: 'warn' }, { id: 'n3', title: 'Review the workspace design', tone: 'warn' }] },
+      library: { total: 9, new_week: 2, items: [{ id: 'd1', title: 'Q4 plan', kind: 'PDF' }, { id: 'd2', title: 'Lease draft', kind: 'DOC' }, { id: 'd3', title: 'Budget', kind: 'SHEET' }] },
+      mail: { flagged: 5, accounts: 2, items: [{ from: 'Amazon Jobs <jobs@example.test>', subject: 'Next steps', date: new Date((now - 7200) * 1000).toISOString() }, { from: '"Sam Rivera" <sam@example.test>', subject: 'Halfway review', date: new Date((now - 18000) * 1000).toISOString() }, { from: 'Google Payments', subject: 'Identity check', date: new Date((now - 86400) * 1000).toISOString() }] },
+      automations: { runs_today: 12, items: [{ name: 'Daily content cycle', state: 'running', when: null }, { name: 'Read new mail', state: 'failed', when: null }, { name: 'Morning brief', state: 'next', when: new Date((now + 3600) * 1000).toISOString() }, { name: 'Weekly report', state: 'next', when: new Date((now + 3 * 86400) * 1000).toISOString() }] },
+    };
+    // The Bots inbox read the Home Bots activity card draws from (the same rows as bots' attention inbox; reports and results).
+    if (route === '/api/bot-attention/inbox') {
+      const gone = state.agentInboxGone || [];
+      const rows = state.empty || state.homeClear ? [] : [
+        ...agentInbox.filter(item => item.kind === 'report' && !gone.includes(item.id)).map(item => ({ id: 'item:' + item.id, kind: 'report', sender: { id: item.agent_id, name: agentsFixture.find(a => a.id === item.agent_id).name },
+          subject: item.title, snippet: item.body, at: item.created_at, status: 'open', read: false, done: false, bucket: 'news', actions: ['reply', 'open'] })),
+        { id: 'review:c9', kind: 'review', sender: { id: 'a2', name: 'Archivist' }, subject: 'Inbox notes sorted into three folders', snippet: '', at: now - 7200, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+        { id: 'item:i0', kind: 'report', sender: { id: 'a1', name: 'Scout' }, subject: 'Weekly summary of applications', snippet: '', at: now - 90000, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+        { id: 'item:i-1', kind: 'report', sender: { id: 'a2', name: 'Archivist' }, subject: 'Duplicate notes merged', snippet: '', at: now - 180000, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+      ];
+      return { rows, counts: { 'needs-you': 0, news: rows.filter(r => r.bucket === 'news').length, done: rows.filter(r => r.bucket === 'done').length }, count: 0, unread_reports: rows.filter(r => r.bucket === 'news').length };
+    }
+    if (route === '/api/home/tab-cards') {
+      const cards = [];
+      if (tabs.some(t => t.slug === 'crm' && t.status === 'on')) cards.push(
+        { id: 'tab:crm:follow-ups', slug: 'crm', tab_name: 'CRM', shipped: true, title: 'Follow-ups', kind: 'list', empty_text: 'No open follow-ups.', rows: list([
           { title: 'Send the revised proposal', meta: 'Yesterday · Morgan', badge: 'Overdue', tone: 'danger' },
           { title: 'Confirm the project check-in', meta: 'Today · Team inbox', badge: 'Today', tone: 'warn' },
           { title: 'Review the next steps', meta: 'Tomorrow · Alex', badge: 'Review', tone: 'warn' },
         ]) },
-      { id: 'tab:crm:open-count', slug: 'crm', tab_name: 'CRM', tab_icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 12 0v2M20 8v6m-3-3h6"/></svg>', title: 'Open follow-ups', kind: 'stat',
-        value: state.empty ? 0 : 8, label: 'open', detail: state.empty ? '0 overdue' : '2 overdue' },
-    ] : [] };
+        { id: 'tab:crm:open-count', slug: 'crm', tab_name: 'CRM', shipped: true, title: 'Open follow-ups', kind: 'stat',
+          value: state.empty ? 0 : 8, label: 'open', detail: state.empty ? '0 overdue' : '2 overdue' });
+      // Studio (shipped, two columns wide) and Job Tracker (a tab the person built: scripts/fixtures/tabs/job_tracker) join on request.
+      if (state.studioCard) cards.push({ id: 'tab:studio:videos', slug: 'studio', tab_name: 'Studio', shipped: true, title: 'Studio', kind: 'tiles', size: 'm',
+        tiles: [{ title: 'Launch teaser', badge: 'Rendering', tone: 'ok' }, { title: 'Weekly recap', badge: '6 beats' }, { title: 'Product tour', badge: '9 beats' }, { title: 'Intro reel', badge: '4 beats' }], detail: '4 videos · 1 rendering' });
+      if (state.jobTracker) cards.push({ id: 'tab:job_tracker:pipeline', slug: 'job_tracker', tab_name: 'Job Tracker', shipped: false, title: 'Job Tracker', kind: 'figures',
+        figures: [{ value: 14, label: 'applied' }, { value: 3, label: 'interviews' }, { value: 1, label: 'offer', tone: 'ok' }] });
+      if (state.homeCardsExtra) cards.push(...state.homeCardsExtra);
+      return { cards };
+    }
     const setup = state.modelSetup ||= { claude: { available: true, source: 'bundled', signed_in: true },
       codex: { installed: false, version: null, path: null, signed_in: false }, node: { npm: true } };
-    const allModels = () => [...list(models), ...(state.setupConnections || [])];
+    const allModels = () => (signIns(), [...list(models), ...(state.setupConnections || [])]);  // sign-ins first: one may add its connection
     if (route === '/api/model-setup/status') return { ...setup,
       connections: Object.fromEntries(['claude_cli', 'codex_cli', 'api', 'local'].map(kind => [kind, allModels().filter(m => m.kind === kind)])) };
     if (route === '/api/model-setup/codex/install/setup-install') {
@@ -1112,8 +1501,15 @@
       return { session_id: id, lines: ['> kairos-garden dev', 'Local: http://127.0.0.1:5173/', 'Ready in 240 ms', 'GET / 200'] };
     }
     // The account switcher (accountSwitcher.js): accounts are off in the demo, so there is none to show.
-    if (route === "/api/auth/device-accounts") return { enabled: false, accounts: [], max: 9, colors: [] };
-    if (route === "/api/auth/status") return { auth_enabled: false, setup_required: false, username: "Alex", is_admin: state.isAdmin !== false, instance: state.empty ? "dev" : "" };
+    // state.authOn (off unless a check sets it; scripts/settings-desk-checks.cjs) draws the signed-in side of Settings: Your account and Users.
+    if (route === "/api/auth/device-accounts") return state.authOn
+      ? { enabled: true, accounts: [{ username: "Alex", color: "blue", expired: false }], max: 9, colors: ["teal", "blue", "plum", "red", "amber", "green", "slate", "orange"] }
+      : { enabled: false, accounts: [], max: 9, colors: [] };
+    if (route === "/api/auth/status") return { auth_enabled: !!state.authOn, setup_required: false, username: "Alex", is_admin: state.isAdmin !== false, instance: state.empty ? "dev" : "",
+      ...(state.authOn ? { totp_enabled: false, color: "blue", switch_pin: false, machine_access: true, desktop_sign_in: !!state.desktopSignIn } : {}) };
+    if (route === "/api/auth/users") return state.authOn ? [
+      { username: "Alex", is_admin: true, machine_access: true, totp_enabled: false },
+      { username: "Sam", is_admin: false, machine_access: false, totp_enabled: true }] : [];
     if (route === '/api/forge/terminal/settings') return { forge_terminal_remote: !!state.forgeTerminalRemote };
     if (route === '/api/forge/root') return { path: state.forgeRoot || 'C:\\Users\\Alex\\Documents\\Kairos Projects' };
     if (route === '/api/forge/projects') return list(forgeProjects.map(p => ({ ...p, git: forgeProjectSummary(p.id) })));
@@ -1166,7 +1562,7 @@
       working: list([{ id: 's1', title: 'Tune the garden composer', project_name: 'Kairos garden' }]) };
     if (route === '/api/workspace/vet') return { ok: true, path: url.searchParams.get('path') };
     if (route === '/api/workspace/browse') return { path: 'C:\\Users\\Alex\\Documents', parent: 'C:\\Users\\Alex', selectable: true, dirs: forgeProjects.map(p => ({ name: p.name, path: p.path })), truncated: false };
-    if (route === "/api/settings") return { onboarding_complete: true, vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
+    if (route === "/api/settings") return { onboarding_complete: true, chat_reply_style: state.chatReplyStyle || "direct", design_model: state.designModel || "chat", vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
       computer_use: state.computerUse || { enabled: true, allow_non_admins: false, allow_reactions: false, desktop: false } };
     const computers = state.empty ? [] : [
       { owner: 'chat:' + (state.computerChat || 's1'), url: 'https://example.com/', title: 'Example Domain', last_action: now - 20,
@@ -1274,7 +1670,10 @@
         title: agentId === 'a1' ? 'Chat with Scout' : 'Chat with Archivist', starred: false,
         created_at: now - 600, updated_at: now - 300, message_count: 2, model_endpoint_id: 'm1', agent_id: agentId }]);
     }
-    if (route === "/api/sessions") return list([...sessions, ...Object.values(forgeSessions).map(({ messages, ...header }) => ({ ...header, message_count: messages.length }))]);
+    // Recently deleted chats (static/js/chatTrash.js): the demo keeps nothing deleted, so the list is empty and its button never shows.
+    if (route === "/api/chat-trash") return { items: [], retention_days: 30 };
+    // state.extraSessions: chats a check adds, with real (12 hex) ids that an address can carry (window-tabs-checks.cjs).
+    if (route === "/api/sessions") return list([...(state.extraSessions || []), ...sessions, ...Object.values(forgeSessions).map(({ messages, ...header }) => ({ ...header, message_count: messages.length }))]);
     if (/^\/api\/sessions\/[^/]+$/.test(route) && forgeSessions[route.split('/')[3]]) return forgeSessions[route.split('/')[3]];
     if (route === '/api/chat/references') {
       const needle = (url.searchParams.get('q') || '').toLowerCase();
@@ -1312,16 +1711,49 @@
     }
     // Must precede the generic /api/sessions/ match below, which would
     // otherwise swallow this and return a whole session object.
-    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
+    if (route.startsWith("/api/sessions/") && route.includes("/workspace/")) {
+      const what = route.split("/")[5];
+      if (what === "app") {
+        const id = route.split("/")[3], action = route.split("/")[6];
+        if (state.chatAppRefusal) return { _status: state.chatAppRefusal.status, detail: state.chatAppRefusal.text };
+        if (action === "status") return chatAppStatus(id);
+        if (action === "suggest") return state.chatAppStatic === false ? { command: "npm run dev -- --host 127.0.0.1 --port {port}", suggestions: ["npm run dev -- --host 127.0.0.1 --port {port}", "npm run preview"], static_only: false, static_path: null }
+          : { command: "", suggestions: [], static_only: true, static_path: "site/index.html" };
+        if (action === "logs") return { session_id: id, lines: ["> capstone dev", "Local: http://127.0.0.1:5173/", "Ready in 240 ms"] };
+        if (action === "allowed-ports") return { ports: chatApp()[id]?.running ? [5173] : [] };
+      }
+      const vault = url.searchParams.get("root") === "vault", path = url.searchParams.get("path") || "";
+      const found = what === "roots" ? workspaceDemo.roots() : what === "locate" ? workspaceDemo.locate(path)
+        : what === "changes" ? (vault ? workspaceDemo.vaultChanges() : workspaceDemo.changes())
+        : what === "tree" ? (vault ? workspaceDemo.vaultTree(path) : workspaceDemo.tree(path)) : what === "file" ? (vault ? workspaceDemo.vaultFile(path) : workspaceDemo.file(path)) : null;
+      if (!found) throw new Error("Missing workspace fixture");
+      return found;
+    }
+    // When the chat compacts itself (R2): Claude Code keeps 33K of its window free for that.
+    const compactPoint = { kind: "claude_cli", compact_at_tokens: 225400, reserved_tokens: 33000, until_compact_tokens: 177200 };
+    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model", ...compactPoint };
+    // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
+    const hasWorkspace = id => ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
+    // A chat's family (chatSessionRail.js reads it for every chat that opens): no family in the demo; it says whether the chat has a workspace.
+    // `outputs` (a chat's design and make counts) only where the harness can count them (ui-smoke.cjs); the page reads the lists otherwise.
+    if (route.startsWith("/api/sessions/") && route.endsWith("/family")) return { parent: null, self: null, workspace: hasWorkspace(route.split("/")[3]), outputs: state.chatOutputs?.(route.split("/")[3]) };
+    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), outputs: state.chatOutputs?.(route.split("/")[3]), where: "This computer", context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, parts: null, measurement: "request", ...compactPoint },
+      folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" }, ...(route.split("/")[3] === "s2" ? { folder: { kind: "vault", name: "Vault", path: "" }, branch: null, project: null } : {}),
+      model: { name: "Synthetic model", model: "" }, permission: "Base",
+      connectors: { on: 2, reconnect: 1, items: [{ key: "atlassian", product: "Atlassian", mark: "atlassian", color: "#0052CC", accounts: 1, state: "working" },
+        { key: "google", product: "Google Drive", mark: "google_drive", color: "#4285F4", accounts: 1, state: "signed_out" }] } };
     // The usage meter (unit 1): one chat's sums from its runs; null where the provider reported nothing.
     if (route.startsWith("/api/sessions/") && route.endsWith("/usage")) return { session_id: route.split("/")[3], source: "runs", turns: 6, runs: 7, reported_runs: 7,
-      input_tokens: 182400, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,
-      compactions: 1, helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: "r-computer", model: "synthetic-model", ttft_seconds: 1.42, tokens_per_second: 61.3, output_tokens: 1210 },
+      input_tokens: 182400, fresh_input_tokens: 18300, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,
+      compactions: 1, helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: "r-computer", model: "synthetic-model", ttft_seconds: 1.42, tokens_per_second: 61.3, fresh_input_tokens: 820, cache_write_tokens: 310, cache_read_tokens: 47070, output_tokens: 1210 },
       context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7 } };
     if (route === '/api/sessions/s2') return { ...sessions[1], model_endpoint_id: 'm1', messages: [
       { role: 'user', content: 'Plan the week ahead.', ts: now - 100 },
       { role: 'assistant', content: '[Weekly plan](/generated-files/fedcba987654_weekly-plan.md)', ts: now - 90 } ] };
     if (route.startsWith("/api/sessions/")) { const session = { ...sessions[0], id: route.split("/")[3], model_endpoint_id: "m1", messages: [{ role: "user", content: "Let's make the workspace feel more focused.", ts: now - 100 }, { role: "assistant", run_id: "r-computer", content: "## A clearer direction\n\nStart with **what matters most**: clear navigation, a calm reading space, and useful connections between your work.\n\n- Keep the next step easy to find.\n- Bring the files into the conversation.\n- Give every thought room to breathe.\n\n```python\nworkspace = {\n    \"focus\": \"the work that matters\"\n}\n```\n\n[Project brief](/generated-files/012345abcdef_project-brief.md)", ts: now - 90 }] };
+      if (state.connectorAccounts && session.id === 's1') session.messages.push({ role: 'user', content: 'Which launch issues are still open, and what is on my calendar?', ts: now - 72 },
+        { role: 'assistant', run_id: 'r-connectors', content: 'Three launch issues are still open in Work, and you have two events this week.', ts: now - 60,
+          connectors: CONNECTOR_CHIPS.map((chip, i) => ({ ...chip, at: now - 69 + i * 3 })) });
       if (state.artifactReviewNewer && session.id === 's1') session.messages.push({ role: 'assistant', content: '[Updated brief](/generated-files/abcdef012345_project-brief.md)', ts: now });
       if (state.mediaViewer && session.id === 's1') session.messages.push(
         ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Planning note ${i + 1}.\n\n` + 'Keep the next step clear and the work in view. '.repeat(12), ts: now - 80 + i })),
@@ -1335,8 +1767,12 @@
       return { ...session, ...(state.sessionFields?.[session.id] || {}) };
     }
     if (route === "/api/projects") return list(projects);
+    // A project's folder (PJ1): admins only; the demo account is one, and no project has a folder yet.
+    if (/^\/api\/projects\/[^/]+\/folder$/.test(route)) return { workspace_dir: state.projectFolder ?? null };
     if (route.startsWith("/api/projects/")) return projects[0];
     if (route === "/api/notes") return list(url.searchParams.get("include_completed") === "false" ? notes.filter(n => !n.completed) : notes);
+    if (route === '/api/microsoft/status') return microsoftStatus();
+    if (route.startsWith('/api/microsoft/device/')) return { state: 'waiting' };
     if (route === '/api/google/status') {
       const active = state.googleActiveAccount || 'acct_demo';
       const accounts = state.googleAccounts || [
@@ -1402,7 +1838,10 @@
     if (route === "/api/notifications") return { devices: [] };
     if (route === "/api/rings/pending") return { rings: [], outbound: 0 };
     if (route === "/api/reach-me") return reachMe();
-    // Settings > Phone (phone calls): not set up in the demo.
+    // Kairos Business: the demo is plain Kairos, with no business brand file (a check sets state.businessBrand to try one).
+    if (route === "/api/business/brand") return { brand: state.businessBrand || null };
+    if (route === "/api/safety") return safety();
+    // Settings > Connections > Phone lines (phone calls): not set up in the demo.
     if (route === "/api/phone") return { connection: { configured: false }, fields: { twilio: ["account_sid", "auth_token"], telnyx: ["api_key", "public_key", "connection_id"] } };
     if (route === "/api/agent-calls/choices") return [];
     // Calls to other people (build spec step 9): none in the demo.
@@ -1410,7 +1849,7 @@
     if (route === "/api/phone/outbound") return { calls: [], blocked: [] };
     // Free realtime voice (a Gemini key): not set up in the demo.
     if (route === "/api/models/free-voice") return { configured: false, endpoint_id: null, model: null, key_page: "https://aistudio.google.com/apikey" };
-    // The Voice (Settings > Speech): Kairos Voice, the default; no OpenAI or ElevenLabs key and no Voicebox in the demo.
+    // The Voice (Settings > Models and voice > Speech and voice): Kairos Voice, the default; no OpenAI or ElevenLabs key and no Voicebox in the demo.
     // HD voice is offered only on a PC with a capable NVIDIA card; the demo is not one, so it shows nothing for it.
     const hdVoice = { offered: false, nvidia: false, reason: "", card: null, installed: false, ready: false, not_ready_reason: "HD voice is not installed", state: "not_installed",
       progress: {}, partial_bytes: 0, runtime_bytes: 2901762237, models_bytes: 4328212420, download_bytes: 7229974657, disk_bytes: 9038212420, default_voice: "iris", running: false, sources: [],
@@ -1433,9 +1872,13 @@
     if (route === "/api/agent-calls/realtime-settings") return { endpoint_id: null, voice: null, bots: {} };
     // Read-aloud asks which engine Kairos Voice speaks with (botsSpeak.js); the demo has no Kokoro download.
     if (route === "/api/agent-calls/voices") return { url: "", protocol: "kokoro", models: [], voices: [], error: "Kokoro is not downloaded. The device voice is used instead." };
+    // 2026-11-30: opening a Bots call screen asks what the bot had pending for the call; the demo has none.
+    if (route.startsWith("/api/agent-calls/pending/")) return [];
     if (route === "/api/bot-voice/voices") return { voices: [], models: [] };
-    if (route === "/api/agents/inbox") return state.empty || state.homeClear ? { items: [], reviews: [], count: 0 } :
-      { items: agentInbox, reviews: state.agentReview ? agentDetail('a1').cards : [], count: agentInbox.length + (state.agentReview ? 1 : 0) };
+    // state.agentInboxGone: items a check filed done; the real server closes a filed report's source item.
+    if (route === "/api/agents/inbox") { const open = agentInbox.filter(item => !(state.agentInboxGone || []).includes(item.id));
+      return state.empty || state.homeClear ? { items: [], reviews: [], count: 0 } :
+      { items: open, reviews: state.agentReview ? agentDetail('a1').cards : [], count: open.length + (state.agentReview ? 1 : 0) }; }
     if (/^\/api\/agents\/a\d$/.test(route)) return agentDetail(route.split("/")[3]);
     // Teams (agents phase 5) are listed in the Agents tab from Swarm.
     if (route === "/api/swarm/systems") return { items: state.empty ? [] : [{ id: "s1", name: "Launch team", mission: "Launch the newsletter with two agents and a fact checker.",
@@ -1467,7 +1910,8 @@
         deliver_to_channel: task?.deliver_to_channel || null, uses_model: true, default_daily_time: "07:00" };
     });
     if (route === "/api/models") return allModels();
-    if (route === "/api/models/choices") return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local" }));
+    if (route === "/api/models/choices") { const names = signInNames(); return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local", sign_in: names[m.id] || null })); }
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInRead(route); if (answer !== undefined) return answer; }
     if (route === "/api/speech/status") return { engine_available: true, active_model: null, models: [
       { name: "tiny.en", label: "Tiny", size_mb: 75, description: "Fastest, roughest.", downloaded: false },
       { name: "base.en", label: "Base", size_mb: 142, description: "A good balance for dictation.", downloaded: true },
@@ -1499,18 +1943,22 @@
       m3: { endpoint_id: "m3", kind: "local", runs: 3, enough_data: false, finished: 3, failed: 0, stopped: 0, failures_by_class: {},
         ttft_median_s: null, ttft_p90_s: null, tokens_per_second_median: null, recent_outcomes: ["finished", "finished", "finished"],
         cost: { total_usd: null, statuses: { included: 3 }, sources: [] }, not_reported: [] } } };
-    // state.quotas lets ui-smoke try a signed-out or stale reading.
+    // state.quotas lets ui-smoke try a signed-out or stale reading. By default every signed-in sign-in has its own
+    // reading, labelled with its account (core/quota_usage.py): the demo has two Claude accounts, Personal and Work.
     if (route === "/api/models/quotas") {
-      const reading = state.quotas || { providers: [
-      { provider: "claude", status: "ok", updated_at: now - 120, note: "", windows: [
-        { name: "5-hour", used_percent: 34, resets_at: now + 2 * 3600 + 600 }, { name: "Weekly", used_percent: 61, resets_at: now + 4 * 86400 }] },
-      { provider: "codex", status: "ok", updated_at: now - 300, note: "", windows: [
-        { name: "5-hour", used_percent: 12, resets_at: now + 3 * 3600 }, { name: "Weekly", used_percent: 83, resets_at: now + 2 * 86400 }] },
-      ] };
+      const shown = { claude: [[34, 61], [72, 90]], codex: [[12, 83]] };
+      const defaults = () => signIns().filter((row) => row.signed_in && shown[row.kind]).map((row, i, all) => {
+        const rank = all.filter((r) => r.kind === row.kind).indexOf(row), [hour, week] = shown[row.kind][rank] || shown[row.kind][0];
+        return { provider: row.kind, status: "ok", updated_at: now - 120 - rank * 60, note: "", windows: [
+          { name: "5-hour", used_percent: hour, resets_at: now + 2 * 3600 + 600 }, { name: "Weekly", used_percent: week, resets_at: now + (row.kind === "claude" ? 4 : 2) * 86400 }],
+          account: { sign_in: row.id, name: row.name, email: row.email, default: row.default } };
+      });
+      const reading = state.quotas || { providers: defaults() };
       return { ...reading, models: reading.models || allModels().map(endpoint => {
         const provider = { claude_cli: 'claude', codex_cli: 'codex' }[endpoint.kind];
-        const quota = reading.providers?.find(item => item.provider === provider) || null;
-        return { ...endpoint, provider: quota?.provider || null,
+        const row = signIns().find((r) => r.endpoint_ids.includes(endpoint.id));
+        const quota = reading.providers?.find(item => item.provider === provider && (!item.account || !row || item.account.sign_in === row.id)) || null;
+        return { ...endpoint, provider: quota?.provider || null, account: quota?.account || null,
           status: quota && !['ok', 'stale', 'rate_limited', 'no_quota'].includes(quota.status) ? quota.status : 'connected', quota,
           recorded: { today_tokens: 0, week_tokens: 0, total_tokens: endpoint.id === 'm1' ? 1200000 : endpoint.id === 'm3' ? 842000 : 0 } };
       }) };
@@ -1529,7 +1977,7 @@
     }
     if (route === '/api/chat/artifacts/office') return artifactFor(url)?.data;
     if (route === "/api/documents/search") return list(docs.filter(d => d.title.toLowerCase().includes(url.searchParams.get("q").toLowerCase())));
-    if (route.startsWith("/api/documents/")) return { ...docs[0], content: "# Design principles\n\nMake the important things easy to find." };
+    if (route.startsWith("/api/documents/")) { const doc = docs.find(d => d.id === route.split("/")[3]) || docs[0]; return { ...doc, content: `# ${doc.title}\n\nMake the important things easy to find.` }; }
     if (route === "/api/skills") return list([
       ...(state.recordedSkills || []),
       ...["build-custom-tab", "build-skill", "build-mcp-server", "build-automation"].map(slug => ({
@@ -1578,7 +2026,7 @@
             { at: now - 400, event: "tool.before", outcome: "ok", detail: "" }] },
         { id: "h2", name: "Post agent reports", enabled: false, event: "agent.inbox", action: "webhook", tool_pattern: "", agent_id: null,
           source: "any", config: { url: "https://hooks.example.test/jarvis", secret: true }, created_at: now - 8000, last_run_at: null, log: [] }] };
-    // Settings > Channels (settingsChannels.js): one two-way connector with a
+    // Settings > Connectors > Messaging (settingsChannels.js): one two-way connector with a
     // problem, one send-only.
     if (route === "/api/settings/discord-bots") return [];
     if (route === "/api/connectors/kinds") return [
@@ -1621,9 +2069,44 @@
       { id: "i-sentry", kind: "mcp_server", name: "Sentry", mcp_type: "http", url: "https://mcp.sentry.dev/mcp", has_api_key: false, auth: "oauth", signed_in: false,
         status: { state: "signed_out", tools: null, checked_at: now - 300, error: null }, pinned: false, held_tools: [] },
       { id: "i-local", kind: "mcp_server", name: "Local files", mcp_type: "stdio", command: "npx", args: [], has_api_key: false, auth: "none", signed_in: false,
-        status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] }]);
+        status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] },
+      ...(state.connectorAccounts ? connectorAccountRows() : [])]);
+    // + > Connectors (feat/connector-accounts): each connector with its accounts, and the built-in ones that are always on.
+    if (route === "/api/mcp-connectors/accounts") return connectorAccountGroups(fixture(new URL("/api/integrations", url.href)));
+    if (route === "/api/runs/r-connectors") return { id: "r-connectors", surface: "chat", label: "Check the launch issues", outcome: "finished",
+      started_at: now - 70, ended_at: now - 60, parent: null, children: [], helpers: [], steps: [
+        { kind: "tool_started", name: "mcp__Atlassian-Work__searchJiraIssuesUsingJql", at: now - 69, ok: null, detail: '{"jql": "project = LAUNCH AND status != Done"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__Atlassian-Work__searchJiraIssuesUsingJql", at: now - 68, ok: true, detail: "3 issues: LAUNCH-12 Pricing page copy, LAUNCH-14 Status banner, LAUNCH-15 Press kit", seconds: 1.2 },
+        { kind: "tool_started", name: "mcp__hive_mind__google_calendar", at: now - 66, ok: null, detail: '{"action": "list_events", "account": "alex@example.com"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__hive_mind__google_calendar", at: now - 65, ok: true, detail: "2 events this week", seconds: 0.6 },
+        { kind: "tool_started", name: "mcp__claude_ai_Slack__slack_send_message", at: now - 64, ok: null, detail: '{"channel": "#launch"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__claude_ai_Slack__slack_send_message", at: now - 63, ok: false, detail: "Not run: the person declined.", seconds: 0.1 }] };
     if (route === "/api/integrations/contacts") return [];
+    const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
+    if (connectorTool) return connectorTools(connectorTool[1]);
+    // Kip (K10): the demo has a named Kip with the Scholar look, so the sidebar row, the panel and the look picker all show real content.
+    // Name and look changes stay in this page's memory, like every other demo write. No chat or model sits behind it.
+    if (route === "/api/front-desk/companion") return kip();
+    if (route === "/api/front-desk/look-options") return { picture: { available: false, limit_reached: false, daily_limit: 0 } };
+    if (route === "/api/front-desk/onboarding") return kip().onboarding;
+    if (route === "/api/front-desk/access") { const a = kipAccess(); return { providers: { google: { configured: a.google.configured, accounts: a.google.accounts.map(r => kipAccessRow("google", r)), ...(a.google.configured ? {} : { message: "Google needs a one-time setup", setup: "Settings > Connectors" }) },
+        microsoft: { configured: a.microsoft.configured, accounts: a.microsoft.accounts.map(r => kipAccessRow("microsoft", r)), blocked: [] } }, default_reads: ["mail", "calendar", "files"],
+      local_accounts: [{ provider: "local", id: "calendar", address: "Kairos Calendar", read: { calendar: true }, switches: { calendar: true } }] }; }
+    if (route === "/api/front-desk/daily") return kipDailyView();
+    if (route === "/api/front-desk/panel") { const a = kipAccess(); return { active_at: now - 720, setup: { google: a.google.configured, microsoft: a.microsoft.configured },
+      accounts: [...a.google.accounts.map(r => kipAccessRow("google", r)), ...a.microsoft.accounts.map(r => kipAccessRow("microsoft", r))],
+      quiet: { enabled: true, start: "22:00", end: "07:00" }, devices: [{ id: "this-computer", kind: "computer", name: "This computer", current: true, access: false }],
+      activity: [{ at: now - 720, text: "Checked your day. Nothing new." }], daily: kipDailyView() }; }
+    if (route === "/api/front-desk/watch") return { state: "working", enabled: kipDaily().enabled, routine_id: "kw1", revision: 1, available: true, last_check_at: now - 720, last_result: "NOTHING NEW",
+      morning: { on: kipDaily().morning_on, time: kipDaily().morning_time, zone: "UTC" }, connected: { mail: true, calendar: true } };
+    if (route === "/api/front-desk/today") return { date_label: "Today", sections: [{ id: "needs", label: "Needs you", rows: [], more: 0, empty: "Nothing needs you right now." }], tabs: [] };
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
+    // Settings > Remote access, Kairos address: the shape routes/remote_routes.py tunnel_status returns, with no
+    // address made yet (the demo has no Cloudflare tunnel). Two-step is off, so the panel asks for it before Create.
+    if (route === "/api/remote/tunnel/status") return { enabled: false, health: {}, running: false, listener_port: null, port: 8420,
+      hostname: null, name: null, manual: false, token_saved: false, revoked: false, revocation_pending: false, tunnel_missing: false,
+      creating: null, claim: { pending: false, verify_url: null }, binary: { supported: true, installed: false, version: "demo" },
+      refusal: null, connect_url: "https://connect.kairos-agents.com", suggestion: "alex", two_step: false, accounts_ready: true };
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [
       { id: "c0ffee000001", session_id: null, created: 1790200000, applicable: true,

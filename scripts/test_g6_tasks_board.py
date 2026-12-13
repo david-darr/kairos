@@ -190,6 +190,50 @@ class Validation(Routes):
         self.assertTrue(task_service.list_runs(good["id"]), "the good due task still ran")
 
 
+class RunNowAtOnce(Routes):
+    """`Prefer: respond-async` (Cloudflare plan U4): Run now answers 202 with the run's record while the run goes on,
+    because a Cloudflare address gives up on an answer after about 125 s. Without it, Run now waits as before."""
+
+    def test_the_answer_comes_before_the_run_ends_and_the_run_finishes(self):
+        import httpx
+        tid = self.make(name="Long")["id"]
+        web = FastAPI()
+        web.include_router(task_routes.router)
+        web.dependency_overrides[require_user] = lambda: USER["name"]
+
+        async def go():
+            SlowBrain.gate = asyncio.Event()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://t") as client:
+                ran = await asyncio.wait_for(client.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"}), 5)
+                again = await client.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"})
+                running = [r for r in (await client.get(f"/api/tasks/{tid}/runs")).json() if r["id"] == ran.json()["id"]]
+                SlowBrain.gate.set()
+                for _ in range(300):
+                    done = [r for r in (await client.get(f"/api/tasks/{tid}/runs")).json() if r["id"] == ran.json()["id"]]
+                    if done and done[0]["outcome"] not in ("running", "queued"):
+                        break
+                    await asyncio.sleep(0.01)
+                return ran, again, running, done
+        ran, again, running, done = asyncio.run(go())
+        self.assertEqual(ran.status_code, 202)
+        self.assertTrue(ran.json()["id"])
+        self.assertIn(ran.json()["outcome"], ("running", "queued"))
+        self.assertEqual(again.status_code, 409, "a second Run now while it runs is refused as before")
+        self.assertEqual(again.json()["detail"], "this task is already running")
+        self.assertEqual(len(running), 1, "the phone finds the run by its id")
+        self.assertEqual(done[0]["outcome"], "succeeded")
+        self.assertEqual(SlowBrain.started, 1)
+
+    def test_a_quick_run_answers_with_its_result(self):
+        tid = self.make(name="Quick")["id"]
+        ran = self.web.post(f"/api/tasks/{tid}/run", headers={"Prefer": "respond-async"})
+        self.assertIn(ran.status_code, (200, 202))
+        if ran.status_code == 200:
+            self.assertEqual(ran.json()["outcome"], "succeeded")
+        plain = self.web.post(f"/api/tasks/{tid}/run")
+        self.assertEqual((plain.status_code, plain.json()["outcome"]), (200, "succeeded"), "without the header: as before")
+
+
 class Ownership(Routes):
     """A12 'preserve owner' + the multi-account rules: a task made by one
     person is not another person's to read, change, run or stop."""

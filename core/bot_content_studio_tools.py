@@ -27,10 +27,8 @@ Formats (Video Styles build spec section 2): the Researcher writes format cards 
 match, distance from the source, cost to make, the series rule) and accepts or rejects it (check_port, decide_port);
 a pick from an accepted port records the 'port-proven-format' strategy, the format and the style pack on the post.
 
-Characters (Video Styles unit 3): a post in the flat-2d style pack is made of scene beats with the account's own Pack A
-characters. The pipeline lists them with the version each video may cast (the newest one the person approved); the
-Editor designs a missing one with character_make and sends its sheet with character_sheet, and only the person
-approves it. A flat-2d render is recorded only when its video has scene beats and every cast version is approved.
+Characters: the Editor designs the cast for each post in video_create. The project owns those designs and can render
+them immediately. Shared characters stay available as explicitly selected, approved library versions.
 
 User-made style packs (Video Styles, user packs): the Producer and Editor can propose a pack (content_studio_propose_style_pack,
 from a written brief turned into pack data, or by duplicating a pack with changes) and render its sample
@@ -50,10 +48,12 @@ distress or rescue hooks, no cross-posting between the team's own channels, and 
 Evaluator and Producer can run them on demand (check_post). Each post keeps its approval, shot plan, sources and check
 results as appeal evidence (post_evidence).
 """
+import asyncio
 import json
 import re
 from urllib.parse import urlsplit
 
+from core import style_packs
 from core.tool_registry import READ, WRITE, register
 from core.untrusted import wrap_untrusted
 from services.content_studio import (StudioError, delivery, formats, instagram_api, page_reads, pipeline, policy, prepare,
@@ -116,9 +116,79 @@ def _add(name, description, schema, effect, roles, fn):
 ANY = None
 
 
+def _compact_channel(channel):
+    return {"id": channel["id"], "niche_id": channel["niche_id"], "niche": channel["niche_name"], "platform": channel["platform"],
+            "handle": channel["handle"], "style_pack": channel.get("style_pack") or "motion-type",
+            "aspect": channel.get("aspect") or "9:16", "voice": channel.get("voice"),
+            "voice_notes": channel.get("notes"), "paused": bool(channel["paused"])}
+
+
+def _latest_evidence(post_id, kind, field):
+    rows = studio.evidence(post_id, kind)
+    return rows[-1]["body"].get(field) if rows else None
+
+
+def _post_brief(post_id, role):
+    post = studio.get_post(post_id)
+    saved_channel = studio.get_channel(post["channel_id"])
+    channel = _compact_channel(saved_channel)
+    channel["style_pack"] = post.get("style_pack") or channel["style_pack"]
+    brief = {"post_id": post_id, "title": post["title"], "angle": post["pick_reason"],
+             "state": post["state"], "render_status": post["render_status"],
+             "channel": channel, "long_form": bool(post["long_form"])}
+    if role in ("script_writer", "editor"):
+        channel["look"] = saved_channel["look"]
+        if post["topic_id"]:
+            topic = studio.get_topic(post["topic_id"])
+            brief["topic"] = {k: topic[k] for k in ("title", "source", "signal", "evidence_date")}
+        pack = channel["style_pack"]
+        if pack in style_packs.SCENE_PRESETS:
+            brief["style_direction"] = style_packs.SCENE_PRESETS[pack]["direction"]
+        elif pack not in formats.STYLE_PACKS:
+            from core import style_pack_store
+            try:
+                _, _, data = style_pack_store.usable(pack)
+                brief["style_direction"] = data.get("director_brief")
+            except (LookupError, ValueError):
+                pass
+    if role in ("editor", "script_writer"):
+        brief.update(script=post["script_ref"], shot_plan=_latest_evidence(post_id, "shot_plan", "plan"),
+                     sources=_latest_evidence(post_id, "sources", "sources") or [])
+    elif role == "producer" and post["long_form"]:
+        brief["shot_plan"] = _latest_evidence(post_id, "shot_plan", "plan")
+    if role == "publisher":
+        brief.update(render_ref=post["render_ref"], caption=post["caption"])
+    if post.get("video_id"):
+        brief["video_id"] = post["video_id"]
+    return brief
+
+
 def _pipeline(args, ctx, bot, role):
     """The board plus what each step needs: the live channels with their look, aspect and voice notes, the
     active strategies (the default first) and any open request for a replacement niche."""
+    if "post_id" in args:
+        if "channel_id" in args:
+            raise StudioError("Choose one post or one channel for a compact handoff.")
+        return _data(ctx, "content studio post brief", _post_brief(args["post_id"], role))
+    if args.get("compact") or "channel_id" in args:
+        channel = studio.get_channel(args["channel_id"]) if "channel_id" in args else None
+        channels = [channel] if channel else studio.list_channels(status="live")
+        posts = studio.list_posts(channel_id=channel["id"] if channel else None)
+        channel_briefs = [_compact_channel(c) for c in channels]
+        if role in ("producer", "evaluator"):
+            for saved, entry in zip(channels, channel_briefs):
+                entry.update(long_videos_a_week=studio.long_cap(saved),
+                             long_videos_last_7_days=studio.long_this_week(saved["id"]))
+        brief = {"channels": channel_briefs, "hands_off": _hands_off_line(),
+                 "items": [{"post_id": p["id"], "channel_id": p["channel_id"], "title": p["title"],
+                            "step": pipeline._step(p)[0], "state": p["state"], "render_status": p["render_status"]}
+                           for p in posts if p["state"] in ("drafted", "awaiting_approval", "approved")]}
+        if channel and role in ("researcher", "evaluator", "producer"):
+            used = {p["topic_id"] for p in posts}
+            candidates = [t for t in studio.list_topics(channel["niche_id"]) if t["id"] not in used]
+            brief["candidates"] = [{k: t[k] for k in ("id", "title", "source", "signal", "evidence_date")}
+                                   for t in candidates[-12:]]
+        return _data(ctx, "content studio compact pipeline", brief)
     channels = [{"id": c["id"], "niche_id": c["niche_id"], "niche": c["niche_name"], "platform": c["platform"], "handle": c["handle"],
                  "paused": bool(c["paused"]), "look": c["look"], "aspect": c["aspect"] or "9:16",
                  "notes": c["notes"], "voice": c["voice"], "style_pack": c.get("style_pack") or "motion-type",
@@ -139,8 +209,11 @@ def _pipeline(args, ctx, bot, role):
         "formats": [{"id": f["id"], "name": f["name"]} for f in studio.list_formats("active")],
         "ports_accepted": [{"id": p["id"], "format": p["format_name"], "niche_id": p["niche_id"], "style_pack": p["style_pack"]}
                            for p in studio.list_ports(status="accepted")],
+        "cast_workflow": team.EPISODE_CAST,
         "characters": _characters(),
-        "style_packs": [{"id": p["id"], "name": p["name"], "base": p.get("base", p["id"]), "available": p["available"]}
+        "style_packs": [{"id": p["id"], "name": p["name"], "base": p.get("base", p["id"]), "available": p["available"],
+                         **({"direction": style_packs.SCENE_PRESETS[p["id"]]["direction"]}
+                            if p["id"] in style_packs.SCENE_PRESETS else {})}
                         for p in formats.packs()]})
 
 
@@ -213,47 +286,46 @@ def _pick(args, ctx, bot, role):
             "port": ({k: port[k] for k in ("id", "niche_name", "audience_match", "audience_evidence", "premise", "subject",
                                           "mascot", "style_pack", "thumbnail", "checks")} if port else None),
             "pick_checks": early})
-    tail = " The Script Writer writes it next."
+    tail = f" The Script Writer writes it next. The Editor passes content_post_id={post['id']} to video_create."
+    if post["style_pack"] == style_packs.ILLUSTRATED:
+        tail += " Use Illustrated Stories. " + style_packs.ILLUSTRATED_DIRECTION
+    elif post["style_pack"] == style_packs.CRAYON:
+        tail += " Use Crayon Explainers. Its direction is in the saved post brief."
     if post["long_form"]:
         tail += (" It is this week's long video for the channel: the Script Writer writes it in chapters, and the Editor sends its "
                  "shot plan to the person with content_studio_submit_plan before rendering.")
     if post["style_pack"] not in formats.STYLE_PACKS:
         tail += (f" It is made in the user-made style pack {formats.all_packs()[post['style_pack']]['name']}: the Editor passes "
-                 f"style_pack={post['style_pack']} to video_create, which applies the pack's approved look, voice and characters.")
+                 f"style_pack={post['style_pack']} to video_create, which applies the pack's approved look and voice. Supply a new cast for the episode.")
     channel_fps = (studio.get_channel(post["channel_id"]) if post.get("channel_id") else {} or {}).get("fps")
     if channel_fps == 60:
         tail += " The channel posts at 60 frames a second: the Editor passes fps=60 to video_create."
-    if _base(post["style_pack"]) == "glossy-3d":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "3d"]
+    base = _base(post["style_pack"])
+    if base == "glossy-3d":
         channel = studio.get_channel(post["channel_id"]) if post.get("channel_id") else {}
         renderer = (channel or {}).get("renderer")
-        tail += (" It is a Glossy 3D post: the Script Writer writes stage beats (a studio set, the mascot, stand-in people and labels "
-                 "over heads) for " + (", ".join(castable) if castable else "a 3D character the Editor makes and the person approves first")
-                 + "." + (f" The channel renders 3D with {renderer}: the Editor passes renderer={renderer} to video_create." if renderer else ""))
-    if _base(post["style_pack"]) == "voxel-3d":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "voxel"]
-        tail += (" It is a Blocky world post (three.js only): the Script Writer writes voxel beats (worlds, times of day, our own "
-                 "blocky characters) for " + (", ".join(castable) if castable else "a blocky character the Editor makes and the person "
-                 "approves first") + ". Never use another company's block game's name in the title, tags, caption or thumbnail (the "
-                 "Evaluator refuses it), and the channel or post must say whether the video is made for kids.")
-    if _base(post["style_pack"]) == "block-classic":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "block"]
-        tail += (" It is a Classic block post, a Story Short (9:16, the speaker's avatar over the block scene, pure dialogue): the "
-                 "Script Writer writes story beats in the format's story shape (content_studio_formats shows the shipped card "
-                 "\"Story Short\"), each line with its speaker, cuts on words, flashbacks with flashback true, for "
-                 + (", ".join(castable) if castable else "classic block characters (form block) the Editor makes and the person approves first")
-                 + ". A new wrong, new places and a new payoff every episode. Never use another company's block game's name, its "
-                 "creatures or another channel's characters in the title, tags, caption or thumbnail (the Evaluator refuses them), and "
-                 "the channel or post must say whether the video is made for kids.")
-    if _base(post["style_pack"]) == "flat-2d":
-        castable = [c["name"] for c in _characters() if c["castable_version"]]
-        tail += (" It is a Flat 2D post: the Script Writer writes scene beats for " + ", ".join(castable) + "." if castable else
-                 " It is a Flat 2D post and no character is approved yet: the Editor designs one (character_make, character_sheet) "
-                 "and the person approves its sheet before the video can render.")
+        tail += " Use stage beats and original project characters with form 3d."
+        if renderer:
+            tail += f" The channel renders 3D with {renderer}: the Editor passes renderer={renderer} to video_create."
+    elif base == "voxel-3d":
+        tail += (" Use voxel beats and original project characters with form voxel. The post or channel must say whether it is "
+                 "made for kids. Keep other companies' game names and assets out of the post.")
+    elif base == "block-classic":
+        tail += (" Use 9:16 Story Short beats and original project characters with form block. Give every line its speaker role. "
+                 "Keep other companies' game names and assets out of the post and record whether it is made for kids.")
+    elif base == "flat-2d":
+        tail += " Use scene beats and original project characters with form role or 2d (flat people are retired)."
+    elif base == "world-25d":
+        tail += (" Use world beats (a 3D set, a camera path, word-timed actions with sound effects) with original project "
+                 "characters with form role (role figures: give each a role such as farmer, merchant or robot), and narration "
+                 "caption_style punch.")
+    if base in ("glossy-3d", "voxel-3d", "block-classic", "flat-2d", "world-25d"):
+        tail += (" Design a cast for this episode in video_create with {character: role_key, design: {...}} entries. "
+                 "Use the role keys in the shots and give every character more than one action. Project designs render without a sheet.")
     if card:
         tail += (f" It is an episode of the format \"{card['name']}\" in the {post['style_pack']} style pack: give it its own "
                  "concept, script and opening, and keep every name, mascot, line and look of the source out of it.")
-    return _data(ctx, "content studio post", post) + tail
+    return _data(ctx, "content studio post", {k: post[k] for k in ("id", "channel_id", "title", "state", "style_pack")}) + tail
 
 
 _URL = re.compile(r"^https?://[^\s]+$")
@@ -287,13 +359,27 @@ def _script(args, ctx, bot, role):
         studio.add_evidence(args["post_id"], "sources", {"sources": sources, "by": bot["name"]})
     tail = " The Editor renders it next."
     if not args.get("shot_plan") and not studio.evidence(args["post_id"], "shot_plan"):
-        tail += " It has no shot plan yet: the Editor records it (video_narrate gives the timed plan) before rendering."
-    return _data(ctx, "content studio post", post) + tail
+        tail += " The Editor records the measured plan with content_studio_save_shot_plan before rendering."
+    return _data(ctx, "content studio saved script", {"post_id": post["id"], "title": post["title"]}) + tail
 
 
-def _shot_plan(args, ctx, bot, role):
-    _drafted(args["post_id"])
-    studio.add_evidence(args["post_id"], "shot_plan", {"plan": args["plan"], "by": bot["name"]})
+async def _shot_plan(args, ctx, bot, role):
+    post = _drafted(args["post_id"])
+    plan = args.get("plan")
+    if bool(plan) == bool(args.get("video_id")):
+        raise StudioError("Give either video_id or a written shot plan.")
+    if args.get("video_id"):
+        from core import design_store, video_narration, video_plan, video_store
+        try:
+            chat = design_store.chat_key(ctx.session_id, ctx.agent_id)
+            project = video_store.require_chat_access(args["video_id"], chat)
+            if video_store.chaptered(project):
+                raise StudioError("Use content_studio_submit_plan for a chaptered video.")
+            project = await asyncio.to_thread(video_narration.prepare, project["id"])
+            plan = video_plan.plan_text(project)
+        except (LookupError, PermissionError, ValueError, RuntimeError) as error:
+            raise StudioError(str(error)) from None
+    studio.add_evidence(post["id"], "shot_plan", {"plan": plan, "by": bot["name"]})
     return "Shot plan recorded on the post; the Producer brings it with the post for approval."
 
 
@@ -333,10 +419,11 @@ def _channel_voice(post, render_ref):
 
 
 def _pack_matches(post, render_ref):
-    """A flat-2d post's video is made of scene beats with approved characters (the render itself refuses others); a post
+    """A flat-2d post's video uses scene beats with project designs or approved library pins; a post
     in a user-made pack is made in that pack's approved version."""
     user_pack = post["style_pack"] not in formats.STYLE_PACKS
-    if _base(post["style_pack"]) not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic") and not user_pack:
+    base = _base(post["style_pack"])
+    if base not in style_packs.SCENE_PRESETS and base not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic", "world-25d") and not user_pack:
         return
     match = _STUDIO_RENDER.match((render_ref or "").strip())
     if not match:
@@ -353,16 +440,23 @@ def _pack_matches(post, render_ref):
                               + post["style_pack"])
         if not style_pack_store.is_approved(pin["id"], pin["version"]):
             raise StudioError("the video uses a version of the style pack the person has not approved")
-    if _base(post["style_pack"]) == "glossy-3d":
+    if base in style_packs.SCENE_PRESETS:
+        if project.get("style_preset") != base or not any(b["kind"] == "scene" for b in project["beats"]):
+            name = style_packs.BUILT_IN[base]["name"]
+            raise StudioError(f"{name} needs at least one illustrated scene. Build the video's scenes with video_create content_post_id.")
+    elif base == "glossy-3d":
         if not any(b["kind"] == "stage" for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Glossy 3D post needs stage beats with a cast 3D character; this video has none")
-    elif _base(post["style_pack"]) == "voxel-3d":
+    elif base == "voxel-3d":
         if not any(b["kind"] == "voxel" for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Blocky world post needs voxel beats with a cast blocky character; this video has none")
-    elif _base(post["style_pack"]) == "block-classic":
+    elif base == "block-classic":
         if not any(b["kind"] in ("story", "voxel") for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Classic block post needs story beats (or classic voxel beats) with cast block characters; this video has none")
-    elif _base(post["style_pack"]) != "flat-2d":
+    elif base == "world-25d":
+        if not any(b["kind"] == "world" for b in project["beats"]) or not project.get("cast"):
+            raise StudioError("a 2.5D World post needs world beats with cast role figures; this video has none")
+    elif base != "flat-2d":
         return
     elif not any(b["kind"] == "scene" for b in project["beats"]) or not project.get("cast"):
         raise StudioError("a Flat 2D post needs scene beats with cast characters; this video has none")
@@ -396,8 +490,9 @@ def _long_matches(post, render_ref):
         raise StudioError(" ".join(problems))
 
 
-def _submit_plan(args, ctx, bot, role):
+async def _submit_plan(args, ctx, bot, role):
     from core import video_narration, video_plan, video_store
+    from services.content_studio import handsoff
     post = _drafted(args["post_id"])
     if not post["long_form"]:
         raise StudioError("only a long video's plan goes to the person before rendering; a Short follows the daily flow")
@@ -407,8 +502,11 @@ def _submit_plan(args, ctx, bot, role):
         raise StudioError("no such video in this account")
     if not video_store.chaptered(project):
         raise StudioError("the video has no chapters; a long video is made in chapters (video_create chapters)")
+    autonomous = bool(studio.settings()["hands_off"])
+    if autonomous and post.get("video_id") != project["id"]:
+        raise StudioError("Build this draft with video_create content_post_id before submitting its plan.")
     try:
-        project = video_narration.prepare(project["id"])
+        project = await asyncio.to_thread(video_narration.prepare, project["id"])
         measured = True
     except video_narration.NarrationUnavailable:
         measured = False
@@ -417,12 +515,46 @@ def _submit_plan(args, ctx, bot, role):
     text = video_plan.plan_text(project)
     studio.add_evidence(post["id"], "shot_plan", {"plan": text[:20000], "by": bot["name"], "video_id": project["id"], "long_form": True})
     if data["status"] == "approved":
-        return "The person already approved this plan as it is. Render it with video_render, then record the render."
+        return "This plan is already approved. Render it with video_render, then record the render."
+    if autonomous:
+        return ("The plan is recorded. Hand its post ID to the Producer for content_studio_approve_plan."
+                if measured else "The plan is recorded with estimated lengths. Retry narration before the Producer reviews it.")
     video_plan.notify(project, data)
     minutes = round(video_store.duration(project) / 60, 1)
     return (f"The shot plan of '{project['title']}' ({minutes:g} minutes, {len(project['chapters'])} chapters) is with the person in "
             "Studio > Content > Approvals and their Inbox. Render it only after they approve it; video_render refuses until then."
             + ("" if measured else " The lengths are estimates: Kokoro is not ready, so the lines are not spoken yet."))
+
+
+def _approve_plan(args, ctx, bot, role):
+    from core import video_narration, video_plan, video_store
+    from services.content_studio import handsoff
+
+    handsoff._check_on(studio)
+    post = _drafted(args["post_id"])
+    channel = studio.get_channel(post["channel_id"])
+    if not post["long_form"] or not post["video_id"] or not post["script_ref"] or channel["paused"] or channel["status"] != "live":
+        raise StudioError("Choose a scripted chaptered draft on a live, unpaused channel.")
+    checks = policy.check(studio, post["id"])
+    if not checks["ok"]:
+        raise StudioError(policy.reasons(checks))
+    try:
+        project = video_store.get(post["video_id"])
+        plan = video_plan.state(project)
+        if plan.get("post_id") != post["id"]:
+            raise StudioError("The Editor must submit this draft's current plan first.")
+        if plan["status"] == "approved":
+            return "The plan is already approved. The Editor can render it."
+        if plan["status"] != "awaiting_approval" or not video_store.narrated(project) or video_narration.missing(project):
+            raise StudioError("The Editor must submit a current plan with measured narration.")
+        reason = args["reason"].strip()
+        if not reason:
+            raise StudioError("Record why the plan is ready.")
+        handsoff._check_on(studio)
+        video_plan.decide(project["id"], True, f"Producer ({bot['name']})", reason, expected_hash=plan["hash"])
+    except (LookupError, ValueError) as error:
+        raise StudioError(str(error)) from None
+    return "Plan approved by the Producer. The Editor can render it."
 
 
 def _render(args, ctx, bot, role):
@@ -437,7 +569,7 @@ def _render(args, ctx, bot, role):
         raise StudioError("a finished render needs its render_ref (the Studio render or file link)")
     if args["status"] == "ok":
         if not studio.evidence(args["post_id"], "shot_plan"):
-            raise StudioError("record the shot plan first (content_studio_save_shot_plan with the plan video_narrate returned)")
+            raise StudioError("record the shot plan first (content_studio_save_shot_plan with the Studio video ID or the measured plan)")
         _pack_matches(post, args.get("render_ref"))
         _long_matches(post, args.get("render_ref"))
         note = _channel_voice(post, args.get("render_ref"))
@@ -446,7 +578,7 @@ def _render(args, ctx, bot, role):
             fields[key] = args[key]
     post = studio.edit_post(args["post_id"], **fields)
     tail = " Put it in the approval queue with content_studio_submit_post." if args["status"] == "ok" else " The Producer's watch sees the failure."
-    return _data(ctx, "content studio post", post) + tail + note
+    return _data(ctx, "content studio render", {k: post[k] for k in ("id", "render_status", "render_ref")}) + tail + note
 
 
 PLATFORM_HOSTS = {"youtube": ("youtube.com", "youtu.be"), "tiktok": ("tiktok.com",), "instagram": ("instagram.com",)}
@@ -548,6 +680,16 @@ async def _trending(args, ctx, bot, role):
     return _data(ctx, "youtube most popular", await youtube.trending(args.get("region") or "US", args.get("category_id"), args.get("count") or 20))
 
 
+async def _research_topics(args, ctx, bot, role):
+    from services.content_studio import topic_research
+
+    channel = studio.get_channel(args["channel_id"])
+    if channel["status"] != "live" or channel["paused"]:
+        raise StudioError("Research a live channel that is not paused.")
+    return _data(ctx, "content studio topic research",
+                 await topic_research.find(channel, args["query"], args.get("source", "auto")))
+
+
 def _add_topic(args, ctx, bot, role):
     topic = studio.add_topic(args["niche_id"], args["title"], args["source"], args.get("evidence_date"), args.get("signal", ""))
     return _data(ctx, "content studio topic", topic)
@@ -632,32 +774,23 @@ def _propose_pack(args, ctx, bot, role):
     """A new pack from a written brief (the bot turns the brief into pack data), a duplicate of a pack, or a new version
     of a pack; always a draft until the person approves its sample."""
     from core import style_pack_brief, style_pack_store
-    brief = (args.get("brief") or "").strip()
+    from core import video_tools
     fields = {k: args[k] for k in _PACK_KEYS if k in args}
     try:
-        if args.get("pack_id"):
-            if brief:
-                fields["director_brief"] = brief
-            meta = style_pack_store.new_version(args["pack_id"], fields, by=bot["name"], note=args.get("note", ""))
-        elif args.get("duplicate_of"):
-            meta = style_pack_store.duplicate(args["duplicate_of"], name=fields.pop("name", ""), by=bot["name"])
-            if fields or brief:
-                meta = style_pack_store.new_version(meta["id"], {**fields, **({"director_brief": brief} if brief else {})},
-                                                    by=bot["name"], note=args.get("note", ""))
-        else:
-            if not brief:
-                raise StudioError("a new pack starts from a written brief (brief), or duplicate_of an existing pack")
-            data = style_pack_store.default_cast(style_pack_brief.from_fields(brief, fields), by=bot["name"])
-            meta = style_pack_store.create(data, by=bot["name"], note=args.get("note", "") or "From a brief.",
-                                           origin={"kind": "brief", "from": bot["name"], "brief": brief})
+        match, exact_requested = video_tools.reference_match(args, ctx)
+        meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
+                                               pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
+                                               note=args.get("note", ""), by=bot["name"], reference=args.get("reference"),
+                                               match=match, seen_text=args.get("seen_text"), exact_requested=exact_requested)
     except LookupError as error:
         raise StudioError(str(error).strip("'"))
     except ValueError as error:
         raise StudioError(str(error))
     v = style_pack_store.latest(meta)["version"]
-    return _data(ctx, "content studio style pack", _pack_line(meta)) + (
+    return _data(ctx, "content studio style pack", {**_pack_line(meta), "cannot_match": found}) + (
         f" Version {v} is a draft. Render its sample with content_studio_style_pack_sample (pack_id {meta['id']}, version {v}); "
-        "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them.")
+        "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them."
+        + style_pack_brief.limits_text(found) + video_tools.reference_text(meta, v))
 
 
 async def _pack_sample(args, ctx, bot, role):
@@ -678,7 +811,8 @@ async def _pack_sample(args, ctx, bot, role):
     sample = style_pack_store.version_of(meta, args["version"])["sample"]
     notes = sample.get("notes") or []
     return (f"The sample of {meta['name']} version {args['version']} is rendered ({sample.get('seconds')} s) and waits for the person's "
-            "approval in Studio > Content > Styles." + ("\nRender notes:\n" + "\n".join(notes) if notes else " No render notes."))
+            "approval in Studio > Content > Styles." + ("\nRender notes:\n" + "\n".join(notes) if notes else " No render notes.")
+            + style_pack_sample.scorecard_line(sample))
 
 
 def _run_review(args, ctx, bot, role):
@@ -697,7 +831,7 @@ def _reject(args, ctx, bot, role):
 
 def _submit(args, ctx, bot, role):
     post = studio.submit_for_approval(args["post_id"])
-    return _data(ctx, "content studio post", post) + " It now waits for the person's approval."
+    return _data(ctx, "content studio post", {"id": post["id"], "state": post["state"]}) + " It now waits for the person's approval."
 
 
 def _approve(args, ctx, bot, role):
@@ -735,7 +869,9 @@ def _warning(args, ctx, bot, role):
 
 
 _add("content_studio_pipeline", "Read the Content Studio pipeline: each idea's step, owner, age and status, and how many posts wait for approval.",
-     _obj({}), READ, ANY, _pipeline)
+     _obj({"compact": {"type": "boolean", "description": "Only live channels and actionable posts."},
+           "channel_id": _int("Compact view for one channel and its latest candidates"),
+           "post_id": _int("Small role-specific brief for one post")}), READ, ANY, _pipeline)
 _add("content_studio_pick_topic", "Evaluator: pick a topic candidate for one channel, with a short reason. It becomes a post the Script Writer writes. "
      "strategy is your pick strategy's name (the default when left out); it is recorded on the post. To make an episode of an accepted "
      "port, pass port_id: the pick records the port-proven-format strategy, the format card and the port's style pack, and the "
@@ -760,15 +896,17 @@ _add("content_studio_save_script", "Script Writer: save the script with its beat
                                                                        "date": _str(40, "When it was read")}, ("url",))}},
           ("post_id", "script")),
      WRITE, ("script_writer",), _script)
-_add("content_studio_submit_plan", "Script Writer, Editor or Producer: send a long post's shot plan to the person before it renders. Give the "
-     "post and its chaptered Studio video (video_create with chapters, then video_narrate). The lines are spoken and measured, the plan "
-     "with its chapters is kept as the post's shot plan, and the person approves or rejects it in Studio > Content > Approvals. "
-     "video_render refuses a long video until they approve; any later change to the plan needs them again.",
+_add("content_studio_submit_plan", "Submit a long Content Studio post's measured shot plan. With hands-off posting on, the Producer reviews it "
+     "before the Editor renders. Otherwise it goes to the person's Studio approval queue. Changes require another review.",
      _obj({"post_id": _int(), "video_id": _str(12, "The chaptered Studio video's id")}, ("post_id", "video_id")),
      WRITE, ("script_writer", "editor", "producer"), _submit_plan)
-_add("content_studio_save_shot_plan", "Script Writer or Editor: record the timestamped shot plan of a drafted post (video_narrate returns it with "
-     "measured times). It goes to the person with the post, and a render cannot be recorded without one.",
-     _obj({"post_id": _int(), "plan": _str(20000)}, ("post_id", "plan")), WRITE, ("script_writer", "editor"), _shot_plan)
+_add("content_studio_approve_plan", "Producer: approve the current measured shot plan for a chaptered draft when hands-off posting is on. "
+     "Review the saved shot plan and give a short reason.",
+     _obj({"post_id": _int(), "reason": _str(500)}, ("post_id", "reason")), WRITE, ("producer",), _approve_plan)
+_add("content_studio_save_shot_plan", "Script Writer or Editor: record the timestamped shot plan of a drafted post. For a Short give "
+     "video_id so Kairos measures narration and records the plan directly. You can also give a written plan. For chaptered videos use "
+     "content_studio_submit_plan. The plan goes to the person with the post.",
+     _obj({"post_id": _int(), "plan": _str(20000), "video_id": _str(12)}, ("post_id",)), WRITE, ("script_writer", "editor"), _shot_plan)
 _add("content_studio_check_post", "Evaluator or Producer: run the policy checks on a post, or on a draft of its title, script or format: sameness "
      "against the channel's last 30 posts, AI personas posing as experts on health, law, money or politics, distress or rescue hooks, "
      "cross-posting between the team's own channels, and the AI label. The result is kept on the post as evidence.",
@@ -819,6 +957,12 @@ _add("content_studio_youtube_trending", "Researcher: read YouTube's most-popular
      "source link and the date read. Needs the person's YouTube analytics connection.",
      _obj({"region": _str(2, "Two-letter country code, default US"), "category_id": _str(4, "YouTube video category number"),
            "count": {"type": "integer", "minimum": 1, "maximum": 50}}), READ, ("researcher",), _trending)
+_add("content_studio_research_topics", "Researcher: look up recent videos in a live channel's niche, with dated view counts when available. "
+     "Falls back to evergreen references when YouTube is unavailable. Use source=reference if the matched videos are off-topic. "
+     "Send public topic keywords only. Use returned source URLs and evidence dates when saving candidates.",
+     _obj({"channel_id": _int("The live channel"), "query": _str(120, "Public topic keywords"),
+           "source": {"type": "string", "enum": ["auto", "reference"]}}, ("channel_id", "query")),
+     READ, ("researcher",), _research_topics)
 _add("content_studio_add_topic", "Researcher: add a sourced topic candidate to a live niche. A topic needs its source and the date you saw it.",
      _obj({"niche_id": _int("The live niche"), "title": _str(200), "source": _str(300, "Where you saw it"),
            "evidence_date": {"type": "number", "description": "Unix time you saw it; defaults to now"},
@@ -892,19 +1036,35 @@ _add("content_studio_record_metrics", "Executor: record metrics snapshots for po
          "taken_at": {"type": "number", "description": "Unix time the numbers were read; defaults to now"}},
          ("post_id", "views", "avg_view_duration_s", "video_length_s"))}}, ("rows",)),
      WRITE, ("executor",), _metrics)
+def _cast_schema():
+    from core import style_pack_brief
+    return style_pack_brief.CAST_SCHEMA
+
+
+def _limits_schema():
+    from core import style_pack_brief
+    return style_pack_brief.LIMITS_SCHEMA
+
+
+def _reference_schema():
+    from core import style_pack_brief
+    return style_pack_brief.REFERENCE_SCHEMA
+
+
 _PACK_SCHEMA = {
     "name": _str(60, "The pack's name. A pack we propose never carries a real channel's name"),
     "summary": _str(300, "One or two sentences on the look"),
     "renderer": {"type": "string", "enum": ["2d-engine", "blender", "threejs"], "description": "Only 2d-engine renders today"},
     "base": {"type": "string", "enum": ["motion-type", "flat-2d"], "description": "flat-2d for characters in scenes, motion-type for type"},
     "look": {"type": "object", "description": "design_look (a Studio look id), palette (dawn, mint, dusk, night, paper, or {sky: [top, bottom], far, mid, "
-                                              "near, ground, prop, ink, glow} as hex), families (round, square, triangle), outline (4-14), lighting (flat, soft, glow)"},
+                                              "near, ground, prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no "
+                                              "outlines with a role-figure cast), lighting (flat, soft, glow)"},
     "characters": {"type": "array", "maxItems": 6, "items": _obj({"character": _str(12), "version": _int()}, ("character", "version")),
                    "description": "Character ids and versions from character_list (flat-2d only)"},
     "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the pack uses"},
     "pacing": {"type": "object", "description": "words_per_second (1.5-4), shot_seconds [shortest, longest], hook_seconds"},
     "captions": {"type": "object", "description": "on (true/false), case (sentence or upper)"},
-    "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful), volume 0-1"},
+    "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful, cinematic), volume 0-1"},
     "voice": {"type": "object", "description": "voice: a Kokoro voice id; a channel keeps one voice"},
 }
 _add("content_studio_style_packs", "Read the style packs: the built-in ones, this account's own packs with each version's status, and the starter "
@@ -912,11 +1072,19 @@ _add("content_studio_style_packs", "Read the style packs: the built-in ones, thi
      _obj({"pack_id": _str(12), "version": _int()}), READ, ANY, _style_packs)
 _add("content_studio_propose_style_pack", "Producer or Editor: propose a user-made style pack. New: give the person's written brief as brief and turn it "
      "into the pack fields yourself (look, scenes, pacing, captions, music, voice, characters); the brief stays attached as the director brief. "
-     "Or duplicate_of an existing pack with changes, or pack_id to make a new version (a change to the brief too). Use our own geometric "
-     "characters only; never name or copy a real channel's characters, logos, artwork or scenes, and never put a real channel's name on a "
-     "pack we propose. Always a draft: render its sample next; only the person approves a pack.",
+     "Or duplicate_of an existing pack with changes, or pack_id to make a new version (a change to the brief too). Characters: our own "
+     "geometric mascots, or role figures (people and robots by role, ink outlined, a prop in the hand) designed as cast. Never name or copy a real "
+     "channel's characters, logos, artwork or scenes, and never put a real channel's name on a pack we propose. List in cannot_match what "
+     "the brief asks for that the kits cannot draw; the reply lists it, and you tell the person plainly instead of approximating. From a "
+     "reference video the person sent (read it with style_reference): give reference and match, inspired by default, or exact when the "
+     "person asked to match it exactly or closely (the style is made inspired and the exact match waits for the person's own choice in "
+     "the app); "
+     "names, logos, watermarks and on-screen text never carry over (list what you read as seen_text). Always a "
+     "draft: render its sample next; only the person approves a pack.",
      _obj({"brief": _str(12000, "The written brief, kept as the director brief"), "duplicate_of": _str(12), "pack_id": _str(12),
-           "note": _str(300, "What changed and why"), **_PACK_SCHEMA}), WRITE, ("producer", "editor"), _propose_pack)
+           "note": _str(300, "What changed and why"), **_PACK_SCHEMA, "cast": _cast_schema(), "cannot_match": _limits_schema(),
+           **_reference_schema()}),
+     WRITE, ("producer", "editor"), _propose_pack)
 _add("content_studio_style_pack_sample", "Producer or Editor: render a style pack version's sample (a short narrated video in the pack, through the app's "
      "own render path) and send it for the person's approval. Character sheets in the pack that are not approved yet are rendered and sent "
      "to the person first, and the sample waits for them. Needs the desktop app. Only the person approves.",

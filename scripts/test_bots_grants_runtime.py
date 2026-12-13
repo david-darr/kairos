@@ -288,7 +288,9 @@ class ClaudeProvider(Base):
         self.assertEqual(hook("mcp__kairos_apps__github__list_issues"), {})
 
     def test_other_chats_are_not_judged(self):
-        brain = Brain(agent_id=None, session_id=None, is_admin=True)
+        # A chat (it has a session). A run with no chat at all is unattended and fenced to its named connectors
+        # (Chris item 41, scripts/test_safety_approvals.py).
+        brain = Brain(agent_id=None, session_id="s-other-chat", is_admin=True)
         self.assertEqual(run(brain._hook_before_tool({"tool_name": "mcp__claude_ai_Canva__export-design", "tool_input": {}}, "id", None)), {})
 
     def test_can_use_tool_refuses_before_asking(self):
@@ -342,15 +344,21 @@ class ClaudeProvider(Base):
 
 
 class OtherProviders(Base):
-    def test_codex_refuses_a_native_limit_it_cannot_hold(self):
+    def test_codex_holds_a_native_limit_through_the_broker(self):
+        # Since 0545f581 (2026-11-16) a Codex bot runs with Codex's own shell, exec, web search and MCP switched off and
+        # every tool call through Kairos's broker, so a native limit is held rather than refused. Nothing is started here.
+        # Antigravity still cannot hold one (test_antigravity_names_itself).
+        from core import codex_app_turn
         bot = make_bot("Co A", tool_scope={"allow": [], "deny": ["native:Bash"]})
-
-        async def collect():
-            return [e async for e in CodexBrain(agent_id=bot, session_id=None, is_admin=True).events("hello")]
-        events = run(collect())
-        text = "".join(e.data["text"] for e in events if e.kind.name == "TEXT")
-        self.assertIn("Claude or API model", text)
-        self.assertEqual(events[-1].kind.name, "RESULT")
+        brain = CodexBrain(agent_id=bot, session_id=None, is_admin=True)
+        self.assertIsNotNone(bot_grants.provider_refusal(bot_grants.Scope(bot, None, True), "codex"), "Codex's own Bash would break the limit")
+        self.assertTrue(brain._uses_tool_broker(), "so the turn goes through the broker")
+        self.assertIsNone(brain._grant_refusal(), "and is not refused")
+        args = codex_app_turn.app_server_args("codex")
+        for feature in ("shell_tool", "unified_exec"):
+            self.assertIn(["--disable", feature], [args[i:i + 2] for i in range(len(args) - 1)], feature)
+        self.assertIn('web_search="disabled"', args)
+        self.assertIn("mcp_servers={}", args)
 
     def test_antigravity_names_itself(self):
         from core.antigravity_brain import AntigravityBrain

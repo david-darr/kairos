@@ -27,7 +27,7 @@ from services import task_service as tasks_module
 from routes import store_routes, integrations_routes
 
 COMMIT = "a" * 40
-STORE = Path("C:/Users/David/kairos-store")
+STORE = Path(os.environ.get("KAIROS_STORE_DIR") or Path.home() / "kairos-store")
 
 
 def bundle(kind, slug, payload):
@@ -430,7 +430,7 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_store_build_index_cross_repo_digest(self):
         tools = STORE / "tools"
         if not (tools / "build_index.py").exists():
-            self.skipTest("Store tools absent at C:/Users/David/kairos-store/tools; cannot compare digest")
+            self.skipTest(f"Store tools absent at {tools}; cannot compare digest")
         sys.path.insert(0, str(tools)); self.addCleanup(sys.path.remove, str(tools))
         spec = importlib.util.spec_from_file_location("store_build_index_fixture", tools / "build_index.py")
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)

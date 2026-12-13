@@ -75,11 +75,18 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const admin = await navIds();
   assert.ok(admin.includes('images'), 'admins can reach Image generation');
   assert.deepEqual(await js("[...document.querySelector('.settings-nav-item[data-section=images]').parentElement.querySelectorAll('.settings-nav-item')].map(n => n.dataset.section)"),
-    ['integrations', 'images', 'channels', 'remote'], 'Image generation follows Integrations under Connections');
+    ['added-models', 'add-models', 'speech', 'bot-voice', 'images'], 'Image generation ends Models and voice, as on the phone app');
+  // Integrations, Connected apps and Channels and connectors are one page now; their old ids still open it (deep links, the Tool Store, the tour).
+  assert.ok(!admin.includes('integrations') && !admin.includes('bot-apps') && !admin.includes('channels'), 'the old pages are not in the nav any more');
+  for (const old of ['integrations', 'bot-apps', 'channels']) {
+    await open(old);
+    await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && !!document.querySelector('.set-page .bots-conn[data-section=connections]')");
+    assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', old + ' lands on Connections');
+  }
   assert.deepEqual(admin.slice().sort(), sections.map(s => s.id).sort(), 'an admin reaches every section exactly once');
   assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].map(n => n.textContent)"),
-    ['General', 'Models', 'Connections', 'Agents', 'Bots', 'Your data', 'Access', 'Advanced'], 'final grouping');
-  assert.deepEqual(admin.slice(0, 5), ['appearance', 'layout', 'notifications', 'speech', 'shortcuts'], 'General holds the personal settings');
+    ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data', 'Access', 'Administration'], 'final grouping, the same as the phone app');
+  assert.deepEqual(admin.slice(0, 7), ['account', 'appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts'], 'Your account, then General holds the personal settings');
   const misses = [];
   for (const section of sections) {
     const terms = [section.label.toLowerCase(), ...section.keywords];
@@ -218,7 +225,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // Switching between panels with Settings already open.
   await open('appearance'); await waitFor("!!document.querySelector('.settings-nav-item')");
   const switchTimes = [], switchRequests = [];
-  for (const id of ['add-models', 'integrations', 'channels', 'vault', 'permissions', 'hooks', 'logs', 'appearance']) {
+  for (const id of ['add-models', 'connections', 'vault', 'permissions', 'hooks', 'logs', 'appearance']) {
     const before = reads.length, startedAt = Date.now();
     await js(`document.querySelector('.settings-nav-item[data-section="${id}"]').click()`);
     await waitFor(`document.querySelector('.set-page')?.dataset.page === ${JSON.stringify(id)} && document.querySelector('.set-body')?.children.length > 0`, 15000);
@@ -231,9 +238,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // depend on it, so it keeps its 30-second beat. The Home refresh and the sidebar poll pause while Settings is open.
   const idleReadsFrom = reads.length, idleWritesFrom = writes.length; await delay(6000);
   const idle = reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending').length + (writes.length - idleWritesFrom);
+  // Named in the message (2026-12-02: this failed now and then with 4 and no clue which poll it was).
+  const idlePaths = [...reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending'), ...writes.slice(idleWritesFrom)].map(r => (r.method || 'GET') + ' ' + r.path);
   await close();
-  // Channels redraws its list every 5 seconds while it is on screen; once Settings is closed nothing should keep asking.
-  await open('channels'); await waitFor("document.querySelector('.set-page')?.dataset.page === 'channels' && document.querySelector('.channel-list')"); await delay(400);
+  // Channels redraws its list every 5 seconds while it is on screen; once Settings is closed nothing should keep asking. Since
+  // 2026-12-02 the list is the Messaging card on Connectors, and the old id opens that page.
+  await open('channels'); await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelector('.set-page .conn-messaging .channel-list')", 15000); await delay(400);
   // Only the requests settingsChannels.js's own loop makes count (its draw() reads /api/settings/discord-bots, /api/connectors and
   // /api/system/status). /api/system/status is shared with the rest of the app, so it is left out; other panels and app-wide polls
   // are not the Channels loop (batch 2: scoped from "every request after Settings closes").
@@ -248,7 +258,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   console.log('G7_SETTINGS_COST ' + JSON.stringify({ perOpen: costs, switchTimesMs: switchTimes, switchRequests,
     switchP50: percentile(switchTimes, 0.5), switchP95: percentile(switchTimes, 0.95), idleRequestsIn6s: idle,
     channelsRequestsWhileOpen5_6s: whileOpen, channelsRequestsAfterClose11s: afterClose }));
-  expect(idle === 0, `Settings open on Appearance made ${idle} request(s) in 6 idle seconds`);
+  expect(idle === 0, `Settings open on Appearance made ${idle} request(s) in 6 idle seconds: ${idlePaths.join(', ')}`);
 
   if (priorBotsLive === undefined) delete demoState.botsLive; else demoState.botsLive = priorBotsLive;
 

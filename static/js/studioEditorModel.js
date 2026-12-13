@@ -10,10 +10,10 @@ export { KEY_PROPS, EASES };
 export const FPS = 30;
 // The scene schema's choices (core/style_packs.py, core/character_store.py, core/video_store.py); a Python test
 // compares these lists with the server's own.
-export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab'];
+export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab', 'paper'];
 export const SHOTS = ['wide', 'medium', 'close'];
 export const PROPS = ['sun', 'moon', 'star', 'cloud', 'lightbulb', 'heart', 'book', 'planet', 'drop', 'leaf', 'gear', 'arrow',
-  'question', 'coin', 'clock', 'rocket', 'tree', 'house', 'magnifier', 'atom'];
+  'question', 'coin', 'clock', 'rocket', 'tree', 'house', 'magnifier', 'atom', 'chart', 'document'];
 export const VIEWS = ['front', 'three_quarter', 'side', 'back'];
 export const EXPRESSIONS = ['neutral', 'happy', 'surprised', 'worried', 'thinking'];
 export const ACTIONS = ['idle', 'wave', 'point', 'walk', 'jump', 'shrug', 'think', 'nod'];
@@ -41,6 +41,15 @@ export const STORY_FX = ['fuse', 'blast', 'splat', 'fall', 'pop'];
 export const STORY_PROPS = ['crate', 'cake', 'lantern', 'balloon', 'table'];
 export const STORY_SFX = ['boom', 'splat', 'sting', 'riser', 'pop', 'whoosh', 'impact', 'steps', 'gasp'];
 export const STORY_MAX_CAST = 4, STORY_MAX_SHOTS = 3, STORY_MAX_FX = 4, STORY_MAX_PROPS = 6, STORY_MAX_SFX = 6, STORY_MAX_KEYS = 8;
+// The 2.5D World pack's world shot (core/video_world.py validate_world; static/motion/world.js, world3d.js).
+export const WORLD_SETS = ['street', 'office', 'hall', 'market', 'countryside'];
+export const WORLD_TIMES = ['day', 'dusk', 'night'];
+export const WORLD_SHOTS = ['wide', 'medium', 'close', 'low', 'high', 'top'];
+export const WORLD_MOVES = ['push', 'orbit', 'dolly', 'crane', 'pull', 'hold'];
+export const WORLD_PROPS = ['lamp', 'coins', 'box', 'papers', 'tree', 'smoke', 'barrel', 'sign', 'bench', 'lantern'];
+export const WORLD_FACINGS = ['camera', 'left', 'right', 'away'];
+export const WORLD_SFX = ['boom', 'splat', 'sting', 'riser', 'pop', 'whoosh', 'impact', 'steps', 'gasp'];
+export const WORLD_MAX_CAST = 6, WORLD_MAX_EXTRAS = 8, WORLD_MAX_PROPS = 10, WORLD_MAX_CAMERA = 8, WORLD_MAX_ACTIONS = 24;
 export const STORY_GAP = [.1, 1.6], STORY_HOLD = [.4, 4];
 export const STORY_FACES = ['camera', 'left', 'right', 'away'];
 // The words of a line as the captions show them (core/video_store.py clause_words): a word cue {word: n} counts these.
@@ -80,6 +89,8 @@ export function beatLabel(b) {
   if (b.kind === 'scene') return b.scene?.setting ? `${b.scene.setting}, ${b.scene.shot || 'medium'} shot` : 'Scene';
   if (b.kind === 'stage') return b.stage?.set ? `3D ${b.stage.set} set, ${b.stage.shot || 'medium'} shot` : '3D stage';
   if (b.kind === 'voxel') return b.voxel?.world ? `Blocky ${b.voxel.world.replace('-', ' ')}, ${b.voxel.time || 'day'}, ${b.voxel.shot || 'medium'} shot` : 'Blocky world';
+  if (b.kind === 'world') return `${(b.world?.set || 'street')} world, ${b.world?.time || 'day'}`;
+  if (b.kind === 'shot') return `Film shot, ${(b.shot?.environment || 'mist')}${b.shot?.subject?.kind && b.shot.subject.kind !== 'none' ? ' with a ' + b.shot.subject.kind : ''}`;
   if (b.kind === 'story') return b.say ? `${b.flashback ? 'Flashback: ' : ''}${b.say}` : `Story shot, ${b.story?.place || 'meadow'}`;
   return 'No text';
 }
@@ -214,6 +225,7 @@ export const SHORTCUTS = [
   ['\\', 'Fit the whole video in the timeline'],
   ['N', 'Snapping on or off'],
   ['G', 'Safe area guides on or off'],
+  ['V', 'Preview or shot list'],
   ['?', 'Show these shortcuts'],
 ];
 export function keyAction(e) {
@@ -256,6 +268,7 @@ export function keyAction(e) {
     case '\\': return 'zoom-fit';
     case 'n': return 'snap';
     case 'g': return 'guides';
+    case 'v': return 'shot-list';
     case '?': return 'shortcuts';
     default: return null;
   }

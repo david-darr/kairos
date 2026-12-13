@@ -264,6 +264,13 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         if level == "read" and effect != catalog.READ:
             why = "it is not known to be read-only" if effect == catalog.UNKNOWN else "this app is read-only for this bot"
             return _refuse("read_only", f"{name} is blocked because {why}.", rev, app, effect)
+    # The Google tools are opt-in only where they are newly unlocked (2026-12-02): unattended runs and non-admin chats.
+    # In an admin's chat a bot keeps exactly what it had before ("all tools" still covers them); nothing is migrated.
+    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin):
+        picked = (record.get("connector_tools") or {}).get(app) if mode_explicit else None
+        tools = (picked or {}).get("tools")
+        if not (isinstance(tools, list) and name in tools):
+            return _refuse("not_selected", f"{name} is off until you turn it on for this bot in Access.", rev, app, effect)
     if mode_explicit and (app or kind == "mcp"):
         grants = record["connector_tools"].get(app)
         if grants is None:
@@ -274,9 +281,44 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         accounts = grants.get("accounts")
         if accounts and kind == "native":
             chosen = args.get("account") or args.get("from_account")
+            if name in catalog.OPT_IN and isinstance(chosen, str):
+                chosen = (_google_account_id(chosen) if app == "google" else _microsoft_account_id(chosen)
+                          if app == "microsoft" else _mailbox_id(chosen)) or chosen
             if not isinstance(chosen, str) or chosen not in accounts:
                 return _refuse("account", "name one of the accounts this bot may use.", rev, app, effect)
     return Verdict(True, "", "ok", rev, app, effect)
+
+
+def _mailbox_id(address: str):
+    """The Email tab account id for an address, for a bot's mailbox pick (the read tools name inboxes by address)."""
+    try:
+        from services.email_service import email_service
+        wanted = address.strip().lower()
+        return next((a["id"] for a in email_service.list_accounts() if (a.get("email") or "").lower() == wanted), None)             or _microsoft_account_id(address)   # an Outlook mailbox (Microsoft 365, 2026-12-03)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
+
+
+def _microsoft_account_id(address: str):
+    """The Microsoft account id for an address, for a bot's account pick (the Microsoft tools name accounts by address)."""
+    try:
+        from core import microsoft_graph
+        wanted = address.strip().lower()
+        return next((ident for ident, item in (microsoft_graph._load().get("accounts") or {}).items()
+                     if (item.get("email") or "").lower() == wanted), None)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
+
+
+def _google_account_id(address: str):
+    """The Google account id for an address, for a bot's account pick (the Google tools name accounts by address)."""
+    try:
+        from core import google_workspace
+        wanted = address.strip().lower()
+        return next((ident for ident, item in (google_workspace._state().get("accounts") or {}).items()
+                     if (item.get("email") or "").lower() == wanted), None)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
 
 
 def _named(selector: str, row: dict, name: str) -> bool:

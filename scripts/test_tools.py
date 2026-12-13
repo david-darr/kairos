@@ -54,11 +54,17 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     'query_tool_result highlevel_search_contacts highlevel_get_contact highlevel_get_contact_notes highlevel_list_contact_tasks highlevel_list_calendars highlevel_get_free_slots '
     'highlevel_get_contact_appointments highlevel_list_pipelines highlevel_search_opportunities highlevel_get_opportunity x_search_recent x_count_recent x_user '
     'x_user_posts x_post trigger_info '
+    # Token usage, reviewed 2026-12-02: another excerpt or crop of this chat's own saved tool result (chat-scoped through
+    # chat_files.resolve_local, wrapped as data and tainting the turn), like query_tool_result.
+    'read_tool_result '
     # Content Studio team, 2026-11-06: the pipeline read, role-gated to the team's bots and fenced as data.
     'content_studio_pipeline '
     # Content Studio, reviewed 2026-11-10: a post's appeal evidence, YouTube's most-popular list (Researcher only) and the
     # format cards with their ports (build unit 2). Role-gated to the team's bots and fenced as data.
     'content_studio_post_evidence content_studio_youtube_trending content_studio_formats '
+    # Content Studio topic research, reviewed 2026-11-17: Researcher only; a 3 to 120 character query to YouTube's API and
+    # Wikipedia's search, results fenced as data (services/content_studio/topic_research.py).
+    'content_studio_research_topics '
     # Pack A characters, reviewed 2026-11-10 (Video Styles unit 3): the account's character list and the scene vocabulary,
     # fenced as data. Designing a character and rendering its sheet are writes and still ask; approving is the person's alone.
     'character_list '
@@ -69,6 +75,20 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # Reviewed 2026-11-10 (test bar): the publishing dashboard added in 0762b45a, each post's state, schedule, live link and
     # next action, fenced as data; services/content_studio/publishing.dashboard() writes nothing. Preparing and posting still ask.
     'content_studio_publishing '
+    # Reviewed 2026-11-29 (Makes unit B): make_read reads only a make the calling chat made (core/make_tools.py), fenced as
+    # data, like design_read. make_create and make_update are writes and still ask.
+    'make_read '
+    # Email Reader (592f2eb8, build spec "Approval": reads are READ-effect so a routine can read unattended at Ask). Owner's
+    # own inboxes only, a bot gets them only when ticked by name (bot_tool_catalog.OPT_IN, asserted below), everything read
+    # is fenced and taints the turn so a later send_email always asks.
+    'list_email read_email '
+    # Reviewed 2026-12-02 (Chris's list item 4): one attachment of the owner's own mail, opt-in like read_email; text kinds
+    # come back fenced, anything else is saved to the account's own folder and never opened (core/email_attachments.py).
+    'read_email_attachment '
+    # Reviewed 2026-11-14 (Flat People build spec, unit 4b): the general style list, any chat's read of the account's style
+    # packs, their briefs and what they could not match, fenced as data. Proposing a style and rendering its sample are writes
+    # and still ask; approving a style or a character is the person's alone.
+    'style_list '
     # Phase 4 teams, reviewed 2026-10-29: reads of the bot's own peers, assignments, rooms and team, fenced as data.
     'list_peers assignment_status list_room_targets search_team_memory list_team_setup read_incidents '
     # Phase 5 front desk (front-desk bot only, core/front_desk_tools.guard_call) and Phase 6 data, reviewed 2026-10-29:
@@ -104,11 +124,9 @@ class SurfaceTests(unittest.TestCase):
         full_lists(self)
         local = ExternalBrain("http://fake", "m", None, is_admin=False).tools
         self.assertEqual([t["function"]["name"] for t in local], names(tool_registry.specs(tool_registry.OPENAI)))
-        for admin, agent in ((False, False), (True, True)):
-            prompt = system_prompt.for_codex("py", "cli.py", is_admin=admin, agent=agent)
-            offered = names(tool_registry.specs(tool_registry.CODEX, admin, agent))
-            for spec in tool_registry.specs(tool_registry.CODEX, True, True):
-                self.assertEqual(f"\n  {spec.name}" in prompt, spec.name in offered, (spec.name, admin, agent))
+        prompt = system_prompt.for_codex("py", "cli.py")
+        self.assertIn("Use --help to discover commands and <command> --help for arguments", prompt)
+        self.assertIn("Kairos enforces this chat's permissions", prompt)
         cli = load_cli()
         commands = cli.parser()._subparsers._group_actions[0].choices
         self.assertEqual(list(commands), names(tool_registry.specs(tool_registry.CODEX, True, True))
@@ -127,6 +145,9 @@ class SurfaceTests(unittest.TestCase):
         self.assertNotIn("mcp__hive_mind__agent_ask", tool_registry.claude_preapproved(agent=False))
         for name in ("agent_configure_self", "agent_setup_undo"):
             self.assertNotIn(f"mcp__hive_mind__{name}", tool_registry.claude_preapproved(agent=True))
+        # Reading the inbox is pre-approved only because a bot must be given it by name, never through "*".
+        from core import bot_tool_catalog
+        self.assertLessEqual({"list_email", "read_email"}, bot_tool_catalog.OPT_IN)
 
     def test_every_tool_says_what_it_does(self):
         for spec in tool_registry.specs(tool_registry.OPENAI, True, True) + tool_registry.specs(tool_registry.CLAUDE, True, True):
@@ -171,12 +192,15 @@ class RouteTests(unittest.TestCase):
 
     def test_admin_and_agent_come_from_the_token_never_the_request(self):
         plain = tool_access.issue(self.sid, is_admin=False)
-        self.assertEqual(self.call(plain, "google_drive", action="list").json()["result"], "Unknown tool: google_drive")
+        # google_drive was the example until 2026-12-02, when runs and bots got the Google tools; save_skill stays admin-only.
+        self.assertEqual(self.local.post("/api/tools/save_skill", json={"arguments": {"name": "x"}},
+                                         headers={"X-JARVIS-Tool-Token": plain}).json()["result"], "Unknown tool: save_skill")
         self.assertEqual(self.call(plain, "agent_remember", section="Notes", text="x").json()["result"],
                          "Unknown tool: agent_remember")
-        response = self.local.post("/api/tools/google_drive", json={"arguments": {"action": "list"}, "is_admin": True},
+        response = self.local.post("/api/tools/save_skill", json={"arguments": {"name": "x", "description": "x", "body": "x"},
+                                                                  "is_admin": True},
                                    headers={"X-JARVIS-Tool-Token": plain})
-        self.assertEqual(response.json()["result"], "Unknown tool: google_drive", "a claim in the body changes nothing")
+        self.assertEqual(response.json()["result"], "Unknown tool: save_skill", "a claim in the body changes nothing")
 
     def test_a_hook_blocks_a_codex_tool_and_changes_are_audited(self):
         token = tool_access.issue(self.sid, is_admin=False, model="codex-model")
@@ -460,7 +484,9 @@ class CodexTurnTests(unittest.TestCase):
             return FakeProc()
 
         async def run():
+            # The command-line path (ordinary chats and Full bot turns); other bot turns use the in-process broker.
             with (patch("core.codex_brain.asyncio.create_subprocess_exec", new=fake_exec),
+                  patch.object(CodexBrain, "_uses_tool_broker", return_value=False),
                   patch.object(CodexBrain, "_codex_path", return_value="codex"),
                   patch("core.codex_brain._kill_process_tree", new=AsyncMock(return_value=True))):
                 with self.assertRaises(RuntimeError):
@@ -632,14 +658,15 @@ class CodexMCPTests(unittest.TestCase):
         self.mcp_call.assert_not_awaited()
 
     def test_prompt_addendum_is_conditional_and_cli_posts_nested_arguments(self):
-        old = (system_prompt._codex_core("py", "cli.py") + system_prompt.UI_DESIGN_DISCIPLINE + system_prompt.DESIGN_CANVAS_LINE
-               + system_prompt.DEVELOPER_LINE + system_prompt._computer_addendum(False, True))
+        no_integrations = system_prompt.for_codex("py", "cli.py", integration_ids=[])
+        self.assertNotIn("kairos_tool_search", no_integrations)
+        self.assertIn("google_calendar", no_integrations)
         with patch("core.integrations.list_mcp_servers_runtime", return_value={}):
-            self.assertEqual(system_prompt.for_codex("py", "cli.py"), old)
-        self.assertEqual(system_prompt.for_codex("py", "cli.py", integration_ids=[]), old)
+            self.assertEqual(system_prompt.for_codex("py", "cli.py"), no_integrations)
         prompt = system_prompt.for_codex("py", "cli.py", integration_ids=["github"])
         self.assertEqual(system_prompt.for_codex("py", "cli.py"), prompt)
-        self.assertIn('& "py" "cli.py" kairos_tool_search --query', prompt)
+        self.assertIn('& "py" "cli.py" <command>', prompt)
+        self.assertIn('kairos_tool_search --query', prompt)
         self.assertIn('kairos_tool_describe --name', prompt)
         self.assertIn('kairos_tool_call --name', prompt)
         cli = load_cli()

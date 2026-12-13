@@ -221,7 +221,7 @@ def ready() -> tuple[bool, str | None]:
 
 
 def status() -> dict:
-    """What Settings > Speech shows: whether to offer HD voice at all, its install state, size and progress."""
+    """What Settings > Models and voice > Speech and voice shows: whether to offer HD voice at all, its install state, size and progress."""
     card = gpu(max_age=30)
     have = installed()
     progress = {k: v for k, v in _progress.items() if k != "stop"}

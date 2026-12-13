@@ -22,7 +22,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, reads, dem
   // reads the live Bots fixtures, so this part runs isolated like every Bots check (bots-check-support.cjs).
   const restoreBots = await isolateBotsCheck({ js, demoState });
   await win.loadURL(base);
-  await waitFor("!!document.querySelector('.dashboard-core')");
+  await waitFor("!!document.querySelector('.nc-cards')");
   await navigate('home');
   await js(`window.g3Notes = []; window.g3RealNotification = window.Notification;
     window.Notification = class { constructor(title, o) { this.title = title; this.o = o; this.closed = false; window.g3Notes.push(this); } close() { this.closed = true; } };

@@ -74,6 +74,13 @@ class StudioTeamTests(unittest.TestCase):
             self.assertEqual(row, team.template_entry(), f"{path} is stale: regenerate it from services/studio_team_package.py")
             pkg.normalize(row["package"])
 
+    def test_the_editor_casts_role_figures_never_flat_people(self):
+        # Locked 2026-12-08: people and robots are role figures; flat people are retired, so no bot is offered the form.
+        self.assertIn("Form role draws people and robots as role figures", team.CHARACTERS_EDITOR)
+        self.assertIn("Flat people (form flat) are retired", team.CHARACTERS_EDITOR)
+        self.assertNotIn("Form flat draws", json.dumps(self.value))
+        self.assertNotIn("Form flat draws", (ROOT / "static/data/bots-teams.json").read_text(encoding="utf-8"))
+
     def test_import_makes_seven_bots_team_room_routines_cap_and_ask(self):
         result = self.install()
         self.assertEqual(sorted(r["name"] for r in result["created"]), sorted(NAMES))
@@ -177,6 +184,16 @@ def call(tool, bot_id, /, **args):
     return asyncio.run(spec.handler(args, ToolContext(agent_id=bot_id)))
 
 
+class GuidanceTests(unittest.TestCase):
+    def test_only_the_researcher_is_told_to_use_the_research_tool(self):
+        # Security review, 2026-11-17: the Producer was told to call a tool only the Researcher holds.
+        for role, told in (("researcher", True), ("producer", False), ("script_writer", False), ("publisher", False)):
+            with self.subTest(role=role), patch.object(studio_roles, "role_of", return_value=role),                     patch("services.content_studio.db_path", return_value=__file__):
+                text = studio_roles.authoring_guidance("bot")
+                self.assertEqual("content_studio_research_topics" in text, told)
+                self.assertEqual(studio_roles.PRODUCER_HANDOFF in text, role == "producer")
+
+
 class Fake:
     """A notifier that records what would reach the Inbox."""
     def __init__(self, result=True):
@@ -227,22 +244,20 @@ class StudioToolTests(unittest.TestCase):
 
     def test_tools_are_registered_agent_only_and_none_approves_or_posts(self):
         names = sorted(n for n in tool_registry._REGISTRY if n.startswith("content_studio_"))
-        self.assertEqual(names, ["content_studio_add_topic", "content_studio_approve_post", "content_studio_check_port", "content_studio_check_post",
+        self.assertEqual(names, ["content_studio_add_topic", "content_studio_approve_plan", "content_studio_approve_post", "content_studio_check_port", "content_studio_check_post",
                                  "content_studio_confirm_decision", "content_studio_decide_port", "content_studio_formats",
                                  "content_studio_mark_posted", "content_studio_pick_topic", "content_studio_pipeline",
                                  "content_studio_post_evidence", "content_studio_prepare_post", "content_studio_propose_niche", "content_studio_propose_port",
                                  "content_studio_propose_style_pack", "content_studio_publish_instagram", "content_studio_publish_youtube",
                                  "content_studio_publishing",
                                  "content_studio_read_analytics", "content_studio_record_metrics", "content_studio_record_render",
-                                 "content_studio_record_warning", "content_studio_reject_decision", "content_studio_run_review",
+                                 "content_studio_record_warning", "content_studio_reject_decision", "content_studio_research_topics", "content_studio_run_review",
                                  "content_studio_save_format", "content_studio_save_script", "content_studio_save_shot_plan",
                                  "content_studio_send_report", "content_studio_style_pack_sample", "content_studio_style_packs",
                                  "content_studio_submit_plan", "content_studio_submit_post", "content_studio_watch", "content_studio_youtube_trending"])
         for name in names:
             self.assertTrue(tool_registry._REGISTRY[name].agent_only)
-        # The one approving tool is the Producer's, and refuses unless the person switched hands-off posting on
-        # (David, 2026-11-11; scripts/test_content_studio_handsoff.py).
-        self.assertEqual([n for n in names if "approve" in n], ["content_studio_approve_post"])
+        self.assertEqual([n for n in names if "approve" in n], ["content_studio_approve_plan", "content_studio_approve_post"])
 
     def test_import_seeds_the_starting_strategies_once(self):
         active = {(s["owner_role"], s["name"]): bool(s["is_default"]) for s in studio.list_strategies()}
@@ -703,7 +718,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=second["id"],
                                                          status="ok", render_ref=narrated("af_heart")))
 
-    def test_a_flat_2d_render_needs_scenes_with_approved_characters(self):
+    def test_flat_2d_renders_accept_project_cast_and_check_shared_cast(self):
         from core import character_store, video_store
         pip = character_store.create(character_store.starter("round", name="Team Pip"))
         cid = pip["id"]
@@ -723,18 +738,168 @@ class PolicyTests(unittest.TestCase):
                                                                      status="ok", render_ref="/generated-files/sky.mp4"))
         self.assertIn("is draft; a video may only use an approved version",
                       call("content_studio_record_render", self.bots["Editor"], post_id=post["id"], status="ok", render_ref=video()))
+
+        episode = video_store.create("Sky", look="sport", owner="david",
+            cast=[{"character": "guide", "design": {"name": "Sky Guide"}}],
+            beats=[{"id": "a", "kind": "scene", "bars": 1, "scene": {"cast": [{"character": "guide", "action": "point"}]}}])
+        self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=post["id"],
+                            status="ok", render_ref=f"/api/videos/{episode['id']}/renders/16-9-v1.mp4"))
+        self.assertFalse(character_store.pending())
         character_store.set_sheet(cid, 1, b"\x89PNG", {"ok": True})
         character_store.decide(cid, 1, True, "david")
         self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=post["id"],
                                                          status="ok", render_ref=video()))
         self.assertIn('"castable_version": 1', call("content_studio_pipeline", self.bots["Editor"]))
         souls = {b["name"]: b["soul"] for b in team.build()["bots"]}
-        self.assertIn("character_make", souls["Editor"])
+        self.assertIn("design a fresh cast inside each video_create call", souls["Editor"])
+        self.assertIn("without character_sheet or manual approval", souls["Editor"])
+        old_editor = {**agent_service.get(self.bots["Editor"]), "soul": "Always ask the person to approve character sheets."}
+        self.assertIn("supersedes older default-cast instructions", agent_service.run_prompt(old_editor, "Build a video"))
         self.assertIn("speaking true", souls["Editor"])
-        self.assertIn("scene beat", souls["Script Writer"])
-        self.assertIn("flat-2d", souls["Evaluator"])
+        self.assertIn("multiple distinct actions", souls["Script Writer"])
+        self.assertIn("empty character library", souls["Evaluator"])
         for soul in souls.values():
             self.assertNotIn("—", soul)
+
+    def test_illustrated_post_builds_with_its_captured_style_and_automatic_cast(self):
+        from core import character_store, design_store, style_packs, video_store
+        from core.bot_content_studio_tools import _pack_matches
+
+        studio.edit_channel(self.channel["id"], style_pack=style_packs.ILLUSTRATED, aspect="16:9", voice="af_heart")
+        post = studio.create_post(self.channel["id"], "Why do puddles disappear?")
+        studio.edit_channel(self.channel["id"], style_pack="motion-type")
+        editor = self.bots["Editor"]
+        args = {"content_post_id": post["id"], "title": post["title"], "style_pack": "motion-type", "beats": [
+            {"kind": "scene", "id": "hook", "say": "Look at the puddle.", "scene": {
+                "setting": "city", "cast": [{"character": "lead", "action": "point"},
+                                           {"character": "support", "action": "nod"}]}},
+            {"kind": "scene", "id": "next", "bars": 1, "scene": {"setting": "lab"}},
+        ]}
+        self.assertIn("only the Content Studio Editor", call("video_create", self.bots["Evaluator"], **args))
+        self.assertIn("[Video:", call("video_create", editor, **args))
+        project, = video_store.videos_for_chat(design_store.chat_key(None, editor))
+        self.assertEqual(project["style_preset"], style_packs.ILLUSTRATED)
+        self.assertEqual(project["narration"]["voice"], "af_heart")
+        self.assertEqual(project["aspects"], ["16:9"])
+        self.assertEqual(len(project["cast"]), 2)
+        lead = project["beats"][0]["scene"]["cast"][0]["character"]
+        self.assertEqual(project["beats"][1]["scene"]["cast"][0]["character"], lead)
+        self.assertFalse(character_store.pending())
+        self.assertTrue(all("design" in entry for entry in project["cast"]))
+        link = f"/api/videos/{project['id']}/renders/16-9-v1.mp4"
+        _pack_matches(post, link)
+        plain = video_store.create("Draft", look="nordic", owner="david", beats=[{"id": "a", "kind": "title", "bars": 1}])
+        with self.assertRaisesRegex(StudioError, "Illustrated Stories needs"):
+            _pack_matches(post, f"/api/videos/{plain['id']}/renders/16-9-v1.mp4")
+
+        mascot = character_store.create(character_store.starter("round", name="Channel Mascot"))["id"]
+        with self.assertRaisesRegex(StudioError, "approved 2D mascot"):
+            studio.edit_channel(self.channel["id"], illustrated_mascot=f"{mascot}:1")
+        character_store.set_sheet(mascot, 1, b"\x89PNG", {"ok": True})
+        character_store.decide(mascot, 1, True, "david")
+        studio.edit_channel(self.channel["id"], illustrated_mascot=f"{mascot}:1")
+        self.assertIn("[Video:", call("video_create", editor, **args))
+        second = next(p for p in video_store.videos_for_chat(design_store.chat_key(None, editor)) if p["id"] != project["id"])
+        self.assertEqual(second["beats"][0]["scene"]["cast"][0]["character"], mascot)
+        self.assertNotEqual(second["beats"][0]["scene"]["cast"][1]["character"], project["beats"][0]["scene"]["cast"][1]["character"])
+
+    def test_niche_research_uses_dated_evergreen_sources_when_youtube_has_no_matches(self):
+        from services.content_studio import topic_research, youtube
+        evidence = {"title": "Cold weather field kitchens", "source": "https://en.wikipedia.org/wiki/Field_kitchen",
+                    "kind": "evergreen_reference", "evidence_date": 1700000000, "excerpt": "Documented background."}
+        with patch.object(youtube, "topic_search", return_value=[]) as recent, patch.object(topic_research, "references", return_value=[evidence]):
+            reply = call("content_studio_research_topics", self.bots["Researcher"], channel_id=self.channel["id"], query="field kitchens")
+        recent.assert_awaited_once()
+        self.assertIn("evergreen_reference", reply)
+        self.assertIn(evidence["source"], reply)
+        self.assertIn("1700000000", reply)
+        self.assertIn("Only the Researcher", call("content_studio_research_topics", self.bots["Editor"], channel_id=self.channel["id"], query="field kitchens"))
+
+    def test_hands_off_draft_permits_its_editor_and_producer_to_finish_a_measured_plan(self):
+        from core import bot_policy, video_narration, video_plan, video_store
+        from services.content_studio import handsoff
+
+        post = studio.create_post(self.channel["id"], "How rain forms", script_ref="Water condenses into drops.", long_form=True)
+        editor, producer = self.bots["Editor"], self.bots["Producer"]
+        self.assertIn("hands-off posting is off", call("content_studio_approve_plan", producer, post_id=post["id"], reason="Ready"))
+        studio.update_settings(hands_off=True)
+        self.assertTrue(bot_policy.team_internal(editor, "video_create", None, args={"content_post_id": post["id"]}))
+        self.assertIsNone(bot_policy.team_internal(producer, "video_create", None, args={"content_post_id": post["id"]}))
+        beats = [{"id": f"b{i}", "kind": "statement", "say": f"Clouds form from water vapor, example {i}.", "bars": 8}
+                 for i in range(6)]
+        chapters = [{"id": "part-a", "title": "In the cloud", "start": "b0"},
+                    {"id": "part-b", "title": "Falling to earth", "start": "b3"}]
+        project = video_store.create(post["title"], look="nordic", owner="david", beats=beats, chapters=chapters,
+                                     narration={"voice": "af_heart"})
+        studio.link_video(post["id"], project["id"])
+        self.assertTrue(bot_policy.team_internal(editor, "video_render", None, args={"video_id": project["id"]}))
+        self.assertIsNone(bot_policy.team_internal(editor, "video_render", None, args={"video_id": "0" * 12}))
+        with patch.object(video_narration, "prepare", return_value=project), patch.object(video_plan, "notify") as notify:
+            self.assertIn("Hand its post ID to the Producer", call("content_studio_submit_plan", editor, post_id=post["id"], video_id=project["id"]))
+            notify.assert_not_called()
+        with patch.object(handsoff, "spend_problem", return_value="Publishing is on hold: some previous runs have an unknown cost."):
+            self.assertIn("measured narration", call("content_studio_approve_plan", producer, post_id=post["id"], reason="Ready"))
+            with patch.object(video_narration, "missing", return_value=[]):
+                self.assertIn("approved by the Producer", call("content_studio_approve_plan", producer, post_id=post["id"], reason="Narration and sequence match the script."))
+        self.assertEqual(video_plan.state(project)["status"], "approved")
+
+    def test_crayon_post_uses_its_preset_with_project_cast_and_paper_inserts(self):
+        from core import character_store, design_store, style_packs, video_store
+        from core.bot_content_studio_tools import _pack_matches
+        from routes.video_routes import player_page
+
+        editor = self.bots["Editor"]
+        studio.edit_channel(self.channel["id"], style_pack=style_packs.CRAYON, aspect="9:16", fps=60)
+        post = studio.create_post(self.channel["id"], "Where do library books come from?")
+        studio.edit_channel(self.channel["id"], style_pack="motion-type")
+        brief = call("content_studio_pipeline", editor, post_id=post["id"])
+        self.assertIn("clean paper inserts", brief)
+        beats = [
+            {"kind": "scene", "say": "Look at this book.", "camera": "push",
+             "scene": {"setting": "room", "cast": [{"character": "lead", "action": "point"}]}},
+            {"kind": "scene", "bars": 1, "transition": "whip",
+             "scene": {"setting": "paper", "props": [{"icon": "document"}, {"icon": "chart"}]}},
+        ]
+        for _ in range(2):
+            self.assertIn("[Video:", call("video_create", editor, title=post["title"], content_post_id=post["id"], beats=beats))
+        first, second = video_store.videos_for_chat(design_store.chat_key(None, editor))
+        self.assertNotEqual(first["cast"][0]["character"], second["cast"][0]["character"])
+        self.assertFalse(character_store.pending())
+        self.assertEqual(first["style_preset"], style_packs.CRAYON)
+        self.assertEqual(first["fps"], 60)
+        self.assertEqual(first["aspects"], ["9:16"])
+        self.assertEqual(first["beats"][0]["camera"], "still")
+        self.assertEqual(first["beats"][1]["transition"], "cut")
+        self.assertEqual(first["beats"][1]["scene"]["cast"], [])
+        self.assertIn("#f7f3e8", player_page(first))
+        _pack_matches(post, f"/api/videos/{first['id']}/renders/9-16-v1.mp4")
+        wrong = video_store.create("Wrong style", look="nordic", owner="david", beats=[{"id": "a", "kind": "title", "bars": 1}])
+        with self.assertRaisesRegex(StudioError, "Crayon Explainers needs"):
+            _pack_matches(post, f"/api/videos/{wrong['id']}/renders/9-16-v1.mp4")
+
+    def test_post_handoff_reads_latest_evidence_and_saves_timing_by_video_id(self):
+        from core import design_store, video_narration, video_store
+
+        channel_id = self.channel["id"]
+        topic = studio.add_topic(self.niche["id"], "Why do leaves change colour?", "https://example.test/leaves")
+        post = studio.create_post(channel_id, topic["title"], topic_id=topic["id"], script_ref="Leaves have different pigments.")
+        editor = self.bots["Editor"]
+        studio.add_evidence(post["id"], "shot_plan", {"plan": "SUPERSEDED SHOT"})
+        studio.add_evidence(post["id"], "sources", {"sources": [{"url": "https://example.test/pigments"}]})
+        project = video_store.create("Leaves", look="nordic", owner="david", chat_key_=design_store.chat_key(None, editor),
+            beats=[{"id": "opening", "kind": "statement", "bars": 1, "text": "The colour changes"}])
+        with patch.object(video_narration, "prepare", return_value=project) as measure:
+            result = call("content_studio_save_shot_plan", editor, post_id=post["id"], video_id=project["id"])
+        self.assertIn("Shot plan recorded", result)
+        measure.assert_called_once_with(project["id"])
+        brief = call("content_studio_pipeline", editor, post_id=post["id"])
+        self.assertIn("The colour changes", brief)
+        self.assertIn("https://example.test/pigments", brief)
+        self.assertIn("Leaves have different pigments.", brief)
+        self.assertNotIn("SUPERSEDED SHOT", brief)
+        producer_brief = call("content_studio_pipeline", self.bots["Producer"], post_id=post["id"])
+        self.assertNotIn("Leaves have different pigments.", producer_brief)
+        self.assertNotIn('"characters"', call("content_studio_pipeline", editor, compact=True))
 
     def test_instructions_carry_the_narration_and_policy_rules(self):
         souls = {b["name"]: b["soul"] for b in team.build()["bots"]}

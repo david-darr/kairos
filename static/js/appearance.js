@@ -5,10 +5,14 @@ import { ART_CATALOG } from './artCatalog.js';
 import { kipStyleOf, DEFAULT_KIP_STYLE } from './kipStyle.js';
 // Device-local appearance. Images are decoded into canvas pixels, never
 // injected as URLs or uploaded. IndexedDB keeps them out of small JSON storage.
-const DEFAULTS = Object.freeze({ mode: 'default', color: '#f3eadb', tint: .65,
+// Night is the default look (David, 2026-11-16: the iPhone app's look on the desktop). Parchment
+// stays as the 'default' mode's light look; a saved choice is always kept.
+const DEFAULTS = Object.freeze({ mode: 'night', color: '#f3eadb', tint: .65,
   distortion: .35, swirl: .3, grainMixer: .2, grainOverlay: .12, motion: true, chatStyle: 'standard', halftone: true, backgroundEffect: 'dithered', effectOptions: null, animatedPiece: DEFAULT_ART_PIECE, kip: DEFAULT_KIP_STYLE, mascot: true,
   artLook: 'original', chatMessages: 'plain', glassWallpaper: 'lagoon', glassStrength: .6, glassDither: .35,
-  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6 });
+  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6,
+  // Solid chrome (2026-11-17): the sidebar, menus, popouts and pills use their solid colours, no glass, for slower graphics.
+  solidChrome: false });
 // Liquid glass (desktop redesign, 2026-10-28; canvas board Glass): a drifting
 // wallpaper behind a translucent window. Each wallpaper is a base (the theme
 // is derived from it like a Color base) and three light blooms.
@@ -18,7 +22,7 @@ export const GLASS_WALLPAPERS = Object.freeze({
   parchment: { title: 'Parchment', base: '#efe4d2', blooms: ['#d9b260', '#b9d2e3', '#d99a92'] },
 });
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
-const TOKENS = ['--bg', '--bg-panel', '--bg-panel-solid', '--surface-2', '--sidebar-bg',
+const TOKENS = ['--bg', '--bg-panel', '--bg-panel-solid', '--bg-panel-opaque', '--surface-2', '--sidebar-bg',
   '--text', '--text-dim', '--text-faint', '--sidebar-text', '--sidebar-muted', '--sidebar-accent', '--border', '--border-strong', '--accent', '--accent-rgb',
   '--ink-rgb', '--shade-rgb', '--scrim', '--danger', '--danger-rgb', '--success', '--success-rgb', '--warn', '--warn-rgb', '--wash-rgb'];
 // Status colors that stay readable on each kind of base: Kairos's own on a
@@ -58,10 +62,13 @@ function normalizeHalftoneSlot(raw) {
   const hash = typeof raw?.hash === 'string' && /^[0-9a-f]{0,64}$/.test(raw.hash) ? raw.hash : '';
   return { focusX, focusY, hash };
 }
+// A business install's own look (businessBrand.js) is the starting point for an account that has not chosen one.
+let brandDefaults = {};
+export function setAppearanceBrandDefaults(patch) { brandDefaults = patch && typeof patch === 'object' ? { ...patch } : {}; }
 function normalize(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
-  const value = { ...DEFAULTS };
-  if (['default', 'color', 'image', 'shader', 'glass', 'animated'].includes(raw.mode)) value.mode = raw.mode;
+  const value = { ...DEFAULTS, ...brandDefaults };
+  if (['night', 'default', 'color', 'image', 'shader', 'glass', 'animated'].includes(raw.mode)) value.mode = raw.mode;
   // Animated art was once a background effect; it is now a background style of its own.
   if (raw.backgroundEffect === 'animated' && ['default', 'color', undefined].includes(raw.mode)) value.mode = 'animated';
   if (/^#[\da-f]{6}$/i.test(raw.color)) value.color = raw.color;
@@ -82,6 +89,7 @@ function normalize(raw = {}) {
   if (['plain', 'cards'].includes(raw.chatMessages)) value.chatMessages = raw.chatMessages;
   if (Object.hasOwn(GLASS_WALLPAPERS, raw.glassWallpaper || '')) value.glassWallpaper = raw.glassWallpaper;
   if (typeof raw.glassDesktop === 'boolean') value.glassDesktop = raw.glassDesktop;
+  if (typeof raw.solidChrome === 'boolean') value.solidChrome = raw.solidChrome;
   for (const key of ['glassStrength', 'glassDither', 'glassWindow']) {
     if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) value[key] = Math.max(0, Math.min(1, raw[key]));
   }
@@ -138,12 +146,15 @@ function legible(status, base, text) {
   }
   return text;
 }
-function readable(color, fade = 0) {
-  const foreground = luminance(color) > .179 ? 0 : 255;
+function readable(color, fade = 0, best = false) {
+  // `best` picks black or white by which one contrasts more, not by the .179 threshold (the two are equal only near .179, where a
+  // rounding of a channel can leave either just under 4.5:1).
+  const foreground = best ? (contrast(color, [0, 0, 0]) >= contrast(color, [255, 255, 255]) ? 0 : 255) : luminance(color) > .179 ? 0 : 255;
   for (let amount = fade; amount >= 0; amount -= .02) {
     const text = color.map(v => Math.round(v * amount + foreground * (1 - amount)));
     const a = luminance(color), b = luminance(text);
-    if ((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= 4.5) return text;
+    // A glass sidebar's colour is a composite the page rounds on its own, so its text keeps a little headroom over 4.5:1.
+    if ((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= (best ? 4.6 : 4.5)) return text;
   }
   return [foreground, foreground, foreground];
 }
@@ -153,9 +164,11 @@ function readable(color, fade = 0) {
 // draws them two-tone, the theme's ink on its base, so they suit any light
 // or dark pick. Image and Shader bring their own background, so they don't
 // offer it. null means the painting's colors.
+// Night's ground (kairos-theme.css --k-night-ground), for the two-tone halftone drawn on it.
+const NIGHT_GROUND = '#1b1612';
 export function halftonePalette() {
-  if (settings.mode !== 'color') return null;
-  const base = rgb(settings.color);
+  if (!['color', 'night'].includes(settings.mode)) return null;
+  const base = rgb(settings.mode === 'night' ? NIGHT_GROUND : settings.color);
   // On a dark base the bright sky has to become the base, so the figure
   // reads light-on-dark; its ink is softened there so it stays a quiet
   // etching rather than a stark negative.
@@ -163,7 +176,7 @@ export function halftonePalette() {
   const ink = readable(base).map((v, i) => Math.round(v + (base[i] - v) * soften));
   return { ink, base };
 }
-const halftoneState = () => !['default', 'color'].includes(settings.mode) ? 'none' : settings.halftone ? 'on' : 'off';
+const halftoneState = () => !['night', 'default', 'color'].includes(settings.mode) ? 'none' : settings.halftone ? 'on' : 'off';
 
 // A slot's picture: the stored one (an object URL) or the Kairos default.
 // `halftoneFocus` returns null for a default picture, so callers keep their
@@ -186,7 +199,7 @@ export function halftoneSharedChatPicture() {
 
 export function appearanceName(value = getAppearance()) {
   const palette = { '#f3eadb': 'Parchment', '#e9e4da': 'Linen', '#a7aca5': 'Stone', '#533c32': 'Clay', '#3c2943': 'Plum', '#233447': 'Ocean', '#23302e': 'Forest', '#202127': 'Graphite', '#18130f': 'Espresso' };
-  return value.mode === 'default' ? 'Parchment' : value.mode === 'color'
+  return value.mode === 'night' ? 'Night' : value.mode === 'default' ? 'Parchment' : value.mode === 'color'
     ? palette[value.color?.toLowerCase()] || value.color : value.mode === 'glass' ? `Liquid glass, ${GLASS_WALLPAPERS[value.glassWallpaper].title}`
     : value.mode === 'animated' ? `Animated, ${value.animatedPiece === OWN_ART ? 'your own'
       : ART_CATALOG.find(([id]) => id === value.animatedPiece)?.[1]}`
@@ -471,29 +484,36 @@ function apply() {
   root.dataset.mascot = settings.mascot ? 'on' : 'off';
   root.dataset.kip = settings.kip;
   root.dataset.chatMessages = settings.chatMessages;
+  root.dataset.solidChrome = settings.solidChrome ? 'on' : 'off';  // one switch for every glass surface (appearance.css)
   syncRedesign(root);
   syncGlass(root);
   syncArt(root);
   // The signed-out screens follow the account's own look, never one laid over it.
   const own = saved || settings;
-  try { localStorage.setItem('jarvis:welcome-appearance:v1', JSON.stringify({ mode: own.mode === 'color' ? 'color' : 'default', color: own.color, halftone: own.halftone, backgroundEffect: own.backgroundEffect, effectOptions: own.effectOptions, animatedPiece: own.animatedPiece })); } catch { /* Appearance still works without storage. */ }
-  if (settings.mode === 'default') {
+  try { localStorage.setItem('jarvis:welcome-appearance:v1', JSON.stringify({ mode: ['color', 'night'].includes(own.mode) ? own.mode : 'default', color: own.color, halftone: own.halftone, backgroundEffect: own.backgroundEffect, effectOptions: own.effectOptions, animatedPiece: own.animatedPiece })); } catch { /* Appearance still works without storage. */ }
+  // Parchment and Night are fixed palettes in CSS (style.css :root, kairos-theme.css Night); only
+  // the other looks derive their tokens here.
+  if (['default', 'night'].includes(settings.mode)) {
     TOKENS.forEach(key => root.style.removeProperty(key));
     root.style.removeProperty('color-scheme');
   } else {
     const art = settings.mode === 'animated';
     const color = rgb(settings.mode === 'glass' ? GLASS_WALLPAPERS[settings.glassWallpaper].base : art ? settings.artBase : settings.color), light = luminance(color) > .179;
     const sidebar = mix(color, 0, .18).map(Math.round);
+    // A Color look's sidebar is glass (62% of its shade over the base, redesign-sidebar.css), so its text is worked out
+    // against the colour actually shown, not the opaque shade. Other looks keep the opaque shade (their own sidebar rules).
+    const shown = settings.mode === 'color' ? sidebar.map((v, i) => Math.round(v * .62 + color[i] * .38)) : sidebar;
     const text = readable(color), status = STATUS[light ? 'light' : 'dark'];
     // Animated takes its accent from the art, moved toward the text colour until it reads.
     const artAccent = art && settings.artAccent ? rgb(settings.artAccent) : null;
     const accent = artAccent ? legible(artAccent, color, text) : readable(color, .12);
     const values = {
       '--bg': css(color), '--sidebar-bg': css(sidebar),
-      '--sidebar-text': css(readable(sidebar)), '--sidebar-muted': css(readable(sidebar, .28)),
-      '--sidebar-accent': css(artAccent ? legible(artAccent, sidebar, readable(sidebar)) : readable(sidebar, .12)),
+      '--sidebar-text': css(readable(shown, 0, true)), '--sidebar-muted': css(readable(shown, .28, true)),
+      '--sidebar-accent': css(artAccent ? legible(artAccent, shown, readable(shown, 0, true)) : readable(shown, .12, true)),
       '--bg-panel': css(mix(color, light ? 255 : 0, light ? .24 : .16)),
       '--bg-panel-solid': css(mix(color, light ? 255 : 0, light ? .4 : .25)),
+      '--bg-panel-opaque': css(mix(color, light ? 255 : 0, light ? .4 : .25)),   // never translucent: what Solid chrome paints
       '--surface-2': css(mix(color, light ? 0 : 255, light ? .08 : .1)),
       '--text': css(readable(color)),
       '--text-dim': css(readable(color, .22)),
@@ -626,9 +646,16 @@ function syncRedesign(root) {
   }).catch(() => { /* the parchment stays */ });
 }
 
-// The desktop window's own controls (electron/preload.js setTitleBar).
+// The desktop window's own controls (electron/preload.js setTitleBar): the page's ground and its symbol colour.
+let titleBarKey = '';
 function syncTitleBar() {
   if (!window.jarvis?.setTitleBar) return;
+  // The colours come from the look's tokens (set inline on the root for the derived looks, from the stylesheet for Parchment and Night):
+  // when none of those moved, the answer is the one already sent and the probe's two style reads are skipped.
+  const style = document.documentElement.style;
+  const key = [settings.mode, style.getPropertyValue('--bg'), style.getPropertyValue('--text'), style.colorScheme, matchMedia('(prefers-color-scheme: dark)').matches].join('|');
+  if (key === titleBarKey) return;
+  titleBarKey = document.readyState === 'complete' ? key : '';   // before the stylesheets are in, ask again next time
   const probe = document.createElement('span');
   document.body.append(probe);
   const hex = name => {
@@ -636,8 +663,12 @@ function syncTitleBar() {
     const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
     return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
   };
-  // The title bar's own colour: the controls sit inside it (style.css .titlebar).
-  const colors = [hex('--sidebar-bg'), hex('--text-dim')];
+  // 2026-11-24: the title bar is gone, so the window's buttons sit on the page's own background in every look. The main
+  // process draws them over it with a clear overlay whatever this says; the first colour is the page's ground, for the
+  // window's own background (what shows before a paint and behind a resize), and only the symbols follow the look.
+  // The symbols take the page's main text colour (not the dim one): Windows tints a hovered button from them, and a dim symbol
+  // on Parchment gives a hover wash too faint to see.
+  const colors = [hex('--bg'), hex('--text')];
   probe.remove();
   window.jarvis.setTitleBar(...colors);
 }
@@ -658,7 +689,7 @@ function draw() {
   const width = Math.max(1, Math.round(innerWidth * scale)), height = Math.max(1, Math.round(innerHeight * scale));
   const isShader = settings.mode === 'shader' && !!glScene;
   // Liquid glass draws its own wallpaper (#app-glass), so neither canvas shows.
-  imageCanvas.hidden = ['default', 'glass', 'animated'].includes(settings.mode) || isShader;
+  imageCanvas.hidden = ['night', 'default', 'glass', 'animated'].includes(settings.mode) || isShader;
   shaderCanvas.hidden = !isShader;
   fit(imageCanvas, width, height);
   if (isShader) {
@@ -666,7 +697,7 @@ function draw() {
     glScene.draw(width, height, motionQuery.matches ? 0 : time, settings);
   } else {
     const ctx = imageCanvas.getContext('2d');
-    ctx.fillStyle = settings.mode === 'default' ? token('--bg') : settings.mode === 'animated' ? settings.artBase : settings.color;
+    ctx.fillStyle = ['default', 'night'].includes(settings.mode) ? token('--bg') : settings.mode === 'animated' ? settings.artBase : settings.color;
     ctx.fillRect(0, 0, width, height);
     if (settings.mode === 'image' && imageBitmap) {
       cover(ctx, imageBitmap, width, height);
@@ -681,7 +712,7 @@ function draw() {
   if (previewCanvas?.isConnected) {
     const ctx = previewCanvas.getContext('2d');
     ctx.drawImage(isShader ? shaderCanvas : imageCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
-    ctx.fillStyle = ['default', 'animated'].includes(settings.mode) ? token('--sidebar-bg') : css(mix(rgb(settings.color), 0, .18));
+    ctx.fillStyle = ['default', 'night', 'animated'].includes(settings.mode) ? token('--sidebar-bg') : css(mix(rgb(settings.color), 0, .18));
     ctx.fillRect(0, 0, previewCanvas.width * .16, previewCanvas.height);
   } else previewCanvas = null;
 }

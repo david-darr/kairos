@@ -19,9 +19,12 @@ from core.vault import resolve_vault_dir
 
 router = APIRouter(prefix="/api/vault", tags=["vault"])
 
+# Plain `def` routes (2026-12-08): FastAPI runs them in its worker threads, so a slow vault or
+# checkpoint read can no longer hold up every other request on the main loop.
+
 
 @router.post("/sync")
-async def sync_vault(user: str = Depends(require_user)) -> dict:
+def sync_vault(user: str = Depends(require_user)) -> dict:
     """Pull the vault's task list into Notes (David's ask 2026-09-03 — the
     app answered "no priorities" while the vault was full of them). Runs
     automatically at startup; this is the manual re-run for when the vault
@@ -41,12 +44,12 @@ class PinsRequest(BaseModel):
 
 
 @router.get("/graph")
-async def get_vault_graph(user: str = Depends(require_user)) -> dict:
+def get_vault_graph(user: str = Depends(require_user)) -> dict:
     return vault_graph.build_vault_graph()
 
 
 @router.get("/note")
-async def get_vault_note(path: str = Query(...), user: str = Depends(require_user)) -> dict:
+def get_vault_note(path: str = Query(...), user: str = Depends(require_user)) -> dict:
     note = vault_graph.read_vault_note_full(path)
     if note is None:
         raise HTTPException(status_code=404, detail="note not found")
@@ -58,7 +61,7 @@ async def get_vault_note(path: str = Query(...), user: str = Depends(require_use
 
 
 @router.post("/note")
-async def post_vault_note(body: WriteNoteRequest, user: str = Depends(require_user)):
+def post_vault_note(body: WriteNoteRequest, user: str = Depends(require_user)):
     if not body.version:
         raise HTTPException(status_code=400, detail="Reload the note before saving: no version was sent.")
     try:
@@ -76,22 +79,22 @@ async def post_vault_note(body: WriteNoteRequest, user: str = Depends(require_us
 
 
 @router.get("/search")
-async def search_vault(q: str = Query(""), user: str = Depends(require_user)) -> dict:
+def search_vault(q: str = Query(""), user: str = Depends(require_user)) -> dict:
     return {"query": q, "mark": [vault_library.MARK_OPEN, vault_library.MARK_CLOSE], "results": vault_library.search(q)}
 
 
 @router.get("/related")
-async def related_notes(path: str = Query(...), user: str = Depends(require_user)) -> dict:
+def related_notes(path: str = Query(...), user: str = Depends(require_user)) -> dict:
     return {"path": path, "results": vault_library.related(path)}
 
 
 @router.get("/pins")
-async def get_pins(user: str = Depends(require_user)) -> dict:
+def get_pins(user: str = Depends(require_user)) -> dict:
     return {"pins": vault_library.get_pins(user)}
 
 
 @router.put("/pins")
-async def put_pins(body: PinsRequest, user: str = Depends(require_user)) -> dict:
+def put_pins(body: PinsRequest, user: str = Depends(require_user)) -> dict:
     try:
         return {"pins": vault_library.set_pins(user, body.pins)}
     except ValueError as problem:
@@ -99,14 +102,14 @@ async def put_pins(body: PinsRequest, user: str = Depends(require_user)) -> dict
 
 
 @router.get("/activity")
-async def vault_activity(path: str = Query(""), user: str = Depends(require_user)) -> dict:
+def vault_activity(path: str = Query(""), user: str = Depends(require_user)) -> dict:
     if path:
         return vault_library.note_history(path, user)
     return {"recent": vault_library.recent_changes(user)}
 
 
 @router.get("/daily")
-async def daily_status(user: str = Depends(require_user)) -> dict:
+def daily_status(user: str = Depends(require_user)) -> dict:
     folder, template = vault_library.daily_settings()
     today = datetime.now()
     path = vault_graph.daily_note_target(os.path.realpath(resolve_vault_dir()), folder, today)
@@ -117,7 +120,7 @@ async def daily_status(user: str = Depends(require_user)) -> dict:
 
 
 @router.post("/daily")
-async def create_daily(user: str = Depends(require_user)) -> dict:
+def create_daily(user: str = Depends(require_user)) -> dict:
     folder, template = vault_library.daily_settings()
     try:
         path, created = vault_graph.create_daily_note(template, folder, datetime.now(), user)
@@ -129,7 +132,7 @@ async def create_daily(user: str = Depends(require_user)) -> dict:
 
 
 @router.get("/obsidian-url")
-async def obsidian_url(path: str = Query(...), user: str = Depends(require_user)) -> dict:
+def obsidian_url(path: str = Query(...), user: str = Depends(require_user)) -> dict:
     url = vault_library.obsidian_url(path)
     if not url:
         raise HTTPException(status_code=404, detail="note not found")

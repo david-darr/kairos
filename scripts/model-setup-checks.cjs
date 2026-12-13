@@ -90,10 +90,17 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       await click('Continue', '.onboarding-card'); await click('Skip / Continue', '.onboarding-card');
       await click('Skip / Continue', '.onboarding-card'); await click('Enter Kairos', '.onboarding-card');
       await waitFor("document.getElementById('onboarding-overlay').classList.contains('hidden')");
+      // No model yet: Home asks in a popup, never as a card on the page, and its button opens the guide. It asks once per
+      // session; an earlier check in this run may have had its turn, so start each pass unasked.
+      await js("sessionStorage.removeItem('kairos:model-setup-asked'); true");
       await navigate('home');
-      await waitFor("!!document.querySelector('[data-home-section=system] [data-system=models]')");
-      assert.ok(await js("!document.querySelector('.dashboard-content .model-setup-empty')"), label + ' Home has no model setup placeholder');
-      await js("document.querySelector('[data-home-section=system] [data-system=models]').click()");
+      await waitFor("!!document.querySelector('.panel-dialog.model-setup-prompt')");
+      await click('Set up a model', '.panel-dialog.model-setup-prompt');
+      await waitFor("!!document.querySelector('.model-setup-panel') && !document.querySelector('.model-setup-prompt')");
+      await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
+      assert.ok(await js("!document.querySelector('.model-setup-empty')"), label + ' no model setup card on the page');
+      await waitFor("!!document.querySelector('[data-card=usage] .nc-link')");
+      await js("document.querySelector('[data-card=usage] .nc-link').click()");
       const homeSetupNav = (width <= 768 ? '#view-content.settings-mobile-page' : '.modal-backdrop:not(.hidden) .settings-window') + ' .settings-nav-item[data-section=add-models]';
       await waitFor(`!!document.querySelector(${JSON.stringify(homeSetupNav)})`);
       await js(`document.querySelector(${JSON.stringify(homeSetupNav)}).click()`);
@@ -103,10 +110,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
       if (width > 768) await js("document.querySelector('.settings-window button[title=Close]').click()");
       await navigate('chat');
-      await waitFor("!!document.querySelector('#chat-main > .model-setup-empty button')");
-      await click('Set up a model', '#chat-main > .model-setup-empty');
-      await waitFor("!!document.querySelector('.model-setup-panel')");
-      await js("document.querySelector('.model-setup-panel [aria-label=Close]').click()");
+      await waitFor("!!document.getElementById('model-picker-btn')");
+      assert.ok(await js("!document.querySelector('.model-setup-prompt')"), label + ' the popup asks once per session');
       await js("document.getElementById('model-picker-btn').click()");
       await waitFor("!document.getElementById('model-picker-menu').classList.contains('hidden')");
       await click('Set up a model', '#model-picker-menu');

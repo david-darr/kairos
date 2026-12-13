@@ -147,6 +147,8 @@ def send_email(user, account_id, to, subject, body, in_reply_to=None):
     address = parseaddr(to)[1]
     if "@" not in address or address != to.strip():
         raise ValueError("Enter one recipient address")
+    from core import safety_controls
+    safety_controls.check_recipients([address], user=user)   # the blocked-recipient list (Chris item 41)
     if not body.strip() or len(body) > 50_000:
         raise ValueError("The message must be 1 to 50,000 characters")
     email_service.send_message(account_id, address, subject[:300], body, in_reply_to=in_reply_to or None)
@@ -534,17 +536,41 @@ def video_design_source(design_id, user):
                              if p.is_file() and video_store.ASSET.fullmatch("assets/" + p.name))}
 
 
-def video_resources(video_id, user):
+def video_projects(user):
+    """This person's visible videos, newest first: id, title, beat count and when each was last saved.
+    Read only and cheap (project files only), for a tab's Home card."""
+    from core import video_store
+    return [{"id": p["id"], "title": p.get("title", ""), "beats": len(p.get("beats") or []), "updated": p.get("updated")}
+            for p in video_store.list_for_user(user, is_admin(user))]
+
+
+def video_render_jobs(user):
+    """The renders still in progress for this person's videos (not ready, paused or failed): video id and status."""
     from core import video_render, video_store
+    out = []
+    for p in video_store.list_for_user(user, is_admin(user)):
+        for job in video_render.jobs_for(p["id"]):
+            if job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:"):
+                out.append({"video_id": p["id"], "status": job["status"]})
+    return out
+
+
+def video_resources(video_id, user):
+    from core import video_delivery, video_render, video_store
     video_store.require_user_access(video_id, user, is_admin(user))
     folder = video_store._folder(video_id)
-    pattern = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
+    pattern = re.compile(r"(?:(?:16-9|9-16|1-1)-v[1-9][0-9]*\.(?:mp4|webm|mov|gif|chapters\.txt)|(?:16-9|9-16|1-1)-w[1-9][0-9]*\.mp4|(?:sheet|thumb)-(?:16-9|9-16|1-1)\.png|soundtrack\.wav)")
     files = sorted((p for p in (folder / "renders").iterdir() if p.is_file() and pattern.fullmatch(p.name)),
                    key=lambda p: (p.stat().st_mtime_ns, p.name))
     thumbs = [p.name for p in files if p.name.startswith("thumb-")]
     return {"assets": sorted("assets/" + p.name for p in (folder / "assets").iterdir()
                              if p.is_file() and video_store.ASSET.fullmatch("assets/" + p.name)),
             "renders": [p.name for p in files], "thumbnail": thumbs[-1] if thumbs else None,
+            # Each finished file's delivery report (core/video_delivery.py): what was checked, what failed, its sheets and stills.
+            "delivery": {p.name: report for p in files
+                         for report in [video_delivery.public(video_delivery.load(p), video_id)] if report},
+            # Whether Content may post each finished MP4 (video_delivery.publish_block): None when it may, else why not.
+            "publish": {p.name: video_delivery.publish_block(p) for p in files if p.suffix == ".mp4"},
             "jobs": [{k: v for k, v in job.items() if k != "path"} for job in video_render.jobs_for(video_id)],
             # A long video (Video Styles unit 4): its stored renders (Resume after a restart), parts on disk, plan approval.
             **_long_video(video_id)}

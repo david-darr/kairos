@@ -53,35 +53,35 @@ class WeekTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_empty_week(self):
         data = await self.week()
-        self.assertEqual((data['start'], data['end']), ('2026-10-19', '2026-10-25'))
+        self.assertEqual((data['start'], data['end']), ('2026-10-18', '2026-10-24'))
         self.assertEqual(len(data['slots']), 14)
         self.assertEqual(data['totals'], {'chats': 0, 'agent_runs': 0, 'notes_done': 0})
         self.assertIsNone(data['busiest'])
         self.assertIn('notes_done', data['unavailable'])
 
     async def test_am_pm_and_distinct_sessions(self):
-        self.session('a', 'alice', [('user', stamp('2026-10-19', 0)), ('user', stamp('2026-10-19', 11, 59)),
-                                    ('user', stamp('2026-10-19', 12)), ('assistant', stamp('2026-10-20', 10))])
-        self.session('b', 'alice', [('user', stamp('2026-10-19', 10))])
+        self.session('a', 'alice', [('user', stamp('2026-10-18', 0)), ('user', stamp('2026-10-18', 11, 59)),
+                                    ('user', stamp('2026-10-18', 12)), ('assistant', stamp('2026-10-19', 10))])
+        self.session('b', 'alice', [('user', stamp('2026-10-18', 10))])
         data = await self.week()
         self.assertEqual([s['chats'] for s in data['slots'][:3]], [2, 1, 0])
         self.assertEqual(data['totals']['chats'], 3)
-        self.assertEqual(data['busiest'], 'Mon')
+        self.assertEqual(data['busiest'], 'Sun')
 
     async def test_week_boundaries(self):
-        self.session('a', 'alice', [('user', stamp('2026-10-18', 23, 59)), ('user', stamp('2026-10-19')),
-                                    ('user', stamp('2026-10-25', 23, 59)), ('user', stamp('2026-10-26'))])
+        self.session('a', 'alice', [('user', stamp('2026-10-17', 23, 59)), ('user', stamp('2026-10-18')),
+                                    ('user', stamp('2026-10-24', 23, 59)), ('user', stamp('2026-10-25'))])
         data = await self.week()
         self.assertEqual(data['totals']['chats'], 2)
         self.assertEqual(data['slots'][0]['chats'], 1)
         self.assertEqual(data['slots'][-1]['chats'], 1)
 
     async def test_owner_scoping_including_admin(self):
-        self.session('a', 'alice', [('user', stamp('2026-10-20', 10))])
-        self.session('b', 'bob', [('user', stamp('2026-10-20', 10))])
-        self.session('legacy', None, [('user', stamp('2026-10-20', 10))])
+        self.session('a', 'alice', [('user', stamp('2026-10-19', 10))])
+        self.session('b', 'bob', [('user', stamp('2026-10-19', 10))])
+        self.session('legacy', None, [('user', stamp('2026-10-19', 10))])
         write_json_atomic(tasks_file(), {'a': {'owner_user': 'alice'}, 'b': {'owner_user': 'bob'}, 'shared': {}})
-        write_json_atomic(runs_file(), [{'task_id': key, 'started_at': stamp('2026-10-20', 12)} for key in ('a', 'b', 'shared')])
+        write_json_atomic(runs_file(), [{'task_id': key, 'started_at': stamp('2026-10-19', 12)} for key in ('a', 'b', 'shared')])
         data = await self.week()
         self.assertEqual(data['totals']['chats'], 1)
         self.assertEqual(data['totals']['agent_runs'], 1)
@@ -93,14 +93,14 @@ class WeekTests(unittest.IsolatedAsyncioTestCase):
     async def test_runs_not_messages_and_boundaries(self):
         write_json_atomic(tasks_file(), {'a': {'owner_user': 'alice'}})
         write_json_atomic(runs_file(), [{'task_id': 'a', 'started_at': stamp(day, hour)} for day, hour in
-                                         [('2026-10-18', 23), ('2026-10-19', 0), ('2026-10-19', 12), ('2026-10-25', 23), ('2026-10-26', 0)]])
+                                         [('2026-10-17', 23), ('2026-10-18', 0), ('2026-10-18', 12), ('2026-10-24', 23), ('2026-10-25', 0)]])
         data = await self.week()
         self.assertEqual(data['totals']['agent_runs'], 3)
         self.assertEqual([data['slots'][i]['agent_runs'] for i in (0, 1, 13)], [1, 1, 1])
 
     async def test_old_runs_do_not_use_finish_time(self):
         write_json_atomic(tasks_file(), {'a': {'owner_user': 'alice'}})
-        write_json_atomic(runs_file(), [{'task_id': 'a', 'ran_at': stamp('2026-10-20')}])
+        write_json_atomic(runs_file(), [{'task_id': 'a', 'ran_at': stamp('2026-10-19')}])
         data = await self.week()
         self.assertEqual(data['totals']['agent_runs'], 0)
         self.assertIn('agent_runs', data['unavailable'])
@@ -109,9 +109,9 @@ class WeekTests(unittest.IsolatedAsyncioTestCase):
         self.session('origin', 'alice', [])
         write_json_atomic(tasks_file(), {'a': {'origin_session_id': 'origin'}})
         write_json_atomic(runs_file(), [
-            {'task_id': 'a', 'started_at': stamp('2026-10-20', 9), 'outcome': 'running'},
-            {'task_id': 'a', 'started_at': None, 'admitted_at': stamp('2026-10-20', 9), 'outcome': 'queued'},
-            {'task_id': 'a', 'ran_at': stamp('2026-10-18', 9)},
+            {'task_id': 'a', 'started_at': stamp('2026-10-19', 9), 'outcome': 'running'},
+            {'task_id': 'a', 'started_at': None, 'admitted_at': stamp('2026-10-19', 9), 'outcome': 'queued'},
+            {'task_id': 'a', 'ran_at': stamp('2026-10-17', 9)},
         ])
         data = await self.week()
         self.assertEqual(data['totals']['agent_runs'], 1)
@@ -124,7 +124,7 @@ class WeekTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_default_local_week(self):
         data = home_week('alice')
-        self.assertEqual(datetime.fromisoformat(data['start']).weekday(), 0)
+        self.assertEqual(datetime.fromisoformat(data['start']).weekday(), 6, 'weeks run Sunday to Saturday')
         self.assertLessEqual(data['start'], datetime.now().date().isoformat())
         self.assertGreaterEqual(data['end'], datetime.now().date().isoformat())
 

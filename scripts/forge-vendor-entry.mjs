@@ -1,6 +1,6 @@
 export { basicSetup } from 'codemirror';
-export { EditorView, keymap } from '@codemirror/view';
-export { EditorState } from '@codemirror/state';
+export { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
+export { EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 export { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 export { tags } from '@lezer/highlight';
 export { Terminal } from '@xterm/xterm';

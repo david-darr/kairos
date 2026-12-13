@@ -15,7 +15,9 @@ def string(limit):
     return {"type": "string", "maxLength": limit}
 
 
-def scope(ctx, *, chief=True):
+def scope(ctx, *, chief=True, incidents=False):
+    """incidents=True also lets the fallback chief (Kip) in, for reading and retrying the incidents of bots that have
+    no chief of their own. bot_chief.authorize still checks every target."""
     from core import runs, task_scope
     from core.session_manager import session_manager
     bot = teams.service().get(ctx.agent_id)
@@ -34,7 +36,7 @@ def scope(ctx, *, chief=True):
         owner = task_scope.current_owner(bot["id"])
         if not owner or owner != teams.owner(bot):
             raise HTTPException(403, "A trusted owner is required")
-    if chief and not bot_chief.managed(bot["id"]):
+    if chief and not bot_chief.managed(bot["id"]) and not (incidents and bot_chief.is_fallback(bot["id"])):
         raise HTTPException(403, "Only a team chief can do that")
     run = runs.current_for(ctx.session_id)
     turn_id = run.run_id if run else ctx.assignment_run_id
@@ -47,7 +49,7 @@ def data(ctx, label, value):
     return wrap_untrusted(label, json.dumps(value, ensure_ascii=False, default=str))
 
 
-@register("propose_team_memory", "Suggest a fact for your team's shared memory.", obj({
+@register("propose_team_memory", "Suggest a fact for your team's shared memory. It only waits as a proposal: the person decides whether the team keeps it.", obj({
     "kind": {"type": "string", "enum": ["person", "place", "decision", "term"]},
     "name": string(120), "detail": string(600), "aliases": {"type": "array", "items": string(120), "maxItems": 8},
     "key": string(240), "quote": string(2000)}, ("kind", "name", "detail")), agent_only=True, effect=WRITE)
@@ -62,11 +64,12 @@ async def propose_memory(args, ctx):
         raise HTTPException(409, "Join a team before proposing shared memory")
     fields = {k: v for k, v in args.items() if k != "quote"}
     fields["source_quote"] = args.get("quote", "")
-    entry = bot_team_memory.propose(team["id"], fields, bot_id, user=owner,
-                                    accept=bot_chief.effective_level(bot_id, ctx.session_id) == "full")
+    # Always a proposal. A brain that keeps its own conversation may hold an earlier page or email that this turn's
+    # taint no longer shows, so no turn is trusted to write the team's memory: only the person's route accepts.
+    entry = bot_team_memory.propose(team["id"], fields, bot_id, user=owner)
     if session:
         from core.session_manager import session_manager
-        session_manager.append_message(session["id"], "assistant", "Remembered for the team" if entry["status"] == "accepted" else "Remember this for the team?", extra={
+        session_manager.append_message(session["id"], "assistant", "Remember this for the team?", extra={
             "display_only": True, "kind": "card", "card_type": "team_memory", "card": {
                 "kind": "team_memory", "department_id": team["id"], "entry": entry}})
     return data(ctx, "team memory proposal", entry)
@@ -120,7 +123,7 @@ async def list_setup(args, ctx):
 @register("read_incidents", "Read incidents in your teams.", obj({}), agent_only=True, effect=READ)
 async def read_incidents(args, ctx):
     from services import bot_incidents
-    bot_id, owner, _, _ = scope(ctx)
+    bot_id, owner, _, _ = scope(ctx, incidents=True)
     rows = []
     for row in bot_incidents.listing(owner):
         try:
@@ -134,7 +137,7 @@ async def read_incidents(args, ctx):
 @register("retry_thread", "Retry a failed teammate conversation, at most twice per hour.", obj({"incident_id": string(100)}, ("incident_id",)), agent_only=True, effect=WRITE)
 async def retry(args, ctx):
     from services import bot_incidents
-    bot_id, owner, _, _ = scope(ctx)
+    bot_id, owner, _, _ = scope(ctx, incidents=True)
     return json.dumps(await bot_incidents.retry_thread(args["incident_id"], user=owner, chief_id=bot_id))
 
 

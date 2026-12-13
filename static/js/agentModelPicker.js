@@ -14,6 +14,9 @@ export function agentModelSummary(agent, models, catalog = []) {
   return `${endpoint?.name || 'Claude (default)'} · ${version}${agent?.model_effort ? ` · ${agent.model_effort}` : ''}`;
 }
 
+// The last catalog read for each connection, shared by every picker on the page.
+const catalogs = new Map();
+
 export function agentModelPicker(models, initial = {}, onChange = () => {}) {
   let baseline = selection(initial), server = baseline, catalog = [], generation = 0;
   const connection = el('select', { 'aria-label': 'Connection' }, [
@@ -49,13 +52,7 @@ export function agentModelPicker(models, initial = {}, onChange = () => {}) {
     custom.closest('label').hidden = version.value !== '__custom__';
     publish();
   };
-  const load = async (wanted = null, wantedEffort = null) => {
-    const stamp = ++generation, id = connection.value;
-    const endpoint = models.find(item => item.id === id);
-    const selectable = endpoint && ['claude_cli', 'codex_cli', 'antigravity_cli', 'api'].includes(endpoint.kind);
-    version.disabled = true;
-    const entries = selectable ? await api(`/api/models/${id}/catalog`).catch(() => []) : [];
-    if (stamp !== generation || connection.value !== id) return;
+  const fill = (entries, selectable, wanted, wantedEffort) => {
     catalog = entries;
     version.replaceChildren(el('option', { value: '', text: "Use the connection's default" }),
       ...entries.map(item => el('option', { value: item.id, text: item.display_name, title: item.description || '' })),
@@ -64,6 +61,25 @@ export function agentModelPicker(models, initial = {}, onChange = () => {}) {
     custom.value = version.value === '__custom__' ? wanted : '';
     version.disabled = !selectable;
     fillEffort(wantedEffort);
+  };
+  const load = async (wanted = null, wantedEffort = null) => {
+    const stamp = ++generation, id = connection.value;
+    const endpoint = models.find(item => item.id === id);
+    const selectable = endpoint && ['claude_cli', 'codex_cli', 'antigravity_cli', 'api'].includes(endpoint.kind);
+    // A redrawn panel (after a save or a poll) builds a new picker: it starts from the catalog last read for this
+    // connection instead of an empty list, and the fresh read below only redraws it if the catalog changed
+    // (2026-12-09: the version list sat empty for a moment after each save).
+    const known = selectable ? catalogs.get(id) : null;
+    if (known) fill(known, true, wanted, wantedEffort); else version.disabled = true;
+    let entries = [];
+    if (selectable) {
+      try { entries = await api(`/api/models/${id}/catalog`); catalogs.set(id, entries); }
+      catch { if (known) return; }
+    }
+    if (stamp !== generation || connection.value !== id) return;
+    if (known && same(known, entries)) return;
+    if (known) { const now = current(); fill(entries, selectable, now.model_override, now.model_effort); }
+    else fill(entries, selectable, wanted, wantedEffort);
   };
   connection.addEventListener('change', () => {
     // 2026-10-14: drop the previous connection's selection immediately;

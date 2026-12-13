@@ -15,7 +15,7 @@ import sys
 
 from core import antigravity_cli, image_gen, projects, runs, system_prompt, tool_access
 from core.codex_brain import CodexBrain, HIVE_MIND_CLI_PATH, _kill_process_tree, _stderr_tail
-from core.constants import REPO_CODE_DIRS
+from core.constants import repo_code_grants
 from core.custom_tabs import USER_TABS_DIR, ensure_user_tab_dirs
 from core.middleware import local_api_base
 from core.session_manager import sent_text, session_manager
@@ -80,7 +80,7 @@ class AntigravityBrain(CodexBrain):
             args += ['--effort', self.effort]
         roots = self._agent_roots() if self.agent_auto else [image_gen.generated_files_dir(), USER_TABS_DIR]
         if self.is_admin and not self.agent_auto:
-            roots += list(REPO_CODE_DIRS)
+            roots += repo_code_grants()  # none in an installed app
         for root in dict.fromkeys(roots):
             if root == image_gen.generated_files_dir():
                 os.makedirs(root, exist_ok=True)
@@ -104,11 +104,12 @@ class AntigravityBrain(CodexBrain):
                     'Auto mode explicitly permits full access.' if self.is_admin and self.permission_mode == 'auto' and not self.agent_auto else
                     'The terminal sandbox is enabled. Native tools requiring approval are denied in print mode; explain any denial.')
         if self.thread_id:
-            return text + '\n\n[Kairos permissions: ' + guidance + ']'
+            return text + '\n\n[Kairos permissions: ' + guidance + ']' + self._resumed_reply_guidance()
         prompt = system_prompt.for_codex(sys.executable, HIVE_MIND_CLI_PATH, self.is_admin,
             full_access=self.is_admin and self.permission_mode == 'auto' and not self.agent_auto,
             agent=bool(self.agent_id), computer_available=bool(self.session_id or self.agent_id),
-            session_id=self.session_id or '', integration_ids=self.integration_ids).replace('Codex', 'Antigravity')
+            integration_ids=self.integration_ids, reply_style=self.reply_style,
+            chat_id=self.session_id).replace('Codex', 'Antigravity')
         prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt
         prior = session_manager.effective_messages(self.session_id, exclude_last=True)
         if prior:
@@ -121,7 +122,7 @@ class AntigravityBrain(CodexBrain):
             raise ValueError(refusal)
         executable = antigravity_cli.find_antigravity()
         if not executable:
-            raise RuntimeError('Antigravity CLI (agy) was not found. Install it, sign in, and recheck Settings > Models.')
+            raise RuntimeError('Antigravity CLI (agy) was not found. Install it, sign in, and recheck Settings > Models and voice > Models and connections.')
         args = self._build_args(executable)
         prompt = self._prompt(user_text)
         token = tool_access.issue(self.session_id, self.is_admin, self.agent_id, self.model,
@@ -159,7 +160,7 @@ class AntigravityBrain(CodexBrain):
 
     async def _consume_agy(self, proc, stderr_task):
         opened, finished, step_usage = set(), set(), {}
-        emitted_text = False
+        has_text = streamed_text = False
         terminal = None
         while True:
             try:
@@ -187,13 +188,16 @@ class AntigravityBrain(CodexBrain):
                 step_type = step.get('step_type')
                 if step_type not in ('user_input', 'agent_response', 'tool'):
                     logger.warning('Unknown Antigravity step_type: %r', step_type)
-                if step.get('step_type') == 'agent_response' and isinstance(step.get('text_delta'), str):
-                    emitted_text = True
+                if step_type == 'agent_response' and isinstance(step.get('text_delta'), str) and step['text_delta']:
+                    has_text = streamed_text = True
                     yield runs.text(step['text_delta'])
                 if step.get('state') == 'DONE' and isinstance(step.get('usage'), dict):
                     step_usage[index] = step['usage']
                 tool = step.get('tool_info') if isinstance(step.get('tool_info'), dict) else {}
                 name = step.get('tool_name') or tool.get('name')
+                if name and index not in opened and has_text:
+                    yield runs.interim()
+                    has_text = False
                 if name == 'ask_permission':
                     raise RuntimeError(APPROVAL_NOTICE)
                 if name and index not in finished:
@@ -210,8 +214,6 @@ class AntigravityBrain(CodexBrain):
                 raise RuntimeError(str(payload.get('message') or event.get('message') or 'Antigravity reported an error'))
             elif kind == 'result':
                 terminal = payload
-                if not emitted_text and isinstance(payload.get('response'), str):
-                    yield runs.text(payload['response'])
         code = await asyncio.wait_for(proc.wait(), timeout=10)
         if self._cancelled:
             return
@@ -239,6 +241,9 @@ class AntigravityBrain(CodexBrain):
         usage = runs.usage_event(self.last_usage)
         if usage:
             yield usage
+        answer = terminal.get('response')
+        if not streamed_text and isinstance(answer, str) and answer:
+            yield runs.text(answer)
         yield runs.result(usage is not None, thread_id=self.thread_id)
 
     async def cancel(self):

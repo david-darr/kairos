@@ -36,12 +36,13 @@ from core.auth import SESSION_COOKIE_NAME, auth_manager  # noqa: E402
 
 # Routes that answer without a session on purpose (static shell, health probe, login flow).
 PUBLIC_PREFIXES = ("/api/auth/",)
-PUBLIC_EXACT = {"/", "/sw.js", "/api/health", "/usage-overlay"}
+PUBLIC_EXACT = {"/", "/sw.js", "/api/health", "/usage-overlay", "/api/phone/identity"}   # identity: a signature over the caller's nonce, no sign-in by design
 PUBLIC_PATTERNS = (r"^/custom-views/", r"^/tab-files/")
 # Reachable without a session on purpose (checked in the source 2026-10-27).
 BY_DESIGN = {
     "/api/integrations/oauth/callback": "browser redirect from the provider; state-checked, 400 without it",
     "/api/google/oauth/callback": "browser redirect from Google; state-checked, 400 without it",
+    "/api/microsoft/oauth/callback": "browser redirect from Microsoft; state-checked, 400 without it",
     "/api/designs/{design_id}/assets/{name}": "content-addressed and immutable; a sandboxed board frame sends no session",
     "/api/designs/{design_id}/boards/{slug}/assets/{name}": "same",
     "/api/design-fonts/{system_id}/{file}": "font files for sandboxed board frames",
@@ -60,6 +61,7 @@ BY_DESIGN = {
     # Added 2026-11-12: the Kairos iPhone app trades a one-time pairing code for its device token. The code is the only
     # proof (six digits, ten minutes, one use) and wrong tries are limited per address and per code (scripts/test_phone_api.py).
     "/api/phone/pair/claim": "the iPhone app's pairing claim; the code is the proof, 400 or 429 without the right one (422 here is the empty body)",
+    "/api/phone/desktop/sign-in": "another Kairos desktop signing in (remote accounts); the password and two-step code are the proof, 401, 403 or 429 without them (422 here is the empty body)",
 }
 # Add-on gate runs as a router dependency BEFORE the auth dependency, so an
 # anonymous caller gets 409 (add-on off) instead of 401. Nothing is executed;
@@ -238,36 +240,53 @@ def make_zip(files):
 
 
 class BackupRouteTests(Base):
-    def test_a_full_backup_is_a_zip_without_keys_unless_asked(self):
-        plain = self.admin.get("/api/system/backup/full")
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.admin = TestClient(app, client=("127.0.0.1", 50000))
+        cls.admin.cookies.set(SESSION_COOKIE_NAME, auth_manager.create_session("boss"))
+
+    def proof(self, client=None):
+        reply = (client or self.admin).post("/api/auth/reauth", json={"password": "boss-password"})
+        self.assertEqual(reply.status_code, 200)
+        return {"X-Kairos-Reauth": reply.json()["proof"]}
+
+    def test_full_backup_requires_local_recent_auth_and_is_always_keyless(self):
+        self.assertEqual(self.admin.get("/api/system/backup/full").status_code, 403)
+        remote = TestClient(app, client=("192.0.2.10", 50000))
+        remote.cookies.set(SESSION_COOKIE_NAME, auth_manager.create_session("boss"))
+        self.assertEqual(remote.get("/api/system/backup/full", headers=self.proof(remote)).status_code, 403)
+        plain = self.admin.get("/api/system/backup/full", headers=self.proof())
         self.assertEqual(plain.status_code, 200)
         self.assertTrue(zipfile.is_zipfile(io.BytesIO(plain.content)))
-        self.assertNotIn("with-keys", plain.headers.get("content-disposition", ""))
-        keyed = self.admin.get("/api/system/backup/full?include_keys=true")
-        self.assertIn("with-keys", keyed.headers.get("content-disposition", ""))
+        self.assertEqual(plain.headers["Cache-Control"], "no-store")
+        keyed = self.admin.get("/api/system/backup/full?include_keys=true", headers=self.proof())
+        self.assertEqual(keyed.status_code, 400)
 
     def test_bad_archives_are_refused_and_nothing_is_staged(self):
         for name, blob in (("junk.zip", b"not a zip at all"), ("empty.zip", make_zip({})),
                            ("traversal.zip", make_zip({"../evil.txt": b"x", "manifest.json": b"{}"}))):
             with self.subTest(name=name):
-                response = self.admin.post("/api/system/backup/restore", files={"file": (name, blob)})
+                response = self.admin.post("/api/system/backup/restore", files={"file": (name, blob)}, headers=self.proof())
                 self.assertEqual(response.status_code, 400, response.text)
                 self.assertIn("Not restored", response.json()["detail"])
         self.assertIsNone(self.admin.get("/api/system/backup/restore").json()["pending"])
 
     def test_a_real_backup_stages_and_can_be_cancelled(self):
-        blob = self.admin.get("/api/system/backup/full").content
-        staged = self.admin.post("/api/system/backup/restore", files={"file": ("b.zip", blob)})
+        blob = self.admin.get("/api/system/backup/full", headers=self.proof()).content
+        self.assertEqual(self.admin.post("/api/system/backup/restore", files={"file": ("b.zip", blob)}).status_code, 403)
+        staged = self.admin.post("/api/system/backup/restore", files={"file": ("b.zip", blob)}, headers=self.proof())
         self.assertEqual(staged.status_code, 200, staged.text)
         self.assertTrue(self.admin.get("/api/system/backup/restore").json()["pending"])
-        self.assertTrue(self.admin.delete("/api/system/backup/restore").json()["ok"])
+        self.assertTrue(self.admin.delete("/api/system/backup/restore", headers=self.proof()).json()["ok"])
         self.assertIsNone(self.admin.get("/api/system/backup/restore").json()["pending"])
-        self.assertFalse(self.admin.delete("/api/system/backup/restore").json()["ok"])
+        self.assertFalse(self.admin.delete("/api/system/backup/restore", headers=self.proof()).json()["ok"])
 
     def test_import_rejects_unrecognised_json_and_export_keeps_passwords_out(self):
-        self.assertEqual(self.admin.post("/api/system/backup/import", json={"data": {}}).status_code, 400)
+        self.assertEqual(self.admin.post("/api/system/backup/import", json={"data": {}}, headers=self.proof()).status_code, 400)
         self.assertEqual(self.admin.post("/api/system/backup/import", json={"data": "x"}).status_code, 422)
-        exported = self.admin.get("/api/system/backup/export").json()
+        self.assertEqual(self.admin.get("/api/system/backup/export").status_code, 403)
+        exported = self.admin.get("/api/system/backup/export", headers=self.proof()).json()
         self.assertIn("version", exported)
         self.assertNotIn("boss-password", str(exported))
 

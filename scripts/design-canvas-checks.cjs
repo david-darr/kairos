@@ -21,10 +21,12 @@ const root = path.resolve(__dirname, '..');
 // a CRLF checkout (core.autocrlf) must hash the same text or the policy blocks it.
 const source = fs.readFileSync(path.join(root, 'core', 'design_render.py'), 'utf8').replace(/\r\n/g, '\n');
 const VIEWER = source.match(/VIEWER_SCRIPT = r"""([\s\S]*?)"""/)[1];
+// A render URL can be visible to Electron before its document has a root.
+const BOARD_MODE_PROBE = 'document.documentElement?.dataset.kdMode';
 const HASH = 'sha256-' + crypto.createHash('sha256').update(VIEWER, 'utf8').digest('base64');
 const RESET = source.match(/\nRESET = """([\s\S]*?)"""/)[1];
 const reset = (w, h, min) => RESET.replace(/%\((w|h|min)\)s/g, (_, k) => ({ w, h, min })[k]).replace(/%%/g, '%');
-const ID = 'd5e5e5e5e5e5', MID = 'e6e6e6e6e6e6', PID = 'f7f7f7f7f7f7', DID = 'a8a8a8a8a8a8';
+const ID = 'd5e5e5e5e5e5', MID = 'e6e6e6e6e6e6', PID = 'f7f7f7f7f7f7', DID = 'a8a8a8a8a8a8', SID = 'b9b9b9b9b9b9';
 // A printed page for the Pages view (any PNG; the real ones come from the desktop app's print).
 const PAGE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC', 'base64');
 // A board's own palette lives inside its frame; these are the Kairos system's values.
@@ -103,6 +105,12 @@ const designs = {
     guide: board('Guide', 1, 'document', 'letter', null, 'none', 816, 2400) },
   html: { guide: page('Spring coaching guide', 'Eight Saturdays of first touch, passing and teamwork.') } },
 };
+// The Makes pane's stepper fixture: a design with three stored versions (multi: its /versions lists v1..v3 and each opens read only).
+designs[SID] = { title: 'Pricing page', chat: 's1', render: false, version: 3, multi: true, comments: [], hidden: true, boards: {
+  home: board('Home', 1, 'website', 'desktop', null, 'browser', 1440, 900),
+  plans: board('Plans', 2, 'website', 'desktop', null, 'browser', 1440, 900) },
+html: { home: '<main data-kd="main1" style="padding:48px"><h1 data-kd="h1">Pricing that fits</h1><p data-kd="p1">Three plans, one price list.</p></main>',
+  plans: '<main data-kd="main1" style="padding:48px"><h1 data-kd="h1">Plans</h1><p data-kd="p1">Pick one.</p></main>' } };
 for (const d of Object.values(designs)) layout(d.boards);
 const FORMATS = [
   { id: 'website', label: 'Website', options: [{ format: 'website', size: 'desktop', orientation: null, label: 'Website · Desktop', w: 1440, h: 900, grows: true }, { format: 'website', size: 'mobile', orientation: null, label: 'Website · Mobile', w: 390, h: 844, grows: true }] },
@@ -233,7 +241,15 @@ function serve(url, req, res) {
     const comment = { id: 'c' + (d.comments.length + 1), board: body.board, element_ids: body.element_ids || [], point: body.point, text: body.text, status: 'open', made_on_version: d.version };
     d.comments.push(comment); json(comment);
   });
-  if (rest === '/versions') return json([{ n: 1, at: Date.now() / 1000, by: 'Claude', tool: 'design_create', summary: 'Created', boards_changed: Object.keys(d.boards), changed_ids: {}, user_edit: false }]);
+  if (rest === '/versions') return json(Array.from({ length: d.multi ? d.version : 1 }, (_, i) => ({ n: i + 1, at: Date.now() / 1000 - (d.version - i) * 60, by: 'Claude', tool: i ? 'design_edit' : 'design_create', summary: i ? `Edit ${i + 1}` : 'Created', boards_changed: Object.keys(d.boards), changed_ids: {}, user_edit: false })));
+  // One stored version: the manifest as it was (the boards stay where they are) and a board's HTML, at a version or now (the Code view).
+  if (/^\/versions\/\d+$/.test(rest)) {
+    const entry = { n: Number(rest.slice(10)), manifest: { boards: d.boards, version: Number(rest.slice(10)) } };
+    if (d.versionDelay) { setTimeout(() => json(entry), d.versionDelay); return true; }  // a slow version load (the stepper race)
+    return json(entry);
+  }
+  const source = rest.match(/^\/boards\/([a-z0-9-]+)\/html$/);
+  if (source && d.html[source[1]] !== undefined) { const v = url.searchParams.get('v'); return json({ html: d.html[source[1]] + (v ? `<!-- version ${v} -->` : ''), outline: [] }); }
   if (rest === '/board-action') return read(body => { const message = body.board && d.boards[body.board] ? act(d, body) : 'ok'; json({ message, design: view(m[1]) }); });
   const fit = rest.match(/^\/boards\/([a-z0-9-]+)\/fit-height$/);
   if (fit) return read(body => { const b = d.boards[fit[1]]; if (b?.grows) b.h = Math.max(b.min_h, Math.round(body.h)); json({ h: b?.h, design: view(m[1]) }); });
@@ -274,13 +290,15 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await waitFor("document.querySelectorAll('.design-card').length === 2");
   assert.equal(await js("!!document.querySelector('.nav-item[data-tab=\"design\"]')"), false, 'no Design tab in the sidebar');
   assert.equal(await js("document.querySelector('.nav-item[data-tab=\"library\"]')?.getAttribute('aria-current')"), 'page', 'designs live in Library');
-  assert.equal(await js("document.querySelector('[data-library-section=designs][aria-checked=true], [data-library-section=designs][aria-pressed=true]')?.textContent"), 'Designs');
+  // Library > Makes holds the designs (Makes unit D): Library > Designs is that gallery on its Designs filter.
+  assert.equal(await js("document.querySelector('[data-library-section=makes]:is([aria-selected=true], [aria-pressed=true])')?.textContent"), 'Makes');
+  assert.equal(await js("document.querySelector('.makes-filter [data-make-type=design]')?.getAttribute('aria-checked')"), 'true');
   assert.match(await js("document.querySelector('.design-card').textContent"), /Habit onboarding.*3 boards/);
   await capture('design-library');
   await js("document.querySelector('.design-card').click()");
-  await waitFor(`!!document.querySelector('#view-content[data-view="library"] .design-page[data-design-id="${ID}"]')`);
+  await waitFor(`!!document.querySelector('#view-content[data-view="library"] .lib-design[data-design-id="${ID}"]')`);
   await waitFor("document.querySelectorAll('.design-board').length === 3 && document.querySelectorAll('.design-board iframe').length === 3");
-  await waitFor("location.hash === '#/library/designs/" + ID + "'");
+  await waitFor("location.pathname === '/library/designs/" + ID + "' && !location.hash");   // its own address (routes plan)
   assert.equal(await js("document.querySelector('.nav-item[data-tab=\"library\"]')?.getAttribute('aria-current')"), 'page', 'a design opens inside Library');
   const transform = () => js("document.querySelector('.design-world').style.transform");
   const zoom = () => js("document.querySelector('.design-zoom').textContent");
@@ -341,6 +359,61 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await capture('design-select');
   await js("document.querySelectorAll('.design-composer-chips .chat-reference-chip button').forEach(b => b.click())");
 
+  // -- the Library's frame (libraryDesign.js): the make's header, footer and surface around the same canvas ------------
+  const frame = await js(`(() => { const r = document.querySelector('.lib-design'); const text = n => n?.textContent.trim();
+    return { back: text(r.querySelector('.lib-make-back')), title: text(r.querySelector('.lib-make-title')), detail: text(r.querySelector('.lib-make-detail')),
+      modes: [...r.querySelectorAll('.lib-make-tools .design-mode')].map(text), placeholder: r.querySelector('.design-composer-input').placeholder, ask: text(r.querySelector('.design-composer-send')),
+      tools: [...r.querySelectorAll('.lib-make-head .kc-btn')].map(text), ownToolbar: getComputedStyle(r.querySelector('.design-canvas > .design-toolbar')).display,
+      hint: text(r.querySelector('.lib-make-pan-help')), surface: getComputedStyle(r.querySelector('.design-stage')).backgroundImage.startsWith('radial-gradient') }; })()`);
+  assert.equal(frame.back, 'All makes'); assert.equal(frame.title, 'Habit onboarding');
+  assert.match(frame.detail, /^Design · v\d+ · Edited .+/, 'the make header\'s meta line: ' + frame.detail);
+  assert.deepEqual(frame.modes, ['Pan', 'Select', 'Comment', 'Text']);
+  assert.equal(frame.placeholder, 'Change this design...'); assert.equal(frame.ask, 'Ask Kairos'); assert.equal(frame.hint, 'Drag the canvas to pan');
+  for (const name of ['Add board', 'Tokens', 'Comments', 'Versions', 'Export', 'Share']) assert.ok(frame.tools.some(t => t.startsWith(name)), `the header has ${name}: ${frame.tools}`);
+  // The footer reads as one line (David, 2026-12-12: the zoom number and the model line sat loose): the zoom number is centred on
+  // the zoom select, and the chat's model sits on the same row as "Sends to" and Open chat.
+  const foot = await js(`(() => { const r = document.querySelector('.lib-design-foot'); const mid = n => { const b = n.getBoundingClientRect(); return b.top + b.height / 2; };
+    const z = r.querySelector('.lib-design-zoom'), status = r.querySelector('.design-composer-status');
+    return { zoom: Math.abs(mid(z) - mid(r.querySelector('.lib-make-zoom'))), zoomHeight: z.getBoundingClientRect().height,
+      model: Math.abs(mid(r.querySelector('.design-model-host')) - mid(r.querySelector('.design-composer-meta'))), statusCut: status ? status.scrollWidth > status.clientWidth + 1 : false }; })()`);
+  assert.ok(foot.zoom <= 3, 'the zoom number is centred on the zoom select: ' + JSON.stringify(foot));
+  assert.ok(foot.zoomHeight <= 20, 'the zoom number box is its text, not a tall box with the number at its top: ' + JSON.stringify(foot));
+  assert.ok(!foot.statusCut, 'Sends to {chat} is not cut off at 1440px: ' + JSON.stringify(foot));
+  assert.ok(foot.model <= 3, 'the model sits on one row with Sends to and Open chat: ' + JSON.stringify(foot));
+  assert.equal(frame.ownToolbar, 'none', 'the canvas\'s own toolbar is not drawn in the Library frame'); assert.ok(frame.surface, 'the make\'s dotted surface');
+  // Select from the header: the same picking as the canvas's own button, and the header follows the canvas's mode.
+  await js("[...document.querySelectorAll('.lib-design .lib-make-tools .design-mode')].find(b => b.textContent === 'Select').click()");
+  await waitFor("document.querySelector('.design-canvas').dataset.mode === 'select'");
+  await delay(300);
+  await frameJs('landing', "document.querySelector('h1').click(); 1");
+  await waitFor("document.querySelectorAll('.design-composer-chips .chat-reference-chip').length === 1");
+  assert.match(await js("document.querySelector('.design-composer-chips').textContent"), /Landing · h1 "Habits, kept"/, 'Select picks from the header too');
+  await js("document.querySelectorAll('.design-composer-chips .chat-reference-chip button').forEach(b => b.click())");
+  await key('h'); await waitFor("document.querySelector('.lib-design .lib-make-tools [role=radio][aria-checked=true]')?.textContent === 'Pan'");
+  // The side panels open from the header and the button shows it is on.
+  await js("[...document.querySelectorAll('.lib-design .lib-make-tools .kc-btn')].find(b => b.textContent.startsWith('Versions')).click()");
+  await waitFor("!!document.querySelector('.lib-design .design-panel:not([hidden])') && [...document.querySelectorAll('.lib-design .lib-make-tools .kc-btn')].find(b => b.textContent.startsWith('Versions')).getAttribute('aria-pressed') === 'true'");
+  await js("[...document.querySelectorAll('.lib-design .lib-make-tools .kc-btn')].find(b => b.textContent.startsWith('Versions')).click()");
+  await waitFor("document.querySelector('.lib-design .design-panel')?.hidden !== false");
+  // The rare actions are in the "..." menu: chats, Duplicate, Delete (an admin also sees Build in Forge).
+  await js("document.querySelector('.lib-design .lib-design-more').click()");
+  await waitFor("!!document.querySelector('.kc-menu .bots-menu-row')");
+  const rows = await js("[...document.querySelectorAll('.kc-menu .bots-menu-row')].map(b => b.textContent.trim())");
+  for (const name of ['Focus on the selected boardF', 'Link another chat...', 'Duplicate', 'Delete']) assert.ok(rows.includes(name), `the menu has ${name}: ${rows}`);
+  await key('Escape'); await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  // Share: Export formats work; Everyone on this Kairos, People and Link are coming soon.
+  await js("document.querySelector('.lib-design .lib-make-share').click()");
+  await waitFor("!!document.querySelector('.lib-make-share-section')");
+  await waitFor("/Kairos address/.test(document.querySelector('.lib-make-sheet').textContent)");
+  const share = await js("({ soon: document.querySelectorAll('.lib-make-share-section.is-soon').length, buttons: [...document.querySelectorAll('.lib-make-share-section .kc-btn')].map(b => b.textContent.trim() + (b.disabled ? ' (off)' : '')) })");
+  assert.equal(share.soon, 1, 'only Everyone on this Kairos is coming soon for a design: People and Link are built (Share build)');
+  assert.ok(share.buttons.includes('Invite (off)') && share.buttons.includes('Create link (off)'), 'People and Link wait for the Kairos address: ' + share.buttons);
+  assert.ok(share.buttons.some(b => b === 'HTML zip (opens offline)'), 'the Share sheet exports a design: ' + share.buttons);
+  await capture('design-share');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("!document.querySelector('.lib-make-share-section')");
+  await capture('design-library-frame');
+
   // -- the model picker: the linked chat's connection, version and reasoning -------
   await waitFor("/Claude/.test(document.querySelector('.design-model-btn')?.textContent || '')");
   await js("document.querySelector('.design-model-btn').click()");
@@ -370,9 +443,9 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   // -- leaving: an unsent message stays with the design; a comment being written asks first (leaveGuard.js)
   await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = 'Not sent yet'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
   await navigate('library', { section: 'documents' });
-  await waitFor("!document.querySelector('.design-page')");
+  await waitFor("!document.querySelector('.design-page, .lib-design')");
   await navigate('library', { section: 'designs', designId: ID });
-  await waitFor(`!!document.querySelector('.design-page[data-design-id="${ID}"] .design-composer-input')`);
+  await waitFor(`!!document.querySelector('.lib-design[data-design-id="${ID}"] .design-composer-input')`);
   assert.equal(await js("document.querySelector('.design-composer-input').value"), 'Not sent yet', 'the unsent message is kept with the design');
   await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
   await waitFor("document.querySelectorAll('.design-board iframe').length === 3");
@@ -384,7 +457,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await waitFor("!!document.querySelector('.confirm-panel') && /Leave this design/.test(document.querySelector('.confirm-panel').textContent)");
   await js("[...document.querySelectorAll('.confirm-panel .btn')].find(b => b.textContent === 'Cancel').click()");
   await waitFor("!document.querySelector('.confirm-panel')");
-  assert.ok(await js(`!!document.querySelector('.design-page[data-design-id="${ID}"]') && document.querySelector('.design-popover textarea').value === 'Half a thought'`), 'Cancel keeps the design and the comment');
+  assert.ok(await js(`!!document.querySelector('.lib-design[data-design-id="${ID}"]') && document.querySelector('.design-popover textarea').value === 'Half a thought'`), 'Cancel keeps the design and the comment');
   await js("document.querySelector('.design-popover').hidden = true");
   await js(`${C}.setMode('pan')`);
 
@@ -392,9 +465,9 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   // (Live boards for the pictures; the render window's thumbnails are checked below.)
   designs[MID].render = false;
   await js(`location.hash = '#/design/${MID}'`);
-  await waitFor(`!!document.querySelector('#view-content[data-view="library"] .design-page[data-design-id="${MID}"]')`);
+  await waitFor(`!!document.querySelector('#view-content[data-view="library"] .lib-design[data-design-id="${MID}"]')`);
   await waitFor(`document.querySelectorAll('.design-board').length === ${Object.keys(designs[MID].boards).length}`);
-  await waitFor("location.hash === '#/library/designs/" + MID + "'");
+  await waitFor("location.pathname === '/library/designs/" + MID + "' && !location.hash");   // rewritten to the new address
 
   // -- rows by format, section labels, and an older board offered its format -------
   await delay(600);
@@ -439,7 +512,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
       await js(`${C}.fit(false); ${C}.setMode('${mode}'); 1`);
       await waitFor(`!!document.querySelector('.design-board[data-slug="${slug}"] iframe')`);
       // The frame is the board: the viewer's click lands where the page shows it.
-      for (let i = 0; i < 40; i++) { if (await frameJs(slug, "document.documentElement.dataset.kdMode", MID).catch(() => null) === mode) break; await delay(50); }
+      for (let i = 0; i < 40; i++) { if (await frameJs(slug, BOARD_MODE_PROBE, MID).catch(() => null) === mode) break; await delay(50); }
       const posts = state.posts.length;
       const spot = await frameJs(slug, "(() => { const r = document.querySelector('h1').getBoundingClientRect(); return { x: (r.left + 4) / innerWidth, y: (r.top + r.height / 2) / innerHeight }; })()", MID);
       await frameJs(slug, `(() => { const t = document.querySelector('h1'); const r = t.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window };
@@ -570,7 +643,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   // design_create's first event: the pane shows the design while the reply is still running.
   designs[PID].hidden = false;
   liveBroadcast({ type: 'design_changed', designId: PID, version: 1, boards: ['home'], changed: {}, by: 'Claude', tool: 'design_create', summary: 'Created', sessionId: 's1', manifestChanged: true });
-  await waitFor("document.querySelector('.chat-design-pane')?.textContent.includes('Launch site') && document.querySelectorAll('.artifact-panel .design-board').length === 1");
+  await waitFor("document.querySelector('.makes-pane')?.textContent.includes('Launch site') && document.querySelectorAll('.artifact-panel .design-board').length === 1");
   assert.equal(await js("import('/static/js/chatStream.js').then(m => m.getInFlight('s1')?.status)"), 'processing', 'the pane opened mid-turn');
   assert.equal(await js("document.querySelector('.artifact-panel').contains(document.activeElement)"), false, 'opening it took no focus from the chat');
   await delay(600);
@@ -587,11 +660,11 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   // The same interactive canvas, at roughly the mockup's 560px pane width.
   await js("(() => { const host = document.querySelector('.chat-layout'), handle = host.querySelector('.chat-pane-resizer'); const target = host.clientWidth - 588; const delta = target - Number(handle.getAttribute('aria-valuenow')); for (let i = 0; i < Math.round(Math.abs(delta) / 24); i++) handle.dispatchEvent(new KeyboardEvent('keydown', { key: delta > 0 ? 'ArrowRight' : 'ArrowLeft', bubbles: true })); })()");
   await delay(300);
-  assert.ok(await js("Math.abs(document.querySelector('.chat-design-pane').getBoundingClientRect().width - 560) < 28"), 'canvas pane is about 560px wide');
-  assert.ok(await js("!!document.querySelector('.chat-design-pane .design-model-btn')?.offsetParent"), 'the chat design pane keeps its model picker');
-  await js(`window.__paneCanvas = ${C}; ${C}.zoomToBoard('home'); document.querySelector('.chat-design-pane [aria-label="Zoom in"]').click()`);
+  assert.ok(await js("Math.abs(document.querySelector('.makes-pane').getBoundingClientRect().width - 560) < 28"), 'canvas pane is about 560px wide');
+  assert.ok(await js("!!document.querySelector('.makes-pane .design-model-btn')?.offsetParent"), 'the chat design pane keeps its model picker');
+  await js(`window.__paneCanvas = ${C}; ${C}.zoomToBoard('home'); document.querySelector('.makes-pane [aria-label="Zoom in"]').click()`);
   const paneZoom = await js(`${C}.state().zoom`);
-  await js("document.querySelector('.chat-design-pane [aria-label=\"Zoom out\"]').click()");
+  await js("document.querySelector('.makes-pane [aria-label=\"Zoom out\"]').click()");
   assert.ok(await js(`${C}.state().zoom < ${paneZoom}`), 'pane zoom buttons work');
   await js(`${C}.root.focus(); ${C}.root.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true }))`);
   assert.ok(Math.abs(await js(`${C}.state().zoom`) - paneZoom) < 0.001, 'focused pane keyboard zoom works');
@@ -599,14 +672,14 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   assert.equal(await js(`${C}.state().mode`), 'pan', 'composer typing cannot switch canvas tools');
   for (const mode of ['select', 'comment', 'text']) {
     await js(`${C}.setMode('${mode}'); ${C}.zoomToBoard('home')`);
-    await waitFor("!!document.querySelector('.chat-design-pane .design-board[data-slug=\"home\"] iframe')");
-    for (let i = 0; i < 40; i++) { if (await frameJs('home', 'document.documentElement.dataset.kdMode', PID).catch(() => null) === mode) break; await delay(50); }
+    await waitFor("!!document.querySelector('.makes-pane .design-board[data-slug=\"home\"] iframe')");
+    for (let i = 0; i < 40; i++) { if (await frameJs('home', BOARD_MODE_PROBE, PID).catch(() => null) === mode) break; await delay(50); }
     const posts = state.posts.length;
     await frameJs('home', `(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window }; t.dispatchEvent(new MouseEvent('click', o)); ${mode === 'text' ? "t.dispatchEvent(new MouseEvent('dblclick', o));" : ''} return 1; })()`, PID);
     if (mode === 'select') await waitFor("!!document.querySelector('.chat-reference-chip')");
     else if (mode === 'comment') {
-      await waitFor("!document.querySelector('.chat-design-pane .design-popover').hidden");
-      await js("(() => { const p = document.querySelector('.chat-design-pane .design-popover'); p.querySelector('textarea').value = 'Pane comment'; [...p.querySelectorAll('button')].find(b => b.textContent === 'Pin comment').click(); })()");
+      await waitFor("!document.querySelector('.makes-pane .design-popover').hidden");
+      await js("(() => { const p = document.querySelector('.makes-pane .design-popover'); p.querySelector('textarea').value = 'Pane comment'; [...p.querySelectorAll('button')].find(b => b.textContent === 'Pin comment').click(); })()");
       for (let i = 0; i < 40 && !state.posts.slice(posts).some(p => p.path.endsWith('/comments')); i++) await delay(50);
       assert.equal(state.posts.slice(posts).find(p => p.path.endsWith('/comments'))?.body.text, 'Pane comment');
     } else {
@@ -618,20 +691,18 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
       assert.equal(state.posts.slice(posts).find(p => p.path.endsWith('/text'))?.body.text, 'Edited from pane');
     }
   }
-  await js(`${C}.setMode('select'); document.querySelector('.chat-design-pane [aria-label="Expand design"]').click()`);
+  await js(`${C}.setMode('select'); document.querySelector('.makes-pane .artifact-maximize').click()`);
   assert.ok(await js(`${C} === window.__paneCanvas && document.querySelector('#chat-main').inert`), 'expand retains the live instance');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
-  assert.ok(await js("!document.querySelector('#chat-main').inert && !!document.querySelector('.chat-design-pane')"), 'Escape restores the pane');
+  assert.ok(await js("!document.querySelector('#chat-main').inert && !!document.querySelector('.makes-pane')"), 'Escape restores the pane');
   await capture('design-pane-editable-560');
-  // Desktop redesign: a document opens beside the design in one stack, split by an adjustable
-  // divider; Background tasks can join them as a third pane.
+  // Makes unit A (2026-11-25): a document opens in the same pane as the design (one Makes pane, two makes); Background tasks
+  // join it as a second pane, split by an adjustable divider.
   await js("(async () => { const card = document.querySelector('#chat-messages .artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
-  await waitFor("[...document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane')].map(p => p.dataset.paneKind).sort().join() === 'design,documents' || document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane').length === 2");
-  assert.equal(await js("document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane').length"), 2, 'the design and the document share the side');
-  assert.ok(await js("!!document.querySelector('.chat-pane-stack-resizer')"), 'a divider splits the design and the document');
-  const splitBefore = await js("document.querySelector('.chat-pane-stack-resizer').getAttribute('aria-valuenow')");
-  await js("{ const r = document.querySelector('.chat-pane-stack-resizer'); r.focus(); for (let i = 0; i < 4; i++) r.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); true }");
-  assert.notEqual(await js("document.querySelector('.chat-pane-stack-resizer').getAttribute('aria-valuenow')"), splitBefore, 'the divider moves');
+  await waitFor("document.querySelector('.makes-pane')?.dataset.count === '2'");
+  assert.equal(await js("document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane').length"), 1, 'the design and the document share one pane');
+  assert.equal(await js("document.querySelectorAll('.makes-pane .design-canvas').length"), 1, 'the design is still in it');
+  assert.equal(await js("document.querySelectorAll('.chat-pane-stack-resizer').length"), 0, 'one pane has no divider');
   await delay(700); await clean();
   await capture('design-and-documents');
   const bgAt = Date.now() / 1000;
@@ -639,6 +710,10 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await waitFor("!!document.querySelector('.bg-tasks-pill')?.getClientRects().length || !document.querySelector('.chat-pane-icon[aria-label^=\"Background tasks\"]')?.hidden");
   await js("(document.querySelector('.chat-pane-icon[aria-label^=\"Background tasks\"]:not([hidden])') || document.querySelector('.bg-tasks-pill')).click()");
   await waitFor("!!document.querySelector('.chat-pane-stack .chat-background-pane .bg-task-row')");
+  assert.ok(await js("!!document.querySelector('.chat-pane-stack-resizer')"), 'a divider splits the Makes pane and Background tasks');
+  const splitBefore = await js("document.querySelector('.chat-pane-stack-resizer').getAttribute('aria-valuenow')");
+  await js("{ const r = document.querySelector('.chat-pane-stack-resizer'); r.focus(); for (let i = 0; i < 4; i++) r.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); true }");
+  assert.notEqual(await js("document.querySelector('.chat-pane-stack-resizer').getAttribute('aria-valuenow')"), splitBefore, 'the divider moves');
   await delay(700); await clean();
   await capture('design-documents-background');
   // Nothing overlaps or spills in the chat and its three panes at any size or divider position.
@@ -652,9 +727,15 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   // The site it made, full page in Library: a desktop and mobile pair in their own rows.
   await navigate('library', { section: 'designs', designId: PID });
   assert.ok(await js(`${C} === window.__paneCanvas && ${C}.state().mode === 'select'`), 'Library reuses the live canvas and tool state');
-  assert.ok(await js("!!document.querySelector('.design-page .design-model-btn')?.offsetParent"), 'Library keeps its desktop model picker after moving the shared canvas');
-  await waitFor(`document.querySelectorAll('.design-page[data-design-id="${PID}"] .design-board iframe').length === 2`);
+  assert.ok(await js("!!document.querySelector('.lib-design .design-model-btn')?.offsetParent"), 'Library keeps its desktop model picker after moving the shared canvas');
+  // Both boards are on the page. The canvas runs a board's frame only while the board is in view (designCanvas.js
+  // setLive), and Library keeps the pane's zoom, so the mobile row can start below a shorter canvas: Fit brings both
+  // into view, and then both run (2026-12-11: the Library's taller head moved that row out of view at this size).
+  await waitFor(`document.querySelectorAll('.lib-design[data-design-id="${PID}"] .design-board').length === 2`);
+  await js("[...document.querySelectorAll('.lib-design .design-toolbar button')].find(b => b.textContent === 'Fit').click(); true");
+  await waitFor(`document.querySelectorAll('.lib-design[data-design-id="${PID}"] .design-board iframe').length === 2`);
   assert.deepEqual(await js("[...document.querySelectorAll('.design-section-label')].map(n => n.textContent)"), ['Website · Desktop', 'Website · Mobile']);
+  assert.equal(await js("document.querySelector('.kc-libtab.is-active [role=tab]')?.textContent.trim()"), 'Launch site', "the design's tab takes the design's name");
   await delay(1500); await clean();
   await capture('design-website-pair');
 
@@ -662,7 +743,8 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   for (const [width, height] of [[390, 844], [430, 932]]) {
     win.setContentSize(width, height); await delay(400);
     await navigate('design', { designId: ID });
-    await waitFor("document.querySelector('.design-canvas')?.dataset.view === 'list' && document.querySelectorAll('.design-list-card').length === 3");
+    try { await waitFor("document.querySelector('.design-page .design-canvas')?.dataset.view === 'list' && document.querySelectorAll('.design-page .design-list-card').length === 3"); }
+    catch (error) { throw new Error(error.message + ' ' + JSON.stringify(await js("({ canvases: [...document.querySelectorAll('.design-canvas')].map(c => [c.dataset.view, c.closest('#artifact-pane-parking') ? 'parked pane' : c.closest('.design-page') ? 'library' : 'elsewhere']), cards: document.querySelectorAll('.design-list-card').length, hash: location.hash })"))); }
     assert.equal(await js("document.querySelector('#view-content').dataset.view"), 'library', 'the old Design route lands in Library on a phone too');
     assert.deepEqual(await js(`[...document.querySelectorAll('.design-page, .design-canvas, .design-list, .design-composer')].filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className)`), [], `no sideways scroll at ${width}`);
     if (overflow) assert.deepEqual(await overflow(), [], `the page fits at ${width}`);
@@ -670,17 +752,22 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     const small = await js(`[...document.querySelectorAll('.design-toolbar .btn, .design-modes .btn, .design-composer .btn, .design-page-header .btn')].filter(b => b.offsetParent && Math.round(b.getBoundingClientRect().height) < 44).map(b => b.textContent)`);
     assert.deepEqual(small, [], `44px targets at ${width}`);
     assert.ok(await js("!!document.querySelector('.design-model-btn') && document.querySelector('.design-model-btn').offsetParent !== null"), 'the model picker is on the phone too');
+    // 2026-12-07: at 600px and under the design covers the screen under floating pills (makesPane.js createMakesPhoneBar): close on the
+    // left; comments, share and export and more on the right; the page's own back and options buttons give way to them.
     assert.ok(await js(`(() => {
-      const title = document.querySelector('.design-page-identity h2').getBoundingClientRect();
-      const buttons = [...document.querySelectorAll('.design-page-header > button')].filter(n => n.getClientRects().length);
+      const page = document.querySelector('.design-page').getBoundingClientRect();
+      const bar = document.querySelector('.design-page .makes-phone-bar').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('.design-page .makes-phone-bar button')].filter(n => n.getClientRects().length);
+      const labels = buttons.map(n => n.getAttribute('aria-label'));
       const model = document.querySelector('.design-page .design-model-btn').getBoundingClientRect();
-      const name = document.querySelector('.design-page-identity strong').getBoundingClientRect();
-      return buttons.length === 2 && buttons.every(n => { const r = n.getBoundingClientRect(), s = getComputedStyle(n);
-        return Math.abs(r.top - title.top) <= 1 && r.left >= title.right && Math.round(r.width) === 46 && Math.round(r.height) === 46 && parseFloat(s.borderRadius) >= 23;
-      }) && name.top >= title.bottom && model.top >= title.bottom;
-    })()`), `Library has a title and two round actions above its content at ${width}`);
-    // The phone sidebar's menu button (mobileSidebar.js): the board list has it; the pager hides it.
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+      const old = [...document.querySelectorAll('.design-page-header > button')].filter(n => n.getClientRects().length);
+      return Math.round(page.width) === innerWidth && Math.round(page.bottom) === innerHeight && !old.length
+        && labels[0] === 'Close' && ['Comments', 'Share and export', 'More'].every(l => labels.some(x => x.startsWith(l)))
+        && buttons.every(n => { const r = n.getBoundingClientRect(); return Math.round(r.width) >= 44 && Math.round(r.height) >= 44 && r.right <= innerWidth + 1; })
+        && model.top >= bar.bottom - 1;
+    })()`), `a design from Library covers the phone under its pills, with the model picker below them at ${width}`);
+    // The phone sidebar's menu button (mobileSidebar.js) stays off a full-screen design: Close is the way back.
+    await waitFor("document.querySelector('.ms-menu-btn').hidden");
     await noErrorToasts(`phone ${width}`);
     await capture(`design-phone-${width}`);
     // More lists every tab but Home and Chats; Design is not one of them any more.
@@ -716,34 +803,45 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     await waitFor("/2 \\/ 3/.test(document.querySelector('.design-focus-bar strong').textContent)");
     await capture(`design-phone-pager-${width}`);
     await js("document.querySelector('.design-focus-bar [aria-label=\"Close focus\"]').click()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+    await waitFor("!document.querySelector('.design-focus iframe') && document.querySelector('.ms-menu-btn').hidden");
     // A draft keeps the composer clear of the bottom edge.
     await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = 'warmer'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
     // The draft grows the composer (is-active); its geometry settles a frame or two later.
     await waitFor("Math.abs(document.querySelector('.design-composer').getBoundingClientRect().bottom - (innerHeight - 12)) <= 1");
     assert.ok(true, 'Draft composer clears the bottom edge by 12px');
     await js("(() => { const i = document.querySelector('.design-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+    await waitFor("document.querySelector('.ms-menu-btn').hidden");
     await navigate('chat', { sessionId: 's1', mobileConversation: true });
     await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', '${PID}'))`);
-    await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')?.offsetParent && !document.querySelector('.chat-design-pane .design-model-btn').disabled");
+    await waitFor("!!document.querySelector('.makes-pane .design-model-btn')?.offsetParent && !document.querySelector('.makes-pane .design-model-btn').disabled");
     assert.ok(await js(`${C} === window.__paneCanvas`), `phone chat reuses Library's live canvas at ${width}`);
+    // Measure the settled pane (2026-12-02). Below 1100px the Makes pane enters on the sheet spring (makes-enter in
+    // makes-pane.css: from translateX(24px)), and the chat behind it reveals (ms-chat-reveal). getBoundingClientRect
+    // includes those transforms, so read in the first frames the Close button's right edge sits past the window and a
+    // 44px button can read 43.99998px. That, not a small control, is what failed --design-only at 390 and 430; at rest
+    // every header control is 44px or more and inside the window. The full run never saw it because part 2 still has
+    // prefers-reduced-motion emulated from the website checks, which cuts every animation to 0.01ms (style.css).
+    const settling = "(() => { const pane = document.querySelector('.makes-pane'); return document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1 && (pane.contains(a.effect.target) || a.effect.target.contains(pane))); })()";
+    await waitFor(`${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], `the Makes pane is measured once it has settled at ${width}`);
+    // 2026-12-07: the pane covers the phone under floating pills instead of its header (makes-pane.css "Phones: full screen").
     assert.ok(await js(`(() => {
-      const pane = document.querySelector('.chat-design-pane'), r = pane.getBoundingClientRect();
-      const title = pane.querySelector('.chat-pane-heading strong').getBoundingClientRect();
-      const buttons = [...pane.querySelectorAll('.chat-side-pane-header button')].filter(n => n.getClientRects().length);
+      const pane = document.querySelector('.makes-pane'), r = pane.getBoundingClientRect();
+      const bar = pane.querySelector('.makes-phone-bar').getBoundingClientRect();
+      const buttons = [...pane.querySelectorAll('.makes-phone-bar button')].filter(n => n.getClientRects().length);
       const model = pane.querySelector('.design-model-btn'), m = model.getBoundingClientRect();
-      return r.width <= innerWidth && buttons.length === 2 && buttons.every(n => { const b = n.getBoundingClientRect();
-        return Math.abs(b.top - title.top) <= 1 && b.left >= title.right && Math.round(b.width) === 46 && Math.round(b.height) === 46 && parseFloat(getComputedStyle(n).borderRadius) >= 23;
-      }) && m.top >= title.bottom && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)?.closest('.design-model-btn') === model;
-    })()`), `chat Design keeps its phone header and accessible model picker at ${width}`);
-    await js("document.querySelector('.chat-design-pane .design-model-btn').click()");
+      return r.width <= innerWidth && Math.round(r.bottom) === innerHeight && buttons.length >= 4 && buttons.every(n => { const b = n.getBoundingClientRect();
+        return Math.round(b.width) >= 44 && Math.round(b.height) >= 44 && b.right <= innerWidth + 1;
+      }) && getComputedStyle(pane.querySelector('.artifact-tab-panel:not([hidden]) .makes-head')).display === 'none'
+        && m.top >= bar.bottom - 1 && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)?.closest('.design-model-btn') === model;
+    })()`), `a design in the Makes pane covers the phone under its pills, with 44px targets and an accessible model picker at ${width}`);
+    // A tap focuses the button first (a script's click() does not), and the sheet gives focus back to what had it.
+    await js("(() => { const b = document.querySelector('.makes-pane .design-model-btn'); b.focus(); b.click(); })()");
     // Phone menus move into the board's modal sheet, outside the chat pane.
     // Follow the trigger's ownership link and check the visible provider tabs
     // as well as the original connection choices and model radio rows.
     await waitFor(`(() => {
-      const trigger = document.querySelector('.chat-design-pane .design-model-btn');
+      const trigger = document.querySelector('.makes-pane .design-model-btn');
       const sheet = document.getElementById(trigger.getAttribute('aria-controls'));
       return trigger.getAttribute('aria-expanded') === 'true' && sheet?.matches('.ms-model-sheet[open]')
         && sheet.querySelectorAll('.model-connection-item').length >= 2
@@ -753,9 +851,12 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     })()`);
     await capture(`design-chat-phone-${width}`);
     await js("document.querySelector('.ms-model-sheet .ms-sheet-header [aria-label=\"Close\"]').click()");
-    await waitFor("!document.querySelector('.ms-model-sheet') && document.querySelector('.chat-design-pane .design-model-btn').getAttribute('aria-expanded') === 'false' && document.querySelectorAll('.chat-design-pane .model-connection-item').length >= 2 && document.activeElement === document.querySelector('.chat-design-pane .design-model-btn')");
-    await js("document.querySelector('.chat-design-pane [aria-label=\"Close design\"]').click()");
-    await waitFor("!document.querySelector('.chat-design-pane')");
+    try { await waitFor("!document.querySelector('.ms-model-sheet') && document.querySelector('.makes-pane .design-model-btn').getAttribute('aria-expanded') === 'false' && document.querySelectorAll('.makes-pane .model-connection-item').length >= 2 && document.activeElement === document.querySelector('.makes-pane .design-model-btn')"); }
+    catch (error) { throw new Error(error.message + ' ' + JSON.stringify(await js("({ sheet: !!document.querySelector('.ms-model-sheet'), expanded: document.querySelector('.makes-pane .design-model-btn')?.getAttribute('aria-expanded'), items: document.querySelectorAll('.makes-pane .model-connection-item').length, active: String(document.activeElement?.className).slice(0, 60), panes: document.querySelectorAll('.makes-pane').length })"))); }
+    await js("document.querySelector('.makes-pane .makes-phone-close').click()");
+    await waitFor("!document.querySelector('.chat-layout .makes-pane')");
+    // Closing hides the pane and keeps its makes (the Design pane was disposed); close them too so the next width starts clean.
+    await js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   }
   win.setContentSize(1440, 900); await delay(300);
   await navigate('library', { section: 'documents' });
@@ -767,13 +868,13 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
 // editable PowerPoint, exact picture slides, Word and the design-fonts choice; on desktop and a phone.
 async function documents({ js, waitFor, delay, navigate, win, capture, overflow }) {
   const openExport = async () => {
-    await js("[...document.querySelectorAll('.design-toolbar .btn')].find(b => b.textContent === 'Export').click()");
+    await js("[...document.querySelectorAll('.design-export-btn')].find(b => b.textContent === 'Export' && b.offsetParent).click()");
     await waitFor("!!document.querySelector('.design-export-menu')");
   };
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     win.setContentSize(width, height); await delay(300);
     await navigate('design', { designId: DID });
-    await waitFor("[...document.querySelectorAll('.design-toolbar .btn')].some(b => b.textContent === 'Export' && b.offsetParent)");
+    await waitFor("[...document.querySelectorAll('.design-export-btn')].some(b => b.textContent === 'Export' && b.offsetParent)");
     // The Library page slides in (rd-push-in); measure once it has landed.
     await waitFor("(document.querySelector('.design-page')?.getAnimations({ subtree: true }) || []).every(a => a.playState !== 'running')");
     await openExport();
@@ -867,4 +968,327 @@ async function looks({ js, waitFor, delay, navigate, win, capture, overflow }) {
   win.setContentSize(1440, 900); await delay(300);
 }
 
-module.exports = { serve, run };
+// -- The Makes pane (2026-11-25, Makes unit A): one pane for a chat's designs and files -----------------------------------------------
+// Run by scripts/ui-smoke.cjs --makes-only (and in the full run). Each case runs in Night and Parchment, at the desktop width and at 1100px,
+// and holds the renderer to no console error and no ResizeObserver loop. The file-only cases are in artifact-pane-checks.cjs (makes).
+async function makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow }) {
+  const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
+  const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(250); };
+  const pane = '.makes-pane', active = `${pane} .artifact-tab-panel:not([hidden])`;
+  const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  const names = () => js(`[...document.querySelectorAll('.makes-picker-menu .makes-pick strong')].map(n => n.textContent)`);
+  const count = () => js(`Number(document.querySelector('${pane}')?.dataset.count || 0)`);
+  // Pick a make from the picker by its name.
+  const pick = async name => {
+    await click(`${pane} .makes-picker-btn`);
+    try { await waitFor(`!!document.querySelector('.makes-picker-menu .makes-row')`); }
+    catch (error) { throw new Error(error.message + ' ' + JSON.stringify(await js("({ menu: !!document.querySelector('.makes-picker-menu'), html: document.querySelector('.makes-picker-menu')?.innerText.slice(0, 120), inert: !!document.querySelector('.makes-picker-menu')?.closest('[inert]'), expanded: document.querySelector('.makes-picker-btn')?.getAttribute('aria-expanded'), fs: document.querySelector('.makes-pane')?.className })"))); }
+    await js(`[...document.querySelectorAll('.makes-picker-menu .makes-pick')].find(b => b.querySelector('strong').textContent === ${JSON.stringify(name)}).click()`);
+    await waitFor(`!document.querySelector('.makes-picker-menu')`);
+  };
+  const reload = async () => {
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
+  };
+  const open = (kind, name) => kind === 'design'
+    ? js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${JSON.stringify(SID)}, null))`)
+    : js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', null))`);
+  const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
+  const label = () => js(`document.querySelector('${active} .makes-step-label')?.textContent || ''`);
+  const disabled = sel => js(`document.querySelector('${active} ${sel}').disabled`);
+  designs[SID].hidden = false;
+  try {
+    for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
+      await setTheme(mode);
+      for (const [width, height] of [[1440, 900], [1100, 800]]) {
+        const where = `${look} ${width}`;
+        const failures = errors.length;
+        win.setContentSize(width, height); await delay(350);
+        await navigate('chat', { sessionId: 's1' });
+        await waitFor("!!document.querySelector('.chat-layout')");
+        await close(); await delay(150);
+
+        // makes-pane-single: a design, then a file; one pane, and the old Design pane is gone.
+        await open('design');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        await open('file', 'project-brief.md');
+        await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+        assert.equal(await js(`document.querySelectorAll('${pane}').length`), 1, `one Makes pane (${where})`);
+        assert.equal(await js("document.querySelectorAll('.chat-design-pane').length"), 0, `no Design pane (${where})`);
+        assert.equal(await count(), 2, `two makes open (${where})`);
+        assert.equal(await js(`document.querySelectorAll('.makes-controls').length`), 1, `one set of header controls (${where})`);
+        await capture(`makes-file-${look}-${width}`);
+
+        // makes-picker-switch: three switches; the canvas keeps the same root element and its live board frames.
+        await pick('Pricing page');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        await js(`window.__makesRoot = document.querySelector('${pane} .design-canvas')`);
+        await capture(`makes-design-${look}-${width}`);
+        for (const name of ['project-brief.md', 'Pricing page', 'project-brief.md']) {
+          await pick(name);
+          await delay(100);
+          assert.ok(await js(`document.querySelector('${pane} .design-canvas') === window.__makesRoot`), `the canvas root is the same element after switching to ${name} (${where})`);
+          assert.equal(await js(`document.querySelector('${active} h2').textContent`), name, `${name} is showing (${where})`);
+        }
+        await pick('Pricing page');
+        assert.equal(await js(`document.querySelectorAll('${pane} .design-canvas').length`), 1, `still one canvas (${where})`);
+        // The picker lists this chat's makes, marks the one showing, and Escape closes it and returns focus.
+        await click(`${pane} .makes-picker-btn`); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')");
+        assert.ok((await names()).includes('Pricing page') && (await names()).includes('project-brief.md'), `the picker lists the design and the file (${where})`);
+        assert.equal(await js("document.querySelector('.makes-picker-menu .custom-select-heading').textContent"), 'This chat');
+        assert.equal(await js("document.querySelector('.makes-picker-menu .makes-row.is-active strong').textContent"), 'Pricing page', `the make showing is marked (${where})`);
+        await capture(`makes-picker-${look}-${width}`);
+        await escape(); await waitFor("!document.querySelector('.makes-picker-menu')");
+        assert.ok(await js(`document.activeElement === document.querySelector('${pane} .makes-picker-btn')`), `Escape returns focus to the picker button (${where})`);
+
+        // makes-code-toggle: Code shows the picked board's HTML; Preview brings the canvas back untouched.
+        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), false, `the switch shows for a design (${where})`);
+        await click(`${active} [aria-label="Code"]`);
+        await waitFor(`!!document.querySelector('${active} .makes-design-code .artifact-source')`);
+        assert.ok(await js(`document.querySelector('${active} .makes-design-code').textContent.includes('Pricing that fits')`), `the board's HTML is visible as Code (${where})`);
+        assert.equal(await js(`document.querySelector('${active} .makes-design-code').getBoundingClientRect().height > 100`), true, `the source is on screen (${where})`);
+        await capture(`makes-code-${look}-${width}`);
+        await click(`${active} [aria-label="Preview"]`);
+        await waitFor(`document.querySelector('${active} .makes-design-code').hidden`);
+        assert.ok(await js(`document.querySelector('${pane} .design-canvas') === window.__makesRoot && !document.querySelector('${pane} .design-canvas').inert`), `Preview returns to the same canvas (${where})`);
+
+        // makes-stepper: v1..v3. The label, the ends disabled, and a read-only preview of an older version.
+        await waitFor(`document.querySelector('${active} .makes-stepper')?.hidden === false`);
+        assert.equal(await label(), 'v3 of 3', `the stepper starts on the latest (${where})`);
+        assert.equal(await disabled('.makes-step-next'), true, `no newer than the latest (${where})`);
+        assert.equal(await disabled('.makes-step-prev'), false);
+        await click(`${active} .makes-step-prev`);
+        await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v2 of 3'`);
+        assert.ok(await js(`document.querySelector('${active} .design-banner').textContent.includes('Previewing version 2')`), `an older version shows the read-only banner (${where})`);
+        await click(`${active} .makes-step-prev`);
+        await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v1 of 3'`);
+        assert.equal(await disabled('.makes-step-prev'), true, `no older than the first (${where})`);
+        assert.equal(await disabled('.makes-step-next'), false);
+        await capture(`makes-stepper-${look}-${width}`);
+        await click(`${active} [aria-label="Code"]`);
+        await waitFor(`document.querySelector('${active} .makes-design-code .artifact-source')?.textContent.includes('version 1')`);
+        assert.ok(await js(`document.querySelector('${active} .makes-design-code').dataset.board === 'home'`), `Code shows the picked board, at the version on show (${where})`);
+        await click(`${active} [aria-label="Preview"]`);
+        await click(`${active} .makes-step-next`); await click(`${active} .makes-step-next`);
+        await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v3 of 3'`);
+        assert.equal(await js(`document.querySelector('${active} .design-banner').hidden`), true, `the latest version is not a preview (${where})`);
+        // Quick clicks while a version is still loading each take a step, and a late load never overrides a later step.
+        designs[SID].versionDelay = 400;
+        try {
+          await js(`(() => { const b = document.querySelector('${active} .makes-step-prev'); b.click(); b.click(); return true; })()`);
+          await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v1 of 3'`);
+          await js(`(() => { const b = document.querySelector('${active} .makes-step-next'); b.click(); b.click(); return true; })()`);
+          await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v3 of 3'`);
+          await delay(600);  // past the v2 load the first click started: it must not bring v2 back
+          assert.equal(await label(), 'v3 of 3', `two quick Newer clicks reach the latest and stay there (${where})`);
+          assert.equal(await js(`document.querySelector('${active} .design-banner').hidden`), true, `no stale preview banner (${where})`);
+        } finally { delete designs[SID].versionDelay; }
+
+        // makes-fullscreen: a true overlay over the window; Escape leaves it and focus returns.
+        await js(`(() => { const b = document.querySelector('${active} .makes-fullscreen-btn'); b.focus(); b.click(); })()`);  // a real press focuses the button first
+        await waitFor(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').getAnimations().every(a => a.playState !== 'running')`);
+        const box = await js(`(() => { const r = document.querySelector('${pane}').getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), b: Math.round(r.bottom), w: innerWidth, h: innerHeight, parent: document.querySelector('${pane}').parentElement.tagName }; })()`);
+        assert.ok(box.l === 0 && box.r === box.w && box.b === box.h && box.parent === 'BODY', `full screen covers the window: ${JSON.stringify(box)} (${where})`);
+        assert.ok(await js(`!!document.querySelector('${pane} .design-board')`), `the canvas is still in the full screen pane (${where})`);
+        await capture(`makes-fullscreen-${look}-${width}`);
+        // A modal: a dialog, and the page behind it cannot be reached.
+        assert.equal(await js(`document.querySelector('${pane}').getAttribute('role') + ':' + document.querySelector('${pane}').getAttribute('aria-modal')`), 'dialog:true', `full screen is a modal dialog (${where})`);
+        assert.ok(await js("!!document.querySelector('#chat-input').closest('[inert]')"), `the chat composer is inert behind full screen (${where})`);
+        // Picking another make keeps you in full screen and keeps focus inside the pane.
+        await pick('project-brief.md');
+        await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+        assert.ok(await js(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').parentElement.tagName === 'BODY' && document.querySelector('${pane}').contains(document.activeElement)`), `switching makes keeps full screen and focus (${where})`);
+        await pick('Pricing page');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        assert.ok(await js(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane} .design-canvas') === window.__makesRoot`), `still full screen on the same canvas (${where})`);
+        await escape();
+        await waitFor(`!document.querySelector('${pane}').classList.contains('makes-fullscreen')`);
+        assert.ok(await js("!document.querySelector('#chat-input').closest('[inert]')"), `the page is live again after full screen (${where})`);
+        assert.ok(await js(`document.activeElement === document.querySelector('${pane} .makes-fullscreen-btn')`), `focus returns to the Full screen button (${where})`);
+        assert.ok(await js(`document.querySelector('${pane}').parentElement.tagName !== 'BODY' && document.querySelector('${pane} .design-canvas') === window.__makesRoot`), `the pane is back in the chat and the canvas is the same (${where})`);
+
+        // Export from the header: the whole menu is inside the window and its first item can be clicked (it used to open clipped off the top).
+        await click(`${active} .makes-export`);
+        await waitFor("!!document.querySelector('.design-export-menu .design-menu-item')");
+        const menuBox = await js(`(() => { const m = document.querySelector('.design-export-menu'), i = m.querySelector('.design-menu-item'), r = m.getBoundingClientRect(), b = i.getBoundingClientRect();
+          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          return { inside: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, hit: hit?.closest('.design-menu-item') === i }; })()`);
+        assert.ok(menuBox.inside && menuBox.hit, `the header Export menu sits inside the window and is clickable: ${JSON.stringify(menuBox)} (${where})`);
+        await capture(`makes-export-${look}-${width}`);
+        await js("document.querySelector('.design-export-menu').remove()");
+
+        // The canvas toolbar is one row at the pane's width, with the rest in a More menu.
+        const rowTops = await js(`[...document.querySelectorAll('${active} .design-toolbar .btn')].filter(b => b.getClientRects().length).map(b => Math.round(b.getBoundingClientRect().top))`);
+        assert.ok(rowTops.length >= 5 && Math.max(...rowTops) - Math.min(...rowTops) < 6, `the design toolbar is one row: ${JSON.stringify(rowTops)} (${where})`);
+        await click(`${active} .design-more-btn`);
+        await waitFor("!!document.querySelector('.design-more-menu')");
+        assert.deepEqual(await js("[...document.querySelectorAll('.design-more-menu .design-menu-item')].map(b => b.textContent.replace(/ \\(\\d+\\)$/, ''))"), ['Add board', 'Fit all boards', 'Focus', 'Tokens', 'Versions', 'Comments'], `More holds the rest (${where})`);
+        await js("[...document.querySelectorAll('.design-more-menu .design-menu-item')].find(b => b.textContent === 'Versions').click()");
+        await waitFor(`!document.querySelector('${active} .design-panel').hidden`);
+        await js(`document.querySelector('${active} .design-canvas').designCanvas.togglePanel('versions')`);
+
+        // H1: Open in Library takes the shared canvas; coming back, the pane takes it again, with its callbacks.
+        await click(`${active} .makes-open-library`);
+        await waitFor(`!!document.querySelector('.lib-design[data-design-id="${SID}"] .design-board')`);
+        await navigate('chat', { sessionId: 's1' });
+        if (width <= 1100) await click(".chat-pane-icon[aria-label^='Makes']");
+        await waitFor(`!!document.querySelector('${active} .design-canvas .design-board')`);
+        assert.equal(await js(`document.querySelector('${pane} .design-canvas') === window.__makesRoot`), true, `the pane has its canvas back after Library (${where})`);
+        await js(`(() => { const c = document.querySelector('${active} .design-canvas').designCanvas; c.setMode('select'); c.zoomToBoard('home'); })()`);
+        await waitFor(`!!document.querySelector('${active} .design-board[data-slug="home"] iframe')`);
+        const frame = () => win.webContents.mainFrame.framesInSubtree.filter(f => f !== win.webContents.mainFrame && f.url.includes(`/designs/${SID}/boards/home/render`)).at(-1);
+        for (let i = 0; i < 60 && !(await frame()?.executeJavaScript(BOARD_MODE_PROBE).catch(() => null)); i++) await delay(50);
+        await frame().executeJavaScript(`(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window })); return 1; })()`);
+        await waitFor("!!document.querySelector('.chat-reference-chip')");
+        await js("document.querySelectorAll('.chat-reference-chip button').forEach(b => b.click()); document.querySelector('.makes-pane .design-canvas').designCanvas.setMode('pan')");
+        await waitFor("!document.querySelector('.chat-reference-chip')");
+
+        // The toolbar button follows deletes and links by event, and the first make opened is counted at once.
+        // (In the full run the Design checks left other designs linked to this chat: hide them all for this one.)
+        const hiddenBefore = Object.entries(designs).map(([id, d]) => [id, d.hidden]);
+        for (const d of Object.values(designs)) d.hidden = true;
+        await js(`document.dispatchEvent(new CustomEvent('kairos:design-changed', { detail: { designId: '${SID}', sessionId: null, listChanged: true, quiet: true } }))`);
+        await close();
+        await waitFor("!document.querySelector('.chat-pane-icon[aria-label^=\"Makes\"]').classList.contains('has-makes')");
+        await open('file', 'project-brief.md');
+        await waitFor("document.querySelector('.chat-pane-icon[aria-label^=\"Makes\"]').title === 'Makes (1 open)'");
+        for (const [id, hidden] of hiddenBefore) designs[id].hidden = hidden;
+        designs[SID].hidden = false;
+        await close();
+        await open('design');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        await open('file', 'project-brief.md'); await delay(600);
+        await pick('Pricing page');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+
+        // makes-restore: the same make is active after a restart, and Maximize is kept (it is the split's: not below 1100px).
+        if (width > 1100) { await click(`${active} .artifact-maximize`); await waitFor("document.querySelector('.chat-layout').classList.contains('pane-maximized')"); }
+        const activeName = await js(`document.querySelector('${active} h2').textContent`);
+        await delay(150);
+        await reload();
+        await navigate('chat', { sessionId: 's1' });
+        if (width <= 1100) await click(".chat-pane-icon[aria-label^='Makes']");
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        assert.equal(await js(`document.querySelector('${active} h2').textContent`), activeName, `the same make is active after a restart (${where})`);
+        assert.equal(await js("document.querySelector('.chat-layout').classList.contains('pane-maximized')"), width > 1100, `Maximize is kept (${where})`);
+        assert.equal(await count(), 2, `both makes come back (${where})`);
+        if (width > 1100) await click(`${active} .artifact-maximize`);
+        // A design stacks beside the Computer pane (as the Design pane did) and its auto-open never closes it.
+        if (width > 1100) {
+          await close();
+          await js("import('/static/js/chatComputerPane.js').then(m => m.openChatComputer('s1', { closed_at: 1, title: 'Saved computer' }))");
+          await waitFor("!!document.querySelector('.chat-computer-pane')");
+          await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${JSON.stringify(SID)}, null, { quiet: true }))`);
+          await waitFor(`!!document.querySelector('${pane} .design-board')`);
+          assert.equal(await js("[...document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane')].map(p => p.dataset.paneKind).sort().join()"), 'computer,design', `the design and the Computer pane are stacked (${where})`);
+          await capture(`makes-with-computer-${look}-${width}`);
+          // Closing the last pane under reduced motion: the chat column takes the room back at once, with the composer inside it.
+          // 2026-12-01: style.css's reduced-motion rule gives every property a .01ms transition, and #chat-main's flex-grow went
+          // 0 -> 1 from 0 while its basis jumped to 0%, so for that first frame the column was 0px wide and the composer 26px,
+          // overflowing by its buttons (the "no sideways scroll" failure in ui-smoke part 2, which runs here under reduced motion).
+          // Both panes close and the width is read in one task, so the transition is always at its start (it failed every time).
+          const reducedBefore = await js("matchMedia('(prefers-reduced-motion: reduce)').matches");
+          await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+          try {
+            await delay(100);
+            const closed = await js(`Promise.all([import('/static/js/chatComputerPane.js'), import('/static/js/chatContent.js')]).then(([computer, content]) => {
+              computer.closeChatComputer(false); content.closeArtifact();
+              // The one side panel settles in a microtask (chatSidePanel.js hostPane release), still before the frame is painted.
+              return Promise.resolve().then(() => Promise.resolve()).then(() => {
+              const m = document.querySelector('#chat-main').getBoundingClientRect(), l = document.querySelector('.chat-layout').getBoundingClientRect(), b = document.querySelector('.chat-input-bar');
+              return { main: Math.round(m.width), gap: Math.round(l.right - m.right), bar: b.clientWidth, scroll: b.scrollWidth }; }); })`);
+            assert.ok(closed.main >= 380 && Math.abs(closed.gap) <= 2 && closed.scroll <= closed.bar + 2,
+              `closing the last pane under reduced motion gives the chat its width back in the same frame, composer inside: ${JSON.stringify(closed)} (${where})`);
+          } finally {
+            await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: reducedBefore ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
+            await delay(100);
+          }
+        }
+
+        if (overflow) assert.deepEqual(await overflow(), [], `no sideways scroll (${where})`);
+        await close();
+        assert.deepEqual(errors.slice(failures), [], `no console errors or ResizeObserver loop (${where})`);
+        console.log(`PASS makes (design) ${where}`);
+      }
+    }
+  } finally {
+    designs[SID].hidden = true;
+    await setTheme(startTheme === 'night' ? 'night' : 'default');
+    win.setContentSize(1440, 900); await delay(250);
+  }
+}
+
+// Pictures of the pane with a design and with a file, in Night and Parchment, at the desktop width and on a phone. The "after" run adds
+// Code, the picker, the stepper and full screen, which the pane before it did not have. The same script runs on both builds, so it only
+// uses what both have (openDesignTab, openArtifact) for the common pictures.
+async function makesShots({ js, waitFor, delay, navigate, win, capture, phase }) {
+  const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
+  const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(300); };
+  const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
+  const openDesign = () => js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${JSON.stringify(SID)}, null))`);
+  const openFile = () => js("import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_project-brief.md', 'project-brief.md', null))");
+  // Only the build before the Makes pane has a separate Design pane to close (the "before" pictures).
+  const closeDesignPane = () => phase === 'before' ? js("import('/static/js/chatDesignPane.js').then(m => m.closeChatDesign()).catch(() => {})") : null;
+  designs[SID].hidden = false;
+  try {
+    for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
+      await setTheme(mode);
+      for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+        win.setContentSize(width, height); await delay(400);
+        await navigate('chat', { sessionId: 's1', ...(size === 'phone' ? { mobileConversation: true } : {}) });
+        await waitFor("!!document.querySelector('.chat-layout')");
+        await close(); await closeDesignPane(); await delay(200);
+        await openDesign();
+        await waitFor("!!document.querySelector('.design-board')");
+        await delay(500);
+        await capture(`${phase}-${look}-${size}-design`);
+        if (phase === 'after' && size === 'desktop') {
+          await click('.makes-pane .makes-picker-btn'); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')");
+          await capture(`${phase}-${look}-${size}-picker-open`);
+          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+          await click('.makes-pane .makes-step-prev'); await waitFor("document.querySelector('.makes-step-label').textContent === 'v2 of 3'");
+          await delay(500); await capture(`${phase}-${look}-${size}-stepper`);
+          await click('.makes-pane .makes-step-next');
+          await click('.makes-pane .makes-export'); await waitFor("!!document.querySelector('.design-export-menu .design-menu-item')");
+          await capture(`${phase}-${look}-${size}-export-menu`);
+          await js("document.querySelector('.design-export-menu').remove()");
+          await click('.makes-pane .design-more-btn'); await waitFor("!!document.querySelector('.design-more-menu')");
+          await capture(`${phase}-${look}-${size}-more-menu`);
+          await js("document.querySelector('.design-more-menu').remove()");
+          await click('.makes-pane [aria-label="Code"]'); await waitFor("!!document.querySelector('.makes-design-code .artifact-source')");
+          await capture(`${phase}-${look}-${size}-design-code`);
+          await click('.makes-pane [aria-label="Preview"]');
+          await click('.makes-pane .makes-fullscreen-btn'); await waitFor("document.querySelector('.makes-pane').classList.contains('makes-fullscreen')");
+          await delay(500); await capture(`${phase}-${look}-${size}-fullscreen`);
+          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+          await delay(300);
+        }
+        await openFile();
+        await waitFor("!!document.querySelector('.artifact-document')");
+        await delay(500);
+        await capture(`${phase}-${look}-${size}-file`);
+        if (phase === 'after') {
+          await click('.makes-pane .artifact-tab-panel:not([hidden]) .makes-picker-btn'); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')");
+          await capture(`${phase}-${look}-${size}-picker-file`);
+          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+          if (size === 'desktop') {
+            await click('.makes-pane .makes-fullscreen-btn'); await waitFor("document.querySelector('.makes-pane').classList.contains('makes-fullscreen')");
+            await delay(500); await capture(`${phase}-${look}-${size}-fullscreen-file`);
+            await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+          }
+        }
+        await close(); await closeDesignPane();
+      }
+    }
+  } finally {
+    designs[SID].hidden = true;
+    await setTheme(startTheme === 'night' ? 'night' : 'default');
+    win.setContentSize(1440, 900); await delay(250);
+  }
+}
+
+// How many designs GET /api/designs?chat= lists for a chat here: the stand-in family answer carries it (ui-smoke.cjs).
+const designCount = chat => Object.keys(designs).filter(id => !designs[id].hidden && designs[id].chat === chat).length;
+module.exports = { serve, run, makes, makesShots, BOARD_MODE_PROBE, designCount };

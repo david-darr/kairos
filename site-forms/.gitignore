@@ -1,0 +1,6 @@
+# Real values live only on the owner's machine and in Cloudflare.
+.dev.vars
+.dev.vars.*
+wrangler.local.toml
+.wrangler/
+node_modules/

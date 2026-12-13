@@ -12,6 +12,11 @@
   -webkit-mask: var(--avatar-mask) center / contain no-repeat; mask: var(--avatar-mask) center / contain no-repeat;
 }
 
+/* Kip's own picture still reads as Kip's state: a drawn Kip changes pose, a picture cannot, so it dims when Kip is paused and is ringed in gold when
+   Kip needs the person (the row and the drawer pass the pose). The Kip-shaped crop is cut by its mask, so it has the dim only. */
+.agent-avatar-picture[data-kip-face][data-pose="sleeping"] > img { filter: grayscale(.75) brightness(.75); }
+.agent-avatar-picture[data-kip-face]:is([data-pose="needs"], [data-pose="error"]):not([data-shape="kip"]) { box-shadow: 0 0 0 2px var(--rd-gold, var(--bots-accent, currentColor)); }
+
 [data-app-mode="bots"] .bots-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* The editor */

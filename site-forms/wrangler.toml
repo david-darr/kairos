@@ -1,0 +1,45 @@
+# Template only. Keep it as it is: copy it to wrangler.local.toml (git
+# ignores that file), put the real values there, and deploy with
+#   npx wrangler deploy -c wrangler.local.toml
+# so real addresses never land in this public repository.
+
+name = "kairos-forms"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# The Worker answers on its own hostname, not on workers.dev.
+workers_dev = false
+routes = [
+  { pattern = "forms.kairos-agents.com", custom_domain = true },
+]
+
+[vars]
+# Where the message is delivered. Must be a verified Email Routing destination,
+# and the same address as destination_address below.
+OWNER_ADDRESS = "owner@example.com"
+# Sent from this address. It has to be on the zone that has Email Routing on.
+FROM_ADDRESS = "forms@kairos-agents.com"
+# The hostnames Turnstile must report (the pages that show the widget).
+TURNSTILE_HOSTNAMES = "www.kairos-agents.com,kairos-agents.com"
+# Extra origins allowed to call the Worker, comma separated. Leave empty in
+# production. For local testing: "http://localhost:8000".
+DEV_ORIGINS = ""
+
+# Email Routing "send_email" binding, locked to one verified address.
+[[send_email]]
+name = "EMAIL"
+destination_address = "owner@example.com"
+
+# The per-address limiter: a small Durable Object (the Workers rate-limiting
+# binding only counts over 10 or 60 seconds, not 10 minutes).
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]
+
+# Secrets are NOT set here. Set them with wrangler (see README.md):
+#   TURNSTILE_SECRET   the Turnstile widget's secret key
+#   HASH_SALT          a random string, so stored limiter keys cannot be turned back into addresses

@@ -2,361 +2,83 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#F3EADB">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Kairos | Not more time. The right time.</title>
-<meta name="description" content="Kairos is a free, open-source AI workspace that runs on your own computer. Chat with the models you choose, keep a memory you own, and let agents work on schedule.">
+<meta name="description" content="Kairos is a free, open-source AI workspace for Windows and Mac. Choose your models, keep notes in plain Markdown, and give your bots work to do.">
 <link rel="canonical" href="https://www.kairos-agents.com/">
+<meta name="theme-color" content="#100e12">
+<meta name="color-scheme" content="dark">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" href="img/favicon.png">
-<link rel="preload" href="fonts/Jost-Variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="demo/static/css/mascot.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Kairos">
 <meta property="og:url" content="https://www.kairos-agents.com/">
 <meta property="og:title" content="Kairos | Not more time. The right time.">
-<meta property="og:description" content="A free, open-source AI workspace on your own computer. Your models, your memory, your agents.">
-<meta property="og:image" content="https://www.kairos-agents.com/img/og.jpg">
-<meta property="og:image:alt" content="The Kairos wordmark and tagline over a painted sky with the winged figure of Kairos.">
+<meta property="og:description" content="Kairos is a free, open-source AI workspace for Windows and Mac. Choose your models, keep notes in plain Markdown, and give your bots work to do.">
+<meta property="og:image" content="https://www.kairos-agents.com/assets/img/og-kairos.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A glowing ring opening over a dusk sky: the Kairos mark.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kairos | Not more time. The right time.">
+<meta name="twitter:description" content="Kairos is a free, open-source AI workspace for Windows and Mac. Choose your models, keep notes in plain Markdown, and give your bots work to do.">
+<meta name="twitter:image" content="https://www.kairos-agents.com/assets/img/og-kairos.jpg">
+<link rel="preload" href="fonts/Jost-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/CormorantGaramond-Italic-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/css/orbit.css">
+<link rel="preload" href="assets/img/sky-wide0.webp" as="image" media="(min-width:761px) and (orientation:landscape)">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Kairos","applicationCategory":"ProductivityApplication","operatingSystem":"Windows 10, Windows 11, macOS (Apple Silicon)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","url":"https://www.kairos-agents.com/","codeRepository":"https://github.com/david-darr/kairos"}</script>
-<script src="site.js" defer></script>
+<script src="assets/js/contact.js" defer></script>
+<script src="assets/js/orbit.js" defer></script>
 </head>
-<body>
-<a class="skip-link" href="#main">Skip to content</a>
-
-<nav class="site-nav" aria-label="Main navigation"><div class="wrap nav-inner">
-  <a class="brand" href="#top" aria-label="Kairos home"><img src="img/kairos-wordmark.svg" width="132" height="23" alt="Kairos"></a>
-  <button class="menu-button" type="button" aria-expanded="false" aria-controls="nav-links"><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Menu</span></button>
-  <div class="nav-links" id="nav-links">
-    <a href="#film">Watch</a>
-    <a href="#features">Features</a>
-    <a href="#everything">Everything</a>
-    <a href="#tour">Tour</a>
-    <a href="learn/">Learn</a>
-    <a href="#download">Download</a>
-    <a href="#faq">FAQ</a>
-    <a href="https://github.com/david-darr/kairos">GitHub <span aria-hidden="true">↗</span></a>
-  </div>
-  <a class="button primary nav-cta" href="#download">Download</a>
-</div></nav>
-
-<main id="main">
-<header class="hero" id="top">
-  <div class="hero-art" aria-hidden="true"></div>
-  <div class="wrap hero-inner">
-    <div class="hero-mascot" aria-hidden="true"></div>
-    <p class="eyebrow">Free and open source <span aria-hidden="true">·</span> Windows and macOS</p>
-    <h1>Not more time. <span>The right time.</span></h1>
-    <p class="hero-description">Kairos is a private AI workspace on your own computer. Chat with the models you choose, keep a memory you own, and let agents work while you get on with your day.</p>
-    <div class="actions">
-      <a class="button primary" id="primary-download" href="https://github.com/david-darr/kairos/releases/latest">Download Kairos <span aria-hidden="true">↓</span></a>
-      <a class="button secondary" href="https://github.com/david-darr/kairos">Explore the source <span aria-hidden="true">↗</span></a>
-    </div>
-    <p class="release-line" id="release-line">Windows 10 and 11 · macOS on Apple Silicon · MIT license</p>
-  </div>
-  <div class="wrap">
-    <!-- The real interface on sample data (docs/demo, built by scripts/build_site_demo.py). -->
-    <figure class="demo-window" id="demo">
-      <div class="demo-chrome"><span class="demo-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="demo-title">Kairos · live demo</span>
-        <a class="demo-open" href="demo/index.html" target="_blank" rel="noopener">Open full screen <span aria-hidden="true">↗</span></a></div>
-      <iframe id="demo-frame" src="demo/index.html" title="Kairos live demo: the real interface on sample data" loading="lazy"></iframe>
-      <figcaption><span>Click anything: every tab, Settings, a chat. It all runs on sample data in your browser.</span><span>Nothing you do here is saved.</span></figcaption>
-    </figure>
-  </div>
-</header>
-
-<section class="section wrap film" id="film" aria-labelledby="film-title">
-  <div class="section-heading center"><p class="eyebrow">Kairos in 30 seconds</p><h2 id="film-title">Every part of Kairos. <span>In half a minute.</span></h2></div>
-  <figure class="film-window">
-    <video controls preload="metadata" playsinline poster="media/kairos-ad-poster.jpg" width="1920" height="1080" aria-label="A 30-second tour of Kairos: Home, chats, agents, library, calendar and email, tasks, Tool Store, Cookbook, your own tabs and Forge.">
-      <source src="media/kairos-ad.mp4" type="video/mp4">
-      <a href="media/kairos-ad.mp4">Watch the 30-second tour (MP4)</a>
-    </video>
-  </figure>
-</section>
-
-<section class="section wrap mascot-strip" id="kip" aria-labelledby="kip-title">
-  <div class="section-heading center"><p class="eyebrow">Meet Kip</p><h2 id="kip-title">The opening, <span>with a face.</span></h2></div>
-  <p class="mascot-lede">Kip is the Kairos mark as a character: the ring's opening, the gold point resting in it, and two blinking eyes. Kip shows what Kairos is doing right now, and every bot you make is a Kip of its own color, shape and accessory. Flat in the app, pixel in the terminal and the agent village, halftone on Home.</p>
-  <ul class="mascot-states">
-    <li data-mascot-state="idle"><span class="mascot-slot"></span>Ready</li>
-    <li data-mascot-state="thinking"><span class="mascot-slot"></span>Working</li>
-    <li data-mascot-state="needs"><span class="mascot-slot"></span>Needs you</li>
-    <li data-mascot-state="success"><span class="mascot-slot"></span>Done</li>
-    <li data-mascot-state="error"><span class="mascot-slot"></span>Something failed</li>
-    <li data-mascot-state="sleeping"><span class="mascot-slot"></span>Resting</li>
-  </ul>
-  <ul class="mascot-bots" aria-label="Bots wear their own variant">
-    <li data-mascot-bot='{"version":3,"character":"ajar","shape":"round","color":"#B9D2E3","acc":"spectacles","finish":"flat"}'><span class="mascot-slot"></span>Research</li>
-    <li data-mascot-bot='{"version":3,"character":"ajar","shape":"tall","color":"#E8C39E","acc":"quill","finish":"flat"}'><span class="mascot-slot"></span>Writing</li>
-    <li data-mascot-bot='{"version":3,"character":"ajar","shape":"squircle","color":"#B5C7A5","acc":"laurel","finish":"flat"}'><span class="mascot-slot"></span>Lead</li>
-    <li data-mascot-bot='{"version":3,"character":"ajar","shape":"round","color":"#D9B260","acc":"rays","finish":"flat"}'><span class="mascot-slot"></span>Morning brief</li>
-  </ul>
-</section>
-
-<section class="idea wrap" id="idea" aria-labelledby="idea-title">
-  <div>
-    <p class="eyebrow" id="idea-title">The name</p>
-    <p class="idea-text">The Greeks had two words for time. <em>Chronos</em> is the measured kind: hours, sprints, the calendar. <span>Kairos is the other kind, the opportune moment, the narrow opening when action works. Kairos the app is built for that: it keeps the hours of work running in the background, so you can be present for the moments that matter.</span></p>
-  </div>
-  <figure class="idea-figure"><img src="img/kairos-figure.webp" width="960" height="1200" loading="lazy" alt="Painted figure of Kairos, winged, with a forelock, balancing a scale on the edge of a blade."></figure>
-</section>
-
-<section class="section wrap" id="features" aria-labelledby="features-title">
-  <div class="section-heading"><p class="eyebrow">What it does in 2.2</p><h2 id="features-title">One workspace. <span>Your models, projects and memory.</span></h2></div>
-  <div class="feature-grid">
-    <article class="feature featured">
-      <span class="feature-mark" aria-hidden="true">01</span>
-      <h3>Start with a model guide</h3>
-      <p>Sign in to bundled Claude Code, install Codex with your permission, test an API key, or download a local model through Cookbook. There is no default model. Choose one for each chat.</p>
-      <img src="img/feature-models.webp" width="1200" height="750" loading="lazy" alt="The first-run guide with four ways to connect a model. Demo data.">
-    </article>
-    <article class="feature">
-      <span class="feature-mark" aria-hidden="true">02</span>
-      <h3>A memory you own</h3>
-      <p>Your knowledge is a vault of plain Markdown files. Search it, browse it as a linked map, and edit it in Kairos or any other tool. It stays useful without the app.</p>
-      <img src="img/feature-vault.webp" width="1200" height="750" loading="lazy" alt="The vault shown as a map of linked notes and folders. Demo data.">
-    </article>
-    <article class="feature">
-      <span class="feature-mark" aria-hidden="true">03</span>
-      <h3>Bots, with Kip at the desk</h3>
-      <p>Kip answers first, keeps an eye on your mail and calendar, and gives you a brief of what needs you. It hands work to bots you make for ongoing jobs, each with its own memory, routines and model. Nothing leaves Kairos without asking you.</p>
-      <img src="img/feature-home.webp" width="1200" height="750" loading="lazy" alt="Home with what your bots need from you, the week at a glance and recent chats. Demo data.">
-    </article>
-    <article class="feature">
-      <span class="feature-mark" aria-hidden="true">04</span>
-      <h3>Work on a schedule</h3>
-      <p>Scheduled prompts and built-in routines like a daily brief. Each runs once, can be stopped, and delivers its result here or to a connected channel.</p>
-      <img src="img/feature-tasks.webp" width="1200" height="750" loading="lazy" alt="Scheduled tasks and the automation library. Demo data.">
-    </article>
-    <article class="feature">
-      <span class="feature-mark" aria-hidden="true">05</span>
-      <h3>Run history</h3>
-      <p>Review recorded tool calls, timings, errors and outcomes for chats, tasks and agents. Saved timelines help you follow the work.</p>
-      <img src="img/feature-runs.webp" width="1200" height="750" loading="lazy" alt="Runs in Settings, one opened to its tool calls. Demo data.">
-    </article>
-    <article class="feature">
-      <span class="feature-mark" aria-hidden="true">06</span>
-      <h3>Designs that fit the work</h3>
-      <p>Posters, PDFs, slides and videos in a look chosen for the subject, or a style made from your own photos and files. Edit by chat on a canvas, export slides to PowerPoint, and fine-tune videos in Studio.</p>
-      <img src="img/feature-design.webp" width="1200" height="750" loading="lazy" alt="A design canvas with a portrait and a landscape poster. Demo data.">
-    </article>
-  </div>
-</section>
-
-<section class="section everything-section" id="everything" aria-labelledby="everything-title"><div class="wrap">
-  <div class="section-heading"><p class="eyebrow">Everything in Kairos</p><h2 id="everything-title">The whole toolkit. <span>Choose what you use.</span></h2></div>
-  <div class="everything-grid">
-    <div class="capability">
-      <h3>Conversation</h3>
-      <ul>
-        <li>Claude, Codex, local and API models, chosen per chat</li>
-        <li>Attachments, folder-scoped workspaces and projects</li>
-        <li>@ references to files, notes, other chats, skills, tools and automations</li>
-        <li>Designs, PDFs, editable slides and videos in 24 looks or your own style</li>
-        <li>Right-click text for spelling fixes, cut, copy and paste</li>
-        <li>Type /demo for a guided walk through every tab</li>
-        <li>A resizable document pane with tabs and version choices</li>
-        <li>Select slide shapes, cells, lines or page regions and comment in chat</li>
-        <li>Document requests return to the chat that made the file</li>
-        <li>A side browser, sandboxed from the app</li>
-        <li>Screen capture straight into a chat (Windows)</li>
-        <li>Voice input and spoken replies</li>
-        <li>Up to three read-only helpers working in parallel</li>
-        <li>Find in chat, summaries and a terminal-style view</li>
-        <li>Type / for command suggestions; Settings > Shortcuts lists keyboard controls</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Knowledge and your day</h3>
-      <ul>
-        <li>A Markdown vault with search and a linked map</li>
-        <li>Notes and priorities, kept in sync with the vault</li>
-        <li>Library for documents and chat files</li>
-        <li>Calendar with Month and Week views, CalDAV and iCal sync</li>
-        <li>Email through IMAP and SMTP</li>
-        <li>Google Drive browsing with in-app file previews</li>
-        <li>Google Calendar events shown and edited in Calendar and chat</li>
-        <li>A Home dashboard of what's next</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Agents and automation</h3>
-      <ul>
-        <li>Kip, a front desk that watches your day and hands work to your bots</li>
-        <li>Bots with memory, routines and an inbox of questions and approvals</li>
-        <li>Rooms, teams and group calls with your bots; share them as packages</li>
-        <li>Many conversations per bot, each with its own model and Stop</li>
-        <li>Bots that assign work to the peers you allow</li>
-        <li>Desktop and phone notifications, and an optional floating window</li>
-        <li>Agent teams that divide up larger work</li>
-        <li>Scheduled tasks and built-in routines</li>
-        <li>Webhook triggers that start work from outside</li>
-        <li>Lifecycle hooks on tools, replies and runs</li>
-        <li>Run timelines for every chat, task and agent</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Kairos Store</h3>
-      <ul>
-        <li>Browse community tabs, skills, tools and automations in Tool Store</li>
-        <li>Admin installs use the existing scans and review gates</li>
-        <li>Community automations install turned off</li>
-        <li>Sign in to GitHub, review the public files and submit items for review</li>
-        <li>Build with Kairos follows bundled instructions for each kind of item</li>
-        <li>Connect MCP servers that give models additional tools</li>
-        <li>REA, an optional reverse-engineering tool, added only after you approve</li>
-        <li>Health checks, and new tools held until you approve them</li>
-        <li>Cookbook to download and run local models</li>
-        <li>Tabs from the Tool Store: add School or CRM, build your own, or install one</li>
-        <li>New tab code runs only after an admin approves it, and updates leave your tabs alone</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Forge (Preview)</h3>
-      <ul>
-        <li>Open a project folder, clone a repository or create one</li>
-        <li>Sessions use separate Git working folders by default</li>
-        <li>Build mode or read-only Plan mode for the agent</li>
-        <li>Changes review, file reverts and turn checkpoints</li>
-        <li>App Preview runs the project's server after approval</li>
-        <li>A file editor, real terminal and Git panel</li>
-        <li>Push and merge-back ask first; push never forces</li>
-        <li>Admin-only; the terminal is off over Remote Access by default</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Computer use</h3>
-      <ul>
-        <li>A contained Docker browser for chats and agents</li>
-        <li>Live view, Stop, Take over and Hand back</li>
-        <li>An optional contained desktop with document apps</li>
-        <li>Record a task during takeover, then review and save a skill</li>
-        <li>Computer use and agent desktop start off</li>
-        <li>Agent logins are kept only when you opt in</li>
-        <li>Passwords and payment details require takeover</li>
-        <li>Inspected buy, send and post controls stop for the person, even with automatic approvals</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Channels and access</h3>
-      <ul>
-        <li>Talk to Kairos and its agents from Discord</li>
-        <li>Telegram, Slack, Signal, Matrix, Mattermost, IRC, iMessage, email and ntfy connectors</li>
-        <li>Remote access from your phone over Tailscale, with HTTPS and a login</li>
-        <li>A usage notch for your Claude and Codex limits (Windows)</li>
-      </ul>
-    </div>
-    <div class="capability">
-      <h3>Safety and control</h3>
-      <ul>
-        <li>App-wide permissions, asked once and remembered</li>
-        <li>Workspace limits for agents and tasks</li>
-        <li>Sandboxed code tools with change review</li>
-        <li>File checkpoints with rollback</li>
-        <li>Saved passwords encrypted on your machine</li>
-        <li>Optional accounts with two-factor sign-in</li>
-        <li>Logs, full backup and restore</li>
-        <li>Updates itself on Windows</li>
-      </ul>
-    </div>
-  </div>
-</div></section>
-
-<section class="section wrap" id="tour" aria-labelledby="tour-title">
-  <div class="section-heading"><p class="eyebrow">A closer look</p><h2 id="tour-title">Useful detail. <span>Without the noise.</span></h2></div>
-  <div class="tour">
-    <article class="tour-row">
-      <div class="tour-copy"><span class="section-number">Conversation</span><h3>Just a place to start.</h3><p>A new chat starts with one centered composer. Send a thought and it settles beneath the conversation. Keep history open, or tuck it away beside the slim icon rail.</p><p class="detail">Pick the model and its reasoning level per conversation, and preview generated files right in the chat. Open a web page beside the conversation without leaving the app.</p></div>
-      <a class="screenshot" href="img/chat.png"><img src="img/chat.png" width="1440" height="900" loading="lazy" alt="A Kairos conversation with its floating composer and model controls. Demo data."></a>
-    </article>
-    <article class="tour-row reverse">
-      <div class="tour-copy"><span class="section-number">Knowledge</span><h3>See how ideas connect.</h3><p>Your vault becomes a map of notes and folders. Search for a thought, explore its neighbours, or browse the files directly.</p><p class="detail">Your memory is still plain Markdown. The map is just another way in.</p></div>
-      <a class="screenshot" href="img/vault.png"><img src="img/vault.png" width="1440" height="900" loading="lazy" alt="The vault map with linked notes and folders. Demo data."></a>
-    </article>
-    <article class="tour-row">
-      <div class="tour-copy"><span class="section-number">Automation</span><h3>Give your day a head start.</h3><p>A morning brief. A weekly review. A prompt you want run every Friday. Set the schedule, then see exactly what happened.</p><p class="detail">Real run history and delivery status, beside the controls that matter.</p></div>
-      <a class="screenshot" href="img/tasks.png"><img src="img/tasks.png" width="1440" height="900" loading="lazy" alt="Scheduled tasks and the automation library. Demo data."></a>
-    </article>
-    <article class="tour-row reverse">
-      <div class="tour-copy"><span class="section-number">Your setup</span><h3>Choose how Kairos thinks.</h3><p>The first-run guide checks this computer and helps you sign in, install Codex, test an API key or start a local download.</p><p class="detail">Claude Code is bundled. No default model is selected. Reopen the guide from Settings > Add Models or type /setup.</p></div>
-      <a class="screenshot" href="img/model-setup.png"><img src="img/model-setup.png" width="1440" height="900" loading="lazy" alt="The first-run guide: choose how Kairos thinks. Demo data."></a>
-    </article>
-    <article class="tour-row">
-      <div class="tour-copy"><span class="section-number">Forge</span><h3>A workstation for code.</h3><p>Open a project and start a session. The agent works in its own Git worktree while you watch, edit files beside it and run the app.</p><p class="detail">Review every change, commit, and merge back when you are happy. Pushes always ask first.</p></div>
-      <a class="screenshot" href="img/forge.png"><img src="img/forge.png" width="1440" height="900" loading="lazy" alt="Forge with a session, its file explorer and the editor. Demo data."></a>
-    </article>
-  </div>
-</section>
-
-<section class="principles-band" id="principles" aria-labelledby="principles-title"><div class="wrap">
-  <h2 class="sr-only" id="principles-title">Built on ownership</h2>
-  <div class="principles">
-    <div><span class="section-number">01 · Models</span><h3>Choose your intelligence.</h3><p>Claude, Codex, local models or any API. You decide what powers each conversation, and you can change your mind.</p></div>
-    <div><span class="section-number">02 · Memory</span><h3>Keep your knowledge.</h3><p>A folder of Markdown files. Read it, edit it, back it up. It stays yours if you ever leave.</p></div>
-    <div><span class="section-number">03 · Control</span><h3>Run it on your machine.</h3><p>Your data stays on your computer. Connect only the services you want, and see every run.</p></div>
-  </div>
-</div></section>
-
-<section class="section wrap" id="download" aria-labelledby="download-title">
-  <div class="section-heading center"><p class="eyebrow">Download</p><h2 id="download-title">Your workspace starts here.</h2><p>The app includes its own Python runtime and Claude Code. The model guide handles the next steps.</p></div>
-  <div class="download-grid">
-    <article class="download-card" data-platform="windows">
-      <h3>Windows</h3><p class="meta">Windows 10 and 11</p>
-      <p>A standard installer. Kairos keeps itself up to date.</p>
-      <a class="button primary" data-asset=".exe" href="https://github.com/david-darr/kairos/releases/latest">Download for Windows <span aria-hidden="true">↓</span></a>
-      <p class="file" data-file=".exe">Kairos-Setup.exe</p>
-    </article>
-    <article class="download-card" data-platform="mac">
-      <h3>macOS</h3><p class="meta">Apple Silicon</p>
-      <p>Open the disk image and drag Kairos to Applications. Updates are installed the same way.</p>
-      <a class="button primary" data-asset=".dmg" href="https://github.com/david-darr/kairos/releases/latest">Download for macOS <span aria-hidden="true">↓</span></a>
-      <p class="file" data-file=".dmg">Kairos-arm64.dmg</p>
-    </article>
-    <article class="download-card">
-      <h3>From source</h3><p class="meta">Windows, macOS or Linux</p>
-      <p>Clone the repository and run the backend with Python. For developers and anyone who wants to read every line.</p>
-      <a class="button secondary" href="https://github.com/david-darr/kairos#developing">Build from source <span aria-hidden="true">↗</span></a>
-      <p class="file">github.com/david-darr/kairos</p>
-    </article>
-  </div>
-  <ol class="steps">
-    <li><h3>Install Kairos</h3><p>Run the installer for your system.</p></li>
-    <li><h3>Connect a model</h3><p>Use the setup guide, then pick your model above the chat box.</p></li>
-    <li><h3>Choose your vault</h3><p>Start fresh, or point Kairos at the Markdown notes you already keep.</p></li>
-  </ol>
-  <details class="install-note"><summary>Before you install</summary><p>The installers aren't code-signed yet, so Windows SmartScreen and macOS Gatekeeper may ask you to approve the app the first time. The Mac build runs on Apple Silicon, not Intel Macs. Screenshots use demo data.</p><p>Kairos runs on your computer. When you choose a cloud model or connect an outside service, the data that request needs goes to that provider.</p></details>
-</section>
-
-<section class="section faq-section" id="faq" aria-labelledby="faq-title"><div class="wrap">
-  <div class="section-heading center"><p class="eyebrow">Questions</p><h2 id="faq-title">Good to know.</h2></div>
-  <div class="faq">
-    <details><summary>Is Kairos free?</summary><p>Yes. Kairos is free and open source under the MIT license. Models you connect may have their own costs: a Claude or Codex subscription, or an API account. Local models cost nothing to run.</p></details>
-    <details><summary>Where does my data live?</summary><p>On your computer. Chats, settings and agents are in your app data folder, and your memory is a folder of Markdown files you choose. Nothing is sent anywhere unless you connect a cloud model or an outside service.</p></details>
-    <details><summary>Which models work?</summary><p>Claude through Claude Code, Codex through the Codex CLI, local models through Ollama or the built-in engine, and any OpenAI-compatible API. You can switch per conversation.</p></details>
-    <details><summary>Does it update itself?</summary><p>On Windows, yes: updates download in the background and install when you quit. On macOS, download the new version from this page and replace the app.</p></details>
-    <details><summary>Can I reach it from my phone?</summary><p>Yes, through Tailscale, set up in Settings. It's never exposed to the public internet: it serves HTTPS on your private network and requires a login.</p></details>
-    <details><summary>Can I back up and move my data?</summary><p>Yes. Settings exports app data in one archive, and restore keeps a safety copy of what it replaces. Vault notes need their own backup. Logs and checkpoint history are left out.</p></details>
-    <details><summary>What happened to JARVIS?</summary><p>JARVIS is now Kairos. The update keeps your install, your chats and your settings exactly where they were. On a Mac, after installing Kairos you can delete the old JARVIS app.</p></details>
-  </div>
-</div></section>
-
-<section class="closing" id="closing" aria-labelledby="closing-title"><div class="wrap">
-  <img class="closing-mark" src="img/kairos-icon.svg" width="56" height="56" alt="">
-  <h2 id="closing-title">The opening is now.</h2>
-  <div class="actions"><a class="button primary" href="#download">Download Kairos <span aria-hidden="true">↓</span></a><a class="button secondary" href="https://github.com/david-darr/kairos">Star on GitHub <span aria-hidden="true">↗</span></a></div>
-</div></section>
+<body data-page="personal">
+<a class="skip" href="#main">Skip to content</a>
+<div id="sky" aria-hidden="true"></div><canvas aria-hidden="true"></canvas><div id="wash" aria-hidden="true"></div><canvas id="drift" hidden aria-hidden="true"></canvas>
+<header><a class="brand" href="./" aria-label="Kairos home"><span class="mark" aria-hidden="true"></span>KAIROS</a><nav aria-label="Main"><a href="" aria-current="page">Personal</a><a href="business/">Business</a><a href="devices/">Devices</a><a href="demo/">Demo</a></nav><a class="cta" href="#download">Download ↓</a></header>
+<noscript><p class="nojs">This site works without JavaScript, but a few parts need it: the intro film, the 3D devices, the interactive screens and the contact form. The downloads and all the text are here either way.</p></noscript>
+<main id="main" tabindex="-1">
+<section class="intro" data-name="Personal"><div class="copy"><div class="tag">Personal &nbsp;/&nbsp; Free and open source</div><h1>Not more time. <em>The right time.</em></h1><p>Kairos is your personal AI workspace for Windows and Mac. Choose your model, keep your notes and give your bots work to do.</p><div class="row" id="film"><button type="button" class="cta" data-do="next">Try a morning brief ↓</button><button type="button" class="ghost" id="watch" data-do="film" aria-describedby="filmtext">Watch film ▷</button><a href="business/">For business ↗</a></div><p class="sr-only" id="filmtext">The 28-second film has an original score by Kairos and no speech. A phone shows Kairos Home with its bots, then a chat. A tablet shows a chat where an agent is working. A laptop shows the Home screen and its prompt box. A phone call with Kip appears next, then a wall of bot characters, the word Kairos, and a glowing ring that opens onto this page.</p></div></section>
+<section id="kip" data-name="Kip"><div class="copy"><div class="tag">01 &nbsp;/&nbsp; Kip</div><h2>Your morning, <em>sorted.</em></h2><p>Ask Kip what needs your attention, by typing or by voice, then have it draft a reply for you to review. Nothing leaves Kairos without your say-so.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Intelligence ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Kip"><video muted loop playsinline controls preload="none" poster="assets/clips/01-kip.webp" width="1280" height="800" aria-label="Kip walkthrough, no sound. From Home, the Kip tab opens. You ask Kip what needs your attention and Kip drafts a reply for you to review."><source src="assets/clips/01-kip.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, the Kip tab opens. You ask Kip what needs your attention and Kip drafts a reply for you to review.</figcaption></figure><figure class="clip" data-label="Launch brief"><video muted loop playsinline controls preload="none" poster="assets/clips/12-sessions.webp" width="1280" height="800" aria-label="Launch brief walkthrough, no sound. From Home, a chat turns meeting notes into a launch brief you can open and read."><source src="assets/clips/12-sessions.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, a chat turns meeting notes into a launch brief you can open and read.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo0"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="intelligence" data-name="Intelligence"><div class="copy"><div class="tag">02 &nbsp;/&nbsp; Intelligence</div><h2>Choose how <em>Kairos thinks.</em></h2><p>Claude, Codex, local models or any compatible API. Open the model picker inside a chat and choose per conversation.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Memory ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Intelligence"><video muted loop playsinline controls preload="none" poster="assets/clips/02-intelligence.webp" width="1280" height="800" aria-label="Intelligence walkthrough, no sound. The model picker opens inside a new chat and lists the models you can choose from."><source src="assets/clips/02-intelligence.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. The model picker opens inside a new chat and lists the models you can choose from.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo1"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="memory" data-name="Memory"><div class="copy"><div class="tag">03 &nbsp;/&nbsp; Memory</div><h2>Follow a <em>thread.</em></h2><p>Explore the links between your notes. Your vault stays in plain Markdown, in a folder you choose, and works without Kairos too.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Bots ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Memory"><video muted loop playsinline controls preload="none" poster="assets/clips/03-memory.webp" width="1280" height="800" aria-label="Memory walkthrough, no sound. From Home, the vault opens as a map of linked notes. You pick the Projects note and read it."><source src="assets/clips/03-memory.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, the vault opens as a map of linked notes. You pick the Projects note and read it.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo2"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="bots" data-name="Bots"><div class="copy"><div class="tag">04 &nbsp;/&nbsp; Bots</div><h2>A small team <em>of your own.</em></h2><p>Give bots distinct jobs, each with its own memory and routines. Scout here is an example bot that narrows down job listings and recommends where to start.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Forge ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Bots"><video muted loop playsinline controls preload="none" poster="assets/clips/04-bots.webp" width="1280" height="800" aria-label="Bots walkthrough, no sound. From Home, the Bots page lists your bots. You open Scout, an example bot, and read its reply about three matching job roles."><source src="assets/clips/04-bots.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, the Bots page lists your bots. You open Scout, an example bot, and read its reply about three matching job roles.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo3"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="forge" data-name="Forge"><div class="copy"><div class="tag">05 &nbsp;/&nbsp; Forge &nbsp;·&nbsp; Preview</div><h2>A workstation <em>for code.</em></h2><p>Pick up a coding session in Forge, a preview feature for developers. The agent works in its own Git copy, and you review every change before you keep it.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Automations ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Forge"><video muted loop playsinline controls preload="none" poster="assets/clips/05-forge.webp" width="1280" height="800" aria-label="Forge walkthrough, no sound. From Home, you resume a Forge coding session and review the changes the agent proposes."><source src="assets/clips/05-forge.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, you resume a Forge coding session and review the changes the agent proposes.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo4"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="automations" data-name="Automations"><div class="copy"><div class="tag">06 &nbsp;/&nbsp; Automations</div><h2>Put routine work <em>on a schedule.</em></h2><p>See which tasks ran this week, then open the scheduler to set up a recurring briefing.</p><div class="row"><button type="button" class="ghost" data-do="next">Next · Studio ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Automations"><video muted loop playsinline controls preload="none" poster="assets/clips/06-automations.webp" width="1280" height="800" aria-label="Automations walkthrough, no sound. From Home, Automations opens. You choose Schedule a task and then see the schedule."><source src="assets/clips/06-automations.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, Automations opens. You choose Schedule a task and then see the schedule.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo5"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="studio" data-name="Studio"><div class="copy"><div class="tag">07 &nbsp;/&nbsp; Studio</div><h2>Make something <em>worth sharing.</em></h2><p>Make posters, slides and videos by chat in Makes, then open a video in Studio and fine-tune its title, scenes and timing on the timeline.</p><div class="row"><button type="button" class="ghost" data-do="next">Get Kairos ↓</button></div></div><div class="reel"><div class="tray"></div><figure class="clip" data-label="Watch Studio"><video muted loop playsinline controls preload="none" poster="assets/clips/07-studio.webp" width="1280" height="800" aria-label="Studio walkthrough, no sound. From Home, All tabs opens, then Studio. You open a video and view its editing timeline."><source src="assets/clips/07-studio.mp4" type="video/mp4"></video><figcaption class="cap">Clip, no sound. From Home, All tabs opens, then Studio. You open a video and view its editing timeline.</figcaption></figure><div class="practice" data-label="Try it yourself"><div class="real" id="demo6"><div class="shot"><img alt="Kairos Home on Windows: a prompt box, the week's calendar, model usage and the vault" width="1600" height="900" loading="lazy" src="assets/img/s-0home.webp"></div></div></div></div></section>
+<section id="download" data-name="Download"><div class="grid"><div class="tag">Free and open source</div><h2>Start on your computer.</h2>
+<div class="tiles">
+<div class="panel tile"><small>Windows 10 &amp; 11</small><h3>Windows</h3><p>Install the desktop workspace, then connect your preferred model. Kairos keeps itself up to date.</p><a class="cta" data-asset="win" href="https://github.com/david-darr/kairos/releases/latest">Download .exe ↓</a><p class="size">Version <span data-version>2.3.0</span> · <span data-size="winSize">about 300 MB (approximate)</span></p></div>
+<div class="panel tile"><small>Apple Silicon only</small><h3>Mac</h3><p>Open the disk image and drag Kairos into Applications. It runs on Apple Silicon (M-series) Macs, not on Intel Macs.</p><a class="cta" data-asset="mac" href="https://github.com/david-darr/kairos/releases/latest">Download .dmg ↓</a><p class="size">Version <span data-version>2.3.0</span> · <span data-size="macSize">about 350 MB (approximate)</span></p></div>
+<div class="panel tile"><small>iPhone &amp; iPad</small><h3>iPhone and iPad</h3><p><span class="badge">Coming soon</span></p><p>The phone and tablet apps are not released yet. There is nothing to download, and no store listing, for now.</p><a class="ghost" href="devices/">Preview on the Devices page</a></div>
+</div>
+<p class="note"><a data-all href="https://github.com/david-darr/kairos/releases/latest">All releases ↗</a> &nbsp;·&nbsp; <a href="demo/">Try the live demo</a> (sample data, in your browser) &nbsp;·&nbsp; <a href="https://github.com/david-darr/kairos#developing">Build from source ↗</a></p>
+<details class="install" open><summary>Before you install</summary>
+<p>The installers are not code-signed yet, so Windows and macOS will ask you to approve the app the first time. The installers are about 300 MB (Windows) and 350 MB (Mac); sizes are approximate.</p>
+<h3>On Windows</h3><p>SmartScreen may show "Windows protected your PC". Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+<h3>On a Mac</h3><p>macOS may say it cannot verify Kairos. Control-click (or right-click) the app and choose <b>Open</b>, then confirm. Or open <b>System Settings &gt; Privacy &amp; Security</b>, find Kairos and choose <b>Open Anyway</b>. The Mac build needs an Apple Silicon Mac.</p>
+<h3>Your data and costs</h3><p>Kairos runs on your computer. When you choose a cloud model or connect an outside service, the data that request needs goes to that provider, and connected models may cost extra.</p>
+</details></div></section>
+<section id="faq" data-name="Questions"><div class="grid"><div class="tag">Questions</div><h2>Good to know.</h2><div class="faq">
+<details><summary>Is Kairos free?</summary><p>Yes. Kairos is free and open source under the MIT license. Models you connect may have their own costs: a Claude or Codex subscription, or an API account. Local models cost nothing to run.</p></details>
+<details><summary>Where does my data live?</summary><p>On your computer. Chats, settings and agents are in your app data folder, and your memory is a folder of Markdown files you choose. Nothing is sent anywhere unless you connect a cloud model or an outside service.</p></details>
+<details><summary>Which models work?</summary><p>Claude through Claude Code, Codex through the Codex CLI, local models through Ollama or the built-in engine, and any OpenAI-compatible API. You can switch per conversation.</p></details>
+<details><summary>Does it update itself?</summary><p>On Windows, yes: updates download in the background and install when you quit. On a Mac, download the new version from this page and replace the app.</p></details>
+<details><summary>Can I reach it from my phone?</summary><p>Yes, through Tailscale, set up in Settings. It is never exposed to the public internet: it serves HTTPS on your private network and requires a login. Native iPhone and iPad apps are coming soon.</p></details>
+<details><summary>What happened to JARVIS?</summary><p>JARVIS is now Kairos. The update keeps your install, your chats and your settings where they were. On a Mac, after installing Kairos you can delete the old JARVIS app.</p></details>
+</div></div></section>
 </main>
-
-<footer class="site-footer"><div class="wrap footer-grid">
-  <div class="footer-brand"><a class="brand" href="#top" aria-label="Kairos home"><img src="img/kairos-wordmark.svg" width="132" height="23" alt="Kairos"></a><p>Not more time. The right time.</p></div>
-  <div><h2>Product</h2><a href="#features">Features</a><a href="#everything">Everything</a><a href="#tour">Tour</a><a href="#download">Download</a></div>
-  <div><h2>Project</h2><a href="https://github.com/david-darr/kairos">Source on GitHub</a><a href="https://github.com/david-darr/kairos/releases">Releases</a><a href="https://github.com/david-darr/kairos/issues">Report an issue</a></div>
-  <div><h2>Help</h2><a href="#faq">FAQ</a><a href="https://github.com/david-darr/kairos#readme">README</a><a href="https://github.com/david-darr/kairos/blob/master/LICENSE">MIT license</a></div>
-  <p class="footer-fine">© 2026 David Darr. Free and open source under the MIT license.</p>
+<dialog id="intro" aria-label="Kairos launch film"><video id="filmv" playsinline preload="none" aria-describedby="filmdesc"></video>
+<p id="filmdesc">Launch film, about 28 seconds, original score by Kairos, no speech. Kairos on a phone, a tablet and a laptop, a call with Kip, then a ring that opens onto this page.</p>
+<div id="soundGate" hidden><strong>Kairos</strong><div class="row"><button type="button" id="startFilm"><span aria-hidden="true">▶</span> Play with sound</button><button type="button" id="playMuted">Play muted</button></div></div>
+<div class="row"><button type="button" id="sound" aria-pressed="false"><span>Sound</span><span>off</span></button><button type="button" id="pause">Pause</button><button type="button" id="skip" autofocus>Skip intro →</button></div></dialog>
+<footer class="legal"><div class="cols">
+<div><div class="brandline">KAIROS</div><p>Not more time. The right time.</p><p>Free and open source under the MIT license.</p></div>
+<div><h2>Project</h2><a href="https://github.com/david-darr/kairos">Source on GitHub</a><a href="https://github.com/david-darr/kairos/releases">Releases</a><a href="https://github.com/david-darr/kairos/issues">Report an issue</a></div>
+<div><h2>Help</h2><a href="demo/">Live demo</a><a href="https://github.com/david-darr/kairos#readme">README</a></div>
+<div><h2>Legal</h2><a href="https://github.com/david-darr/kairos/blob/master/LICENSE">MIT license</a><a href="privacy/">Privacy</a></div>
+<div class="fine"><p>&copy; 2026 David Darr. This website has no tracking and no analytics. <a class="u" href="privacy/">Read the privacy note</a>.</p>
+<p>Apple, iPhone, iPad and Mac are trademarks of Apple Inc., registered in the U.S. and other countries. Claude is a trademark of Anthropic. Codex and OpenAI are trademarks of OpenAI. Windows is a trademark of Microsoft. Kairos is an independent project and is not affiliated with or endorsed by any of them. Screens in this site show sample data.</p></div>
 </div></footer>
+<div id="dock"><div id="steps"></div><span id="where"></span><button type="button" id="motion" aria-pressed="false">Pause motion</button></div>
 </body>
 </html>

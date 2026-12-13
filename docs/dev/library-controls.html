@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en" class="kairos-redesign" data-appearance="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- Library components page (Library Redesign build spec, phase 1, 2026-12-10). A developer page, not part
+     of the website: it loads the app's own files from /static/, so open it from a Kairos checkout served at
+     its root, for example `python -m http.server 8765` in the repo, then
+     http://127.0.0.1:8765/docs/dev/library-controls.html (add ?look=light for Light).
+     scripts/library-controls-checks.cjs scans this page as well as the parts. -->
+<link rel="stylesheet" href="/static/css/kairos-theme.css">
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/css/redesign.css">
+<link rel="stylesheet" href="/static/css/redesign-motion.css">
+<link rel="stylesheet" href="/static/css/redesign-parts.css">
+<link rel="stylesheet" href="/static/css/redesign-overlays.css">
+<link rel="stylesheet" href="/static/css/library-controls.css">
+<style>
+  html, body { height: auto; overflow: auto; }
+  body { margin: 0; background: var(--rd-ground); color: var(--rd-ink); font-family: var(--rd-font-ui); font-size: 14px; }
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 32px 64px; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 8px; }
+  .page-head h1 { margin: 0; font: italic 500 40px/1.1 var(--rd-font-title); }
+  .page-head p { margin: 6px 0 0; color: var(--rd-ink-dim); max-width: 640px; }
+  .missing { display: none; margin: 24px 0; padding: 16px; border: 1px solid var(--rd-line-strong); border-radius: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
+  .card { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); background: var(--rd-surface-solid); }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+  .card .what { margin: 0 0 14px; font-size: 12px; color: var(--rd-ink-dim); }
+  .states.stack { grid-template-columns: 1fr; }
+  .states { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 16px; align-items: start; }
+  .state { display: grid; gap: 6px; min-width: 0; }
+  .state > .tag { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .panes { display: flex; height: 140px; border: 1px solid var(--rd-line); border-radius: 12px; overflow: hidden; }
+  .pane { overflow: auto; padding: 10px; font-size: 12px; color: var(--rd-ink-dim); }
+  .pane-main { flex: 1; min-width: 0; }
+  .demo-note { margin-top: 10px; font-size: 12px; color: var(--rd-ink-faint); }
+  .tab-panel { margin-top: 12px; padding: 12px; border: 1px solid var(--rd-line); border-top: 0; border-radius: 0 0 12px 12px; background: var(--rd-ground); font-size: 12px; color: var(--rd-ink-dim); }
+  /* Showing states that normally need a pointer or keyboard (this page only): the same values the
+     stylesheet gives :hover, :active and :focus-visible. */
+  [data-demo="focus"] :is(button, [role="slider"], [role="separator"]):not([tabindex="-1"]),
+  [data-demo="focus"] :is(.kc-field-box, .kc-number-box) { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  [data-demo="hover"] :is(.kc-btn-secondary, .kc-icon-btn, .kc-number-step, .kc-disclosure-btn, .kc-switch-row) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); color: var(--rd-ink); }
+  [data-demo="hover"] .kc-btn-primary { filter: brightness(1.06); }
+  [data-demo="hover"] .kc-select .custom-select-btn { background: var(--rd-surface-2); }
+  [data-demo="hover"] :is(.kc-field-box, .kc-number-box) { border-color: var(--rd-ink-faint); }
+  [data-demo="hover"] .kc-switch { border-color: var(--rd-ink-faint); }
+  [data-demo="hover"] .kc-slider-handle { transform: scale(1.12); }
+  [data-demo="hover"] .kc-swatch { border-color: var(--rd-line-strong); }
+  [data-demo="hover"] .kc-tab { color: var(--rd-ink); }
+  [data-demo="pressed"] :is(.kc-btn, .kc-icon-btn, .kc-swatch) { transform: scale(.96); }
+  [data-demo="pressed"] :is(.kc-btn-secondary, .kc-icon-btn, .kc-number-step, .kc-disclosure-btn) { background: color-mix(in srgb, var(--rd-ink) 13%, transparent); }
+  [data-demo="pressed"] .kc-select .custom-select-btn { background: color-mix(in srgb, var(--rd-ink) 10%, var(--rd-surface-solid)); }
+  [data-demo="pressed"] .kc-switch::after { width: 21px; }
+  [data-demo="pressed"] .kc-slider-handle { transform: scale(1.2); }
+  [data-demo="hover"] .kc-resize::after, [data-demo="pressed"] .kc-resize::after { background: var(--rd-focus); }
+  .open-menus { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .open-menus > * { position: static !important; animation: none !important; max-height: none !important; }
+</style>
+</head>
+<body>
+<div class="page kc-root">
+  <header class="page-head">
+    <div>
+      <h1>Library components</h1>
+      <p>Every custom control for the Library redesign, in every state. Nothing here is the browser's own control. Tab through the page to see the keyboard ring; a mouse click shows none.</p>
+    </div>
+    <div id="look"></div>
+  </header>
+  <div class="missing" id="missing">This page loads the app's own files from /static/. Open it from a Kairos checkout served at its root.</div>
+  <main class="grid" id="grid"></main>
+</div>
+<script type="module">
+import * as K from '/static/js/libraryControls.js';
+import { el } from '/static/js/api.js';
+import { ICONS } from '/static/js/icons.js';
+import { Menu } from '/static/js/botsUi.js';
+
+const params = new URLSearchParams(location.search);
+const setLook = look => { document.documentElement.dataset.appearance = look === 'light' ? 'default' : 'night'; };
+setLook(params.get('look'));
+document.getElementById('look').append(K.segmented({ label: 'Look', value: params.get('look') === 'light' ? 'light' : 'night',
+  options: [{ value: 'night', text: 'Night' }, { value: 'light', text: 'Light' }], onChange: setLook }));
+
+const grid = document.getElementById('grid');
+const card = (title, what, body, wide = false) => grid.append(el('section', { class: `card${wide ? ' wide' : ''}`, 'aria-label': title }, [
+  el('h2', { text: title }), el('p', { class: 'what', text: what }), ...[].concat(body)]));
+const STATES = ['rest', 'hover', 'pressed', 'selected', 'disabled', 'busy', 'focus'];
+// One labelled cell per state; make(state) builds the control for it.
+const states = (make, list = STATES, stack = false) => el('div', { class: `states${stack ? ' stack' : ''}` }, list.map(state => {
+  const node = make(state);
+  return node ? el('div', { class: 'state', 'data-demo': state }, [el('span', { class: 'tag', text: state }), node]) : null;
+}));
+const busy = s => s === 'busy', off = s => s === 'disabled', on = s => s === 'selected';
+
+const MOODS = [
+  { heading: 'Show me' },
+  { value: 'all', text: 'Everything', icon: 'library', description: 'Makes, notes and files' },
+  { value: 'designs', text: 'Designs', icon: 'design', description: 'Boards and screens' },
+  { value: 'notes', text: 'Notes', icon: 'notes', description: 'From the Vault' },
+  { heading: 'Coming soon' },
+  { value: 'shared', text: 'Shared by link', icon: 'store', disabled: true },
+];
+
+card('Button', 'Primary, secondary and quiet text buttons, and the round icon button with a tooltip.', states(s => el('div', { class: 'row' }, [
+  K.textButton({ label: 'Create', kind: 'primary', iconName: 'plus', disabled: off(s), busy: busy(s) }),
+  K.textButton({ label: 'Share', kind: on(s) ? 'primary' : 'secondary', disabled: off(s), busy: busy(s) }),
+  K.iconButton({ iconName: 'dots', label: 'More actions', disabled: off(s), pressed: on(s) ? true : undefined }),
+])));
+
+card('Select', 'A button and a listbox with icons, a check mark, a description line, headings and type-ahead.', [
+  states(s => K.select({ label: 'Show me', options: MOODS, value: on(s) ? 'designs' : 'all', disabled: off(s), busy: busy(s) })),
+  el('p', { class: 'demo-note', text: 'Open, as it looks over the page:' }),
+  (() => {
+    const holder = el('div', { class: 'open-menus' });
+    const list = el('div', { class: 'custom-select-menu kc-select-menu has-check', role: 'listbox', 'aria-label': 'Show me (sample)' });
+    for (const item of MOODS) {
+      if (item.heading) { list.append(el('div', { class: 'custom-select-heading', text: item.heading })); continue; }
+      const row = el('div', { class: `custom-select-item has-parts${item.value === 'designs' ? ' active' : ''}${item.disabled ? ' disabled' : ''}`, role: 'option', 'aria-selected': String(item.value === 'designs') });
+      const icon = el('span', { class: 'custom-select-icon', 'aria-hidden': 'true' }); icon.insertAdjacentHTML('beforeend', ICONS[item.icon]);
+      row.append(icon, el('span', { class: 'custom-select-text' }, [el('span', { class: 'custom-select-name', text: item.text }),
+        item.description ? el('span', { class: 'custom-select-description', text: item.description }) : null]), el('span', { class: 'custom-select-check', 'aria-hidden': 'true' }));
+      list.append(row);
+    }
+    holder.append(list);
+    return holder;
+  })(),
+]);
+
+const menuItems = [
+  { label: 'Open in a new tab', iconName: 'external-link' },
+  { label: 'Rename', iconName: 'pencil' },
+  { label: 'Pin to Overview', checked: true },
+  { separator: true },
+  { heading: 'Share' },
+  { label: 'Share with a link', iconName: 'share-2', disabled: true, meta: 'Coming soon' },
+  { separator: true },
+  { label: 'Move to trash', iconName: 'trash-2', danger: true },
+];
+card('Menu and context menu', 'Actions under a button, or at the pointer on right-click, Shift+F10 or the menu key. Arrow keys, Home, End and type-ahead.', [
+  el('div', { class: 'row' }, [
+    K.menuButton({ label: 'More actions', items: menuItems }),
+    K.menuButton({ label: 'Sort', text: 'Sort', iconName: 'menu', items: [{ label: 'Newest first', checked: true }, { label: 'Oldest first', checked: false }, { label: 'Name', checked: false }] }),
+    (() => {
+      const target = el('div', { class: 'kc-btn kc-btn-secondary', tabindex: '0', role: 'button', 'aria-label': 'Note card: right-click for actions', text: 'Right-click this card' });
+      K.contextMenu(target, () => menuItems);
+      return target;
+    })(),
+  ]),
+  el('p', { class: 'demo-note', text: 'Open, as it looks over the page:' }),
+  el('div', { class: 'open-menus' }, [(() => { const m = Menu(menuItems); m.classList.add('kc-menu'); return m; })()]),
+]);
+
+card('Switch', 'On and off (role switch), alone or as a whole-row target.', [
+  states(s => s === 'selected' ? null : K.switchControl({ label: 'Show hidden files', checked: s !== 'rest' && s !== 'hover', disabled: off(s), busy: busy(s) }), ['rest', 'hover', 'pressed', 'disabled', 'busy', 'focus']),
+  K.switchRow({ title: 'Live editing with others', hint: 'Coming soon', checked: false, disabled: true }),
+  K.switchRow({ title: 'Remember open tabs', hint: 'They come back after a restart.', checked: true }),
+]);
+
+card('Segmented control', 'One of a few choices; the thumb slides to it.', states(s => {
+  const node = K.segmented({ label: 'View', value: on(s) ? 'code' : 'preview', options: [
+    { value: 'preview', text: 'Preview' }, { value: 'code', text: 'Code' }, { value: 'split', text: 'Split', disabled: true }] });
+  if (off(s)) node.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  if (busy(s)) node.setBusy(true);
+  return node;
+}));
+
+card('Underline tabs', 'Section tabs: a quiet text row with a gold underline that slides to the current one.', [
+  states(s => {
+    const tabs = K.underlineTabs({ label: 'Library sections', value: on(s) ? 'makes' : 'overview', tabs: [
+      { id: `ov-${s}`, text: 'Overview' }, { id: `va-${s}`, text: 'Vault' }, { id: `ma-${s}`, text: 'Makes' }, { id: `fs-${s}`, text: 'Files & sources', disabled: off(s) }] });
+    tabs.setValue(on(s) ? `ma-${s}` : `ov-${s}`);
+    return tabs;
+  }, ['rest', 'hover', 'selected', 'disabled', 'focus'], true),
+], true);
+
+card('Library tab strip', 'Open items: the top bar\'s tab shape. Drag to reorder, middle-click or Delete closes, extra tabs go in the overflow menu.', [
+  (() => {
+    const wrap = el('div');
+    const panel = el('div', { class: 'tab-panel', text: 'The active tab joins this panel.' });
+    const strip = K.libraryTabStrip({ tabs: [
+      { id: 'n1', title: '06 - School', iconName: 'notes' }, { id: 'n2', title: 'Canvas API Access', iconName: 'notes' },
+      { id: 'd1', title: 'Studio schedule', iconName: 'calendar' }, { id: 'm1', title: 'Landing hero v2', iconName: 'design' },
+      { id: 'f1', title: 'Quarterly plan.docx', iconName: 'notes' }, { id: 'f2', title: 'Brand board', iconName: 'design' },
+      { id: 'f3', title: 'Reading list', iconName: 'notes' }, { id: 'f4', title: 'Interview notes', iconName: 'notes' },
+    ], active: 'n1', onSelect: id => { panel.textContent = `Showing ${id}. The active tab joins this panel.`; } });
+    wrap.append(strip, panel);
+    return wrap;
+  })(),
+], true);
+
+card('Number field', 'Font size, spacing, radius: − and +, arrow keys, Shift for steps of ten, and drag sideways on the label.', states(s =>
+  K.numberField({ label: 'Font size', value: on(s) ? 48 : 16, min: 8, max: 96, unit: 'px', disabled: off(s), busy: busy(s) })));
+
+card('Slider', 'A track and a handle: the compare slider and Tweak values.', states(s =>
+  K.slider({ label: 'Letter spacing', value: on(s) ? 80 : 30, min: 0, max: 100, valueText: v => `${(v / 100).toFixed(2)} em`, disabled: off(s) }),
+  ['rest', 'hover', 'pressed', 'selected', 'disabled', 'focus']));
+
+const SWATCHES = [
+  { value: 'gold', name: 'Gold', color: 'var(--rd-gold)' }, { value: 'ink', name: 'Ink', color: 'var(--rd-ink)' },
+  { value: 'surface', name: 'Surface', color: 'var(--rd-surface-2)' }, { value: 'blue', name: 'Working blue', color: 'var(--rd-working)' },
+  { value: 'green', name: 'Green', color: 'var(--success)' }, { value: 'red', name: 'Red', color: 'var(--danger)' },
+];
+card('Swatch picker', 'Theme colours as a radio group; a ring marks the picked one.', states(s =>
+  K.swatchPicker({ label: 'Colour', swatches: SWATCHES, value: on(s) ? 'blue' : 'gold', disabled: off(s) }),
+  ['rest', 'hover', 'pressed', 'selected', 'disabled', 'focus']));
+
+card('Text field and search', 'One styled field with its own clear button; the browser\'s clear button is hidden.', states(s => {
+  const f = K.textField({ label: 'Search vault', placeholder: 'Search vault', search: true, value: on(s) ? 'canvas' : '', disabled: off(s), busy: busy(s) });
+  return f;
+}));
+
+card('Text area', 'Comment replies and Edit text: grows with its text, styled like the field. Ctrl+Enter sends.', states(s =>
+  K.textArea({ label: 'Reply', hideLabel: true, placeholder: 'Reply to this comment', value: on(s) ? 'Looks good. Can the heading be a little smaller on narrow screens?' : '', disabled: off(s), maxRows: 4 }),
+  ['rest', 'hover', 'selected', 'disabled', 'focus']));
+
+card('Disclosure section', 'Folder tree and "About this note" sections; replaces details and summary.', [
+  K.disclosure({ title: 'Properties', meta: '3', open: true, content: el('div', { text: 'active · school · index' }) }),
+  K.disclosure({ title: 'Linked from', meta: '0', content: el('div', { text: 'No notes link here yet.' }) }),
+  K.disclosure({ title: 'History', content: el('div', { text: 'Edited Aug 24, 2026.' }) }),
+]);
+
+card('Popover', 'One floating part for a comment thread, the Map\'s hover card and the Ask Kairos bar.', [
+  el('div', { class: 'row' }, [(() => {
+    const b = K.textButton({ label: 'Open comment thread', kind: 'secondary' });
+    b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false');
+    b.addEventListener('click', () => K.openPopover(b, [
+      el('div', { class: 'row', style: 'margin-bottom:10px' }, [K.avatarStack({ people: [{ name: 'Alex Rivera' }], size: 'sm' }), el('strong', { text: 'Alex' })]),
+      el('p', { style: 'margin:0 0 10px', text: 'Should the hero image crop tighter on the phone layout?' }),
+      K.textArea({ label: 'Reply', hideLabel: true, placeholder: 'Reply', minRows: 1, maxRows: 4 }),
+    ], { label: 'Comment thread' }));
+    return b;
+  })()]),
+  el('p', { class: 'demo-note', text: 'Open, as it looks over the page:' }),
+  el('div', { class: 'open-menus' }, [el('div', { class: 'kc-popover', role: 'dialog', 'aria-label': 'Hover card (sample)' }, [
+    el('strong', { text: 'Canvas API Access' }), el('div', { style: 'color:var(--rd-ink-dim);font-size:12px;margin-top:4px', text: '06 - School · 4 links' })])]),
+]);
+
+card('Tooltip', 'Shown after a short wait on hover, at once on keyboard focus; aria-describedby points at it. Replaces title=.', [
+  el('div', { class: 'row' }, [K.iconButton({ iconName: 'search', label: 'Search the Library' }), K.iconButton({ iconName: 'plus', label: 'New note' }), K.iconButton({ iconName: 'settings', label: 'Library settings' })]),
+  el('p', { class: 'demo-note', text: 'Shown, as it looks:' }),
+  el('div', { class: 'open-menus' }, [el('div', { class: 'kc-tooltip', role: 'tooltip', text: 'Search the Library' })]),
+]);
+
+card('Resize handle', 'Between panes: drag, arrow keys move 16 px, Enter or dragging past the minimum collapses, a double-click resets.', states(s => {
+  const left = el('div', { class: 'pane kc-scroll', style: 'width:120px', text: 'Explorer' });
+  const handle = K.resizeHandle({ label: 'Explorer width', value: 120, min: 80, max: 220, defaultValue: 120, disabled: off(s),
+    onChange: size => { left.style.width = `${size}px`; left.hidden = size === 0; } });
+  return el('div', { class: 'panes' }, [left, handle, el('div', { class: 'pane pane-main', text: 'Note' })]);
+}, ['rest', 'hover', 'pressed', 'disabled', 'focus']));
+
+card('Avatar stack', 'Owners and presence, with +N past the limit.', el('div', { class: 'row' }, [
+  K.avatarStack({ people: [{ name: 'Alex Rivera' }] }),
+  K.avatarStack({ people: [{ name: 'Alex Rivera' }, { name: 'Sam Lee' }, { name: 'Priya Shah' }] }),
+  K.avatarStack({ people: [{ name: 'Alex Rivera' }, { name: 'Sam Lee' }, { name: 'Priya Shah' }, { name: 'Jo Park' }, { name: 'Kim Ito' }, { name: 'Lee Moss' }], max: 3 }),
+  K.avatarStack({ people: [{ name: 'Alex Rivera' }, { name: 'Sam Lee' }, { name: 'Priya Shah' }, { name: 'Jo Park' }], size: 'lg', max: 4 }),
+]));
+
+card('Dialog and confirm', 'openPanelDialog() and confirmDialog(): focus stays inside, Escape closes, focus goes back to the opener; confirm can show busy.', el('div', { class: 'row' }, [
+  K.textButton({ label: 'Open share sheet', kind: 'secondary', onClick: event => K.openPanelDialog({ title: 'Share Landing hero v2', opener: event.currentTarget,
+    body: el('div', { style: 'display:grid;gap:12px;min-width:320px' }, [
+      K.textField({ label: 'Add people', placeholder: 'Name or email' }),
+      K.select({ label: 'Link access', options: [{ value: 'none', text: 'Only people added', description: 'Today\'s sharing between accounts' }, { value: 'link', text: 'Anyone with the link', description: 'Coming soon', disabled: true }], value: 'none' }),
+      K.switchRow({ title: 'Let them edit', hint: 'Coming soon', disabled: true }),
+    ]) }) }),
+  K.textButton({ label: 'Delete note', kind: 'secondary', onClick: () => K.confirmDialog({ title: 'Delete this note?', message: 'It goes to the trash. You can restore it for 30 days.',
+    onConfirm: () => new Promise(resolve => setTimeout(resolve, 900)) }) }),
+  K.textButton({ label: 'Show a toast', kind: 'quiet', onClick: () => K.toast('Saved', 'success') }),
+]));
+
+card('Scrollbars', 'The app\'s thin themed scrollbar on every Library pane.', el('div', { class: 'panes' }, [
+  el('div', { class: 'pane pane-main kc-scroll' }, Array.from({ length: 24 }, (_, i) => el('div', { text: `Note ${i + 1}` }))),
+]));
+
+card('Busy spinner', 'For anything still loading.', el('div', { class: 'row' }, [K.spinner('Loading the Vault'), el('span', { style: 'font-size:12px;color:var(--rd-ink-dim)', text: 'Loading the Vault' })]));
+
+document.documentElement.dataset.ready = 'true';
+</script>
+<script>
+  // Opened from the website or straight from disk, the app's files are not there; say so instead of an empty page.
+  setTimeout(() => { if (!document.documentElement.dataset.ready) document.getElementById('missing').style.display = 'block'; }, 1500);
+</script>
+</body>
+</html>

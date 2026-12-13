@@ -12,7 +12,30 @@ const excluded = 'input, textarea, select, [contenteditable]:not([contenteditabl
 // A broad starting area, with only the outermost edge reserved for iOS Back.
 export const isMainDrawerZone = touch => touch.clientX >= 16 && touch.clientX <= Math.min(200, innerWidth * .5);
 
+// A touch's moves and its end always go to the element it started on, even after that
+// element has left the page; then they no longer bubble to the document. A page that
+// re-renders under the finger (the Tasks list refreshes while a task runs) used to leave a
+// swipe stuck half way, its let-go never seen (2026-11-30). The start's own element listens
+// too, and passes on only what the document can no longer hear.
+let tracked = null;
+const orphaned = handler => event => { if (!event.composedPath().includes(document)) handler(event); };
+const onOrphanMove = orphaned(event => move(event)), onOrphanEnd = orphaned(event => end(event)), onOrphanCancel = orphaned(() => clearGesture());
+function track(target) {
+  untrack(); tracked = target;
+  target.addEventListener('touchmove', onOrphanMove, { passive: false });
+  target.addEventListener('touchend', onOrphanEnd, { passive: false });
+  target.addEventListener('touchcancel', onOrphanCancel, { passive: true });
+}
+function untrack() {
+  if (!tracked) return;
+  tracked.removeEventListener('touchmove', onOrphanMove, { passive: false });
+  tracked.removeEventListener('touchend', onOrphanEnd, { passive: false });
+  tracked.removeEventListener('touchcancel', onOrphanCancel, { passive: true });
+  tracked = null;
+}
+
 function clearGesture() {
+  untrack();
   if (gesture?.locked && gesture.back) gesture.drawer.onBackCancel?.({ speed: 0 });
   else if (gesture?.locked) {
     gesture.drawer.panel.classList.remove('drawer-dragging');
@@ -49,6 +72,7 @@ function start(event) {
   if (!drawer || (opened && !opened.panel.contains(event.target) && !opened.backdrop.contains(event.target))) return;
   gesture = { drawer, back, open: !!opened, id: touch.identifier, x: touch.clientX, y: touch.clientY,
     at: performance.now(), dx: 0, locked: false, samples: [{ x: touch.clientX, t: performance.now() }] };
+  track(event.target);
 }
 
 function move(event) {
@@ -81,6 +105,7 @@ function move(event) {
 }
 
 function end(event) {
+  untrack();
   if (!gesture?.locked) { gesture = null; return; }
   const { drawer, back, open, dx, width, samples } = gesture;
   const distance = open ? -dx : dx;

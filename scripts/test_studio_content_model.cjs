@@ -173,6 +173,57 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(M.characterChanges(spec, { body: '#F4A259', accent: '#123456', accessory: 'leaf', name: 'Pip' }), { palette: { accent: '#123456' } });
   assert.deepEqual(M.characterChanges(spec, { body: 'red', accessory: 'cap', name: ' Pippa ' }), { accessory: 'cap', name: 'Pippa' });
   assert.deepEqual(M.characterChanges(spec, {}), {});
+  // Flat people (2026-11-14): a character with an outfit changes its outfit and build; its palette follows from them.
+  const mara = { name: 'Mara', form: 'flat', kind: 'person', build: 'average', palette: { body: '#ef8a3c' },
+    outfit: { skin: '#c98a62', hair: '#2a1b16', hair_style: 'curly', top: '#ef8a3c', top_style: 'hoodie', shoes: '#4a9fd8' } };
+  assert.deepEqual(M.characterChanges(mara, { 'outfit.top': '#3366FF', 'outfit.top_style': 'tee', 'outfit.hair': '#2a1b16', build: 'slim', body: '#000000', name: 'Mara' }),
+    { outfit: { top: '#3366ff', top_style: 'tee' }, build: 'slim' });
+  assert.deepEqual(M.characterChanges(mara, { 'outfit.top': 'red' }), {}, 'a bad colour is not a change');
+  assert.deepEqual(M.outfitColours(mara), ['skin', 'hair', 'top', 'shoes']);
+  assert.deepEqual(Object.keys(M.outfitStyles(mara)), ['hair_style', 'top_style', 'shoe_style']);
+  assert.deepEqual(M.outfitStyles({ form: 'flat', kind: 'robot' }), {});
+  assert.deepEqual(Object.keys(M.outfitStyles({ form: 'block' })), ['hair_style', 'detail_style']);
+  // Flat people are retired (2026-12-08): the starting designs are the mascots and the role figures.
+  assert.ok(M.STARTING_DESIGNS.some(([v]) => v === 'role:square') && M.STARTING_DESIGNS.length === 6);
+  assert.ok(!M.STARTING_DESIGNS.some(([v]) => v.startsWith('flat:')), 'no new flat person');
+  // A role figure: its role, every costume, headwear, hair, facial hair, glasses and prop choice, and its changes.
+  const ada = { form: 'role', role: 'scientist', build: 'slim', outfit: { skin: '#ffffff', hair: '#c9a04e', top: '#f4f6f8', costume: 'lab_coat', prop: 'flask', glasses: 'square' } };
+  assert.deepEqual(Object.keys(M.outfitStyles(ada)), ['costume', 'headwear', 'hair_style', 'facial_hair', 'glasses', 'prop']);
+  assert.ok(M.outfitStyles(ada).prop.some(([v, label]) => v === 'coin_bag' && label === 'Coin bag'));
+  assert.ok(M.ROLE_CHOICES.length >= 20 && M.ROLE_CHOICES.some(([v]) => v === 'robot'));
+  assert.equal(M.roleLabel('office'), 'Office worker');
+  assert.deepEqual(M.characterChanges(ada, { role: 'detective', build: 'round', 'outfit.prop': 'lantern' }), { outfit: { prop: 'lantern' }, build: 'round', role: 'detective' });
+  assert.deepEqual(M.characterChanges(ada, { role: 'scientist', build: 'slim' }), {});
+  assert.match(M.castableText({ retired: true, approved_version: 2 }), /retired/);
+  // Shape controls (Reference Video Styles unit 3): the dialog shows every shape field at its value or default, and only a
+  // changed choice or a size moved inside its range becomes a change.
+  const shapes = M.shapeStyles(mara);
+  assert.deepEqual(Object.keys(shapes), ['head_shape', 'eye_style', 'nose_style', 'mouth_style', 'top_cut', 'bottom_style', 'hand_style']);
+  assert.equal(shapes.head_shape.value, 'pill');
+  assert.deepEqual(Object.keys(M.shapeStyles({ form: 'flat', kind: 'robot', shape: { antenna: 'twin' } })), ['head_shape', 'eye_style', 'mouth_style', 'antenna', 'body_shape', 'hand_style']);
+  assert.equal(M.shapeStyles({ form: 'flat', kind: 'robot', shape: { antenna: 'twin' } }).antenna.value, 'twin');
+  assert.deepEqual(M.shapeStyles({ form: 'block' }), {});
+  assert.ok(M.outfitStyles(mara).hair_style.some(([v]) => v === 'afro'));
+  assert.deepEqual(M.characterChanges(mara, { 'shape.head_shape': 'round', 'shape.eye_style': 'dot', 'shape.head_size': '1.2', 'shape.limb_thickness': '1' }),
+    { shape: { head_shape: 'round', head_size: 1.2 } });
+  assert.deepEqual(M.characterChanges(mara, { 'shape.head_shape': 'star', 'shape.head_size': '9' }), {}, 'a choice or size outside the kit is not a change');
+  assert.deepEqual(M.characterChanges({ ...mara, shape: { head_size: 1.2 } }, { 'shape.head_size': '1.2' }), {});
+  assert.equal(M.referenceText({ match: 'exact', matched: ['palette', 'shot lengths'] }).startsWith('Matched as closely as the kits draw'), true);
+  assert.equal(M.referenceText(null), '');
+  assert.deepEqual(M.scorecardLines({ rows: [{ measure: 'mean shot length', reference: '2 s', sample: '3 s', close: false, note: '50% apart' }] }),
+    ['mean shot length: reference 2 s, sample 3 s, not close (50% apart)']);
+  assert.deepEqual(M.scorecardLines({ error: 'no report' }), ['Not compared: no report']);
+  // Exact match consent (third review, 2026-11-14): the versions waiting for the person's choice, and who chose, where.
+  assert.deepEqual(M.exactRequests({ versions: [{ version: 1, exact_request: { status: 'pending' } }, { version: 2, exact_request: { status: 'granted' } }, { version: 3 }] }).map(v => v.version), [1]);
+  assert.equal(M.exactGrantText({ by: 'david', surface: 'phone', version: 2, from_version: 1 }), 'Exact match chosen by david on the iPhone for version 2 (from version 1).');
+  assert.equal(M.exactGrantText(null), '');
+  // Recently deleted: days left to restore, the rows of one kind, and the styles a style in use can switch to.
+  assert.match(M.trashText({ days_left: 30, deleted_at: 1763200000 }), /^Deleted .+\. 30 days left to restore it\.$/);
+  assert.equal(M.trashText({ days_left: 1 }), '1 day left to restore it.');
+  assert.equal(M.trashText({ days_left: 0 }), 'Removed for good at the next sweep.');
+  assert.deepEqual(M.trashOf([{ kind: 'character', id: 'a' }, { kind: 'style_pack', id: 'b' }], 'style_pack').map(i => i.id), ['b']);
+  assert.deepEqual(M.switchTargets([{ id: 'motion-type', name: 'Motion type' }, { id: 'cccccccccccc', name: 'Night' }], 'cccccccccccc'), [['motion-type', 'Motion type']]);
+  assert.ok(!/—/.test(M.referenceText({ match: 'inspired', matched: [] })), 'no em-dashes');
 
   // Style packs: status pills by sample progress, what channels can do with a pack, its origin, facts and channel options.
   assert.deepEqual(M.packStatus({ status: 'draft', sample: null }), ['Draft, no sample yet', 'muted']);

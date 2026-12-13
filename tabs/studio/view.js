@@ -6,7 +6,11 @@ import { sceneForm } from '/static/js/studioSceneForm.js';
 import { stageForm } from '/static/js/studioStageForm.js';
 import { voxelForm } from '/static/js/studioVoxelForm.js';
 import { storyForm } from '/static/js/studioStoryForm.js';
+import { worldForm, NEW_WORLD } from '/static/js/studioWorldForm.js';
+import { shotForm, NEW_SHOT } from '/static/js/studioShotForm.js';
 import { clipForm } from '/static/js/studioClipForm.js';
+import { createShotList } from '/static/js/studioShotList.js';
+import * as SL from '/static/js/studioShotListModel.js';
 
 // Runtime URLs also work in the generated website demo, which keeps motion modules.
 const MOTION_URL = '/static/motion/engine.js';
@@ -14,7 +18,7 @@ const LAYOUT_URL = '/static/motion/layout.js';  // read only: the copy safe area
 
 const BASE = '/api/tab-studio';
 const ASPECTS = ['16:9', '9:16', '1:1'];
-const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story'];
+const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot', 'world'];
 const NEW_SCENE = { setting: 'meadow', shot: 'medium', cast: [], props: [] };
 // Pack B: a 3D studio shot (static/motion/stage.js): set tone, shot, 3D cast, stand-in people, glossy props, labels over heads.
 const NEW_STAGE = { set: 'lavender', shot: 'medium', cast: [], people: { count: 0 }, props: [], labels: [] };
@@ -35,7 +39,7 @@ async function castSpecs(p) {
 }
 const CAMERAS = ['still', 'push', 'pull', 'pan', 'shake'];
 const TRANSITIONS = ['cut', 'whip', 'zoom', 'flip', 'dither', 'mosaic', 'wipe'];
-const MOODS = ['energetic', 'calm', 'warm', 'dark', 'playful'];
+const MOODS = ['energetic', 'calm', 'warm', 'dark', 'playful', 'cinematic'];
 const PALETTES = ['dawn', 'mint', 'dusk', 'night', 'paper'];
 const clone = value => structuredClone(value);
 // A narrated beat lasts as long as its spoken line (the server measures it into `seconds`); others last their bars.
@@ -126,9 +130,9 @@ async function preview(canvas, p, aspect, extra = {}) {
     player?.dispose?.();
     // A computer whose browser cannot draw WebGL (no GPU, a blocked context) still previews everything else: its 3D
     // shots show as stand-in cards of the same length. Renders are unchanged.
-    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story') || /replaced before it was ready/.test(error.message)) throw error;
-    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' ? b
-      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
+    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story' || b.kind === 'shot' || b.kind === 'world') || /replaced before it was ready/.test(error.message)) throw error;
+    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' && b.kind !== 'shot' && b.kind !== 'world' ? b
+      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, shot: undefined, world: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
     delete flat.renderer;
     const stand = mount(canvas, flat, options);
     await stand.ready;
@@ -179,7 +183,8 @@ export async function render(container, tabId, options = {}) {
   async function open(id) {
     editorCleanup(); contentControl?.abort(); sectionBar.hidden = true; banner.hidden = false;
     const generation = ++homeGeneration;
-    history.replaceState(null, '', `#/studio/${id}`);
+    // The address follows (the app's router.js): /tab/studio/<id>, so a reload or a shared link opens this video.
+    document.dispatchEvent(new CustomEvent('kairos:tab-route', { detail: { slug: 'studio', path: id } }));
     const close = await editor(content, id, looks, home, () => disposed || generation !== homeGeneration);
     if (disposed || generation !== homeGeneration) close(); else editorCleanup = close;
   }
@@ -189,7 +194,7 @@ export async function render(container, tabId, options = {}) {
   }
   async function home() {
     editorCleanup(); editorCleanup = () => {};
-    history.replaceState(null, '', '#/studio');
+    document.dispatchEvent(new CustomEvent('kairos:tab-route', { detail: { slug: 'studio', path: '', replace: true } }));
     const generation = ++homeGeneration;
     contentControl?.abort(); contentControl = null; sectionBar.hidden = false;
     for (const node of sectionBar.children) { const on = node.dataset.section === section; node.setAttribute('aria-selected', String(on)); node.classList.toggle('primary', on); }
@@ -255,7 +260,7 @@ export async function render(container, tabId, options = {}) {
       drawGrid();
     } catch (error) { if (!disposed) content.replaceChildren(el('p', { role: 'alert', text: error.message }), button('Try again', home)); }
   }
-  const id = options.videoId || /^#\/studio\/([a-f0-9]{12})$/.exec(location.hash)?.[1];
+  const id = options.videoId || (/^[a-f0-9]{12}$/.test(options.tabPath || '') ? options.tabPath : null) || /^#\/studio\/([a-f0-9]{12})$/.exec(location.hash)?.[1];
   if (id) await open(id); else await home();
   return cleanup;
 }
@@ -313,12 +318,17 @@ async function editor(host, id, looks, back, parentDisposed) {
   // Steps 5 to 7: the video files uploaded to this video, the keyframes picked on the timeline ({clip, owns}), the
   // copied keyframes, and a drag on the preview in progress.
   let media = {}, selectedKeys = null, keyClipboard = null, canvasDrag = null, frameQueued = false;
+  // S7: each shot's own video (core/video_shots.py) for the preview aspect, the render route on this computer, and the
+  // preview's real soundtrack.
+  let shotSegments = {}, route = null, routeAspect = '', soundInfo = null, soundTimer = 0, soundOn = true;
+  const shotOpen = new Set();
   const names = {}, forms = {};  // each cast character's name and its form (2d draws scenes, 3d plays stage beats)
   const storySpeakers = new Map();  // a story beat's speaker while its line is cleared, by beat id
   const state = sessions.get(id) || { p: null, undo: [], redo: [], dirty: false, revision: 0, saving: null, error: '' };
   state.view ||= {};
   sessions.set(id, state);
   const view = state.view;
+  soundOn = view.sound !== false;
   const endpoint = `/api/videos/${id}`;
   host.replaceChildren(el('p', { role: 'status', text: 'Loading video...' }));
   let user = 'local';
@@ -337,7 +347,7 @@ async function editor(host, id, looks, back, parentDisposed) {
   const total = () => M.totalSeconds(state.p);
   const clipList = () => M.clips(state.p);
 
-  let rightTabs = null;
+  let rightTabs = null, centreTabs = null;
   // -- the parts ------------------------------------------------------------------------------------------------
   const status = el('span', { role: 'status', 'aria-live': 'polite', class: 'ste-status' });
   const summaryError = el('p', { role: 'alert', class: 'studio-error' });
@@ -419,7 +429,7 @@ async function editor(host, id, looks, back, parentDisposed) {
         }
         const match = /(?:\d+: )?([\w]+(?:\[\d+\])?(?:\.[\w]+(?:\[\d+\])?)*): (.+)/.exec(error.message);
         if (match) errors[match[1]] = match[2];
-      } finally { state.saving = null; if (!disposed) { renderErrors(); timing(); } }
+      } finally { state.saving = null; if (!disposed) { renderErrors(); timing(); if (!state.dirty && !state.error) afterSave(); } }
     })();
     renderErrors(); await state.saving;
     if (state.dirty && !state.error) return save();
@@ -433,7 +443,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     action(state.p); state.revision++; state.dirty = true; state.error = ''; errors = {};
     clearTimeout(timer); timer = setTimeout(save, 500);
     clearTimeout(previewTimer); previewTimer = setTimeout(remount, 250);
-    drawBeats(); timing(); renderErrors();
+    drawBeats(); drawShots(); timing(); renderErrors();
   }
   function travel(from, to) {
     if (!state[from].length) return;
@@ -446,13 +456,14 @@ async function editor(host, id, looks, back, parentDisposed) {
     if (index < 0 || index >= state.p.beats.length) return;
     selected = index; selectedClip = null; selectedKeys = null;
     if (seek) { const c = clipList()[index]; if (time < c.start || time >= c.end) { stop(); time = c.start; } }
-    drawBeats(); drawInspector(); refreshTimeline(); timeline.reveal(index); drawFrame();
+    drawBeats(); drawShots(); drawInspector(); refreshTimeline(); timeline.reveal(index); drawFrame();
   }
   function move(from, to) {
     if (from < 0 || from >= state.p.beats.length || to < 0 || to >= state.p.beats.length || from === to) return;
     changed(p => { const [beat] = p.beats.splice(from, 1); p.beats.splice(to, 0, beat); });
     selected = to; drawBeats(); drawInspector(); refreshTimeline();
-    list.querySelector(`[data-index="${to}"] button`)?.focus();
+    if (centreTabs?.current() === 'shots') { drawShots(true); shotsPanel.querySelector(`.ste-shot[data-index="${to}"] .ste-shot-pick`)?.focus(); }
+    else list.querySelector(`[data-index="${to}"] button`)?.focus();
   }
   function duplicateBeat() {
     if (state.p.beats.length >= maxBeats(state.p)) throw Error(`A video can have at most ${maxBeats(state.p)} beats.`);
@@ -780,7 +791,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     try { player?.drawFrame(Math.min(time, player.duration)); } catch (error) { previewError.textContent = error.message; }
     clock.textContent = `${M.timecode(time)} / ${M.timecode(total())}`;
     timeline.setTime(time, rate !== 0);
-    drawPins(); drawSelection();
+    drawPins(); drawSelection(); syncSound();
+    if (centreTabs?.current() === 'shots') shotList.setPlaying(rate ? M.clipAt(clipList(), time)?.index ?? -1 : -1);
   }
   // The narration lane draws each spoken line's own peak levels (read from its cached audio by the server).
   async function loadPeaks() {
@@ -805,12 +817,12 @@ async function editor(host, id, looks, back, parentDisposed) {
       [next] = await Promise.all([preview(canvas, { ...clone(state.p), media: mediaFrames() }, aspect, { onFrame }), layoutModule || import(LAYOUT_URL).then(m => { layoutModule = m; })]);
       if (disposed || generation !== mountGeneration) { next.dispose?.(); return; }
       let named = false;
-      for (const [cid, entry] of Object.entries(await castSpecs(state.p).catch(() => ({})))) { const form = ['3d', 'voxel', 'block'].includes(entry.spec?.form) ? entry.spec.form : '2d'; if ((entry.spec?.name && names[cid] !== entry.spec.name) || forms[cid] !== form) { names[cid] = entry.spec?.name || names[cid]; forms[cid] = form; named = true; } }
+      for (const [cid, entry] of Object.entries(await castSpecs(state.p).catch(() => ({})))) { const form = ['3d', 'voxel', 'block', 'role'].includes(entry.spec?.form) ? entry.spec.form : '2d'; if ((entry.spec?.name && names[cid] !== entry.spec.name) || forms[cid] !== form) { names[cid] = entry.spec?.name || names[cid]; forms[cid] = form; named = true; } }
       if (named) { drawInspector(); drawProject(); }
       const old = player; player = next; old?.dispose?.();
       frameBox.replaceChildren(canvas, guides, selectionLayer, pinsLayer); stage.dataset.aspect = aspect; previewError.textContent = '';
       previewNote.textContent = next.standIn ? `The 3D preview could not start here (${next.standIn}), so 3D shots show as stand-in cards of the same length; renders still draw them in 3D.` : '';
-      fitFrame(); drawFrame();
+      fitFrame(); drawFrame(); scheduleSound(); updateRoutes();
     } catch (error) { if (!disposed && generation === mountGeneration) { player = null; previewError.textContent = 'Preview unavailable: ' + error.message; } }
   }
   // The preview keeps its aspect inside whatever room the pane has; the guides sit over it, never in the video.
@@ -837,6 +849,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     rate = next; lastFrame = 0;
     play.textContent = rate ? 'Pause' : 'Play';
     rateBadge.textContent = rate && rate !== 1 ? `${rate > 0 ? '' : '-'}${Math.abs(rate)}x` : '';
+    syncSound();
+    if (!rate) shotList.setPlaying(-1);
   }
   function stop() { if (rate) setRate(0); }
   function togglePlay() {
@@ -848,8 +862,14 @@ async function editor(host, id, looks, back, parentDisposed) {
   function animate(now) {
     if (disposed) return;
     if (rate && player) {
-      if (lastFrame) {
-        const out = M.advance(time, Math.min((now - lastFrame) / 1000, .1), rate, M.playRange(Math.min(total(), player.duration), view.inPoint, view.outPoint), looping);
+      const range = M.playRange(Math.min(total(), player.duration), view.inPoint, view.outPoint);
+      if (soundLeads()) {
+        // The soundtrack is the clock while it plays this version at normal speed: picture follows sound, never drifts.
+        let t = sound.currentTime;
+        if (t >= range.end - 1e-3) { if (looping) { t = range.start; sound.currentTime = t; } else { t = range.end; setRate(0); } }
+        time = t;
+      } else if (lastFrame) {
+        const out = M.advance(time, Math.min((now - lastFrame) / 1000, .1), rate, range, looping);
         time = out.t; if (out.stopped) setRate(0);
       }
       drawFrame();
@@ -893,6 +913,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       case 'snap': panes.snap = !panes.snap; savePanes(); return refreshTimeline();
       case 'guides': panes.guides = !panes.guides; savePanes(); guideToggle.setAttribute('aria-pressed', String(panes.guides)); guideToggle.classList.toggle('primary', panes.guides); return fitFrame();
       case 'shortcuts': if (!sheet.open) sheet.showModal(); return undefined;
+      case 'shot-list': return centreTabs.show(centreTabs.current() === 'shots' ? 'preview' : 'shots');
       default: return undefined;
     }
   }
@@ -931,7 +952,7 @@ async function editor(host, id, looks, back, parentDisposed) {
   const addKind = select('Kind of beat to add', KINDS, 'statement', () => {});
   const beatsPanel = el('div', {}, [list, el('div', { class: 'ste-add' }, [addKind, button('Add beat', () => {
     if (state.p.beats.length >= maxBeats(state.p)) throw Error(`A video can have at most ${maxBeats(state.p)} beats.`);
-    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}) }));
+    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}), ...(addKind.value === 'shot' ? { shot: structuredClone(NEW_SHOT) } : {}), ...(addKind.value === 'world' ? { world: structuredClone(NEW_WORLD) } : {}) }));
     selectBeat(selected + 1);
   })]), el('p', { class: 'meta', text: 'Drag on the timeline or here to reorder. Alt + Up or Down moves a beat in this list.' })]);
   const assetsPanel = el('div', { class: 'ste-assets' });
@@ -1083,7 +1104,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const since = review.since?.changes || [];
     sinceHost.replaceChildren(el('summary', { text: since.length ? `Your changes since Kairos's last turn (${since.length})` : "Your changes since Kairos's last turn" }),
       since.length ? changeList(since) : el('p', { class: 'meta', text: review.since?.since ? 'None. Kairos sees the video as it left it.' : 'Kairos has not changed this video from here yet.' }));
-    askConnection.textContent = review.connection ? `Uses your model connection: ${review.connection}.` : 'Add a model connection in Settings > Models to ask Kairos here.';
+    askConnection.textContent = review.connection ? `Uses your model connection: ${review.connection}.` : 'Add a model connection in Settings > Models and voice > Models and connections to ask Kairos here.';
   }
   async function afterReview() { await loadReview(); if (disposed) return; drawComments(); drawRuns(); drawPins(true); refreshTimeline(); }
   // A run that changed the video: load the new version; the editor's own Undo steps back over it too.
@@ -1168,6 +1189,139 @@ async function editor(host, id, looks, back, parentDisposed) {
   const leftTabs = tabs('Beats and assets', [['beats', 'Beats', beatsPanel], ['assets', 'Assets', assetsPanel], ['ask', 'Ask Kairos', askPanel]],
     key => { panes.leftTab = key; savePanes(); if (key === 'assets') drawAssets(); if (key === 'ask') { drawAskSelection(); drawComments(); drawRuns(); } });
 
+  // -- the shot list (Studio Film and Video Upgrade plan, S7) -------------------------------------------------------
+  // One card per shot (studioShotList.js): its thumbnail, timing, camera and hand-off. A card opens the Beat form;
+  // Regenerate redraws its thumbnail and makes the shot's own short workprint (core/video_shots.py).
+  const shotList = createShotList({
+    open: index => {
+      selectBeat(index, { seek: true }); rightTabs.show('beat');
+      if (matchMedia('(max-width: 760px)').matches) shell.querySelector('.ste-right')?.scrollIntoView({ block: 'start' });
+    },
+    move: (from, to) => move(from, to),
+    regenerate: index => guarded(() => regenerateShot(index)),
+    thumbnail: (beat, a) => thumbnail(beat, a),
+  });
+  const shotsPanel = el('div', { class: 'ste-shots' }, [shotList.node]);
+  let shotsTimer = 0;
+  function drawShots(now = false) {
+    if (centreTabs?.current() !== 'shots') return;
+    clearTimeout(shotsTimer);
+    if (!now) { shotsTimer = setTimeout(() => { if (!disposed) drawShots(true); }, 150); return; }
+    const jobsBy = {};
+    for (const j of jobs) if (j.kind === 'shot' && j.aspect === aspect) jobsBy[j.beat] = j;
+    const r = routes[aspect];
+    shotList.draw({ p: state.p, clips: clipList(), selected: selectedClip ? -1 : selected, aspect, segments: shotSegments, jobs: jobsBy, open: shotOpen,
+      routeLine: r ? `Regenerate makes a shot's own video as a workprint with its sound. ${SL.routeWords(r, 'workprint', tierNow())}` : '',
+      note: state.dirty ? 'Unsaved changes: a shot\'s own video is made from the saved version.' : '' });
+  }
+  // A shot's thumbnail: that beat alone, in the video's look, drawn by the same engine as the preview and the render.
+  async function thumbnail(beat, a) {
+    const canvas = el('canvas');
+    const one = { ...clone(state.p), beats: [clone(beat)], media: mediaFrames() };
+    delete one.tracks; delete one.chapters;
+    const shot = await preview(canvas, one, a);
+    try {
+      const t = Math.min(SL.thumbTime(shot.duration), Math.max(0, shot.duration - 1 / 30));
+      if (shot.drawWhenReady) await shot.drawWhenReady(t); else shot.drawFrame(t);
+      const [w, h] = { '16:9': [384, 216], '9:16': [216, 384], '1:1': [300, 300] }[a];
+      const small = el('canvas', { width: w, height: h });
+      small.getContext('2d').drawImage(canvas, 0, 0, w, h);
+      return small.toDataURL('image/jpeg', .82);
+    } finally { shot.dispose?.(); }
+  }
+  async function regenerateShot(index) {
+    const beat = state.p.beats[index];
+    if (!beat) return;
+    shotList.forget(SL.thumbKey(state.p, beat, aspect));
+    jobs = jobs.filter(j => !(j.kind === 'shot' && j.beat === beat.id && !j.id));
+    drawShots(true);
+    if (!await save()) throw Error('Fix the highlighted fields before making the shot again.');
+    try {
+      const job = await write(`${endpoint}/shots/${encodeURIComponent(beat.id)}/render`, { aspect });
+      const at = jobs.findIndex(j => j.id === job.id); if (at >= 0) jobs[at] = job; else jobs.push(job);
+      rememberJobs(id, jobs);
+    } catch (error) {
+      jobs.push({ id: '', kind: 'shot', beat: beat.id, aspect, status: `failed: ${error.message}`, error: `${error.message} The thumbnail was redrawn.` });
+    }
+    drawShots(true);
+  }
+  async function loadSegments() {
+    try { const out = await api(`${endpoint}/shots?aspect=${encodeURIComponent(aspect)}`, { toast: false }); if (!disposed) { shotSegments = out.shots || {}; drawShots(); } }
+    catch { /* the cards say there is no video of the shot yet */ }
+  }
+
+  // -- the route a workprint and a master take on this computer (the plan's every-machine rule) ----------------------
+  const routes = {};
+  async function loadRoute(a) {
+    try { routes[a] = await api(`${endpoint}/render-route?aspect=${encodeURIComponent(a)}`, { toast: false }); } catch { delete routes[a]; }
+    if (!disposed) updateRoutes();
+  }
+  // The quality tier the live preview's player measured on this computer (film3d.js, world3d.js), when it draws 3D.
+  function tierNow() {
+    if (!player) return null;
+    if (player.standIn) return { standIn: true };
+    let info = null;
+    try { info = player.filmInfo?.() || player.stageInfo?.(); } catch { /* no 3D renderer */ }
+    return info?.tier ? { tier: info.tier } : null;
+  }
+  function routeText(mode, a) {
+    const r = routes[a];
+    if (!r) return 'Finding the route on this computer...';
+    const extra = [];
+    if (r.blender.stage_shots && r.blender.installed && !r.blender.picked) extra.push(`Blender ${r.blender.version || ''} is installed: pick it in Project > 3D for the master's stage shots.`.replace('  ', ' '));
+    if (r.blender.stage_shots && !r.blender.installed && mode === 'master') extra.push('Blender is not installed, so three.js draws the stage shots.');
+    return [SL.routeWords(r, mode, tierNow()), ...(r.notes || []), ...extra].join(' ');
+  }
+  function updateRoutes() {
+    for (const node of shell.querySelectorAll('[data-route-mode]')) node.textContent = routeText(node.dataset.routeMode, node.dataset.routeAspect);
+    const line = shotsPanel.querySelector('[data-shots-route]'), r = routes[aspect];
+    if (line && r) line.textContent = `Regenerate makes a shot's own video as a workprint with its sound. ${SL.routeWords(r, 'workprint', tierNow())}`;
+  }
+
+  // -- the preview's sound: the real soundtrack of the saved version, in sync with picture ---------------------------
+  const sound = el('audio', { class: 'ste-sound', preload: 'auto', 'aria-hidden': 'true' });
+  const soundNote = el('span', { class: 'meta ste-sound-note', role: 'status' });
+  const soundToggle = el('button', { type: 'button', class: 'btn ste-sound-toggle', text: 'Sound', 'aria-pressed': String(soundOn), title: 'Play the soundtrack with the preview',
+    'aria-label': 'Play the soundtrack with the preview', onclick: () => { soundOn = view.sound = !soundOn; soundToggle.setAttribute('aria-pressed', String(soundOn)); soundToggle.classList.toggle('primary', soundOn); syncSound(); } });
+  soundToggle.classList.toggle('primary', soundOn);
+  function scheduleSound() { clearTimeout(soundTimer); soundTimer = setTimeout(loadSound, 600); }
+  async function loadSound() {
+    if (disposed) return;
+    if (state.dirty || state.saving) return scheduleSound();
+    try {
+      const info = await api(`${endpoint}/preview-sound`, { toast: false });
+      if (disposed) return;
+      const fresh = info.key !== soundInfo?.key;
+      soundInfo = info;
+      if (fresh) {
+        sound.src = info.url; sound.dataset.soundKey = info.key;
+        sound.addEventListener('loadedmetadata', () => syncSound(), { once: true });
+      }
+      soundNote.textContent = info.missing?.length ? `${info.missing.length} ${info.missing.length === 1 ? 'line is' : 'lines are'} not spoken yet, so silent here (Project > Captions > Narrate).` : '';
+    } catch (error) { soundNote.textContent = 'No sound in the preview: ' + error.message; }
+  }
+  // Sound follows the playhead: it plays at the preview's rate (forwards only) and is moved when it drifts.
+  function syncSound() {
+    const want = soundOn && rate > 0 && !!soundInfo && sound.readyState >= 1;
+    if (!want) { if (!sound.paused) sound.pause(); return; }
+    if (sound.playbackRate !== Math.min(rate, 4)) sound.playbackRate = Math.min(rate, 4);
+    const end = Number.isFinite(sound.duration) ? sound.duration : Infinity;
+    if (time >= end - .02) { if (!sound.paused) sound.pause(); return; }
+    if (Math.abs(sound.currentTime - time) > .12) sound.currentTime = time;
+    if (sound.paused) sound.play().catch(() => {});
+  }
+  // While the sound plays this saved version at normal speed it is the clock (see animate).
+  function soundLeads() {
+    return soundOn && rate === 1 && !!soundInfo && soundInfo.version === state.p.version && !state.dirty && !sound.paused && !sound.seeking
+      && sound.readyState >= 3 && Math.abs(sound.currentTime - time) < .25;
+  }
+  // After a save: the sound, the shot videos and the route follow the saved version.
+  function afterSave() {
+    scheduleSound();
+    if (centreTabs?.current() === 'shots') { loadSegments(); drawShots(); }
+    loadRoute(aspect);
+  }
+
   // -- the right pane: the selected beat, the project, renders, history -------------------------------------------
   const group = (title, children, extra = {}) => el('section', { class: 'ste-group', ...extra }, [el('h4', { text: title }), ...children]);
   const sceneHelpers = { field, select, change: (mutate, g) => changed(mutate, true, g), redraw: () => drawInspector() };
@@ -1240,7 +1394,10 @@ async function editor(host, id, looks, back, parentDisposed) {
         if (v === 'scene') b.scene ||= structuredClone(NEW_SCENE); else delete b.scene;
         if (v === 'stage') b.stage ||= structuredClone(NEW_STAGE); else delete b.stage;
         if (v === 'voxel') b.voxel ||= structuredClone(NEW_VOXEL); else delete b.voxel;
-        if (v === 'story') b.story ||= structuredClone(NEW_STORY); else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
+        if (v === 'world') b.world ||= structuredClone(NEW_WORLD); else delete b.world;
+        if (v === 'shot') b.shot ||= structuredClone(NEW_SHOT); else delete b.shot;
+        // A story beat's sounds live in story.sfx, so it cannot keep a sound design (core/video_sound.py).
+        if (v === 'story') { b.story ||= structuredClone(NEW_STORY); delete b.sound; } else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
       }); drawInspector(); drawProject();
     }), path + '.kind'),
     textField('Text', 'text', 140, true), only(textField('Supporting text', 'sub', 100), !['big-number', 'list'].includes(kind)),
@@ -1249,7 +1406,11 @@ async function editor(host, id, looks, back, parentDisposed) {
     if (kind === 'stage') inspector.append(group('3D stage', [stageForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'stage' }));
     // Pack C's blocky world shot and Pack C classic's Story Short shot, each in its own form (three.js only).
     if (kind === 'voxel') inspector.append(group('Blocky world', [voxelForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'voxel' }));
+    // The 2.5D World pack's shot: flat people in a 3D set, a camera path and actions on words (three.js only).
+    if (kind === 'world') inspector.append(group('2.5D world', [worldForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'world' }));
     if (kind === 'story') inspector.append(group('Story shot', [storyForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers, beats: state.p.beats })], { 'data-group': 'story' }));
+    // The Cinematic film pack's shot: environment, subject, camera keys, air, grade and the hand-off to the next shot.
+    if (kind === 'shot') inspector.append(group('Film shot', [shotForm({ beat, path, helpers: sceneHelpers })], { 'data-group': 'shot' }));
     // Pictures.
     const upload = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', 'aria-label': 'Upload an image' });
     upload.addEventListener('change', async () => {
@@ -1345,7 +1506,8 @@ async function editor(host, id, looks, back, parentDisposed) {
   // with the app's own speech recognition (core/video_align.py). A line it cannot align with confidence keeps line captions.
   function captionsGroup() {
     const narration = state.p.narration || { voice: 'af_heart', captions: true };
-    const styleNames = [['line', 'Whole line'], ['highlight', 'Line, the word being said in the accent colour'], ['box', 'Line, the word being said on an accent box']];
+    const styleNames = [['line', 'Whole line'], ['highlight', 'Line, the word being said in the accent colour'], ['box', 'Line, the word being said on an accent box'],
+      ['punch', 'One or two bold words at a time, on the word']];
     const style = select('Caption style', styleNames, narration.caption_style || 'line', v => {
       changed(p => { p.narration = { ...(p.narration || { voice: 'af_heart', captions: true }) }; if (v === 'line') delete p.narration.caption_style; else p.narration.caption_style = v; });
       drawProject();
@@ -1363,7 +1525,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       try { await takeProject(await write(endpoint + '/narrate', {})); toast('Narrated.'); }
       catch (error) { status.textContent = error.message; } finally { narrate.disabled = false; }
     }, { class: 'btn', title: 'Speak any lines not spoken yet and find each word\'s time' });
-    return group('Captions', [field('Caption style', style, 'narration.caption_style', 'Word styles use your speech model from Settings > Speech, on this computer.'), status,
+    return group('Captions', [field('Caption style', style, 'narration.caption_style', 'Word styles use your speech model from Settings > Models and voice > Speech and voice, on this computer.'), status,
       narration.caption_style && narration.caption_style !== 'line' ? el('div', { class: 'studio-actions' }, [narrate]) : null].filter(Boolean), { 'data-group': 'captions' });
   }
   // The project's cast: characters pinned to a version. A scene can only show characters cast here.
@@ -1371,7 +1533,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const box = group('Cast', [], { 'data-group': 'cast' });
     const cast = state.p.cast || [];
     const used = new Set(state.p.beats.flatMap(b => b.kind === 'scene' ? (b.scene?.cast || []).map(m => m.character) : b.kind === 'stage' ? (b.stage?.cast || []).map(m => m.character)
-      : b.kind === 'voxel' ? (b.voxel?.cast || []).map(m => m.character) : b.kind === 'story' ? [...(b.story?.cast || []).map(m => m.character), ...(b.speaker ? [b.speaker] : [])] : []));
+      : b.kind === 'voxel' ? (b.voxel?.cast || []).map(m => m.character) : b.kind === 'story' ? [...(b.story?.cast || []).map(m => m.character), ...(b.speaker ? [b.speaker] : [])] : b.kind === 'world' ? (b.world?.cast || []).map(m => m.character) : []));
     if (state.p.beats.some(b => b.kind === 'scene') || cast.length) box.append(field('Scene palette', select('Scene palette', PALETTES, state.p.palette || 'dawn', v => changed(p => { p.palette = v; })), 'palette'));
     cast.forEach((entry, i) => {
       const known = accountCharacters?.find(c => c.id === entry.character), name = names[entry.character] || known?.name || 'Character';
@@ -1379,7 +1541,15 @@ async function editor(host, id, looks, back, parentDisposed) {
       box.append(el('div', { class: 'ste-member', 'data-cast': entry.character }, [el('div', { class: 'ste-member-head' }, [el('strong', { text: name }),
         button('Remove', () => { changed(p => { p.cast.splice(i, 1); if (!p.cast.length) delete p.cast; }); drawProject(); }, { class: 'btn quiet', disabled: used.has(entry.character), 'aria-label': `Remove ${name} from the cast`,
           title: used.has(entry.character) ? 'A scene shows this character; take it out of the scene first.' : 'Remove from the cast' })]),
-      field('Version', select(`Version of ${name}`, versions, String(entry.version), v => changed(p => { p.cast[i].version = Number(v); })), `cast[${i}]`, 'A video renders only an approved version.')]));
+      field('Version', select(`Version of ${name}`, versions, String(entry.version), v => changed(p => { p.cast[i].version = Number(v); })), `cast[${i}]`, 'A video renders only an approved version.'),
+      // A flat person (retired 2026-12-08) never renders: say so, and offer the one-click conversion to a role figure.
+      known?.retired ? el('div', { class: 'studio-actions', 'data-retired': entry.character }, [
+        el('p', { class: 'meta', role: 'status', text: `${name} is a flat person. Flat people are retired, so this video cannot render with it. Convert it to a role figure, approve its sheet, then pick that version here.` }),
+        button(`Convert ${name} to a role figure`, async () => {
+          const meta = await write(`/api/characters/${encodeURIComponent(entry.character)}/to-role`, {});
+          accountCharacters = accountCharacters.map(c => c.id === meta.id ? meta : c);
+          toast(`${name} is now a role figure (version ${meta.versions.at(-1).version}, a draft). Make and approve its sheet in Content > Characters.`); drawProject();
+        }, { class: 'btn' })]) : null].filter(Boolean)));
     });
     const add = select('Add a character to the cast', [['', accountCharacters ? 'Add a character' : 'Loading characters...']], '', v => {
       const c = accountCharacters?.find(x => x.id === v); if (!c) return;
@@ -1391,7 +1561,8 @@ async function editor(host, id, looks, back, parentDisposed) {
       api('/api/characters').then(r => { accountCharacters = r.characters || []; if (!disposed) { drawProject(); if (state.p.beats[selected]?.kind === 'scene') drawInspector(); } }).catch(() => { accountCharacters = []; if (!disposed) drawProject(); });
     } else if (accountCharacters) {
       for (const c of accountCharacters) names[c.id] ||= c.name;
-      const free = accountCharacters.filter(c => !cast.some(e => e.character === c.id));
+      // Retired flat people are not offered for a new video.
+      const free = accountCharacters.filter(c => !c.retired && !cast.some(e => e.character === c.id));
       add.replaceChildren(el('option', { value: '', text: free.length ? 'Add a character' : 'No more characters to add' }), ...free.map(c => el('option', { value: c.id, text: `${c.name}${c.approved_version ? '' : ' (not approved yet)'}` })));
     }
     return box;
@@ -1400,7 +1571,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     historyHost.replaceChildren(el('p', { role: 'status', text: 'Loading versions...' }));
     try {
       const history = await api(endpoint + '/history');
-      historyHost.replaceChildren(...history.map(p => el('div', { class: 'studio-actions' }, [el('span', { text: `Version ${p.version} · ${new Date(p.updated * 1000).toLocaleString()}` }), button('Restore version ' + p.version, async () => {
+      historyHost.replaceChildren(...history.map(p => el('div', { class: 'studio-actions' }, [el('span', { text: `Version ${p.version} · ${new Date(p.updated * 1000).toLocaleString()}` }), ...(p.lookfix ? [el('p', { class: 'meta', 'data-lookfix-version': p.version, text: p.lookfix })] : []), button('Restore version ' + p.version, async () => {
         if (!await confirmDialog({ title: 'Restore this version?', message: 'This saves the older version as a new version. Your current version stays in history.', confirmLabel: 'Restore', danger: false })) return;
         if (!await save()) throw Error('Fix the highlighted fields first.');
         state.p = await write(endpoint + `/restore/${p.version}`, {}); state.dirty = false; state.undo = []; state.redo = []; selected = 0;
@@ -1409,9 +1580,11 @@ async function editor(host, id, looks, back, parentDisposed) {
       if (!history.length) historyHost.append(el('p', { text: 'No earlier versions yet.' }));
     } catch (error) { historyHost.textContent = error.message; }
   }
+  const deliveryHost = el('div', { class: 'ste-delivery', 'aria-label': 'Delivery report' });
   rightTabs = tabs('Inspector', [['beat', 'Beat', inspector], ['project', 'Project', projectPanel], ['render', 'Render', queue],
+    ['delivery', 'Delivery', deliveryHost],
     ['history', 'History', el('div', {}, [el('p', { class: 'meta', text: 'Every save is a version. Restoring one saves it again as the newest.' }), historyHost])]],
-  key => { panes.rightTab = key; savePanes(); if (key === 'history') drawHistory(); });
+  key => { panes.rightTab = key; savePanes(); if (key === 'history') drawHistory(); if (key === 'delivery') drawDelivery(); });
 
   // -- render queue (unchanged behaviour) -----------------------------------------------------------------------
   function planPanel() {
@@ -1442,7 +1615,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const stopped = job.status === 'paused' || job.status === 'interrupted' || job.status === 'failed' || job.status.startsWith('failed:');
     const done = (job.chapters || []).filter(c => c.state === 'done').length, count = (job.chapters || []).length;
     const overall = job.frames_total ? Math.round((job.frames_done ?? (job.chapters || []).reduce((n, c) => n + (c.state === 'done' ? c.frames : c.done || 0), 0)) / job.frames_total * 100) : 0;
-    const head = job.status === 'ready' ? 'Ready' : stopped ? (STOPPED[job.status] || 'Failed') : job.status === 'joining' ? 'Joining the chapters' : job.status === 'narrating' ? 'Narrating' : `Rendering ${overall}%`;
+    const head = job.status === 'ready' ? (job.delivered === 'delivered with problems' ? 'Delivered with problems' : 'Ready') : stopped ? (STOPPED[job.status] || 'Failed') : job.status === 'joining' ? 'Joining the chapters' : job.status === 'narrating' ? 'Narrating' : `Rendering ${overall}%`;
     const facts = [`${done} of ${count} chapters done`];
     if (job.fps) facts.push(`${Number(job.fps).toFixed(1)} frames a second`);
     if (!stopped && job.status !== 'ready' && job.eta_seconds) facts.push(minutes(job.eta_seconds));
@@ -1462,10 +1635,195 @@ async function editor(host, id, looks, back, parentDisposed) {
     for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
     return item;
   }
+  // -- delivery checks (core/video_delivery.py): what was checked on the finished file, as pass and fail rows, with the
+  // contact sheets and the stills at the joins. A failed check is an error here, not a note.
+  function showPicture(url, caption) {
+    const dialog = el('dialog', { class: 'studio-lightbox', 'aria-label': caption });
+    const close = el('button', { type: 'button', class: 'btn', text: 'Close' });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    dialog.append(el('div', { class: 'studio-actions' }, [el('strong', { text: caption }), close]), el('img', { src: url, alt: caption }));
+    host.append(dialog); dialog.showModal(); close.focus();
+  }
+  function pictureGrid(items, captionOf) {
+    return el('div', { class: 'studio-delivery-pictures' }, items.map(item => {
+      const caption = captionOf(item);
+      const open = el('button', { type: 'button', class: 'studio-delivery-picture', 'aria-label': `Open ${caption} full size`, title: caption },
+        [el('img', { src: item.url, alt: caption, loading: 'lazy' }), el('span', { class: 'meta', text: caption })]);
+      open.addEventListener('click', () => showPicture(item.url, caption));
+      return open;
+    }));
+  }
+  const timeLabel = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+  function deliveryPanel(report, compact = false) {
+    if (!report) return null;
+    const failed = (report.checks || []).filter(c => !c.ok).length;
+    const box = el('section', { class: 'studio-delivery', 'aria-label': 'Delivery checks', 'data-delivery': report.ok ? 'ok' : 'problems', 'data-delivery-file': report.file || '' }, [
+      el('h5', { text: report.ok ? 'Delivery checks passed' : `Delivered with problems (${failed || report.failures.length})` })]);
+    const rows = el('ul', { class: 'studio-delivery-rows' });
+    for (const check of (report.checks || []).filter(c => !compact || !c.ok || c.note)) rows.append(checkRow(check));
+    // The checks themselves could not run: the reason is the only row.
+    if (!(report.checks || []).length) for (const text of report.failures || []) rows.append(el('li', { 'data-ok': 'false' }, [
+      el('span', { class: 'studio-delivery-mark', text: 'Fail' }), el('strong', { text: 'Checks' }), el('span', { text })]));
+    box.append(rows);
+    const made = report.made_with;
+    const facts = [report.audio_note];
+    if (made?.encoder_label) facts.push(`Made at ${made.width} x ${made.height}, encoded on ${made.encoder_label}` +
+      ({ blender: ', 3D shots drawn by Blender', threejs: ', 3D shots drawn by three.js' }[made.renderer] || '') + '.');
+    if (made?.encoder_note) facts.push(made.encoder_note);
+    for (const text of (report.not_checked || []).filter(t => t !== report.audio_note)) facts.push(text);
+    box.append(el('p', { class: 'meta', text: facts.filter(Boolean).join(' ') }));
+    // The Render tab's file cards show the problems and notes; the whole report, its sheets and whether Content may post
+    // the file are in the Delivery tab.
+    if (compact) {
+      const pub = SL.publishState(report.file, report, publishReason(report.file));
+      box.append(el('p', { class: 'studio-publish', 'data-publish': pub.state, text: pub.words }),
+        el('div', { class: 'studio-actions' }, [el('button', { type: 'button', class: 'btn', text: 'Open the delivery report', 'aria-label': `Open the delivery report of ${report.file}`,
+          onclick: () => { view.deliveryFile = report.file; rightTabs.show('delivery'); } })]));
+      return box;
+    }
+    const keep = (key, summary, body) => {
+      const id = `${report.file}:${key}`, details = el('details', { class: 'disclosure-panel' }, [el('summary', { text: summary })]);
+      // The pictures load only when the person opens the section, and it stays open across redraws.
+      const fill = () => { if (!details.dataset.filled) { details.dataset.filled = '1'; details.append(body()); } };
+      view.deliveryOpen ||= {};
+      if (view.deliveryOpen[id]) { details.open = true; fill(); }
+      details.addEventListener('toggle', () => { view.deliveryOpen[id] = details.open; if (details.open) fill(); });
+      return details;
+    };
+    if (report.sheets?.length) box.append(keep('sheets', `Contact sheets of the whole video (${report.sheets.length})`,
+      () => pictureGrid(report.sheets, s => `Contact sheet, ${timeLabel(s.from)} to ${timeLabel(s.to)}`)));
+    if (report.stills?.length) box.append(keep('stills', `First, last and join frames (${report.stills.length})`,
+      () => pictureGrid(report.stills, s => s.join ? `${s.what === 'before a join' ? 'Before' : 'After'} join ${s.join} at ${timeLabel(s.time)}` : `${s.what === 'first frame' ? 'First' : 'Last'} frame`)));
+    return box;
+  }
+  // A render made before Kairos checked finished files has no report: it cannot be posted until it is checked.
+  function uncheckedPanel(file) {
+    const status = el('p', { class: 'studio-delivery-note', role: 'status', text: 'This file has not had its delivery checks, so Content cannot post it yet.' });
+    const check = el('button', { class: 'btn', type: 'button', text: 'Check this file', 'aria-label': `Check ${file}`, 'data-check-file': file });
+    check.addEventListener('click', () => checkFile(file, check, status));
+    return el('section', { class: 'studio-delivery', 'data-delivery': 'unchecked', 'aria-label': 'Delivery checks' }, [el('h5', { text: 'Not checked yet' }), status, check]);
+  }
+  const deliveryOf = file => jobs.find(j => j.file === file && j.status === 'ready' && j.delivery)?.delivery || resources.delivery?.[file] || null;
+  // Workprint and master side by side at the same time: one still from each finished file.
+  function comparePanel(workprints, masters) {
+    if (!workprints.length || !masters.length) return null;
+    const pick = view.compare ||= {};
+    if (!workprints.includes(pick.work)) pick.work = workprints.at(-1);
+    if (!masters.includes(pick.master)) pick.master = masters.find(f => f.split('-v')[0] === pick.work.split('-w')[0]) || masters.at(-1);
+    if (!Number.isFinite(pick.t)) pick.t = Math.round(time * 10) / 10;
+    const frameUrl = file => `${endpoint}/renders/${file}/frame?t=${Math.max(0, Number(pick.t) || 0).toFixed(3)}`;
+    const left = el('img', { alt: 'Workprint frame', 'data-compare': 'workprint' }), right = el('img', { alt: 'Master frame', 'data-compare': 'master' });
+    const show = () => { left.src = frameUrl(pick.work); right.src = frameUrl(pick.master); };
+    const at = el('input', { type: 'number', min: '0', max: String(Math.max(0, total() - .05).toFixed(2)), step: '0.1', value: String(pick.t), 'aria-label': 'Compare at this time, in seconds' });
+    at.addEventListener('change', () => { pick.t = Math.min(Math.max(0, Number(at.value) || 0), Math.max(0, total() - .05)); at.value = String(pick.t); show(); });
+    show();
+    return el('section', { class: 'ste-group studio-compare', 'aria-label': 'Compare workprint and master', 'data-group': 'compare' }, [el('h4', { text: 'Compare workprint and master' }),
+      el('p', { class: 'meta', text: 'The same moment from each file, side by side.' }),
+      el('div', { class: 'studio-actions' }, [select('Workprint to compare', workprints, pick.work, value => { pick.work = value; show(); }),
+        select('Master to compare', masters, pick.master, value => { pick.master = value; show(); }),
+        el('label', { class: 'studio-compare-time' }, [el('span', { class: 'meta', text: 'Time (s)' }), at]),
+        button('Use the playhead', () => { pick.t = Math.round(time * 10) / 10; at.value = String(pick.t); show(); })]),
+      el('div', { class: 'studio-compare-pair' }, [el('figure', {}, [left, el('figcaption', { class: 'meta', text: 'Workprint' })]), el('figure', {}, [right, el('figcaption', { class: 'meta', text: 'Master' })])])]);
+  }
+  function checkRow(check) {
+    return el('li', { 'data-ok': String(check.ok), ...(check.note ? { 'data-note': 'true' } : {}) }, [
+      el('span', { class: 'studio-delivery-mark', text: check.note ? 'Note' : check.ok ? 'Pass' : 'Fail' }), el('strong', { text: check.label }), el('span', { text: check.message })]);
+  }
+  // Why Content may not post a file, as the server said it (undefined when the server has not said: a new file).
+  const publishReason = file => resources.publish && file in resources.publish ? resources.publish[file] : undefined;
+  // Check this file (core/video_delivery.check_existing): runs the checks on a finished file and stores its report.
+  async function checkFile(file, node, status) {
+    node.disabled = true; status.textContent = 'Checking the file. This can take a minute.';
+    try {
+      const report = await write(endpoint + '/renders/' + file + '/check', {});
+      resources.delivery = { ...(resources.delivery || {}), [file]: report };
+      try { const fresh = await api(`${BASE}/videos/${id}/resources`, { toast: false }); resources.publish = fresh.publish; resources.delivery = { ...fresh.delivery, [file]: report }; }
+      catch { if (resources.publish) delete resources.publish[file]; }
+      if (disposed) return;
+      drawJobs(); drawDelivery();
+      toast(report.ok ? 'The file passed its checks.' : 'The file was checked and has problems.');
+    } catch (error) { status.textContent = error?.message || 'The checks could not run.'; node.disabled = false; }
+  }
+  const finishedFiles = () => [...new Set([...resources.renders, ...jobs.filter(j => j.status === 'ready' && j.kind !== 'shot').map(j => j.file)])].filter(f => /^(16-9|9-16|1-1)-[vw]\d+\.mp4$/.test(f));
+  const shotName = beatRef => { const i = state.p.beats.findIndex(b => b.id === beatRef); return i >= 0 ? `shot ${i + 1}` : `"${beatRef}"`; };
+  // The Delivery tab (S1's report in Studio): pick a finished file; whether Content may post it; its checks as problems,
+  // notes and passes; the contact sheets, the joins sheet (both sides of every join) and the first and last frames;
+  // Check this file.
+  function drawDelivery() {
+    const files = finishedFiles().reverse();
+    deliveryHost.replaceChildren(el('h3', { text: 'Delivery report' }));
+    if (!files.length) {
+      deliveryHost.append(el('p', { class: 'meta', 'data-delivery-empty': '', text: 'No finished files yet. Make a workprint or a master in the Render tab: every finished file is checked, and its report shows here.' }));
+      return;
+    }
+    const file = files.includes(view.deliveryFile) ? view.deliveryFile : files.find(f => /-v\d+\.mp4$/.test(f)) || files[0];
+    const report = deliveryOf(file), pub = SL.publishState(file, report, publishReason(file));
+    const status = el('p', { class: 'meta', role: 'status' });
+    const check = el('button', { type: 'button', class: 'btn' + (report ? '' : ' primary'), text: report ? 'Check this file again' : 'Check this file', 'aria-label': `Check ${file}`, 'data-check-file': file,
+      onclick: () => checkFile(file, check, status) });
+    const heading = { ok: 'Can be posted', blocked: 'Publishing blocked', unchecked: 'Not checked yet', draft: 'A draft: never posted' }[pub.state];
+    deliveryHost.append(field('File', select('File to report on', files.map(f => [f, `${f} · ${/-w\d+\.mp4$/.test(f) ? 'Workprint' : 'Master'}`]), file, v => { view.deliveryFile = v; drawDelivery(); })),
+      el('div', { class: 'studio-publish', 'data-publish': pub.state, role: 'status', 'aria-label': 'Publishing' }, [el('strong', { text: heading }), el('span', { text: pub.words })]),
+      el('div', { class: 'studio-actions' }, [check]), status);
+    if (report) deliveryHost.append(fullReport(report));
+  }
+  function fullReport(report) {
+    const groups = SL.checkGroups(report);
+    const box = el('section', { class: 'studio-delivery studio-delivery-full', 'aria-label': 'Delivery checks', 'data-delivery': report.ok ? 'ok' : 'problems', 'data-delivery-file': report.file || '' }, [
+      el('h5', { text: report.ok ? 'Delivery checks passed' : `Delivered with problems (${groups.problems.length || (report.failures || []).length})` })]);
+    const part = (title, list, kind, empty) => el('div', { class: 'studio-delivery-group', 'data-check-group': kind }, [el('h6', { text: `${title} (${list.length})` }),
+      list.length ? el('ul', { class: 'studio-delivery-rows' }, list.map(checkRow)) : el('p', { class: 'meta', text: empty })]);
+    const problems = (report.checks || []).length ? groups.problems : (report.failures || []).map(text => ({ ok: false, label: 'Checks', message: text }));
+    box.append(part('Problems', problems, 'problems', 'None. Nothing here stops this file.'), part('Notes', groups.notes, 'notes', 'None. Notes never block posting.'),
+      part('Passed', groups.passes, 'passes', 'Nothing passed yet.'));
+    const made = report.made_with, facts = [report.audio_note];
+    if (made?.encoder_label) facts.push(`Made at ${made.width} x ${made.height}, encoded on ${made.encoder_label}` + ({ blender: ', 3D shots drawn by Blender', threejs: ', 3D shots drawn by three.js' }[made.renderer] || '') + '.');
+    if (made?.encoder_note) facts.push(made.encoder_note);
+    for (const text of (report.not_checked || []).filter(t => t !== report.audio_note)) facts.push(text);
+    box.append(el('p', { class: 'meta', text: facts.filter(Boolean).join(' ') }));
+    if (report.sheets?.length) box.append(el('h6', { text: `Contact sheets of the whole video (${report.sheets.length})` }),
+      pictureGrid(report.sheets, s => `Contact sheet, ${timeLabel(s.from)} to ${timeLabel(s.to)}`));
+    const pairs = SL.joinPairs(report);
+    if (pairs.length) {
+      const sheet = el('div', { class: 'studio-joins', 'aria-label': 'Joins sheet: both sides of every join' });
+      for (const pair of pairs) {
+        const words = `Join ${pair.join}${pair.from ? `, ${shotName(pair.from)} into ${shotName(pair.to)}` : ''} at ${timeLabel(pair.time ?? pair.before?.time ?? 0)}`;
+        const side = (still, which) => {
+          if (!still) return el('span', { class: 'meta', text: `No frame ${which} the join` });
+          const caption = `${words}, ${which}`;
+          return el('button', { type: 'button', class: 'studio-delivery-picture', 'aria-label': `Open ${caption} full size`, title: caption, onclick: () => showPicture(still.url, caption) },
+            [el('img', { src: still.url, alt: caption, loading: 'lazy' }), el('span', { class: 'meta', text: which === 'before' ? 'Before' : 'After' })]);
+        };
+        sheet.append(el('figure', { class: 'studio-join', 'data-join': pair.join }, [el('figcaption', { class: 'meta', text: words }), el('div', { class: 'studio-join-pair' }, [side(pair.before, 'before'), side(pair.after, 'after')])]));
+      }
+      box.append(el('h6', { text: `Joins sheet (${pairs.length} ${pairs.length === 1 ? 'join' : 'joins'})` }), sheet);
+    }
+    const ends = (report.stills || []).filter(s => !s.join);
+    if (ends.length) box.append(el('h6', { text: 'First and last frames' }), pictureGrid(ends, s => `${s.what === 'first frame' ? 'First' : 'Last'} frame`));
+    return box;
+  }
   function drawJobs() {
-    queue.replaceChildren(el('h3', { text: 'Render queue and downloads' }), el('div', { class: 'studio-actions' }, [
-      ...ASPECTS.map(a => button('Render ' + a, () => startRender([a]))), button('Render chosen aspects', () => startRender(state.p.aspects)),
-    ]), el('p', { class: 'meta', text: `MP4 at ${state.p.fps || 30} frames a second, the file YouTube posting uses.` }));
+    const chosen = ['all', ...state.p.aspects].includes(view.renderAspect) ? view.renderAspect : state.p.aspects[0];
+    const renderAspect = select('Aspect to render', [...state.p.aspects.map(a => [a, a]), ...(state.p.aspects.length > 1 ? [['all', 'All chosen aspects']] : [])], chosen, value => { view.renderAspect = value; });
+    const wanted = () => renderAspect.value === 'all' ? state.p.aspects : [renderAspect.value];
+    // Workprint or master (S2), as one clear switch that says which route and quality tier this computer will use.
+    const mode = view.renderMode === 'master' ? 'master' : 'workprint';
+    const routeAspect = renderAspect.value === 'all' ? state.p.aspects[0] : renderAspect.value;
+    if (!routes[routeAspect]) loadRoute(routeAspect);
+    const modeSwitch = el('div', { class: 'ste-mode', role: 'radiogroup', 'aria-label': 'Make a workprint or a master' }, [['workprint', 'Workprint', 'Half size, fast, real sound: check it first'], ['master', 'Master', 'Full size: the file you post']].map(([m, name, words]) => {
+      const input = el('input', { type: 'radio', name: `ste-mode-${id}`, value: m, checked: m === mode, 'aria-label': `${name}: ${words}` });
+      input.addEventListener('change', () => { if (!input.checked) return; view.renderMode = m; drawJobs(); queue.querySelector(`.ste-mode input[value=${m}]`)?.focus(); });
+      return el('label', { class: 'ste-mode-option', 'data-mode': m }, [input, el('span', { class: 'ste-mode-name', text: name }), el('small', { class: 'meta', text: words })]);
+    }));
+    renderAspect.addEventListener('change', () => drawJobs());
+    queue.replaceChildren(el('h3', { text: 'Render queue and downloads' }), modeSwitch,
+      el('p', { class: 'ste-route', role: 'status', 'data-route-mode': mode, 'data-route-aspect': routeAspect, text: routeText(mode, routeAspect) }),
+      el('div', { class: 'studio-actions' }, [renderAspect, button(mode === 'master' ? 'Make master' : 'Make workprint', () => startRender(wanted(), mode),
+        { class: 'btn primary', 'data-make': mode, title: mode === 'master' ? 'The full-size MP4' : 'The whole video at half size with its real sound, made fast' }),
+        button('Look and fix', () => startLookFix(wanted()[0]), { title: 'Kairos makes a workprint, looks at its sheets and joins, fixes what matters and re-renders only the changed shots (up to 3 passes, each a version in History)' })]),
+      el('p', { class: 'meta', text: `Make a workprint first: the whole video at half size with its real sound, made fast, to check before the master. The master is the full-size MP4 at ${state.p.fps || 30} frames a second, the file YouTube posting uses. Every finished file is checked; the Delivery tab has each report.` }));
     // Step 6: other formats, encoded from the MP4 of this version (rendered first when it is not there yet).
     const exportAspect = select('Export aspect', state.p.aspects, view.aspect && state.p.aspects.includes(view.aspect) ? view.aspect : state.p.aspects[0], () => {});
     const work = Number.isFinite(view.inPoint) || Number.isFinite(view.outPoint);
@@ -1490,9 +1848,11 @@ async function editor(host, id, looks, back, parentDisposed) {
       queue.append(row);
     }
     for (const job of jobs) {
+      if (job.kind === 'shot') continue;      // a shot's own video shows on its card in the shot list
       if (job.kind === 'long') { queue.append(longJob(job)); continue; }
-      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : `${job.aspect} · MP4 ${job.fps || state.p.fps || 30} fps`;
-      const item = el('article', { class: 'card studio-job', 'data-job-id': job.id, 'data-job-kind': job.kind || 'render' }, [el('strong', { text: `${what} · ${job.status}` })]);
+      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : job.kind === 'lookfix' ? `${job.aspect} · Look and fix` : `${job.aspect} · ${job.mode === 'workprint' ? 'Workprint' : 'Master'} MP4 ${job.fps || state.p.fps || 30} fps`;
+      const said = job.status === 'ready' && job.delivered === 'delivered with problems' ? 'delivered with problems' : job.status;
+      const item = el('article', { class: 'card studio-job', 'data-job-id': job.id, 'data-job-kind': job.kind || 'render', 'data-job-mode': job.mode || '' }, [el('strong', { text: `${what} · ${said}` })]);
       if (job.status === 'ready' && job.kind === 'export') item.append(el('p', { class: 'meta', text: `${megabytes(job.bytes)}${job.fps ? `, ${job.fps} frames a second, ${job.long_side} px` : ''}, made in ${Number(job.seconds_spent || 0).toFixed(1)} s` }),
         el('a', { class: 'btn', href: endpoint + '/renders/' + job.file, download: job.file, text: `Download ${String(job.format).toUpperCase()}` }));
       if (job.status === 'ready' && job.kind !== 'export' && job.capture_seconds) item.append(el('p', { class: 'meta', text: `${job.frames} frames captured in ${job.capture_seconds.toFixed(1)} s (${job.capture_fps} a second).` }));
@@ -1500,28 +1860,52 @@ async function editor(host, id, looks, back, parentDisposed) {
       if (match) item.append(el('progress', { max: match[2], value: match[1], 'aria-label': 'Frames rendered' }));
       if (!job.status.startsWith('failed:') && job.status !== 'ready') item.append(button('Cancel render', async () => { Object.assign(job, await write(`/api/video-jobs/${job.id}/cancel`, {})); drawJobs(); }));
       for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
+      if (job.kind === 'lookfix' && job.run) item.append(el('a', { class: 'btn', href: `${endpoint}/lookfix/${encodeURIComponent(job.run)}.md`, target: '_blank', rel: 'noopener', 'data-lookfix-run': job.run, text: 'Findings, pass by pass' }));
+      // An export's checks show on its job; an MP4's show with its file below.
+      if (job.kind === 'export' && job.status === 'ready') { const checks = deliveryPanel(job.delivery); if (checks) item.append(checks); }
       queue.append(item);
     }
-    const files = [...new Set([...resources.renders, ...jobs.filter(j => j.status === 'ready').map(j => j.file)])].filter(f => /^(16-9|9-16|1-1)-v\d+\.mp4$/.test(f));
-    for (const file of files) {
+    const files = finishedFiles();
+    const workprints = files.filter(f => /-w\d+\.mp4$/.test(f)), masters = files.filter(f => /-v\d+\.mp4$/.test(f));
+    const compare = comparePanel(workprints, masters);
+    if (compare) queue.append(compare);
+    for (const file of workprints) {
+      const report = deliveryOf(file);
+      queue.append(el('article', { class: 'card studio-download studio-workprint', 'data-render-file': file, 'data-render-mode': 'workprint' }, [el('h4', { text: `${file} · Workprint` }),
+        el('video', { src: endpoint + '/renders/' + file, controls: true, preload: 'metadata', 'aria-label': `Workprint ${file}` }),
+        el('div', { class: 'studio-actions' }, [el('a', { class: 'btn', href: endpoint + '/renders/' + file, download: file, text: 'Download workprint' })]),
+        ...[report ? deliveryPanel(report, true) : uncheckedPanel(file)].filter(Boolean)]));
+    }
+    for (const file of masters) {
       const url = endpoint + '/renders/' + file, slug = file.split('-v')[0];
       const links = el('div', { class: 'studio-actions' });
       const extras = resources.renders.includes(file.replace(/\.mp4$/, '.chapters.txt')) ? [['Download chapter list', file.replace(/\.mp4$/, '.chapters.txt')]] : [];
       for (const fmt of ['webm', 'mov', 'gif']) { const other = file.replace(/\.mp4$/, '.' + fmt); if (resources.renders.includes(other) || jobs.some(j => j.file === other && j.status === 'ready')) extras.push([`Download ${fmt.toUpperCase()}`, other]); }
       for (const [label, name] of [['Download MP4', file], ['Download contact sheet', `sheet-${slug}.png`], ['Download soundtrack (WAV)', 'soundtrack.wav'], ...extras]) links.append(el('a', { class: 'btn', href: endpoint + '/renders/' + name, download: name, text: label }));
-      queue.append(el('article', { class: 'card studio-download' }, [el('h4', { text: file }), el('video', { src: url, controls: true, preload: 'metadata', 'aria-label': `Rendered video ${file}` }), links]));
+      const report = deliveryOf(file);
+      queue.append(el('article', { class: 'card studio-download', 'data-render-file': file, 'data-render-mode': 'master' }, [el('h4', { text: `${file} · Master` }), el('video', { src: url, controls: true, preload: 'metadata', 'aria-label': `Rendered video ${file}` }), links,
+        ...[report ? deliveryPanel(report, true) : uncheckedPanel(file)].filter(Boolean)]));
     }
+    if (rightTabs?.current() === 'delivery') drawDelivery();
   }
-  async function startRender(aspects) {
+  async function startRender(aspects, mode = 'master') {
     if (!await save()) throw Error('Fix the highlighted fields before rendering.');
     if (!aspects.length || aspects.some(a => !state.p.aspects.includes(a))) throw Error('Choose these aspects in the project fields first.');
     if (state.p.chapters?.length) { await loadPlan(); if (plan?.status !== 'approved') { drawJobs(); throw Error('Approve the shot plan first: a long video renders only after you approve it.'); } }
     for (const a of aspects) {
-      const job = await write(endpoint + '/render', { aspect: a });
+      const job = await write(endpoint + '/render', { aspect: a, mode });
       // Starting a long render that is already running returns that job; keep one card per job.
       const at = jobs.findIndex(j => j.id === job.id); if (at >= 0) jobs[at] = job; else jobs.push(job);
       rememberJobs(id, jobs); drawJobs();
     }
+  }
+  // The look-and-fix loop (S6, core/video_lookfix.py): its estimate first, then a job in the queue like a render.
+  async function startLookFix(aspectChoice) {
+    if (!await save()) throw Error('Fix the highlighted fields before Kairos looks at the video.');
+    const info = await api(endpoint + '/lookfix?aspect=' + encodeURIComponent(aspectChoice));
+    if (!await confirmDialog({ title: 'Look and fix?', message: info.estimate.text + ' Nothing is published and no master is made.', confirmLabel: 'Start', danger: false })) return;
+    const job = await write(endpoint + '/lookfix', { aspect: aspectChoice });
+    jobs.push(job); rememberJobs(id, jobs); drawJobs();
   }
   async function startExport(aspectChoice, format, range = null) {
     if (!await save()) throw Error('Fix the highlighted fields before exporting.');
@@ -1540,7 +1924,7 @@ async function editor(host, id, looks, back, parentDisposed) {
         if (selectedClip && !M.findClip(state.p, selectedClip)) selectedClip = null;
         resources = await api(`${BASE}/videos/${id}/resources`);
         if (disposed) return;
-        drawBeats(); drawInspector(); drawProject(); timing(); remount();
+        drawBeats(); drawInspector(); drawProject(); timing(); remount(); afterSave();
       }
       let jobChanged = false;
       for (const result of results.slice(1)) if (result.status === 'fulfilled') {
@@ -1551,6 +1935,8 @@ async function editor(host, id, looks, back, parentDisposed) {
         // A long render that just finished or stopped: refresh the stored renders and the disk use.
         if (jobs.some(j => j.kind === 'long')) { try { resources = await api(`${BASE}/videos/${id}/resources`); } catch { /* the next poll tries again */ } }
         drawJobs();
+        // A shot's own video that just finished: its card shows it.
+        if (jobs.some(j => j.kind === 'shot')) { await loadSegments(); drawShots(true); }
       }
     } catch (error) { if (!disposed) previewError.textContent = 'Refresh unavailable: ' + error.message; }
     finally { if (!disposed) pollTimer = setTimeout(poll, 3000); }
@@ -1558,7 +1944,7 @@ async function editor(host, id, looks, back, parentDisposed) {
 
   // -- the shell: top bar, panes, splitters ---------------------------------------------------------------------
   const titleText = el('h2', { class: 'ste-title', text: state.p.title || 'Untitled video' });
-  const aspectPicker = select('Preview aspect', ASPECTS, aspect, value => { aspect = view.aspect = value; remount(); });
+  const aspectPicker = select('Preview aspect', ASPECTS, aspect, value => { aspect = view.aspect = value; remount(); loadRoute(aspect); if (centreTabs?.current() === 'shots') { shotSegments = {}; drawShots(true); loadSegments(); } });
   const transport = el('div', { class: 'ste-transport' }, [
     button('|<', () => run('start'), { 'aria-label': 'Go to the start (Home)', title: 'Go to the start (Home)' }),
     button('<', () => run('back-1'), { 'aria-label': 'One frame back (Left)', title: 'One frame back (Left)' }), play,
@@ -1567,13 +1953,20 @@ async function editor(host, id, looks, back, parentDisposed) {
     el('span', { class: 'ste-tl-spacer' }),
     button('In', () => run('mark-in'), { 'aria-label': 'Set the work area start here (I)', title: 'Work area start (I)' }),
     button('Out', () => run('mark-out'), { 'aria-label': 'Set the work area end here (O)', title: 'Work area end (O)' }),
-    el('label', { class: 'studio-check' }, [el('input', { type: 'checkbox', checked: looping, onchange: e => { looping = e.target.checked; } }), el('span', { text: 'Loop' })])]);
+    el('label', { class: 'studio-check' }, [el('input', { type: 'checkbox', checked: looping, onchange: e => { looping = e.target.checked; } }), el('span', { text: 'Loop' })]),
+    soundToggle, soundNote, sound]);
   const top = el('div', { class: 'studio-editor-top ste-top' }, [button('Projects', async () => { if (await save()) await back(); }), titleText, undo, redo, status, button('Save now', save),
     el('span', { class: 'ste-tl-spacer' }), aspectPicker, guideToggle, button('?', () => run('shortcuts'), { 'aria-label': 'Keyboard shortcuts (?)', title: 'Keyboard shortcuts (?)' })]);
   guideToggle.classList.toggle('primary', panes.guides);
   const left = el('aside', { class: 'ste-pane ste-left', 'aria-label': 'Beats and assets' }, [leftTabs.list, ...leftTabs.panels]);
   const right = el('aside', { class: 'ste-pane ste-right', 'aria-label': 'Inspector' }, [rightTabs.list, ...rightTabs.panels]);
-  const centre = el('section', { class: 'ste-centre studio-centre', 'aria-label': 'Preview' }, [stage, previewError, previewNote, transport,
+  const previewPanel = el('div', { class: 'ste-preview-panel' }, [stage, previewError, previewNote]);
+  centreTabs = tabs('Preview or shot list', [['preview', 'Preview', previewPanel], ['shots', 'Shot list', shotsPanel]], key => {
+    panes.centreTab = key; savePanes();
+    if (key === 'shots') { drawShots(true); loadSegments(); loadRoute(aspect); } else fitFrame();
+  });
+  centreTabs.list.querySelector('[data-tab=shots]').title = 'Preview or shot list (V)';
+  const centre = el('section', { class: 'ste-centre studio-centre', 'aria-label': 'Preview' }, [centreTabs.list, previewPanel, shotsPanel, transport,
     el('small', { class: 'studio-error', 'data-error-path': 'beats', 'data-error-exact': '', role: 'alert' })]);
   function splitter(name, label, orientation) {
     const node = el('div', { class: `ste-split ste-split-${name}`, role: 'separator', tabindex: '0', 'aria-label': label, 'aria-orientation': orientation, 'data-split': name });
@@ -1617,13 +2010,14 @@ async function editor(host, id, looks, back, parentDisposed) {
   host.replaceChildren(shell);
   host.closest('.studio-view')?.classList.add('studio-editing');
   layout(); stageObserver.observe(stage); addEventListener('resize', onResize);
-  leftTabs.show(panes.leftTab || 'beats'); rightTabs.show(panes.rightTab || 'beat');
+  leftTabs.show(panes.leftTab || 'beats'); rightTabs.show(panes.rightTab || 'beat'); centreTabs.show(panes.centreTab || 'preview');
   drawBeats(); drawInspector(); drawProject(); timing(); drawJobs(); remount();
-  frame = requestAnimationFrame(animate); pollTimer = setTimeout(poll, 3000);
+  frame = requestAnimationFrame(animate); pollTimer = setTimeout(poll, 3000); loadRoute(aspect);
   if (state.dirty) timer = setTimeout(save, 500);
   return () => {
     disposed = true; mountGeneration++; rate = 0; player?.dispose?.(); player = null;
-    clearTimeout(timer); clearTimeout(previewTimer); clearTimeout(pollTimer); cancelAnimationFrame(frame);
+    clearTimeout(timer); clearTimeout(previewTimer); clearTimeout(pollTimer); clearTimeout(soundTimer); clearTimeout(shotsTimer); cancelAnimationFrame(frame);
+    sound.pause(); sound.removeAttribute('src');
     document.removeEventListener('keydown', onKey); document.removeEventListener('keyup', onKeyUp, true); removeEventListener('resize', onResize); stageObserver.disconnect();
     if (sheet.open) sheet.close();
     host.closest('.studio-view')?.classList.remove('studio-editing');

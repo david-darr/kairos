@@ -10,17 +10,21 @@ Odysseus uses" for auth was David's explicit call, 2026-08-31).
   mode the plain-web access path ("front door #2") should run in for anyone
   exposing the backend beyond localhost.
 
-Reserved usernames ("internal-tool", "api") can never be registered. Codex's
+Internal identifiers can never be registered as usernames. Codex's
 tool calls carry their own per-turn token instead (core/tool_access.py); the
 process-wide internal token that once impersonated "internal-tool" was
 removed in roadmap phase 2 (2026-10-05).
 """
+import datetime
 import os
 import hashlib
+import hmac
+import logging
 import re
 import secrets
 import threading
 import time
+from enum import Enum
 from typing import Optional
 
 import bcrypt
@@ -69,18 +73,51 @@ PIN_FORGET_AFTER = 10
 # themselves are theme tokens (static/css/kairos-theme.css, --acct-<name>), so the CSS never holds raw values.
 ACCOUNT_COLORS = ("teal", "blue", "plum", "red", "amber", "green", "slate", "orange")
 
-# Forgot-password (David's ask 2026-09-10): a 6-digit code emailed through
-# whichever configured Email-tab account matches the address the user typed
-# in, since there's no per-user email field to check against instead. Short
-# TTL and a request cooldown, matching TOTP-code UX rather than a long-lived
-# magic link.
+# Forgot-password sends a short-lived code only to the account's verified mailbox.
+#
+# Hardened for the public address (Cloudflare plan 2.2 item 3, 2026-12-09): a 6-digit code with a new one every
+# 60 seconds allowed 1,440 codes and 7,200 guesses a day. Now at most RESET_REQUESTS_PER_HOUR codes per name an
+# hour and RESET_REQUESTS_PER_DAY a day (kept across restarts with the codes), and the code has RESET_CODE_DIGITS
+# digits: at most 10 codes x 5 tries = 50 guesses a day against 10^10 codes.
 RESET_CODE_TTL_SECONDS = 15 * 60
 RESET_REQUEST_COOLDOWN_SECONDS = 60
 RESET_MAX_ATTEMPTS = 5
+RESET_CODE_DIGITS = 10
+RESET_REQUESTS_PER_HOUR = 3
+RESET_REQUESTS_PER_DAY = 10
 
-RESERVED_USERNAMES = {"internal-tool", "api"}
+RECENT_AUTH_SECONDS = 5 * 60
+FORGE_UNLOCK_IDLE_SECONDS = 30 * 60
+FORGE_UNLOCK_MAX_SECONDS = 12 * 3600
+MIN_PASSWORD_LENGTH = 12
+MAX_PASSWORD_BYTES = 72  # bcrypt's input limit
 
-SINGLE_USER = "local"
+
+class LocalIdentity(str):
+    """Trusted local principal. Its string value preserves existing owner records and UI responses.
+
+    Authorization and account routing use the singleton's identity, never its serialized value.
+    """
+
+
+SINGLE_USER = LocalIdentity("local")
+RESERVED_USERNAMES = frozenset({"internal-tool", "api", str(SINGLE_USER)})
+
+
+class _Role(Enum):
+    MEMBER = "member"
+    MACHINE = "machine"
+    ADMIN = "admin"
+
+
+def _stored_role(user: dict) -> _Role:
+    if user.get("is_admin") is True:
+        return _Role.ADMIN
+    return _Role.MACHINE if user.get("machine_access") is True else _Role.MEMBER
+
+
+def _reserved(username: str) -> bool:
+    return username.strip().casefold() in RESERVED_USERNAMES
 
 # With accounts off, every local request used to count as the one admin user,
 # so any process on the machine - an agent's shell included, whose sandbox
@@ -160,8 +197,7 @@ def auth_enabled() -> bool:
 # core/middleware.py closes the websockets and streams opened with them.
 revoke_listeners: list = []
 
-# Called with a user name when its password changes (by the person, an admin or a reset code) or the account is
-# deleted: every other kind of sign-in that hangs off the account ends too (paired phones, core/phone_devices.py).
+# Called when an authentication factor changes or an account is deleted, to end paired-device sign-ins.
 credential_listeners: list = []
 
 
@@ -196,8 +232,21 @@ class AuthManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._users: dict = read_json(AUTH_FILE, {"users": {}})
+        if any(_reserved(name) for name in self._users["users"]):
+            message = "Refusing to start: the account store contains a reserved username. Repair the account store before starting Kairos."
+            logging.getLogger(__name__).critical(message)
+            raise RuntimeError(message)
         self._sessions: dict = read_json(SESSIONS_FILE, {})
         self._resets: dict = read_json(PASSWORD_RESETS_FILE, {})
+        # The process key never touches disk. A restart expires codes but retains their request limits.
+        self._reset_key = secrets.token_bytes(32)
+        for name, row in list(self._resets.items()):
+            if "code" in row or "digest" in row:
+                self._retire_reset(name)
+        self._fresh_proofs: dict[str, tuple[str, float]] = {}
+        self._forge_unlocks: dict[str, tuple[float, float]] = {}   # session -> (idle deadline, hard deadline)
+        self._totp_enrollments: dict[str, tuple[str, str, float]] = {}
+        self._recovery_pending: dict[str, tuple[str, str, str, float, int]] = {}
 
     # -- users --------------------------------------------------------
 
@@ -212,11 +261,11 @@ class AuthManager:
         return users[0] if len(users) == 1 else None
 
     def create_user(self, username: str, password: str, is_admin: bool = False) -> None:
-        if username in RESERVED_USERNAMES:
-            raise ValueError(f"'{username}' is a reserved username")
+        if type(username) is not str or not username.strip() or _reserved(username):
+            raise ValueError("Choose a non-empty username that is not reserved.")
         if username in self._users["users"]:
             raise ValueError(f"user '{username}' already exists")
-        password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        password_hash = self._hash_password(password)
         account_id = self._new_account_id(first=not self._users["users"])
         self._users["users"][username] = {
             "password_hash": password_hash,
@@ -225,7 +274,7 @@ class AuthManager:
             "totp_enabled": False,
             "created_at": time.time(),
             "account_id": account_id,
-            "machine_access": bool(is_admin),
+            "machine_access": False,  # a separate grant for members only
             "color": self._next_color(),
         }
         write_json_atomic(AUTH_FILE, self._users)
@@ -254,6 +303,24 @@ class AuthManager:
         if color not in ACCOUNT_COLORS:
             raise ValueError("pick one of the account colours")
         user["color"] = color
+        write_json_atomic(AUTH_FILE, self._users)
+
+    # -- sign-in from other Kairos desktops (per account, off by default) --
+    # Another computer's Kairos may add this account to its account switcher with the password (and two-step code):
+    # routes/phone_app_routes.py desktop_sign_in. Off unless the account turns it on in its own settings here.
+
+    def allows_desktop_sign_in(self, username: str) -> bool:
+        user = self._users["users"].get(username)
+        return bool(user and user.get("desktop_sign_in") is True)
+
+    def set_desktop_sign_in(self, username: str, enabled: bool) -> None:
+        user = self._users["users"].get(username)
+        if not user:
+            raise KeyError(f"no such user: {username}")
+        if enabled:
+            user["desktop_sign_in"] = True
+        else:
+            user.pop("desktop_sign_in", None)
         write_json_atomic(AUTH_FILE, self._users)
 
     # -- switching PIN (optional, per account) ---------------------------
@@ -349,7 +416,7 @@ class AuthManager:
     def first_admin_account(self) -> Optional[str]:
         """The account the single local user works in when accounts are off: the earliest admin's."""
         admins = sorted((info.get("created_at") or 0, name) for name, info in self._users["users"].items()
-                        if info.get("is_admin"))
+                        if _stored_role(info) is _Role.ADMIN)
         return self.account_id(admins[0][1]) if admins else None
 
     def verify_password(self, username: str, password: str) -> bool:
@@ -357,30 +424,42 @@ class AuthManager:
         if not user:
             _spend_a_password_check(password)
             return False
-        return bcrypt.checkpw(password.encode("utf-8"), user["password_hash"].encode("utf-8"))
+        try:
+            return bcrypt.checkpw(password.encode("utf-8"), user["password_hash"].encode("utf-8"))
+        except ValueError:
+            return False
 
-    def is_admin(self, username: str) -> bool:
-        if username == SINGLE_USER:
-            return True
-        user = self._users["users"].get(username)
-        return bool(user and user.get("is_admin"))
+    @staticmethod
+    def _password_bytes(password: str) -> bytes:
+        encoded = password.encode("utf-8")
+        if len(password.strip()) < MIN_PASSWORD_LENGTH or len(encoded) > MAX_PASSWORD_BYTES:
+            raise ValueError(f"Use at least {MIN_PASSWORD_LENGTH} characters and at most {MAX_PASSWORD_BYTES} UTF-8 bytes for the password.")
+        return encoded
 
-    def has_machine_access(self, username: str) -> bool:
+    def _hash_password(self, password: str) -> str:
+        return bcrypt.hashpw(self._password_bytes(password), bcrypt.gensalt()).decode("utf-8")
+
+    def _role(self, username: Optional[str]) -> _Role:
+        # The typed local principal, or its serialized form in an owner field saved to disk. No account can carry
+        # that name: it is reserved, and a store that holds one refuses to start. Roles come from here only.
+        if username is SINGLE_USER or (type(username) is str and username == str(SINGLE_USER)):
+            return _Role.ADMIN
+        return _stored_role(self._users["users"].get(username, {}))
+
+    def is_admin(self, username: Optional[str]) -> bool:
+        return self._role(username) is _Role.ADMIN
+
+    def has_machine_access(self, username: Optional[str]) -> bool:
         """Whether this user's chats and bots may use this computer's shell and files. Admins always do (computed,
         whatever the stored flag says); everyone else only when an admin granted it. The single local user is
         the owner of the machine."""
-        if username == SINGLE_USER:
-            return True
-        user = self._users["users"].get(username)
-        if not user:
-            return False
-        return bool(user.get("is_admin") or user.get("machine_access"))
+        return self._role(username) in (_Role.ADMIN, _Role.MACHINE)
 
     def set_machine_access(self, username: str, enabled: bool) -> None:
         user = self._users["users"].get(username)
         if not user:
             raise KeyError(f"no such user: {username}")
-        if user.get("is_admin"):
+        if _stored_role(user) is _Role.ADMIN:
             raise ValueError("admins always have machine access")
         user["machine_access"] = bool(enabled)
         write_json_atomic(AUTH_FILE, self._users)
@@ -390,18 +469,34 @@ class AuthManager:
 
     def list_users(self) -> list[dict]:
         return [
-            {"username": u, "is_admin": info.get("is_admin", False), "totp_enabled": info.get("totp_enabled", False), "created_at": info.get("created_at"),
+            {"username": u, "is_admin": self.is_admin(u), "totp_enabled": info.get("totp_enabled", False), "created_at": info.get("created_at"),
              "machine_access": self.has_machine_access(u)}
             for u, info in self._users["users"].items()
         ]
 
-    def change_password(self, username: str, new_password: str) -> None:
-        user = self._users["users"].get(username)
-        if not user:
-            raise KeyError(f"no such user: {username}")
-        user["password_hash"] = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-        write_json_atomic(AUTH_FILE, self._users)
-        _credentials_changed(username)
+    def change_password(self, username: str, new_password: str, keep_session: Optional[str] = None) -> None:
+        with self._lock:
+            user = self._users["users"].get(username)
+            if not user:
+                raise KeyError(f"no such user: {username}")
+            hashed = self._hash_password(new_password)
+            self._factor_changing(username, keep_session, devices=True)
+            user["password_hash"] = hashed
+            write_json_atomic(AUTH_FILE, self._users)
+
+    def _factor_changing(self, username: str, keep_session: Optional[str], devices: bool = False) -> None:
+        self._retire_reset(username)
+        self._recovery_pending.pop(username, None)
+        self._totp_enrollments.pop(username, None)
+        for token in list(self._fresh_proofs):
+            if self._sessions.get(token, {}).get("username") == username:
+                self._fresh_proofs.pop(token, None)
+        for token in list(self._forge_unlocks):
+            if self._sessions.get(token, {}).get("username") == username:
+                self._forge_unlocks.pop(token, None)
+        self.revoke_other_sign_ins(username, keep_session)
+        if devices:  # paired phones end with a password change or a deletion, not with a second-factor change
+            _credentials_changed(username)
 
     def drop_sessions(self, username: str) -> None:
         """End every open session for one account (after an admin resets its password)."""
@@ -411,36 +506,56 @@ class AuthManager:
         user = self._users["users"].get(username)
         if not user:
             raise KeyError(f"no such user: {username}")
-        if not is_admin and self._count_admins() <= 1 and user.get("is_admin"):
+        was_admin = _stored_role(user) is _Role.ADMIN
+        if not is_admin and self._count_admins() <= 1 and was_admin:
             raise ValueError("can't demote the last admin")
+        if is_admin or was_admin:
+            user["machine_access"] = False
+        if bool(is_admin) != was_admin:
+            # A Forge unlock belongs to the role it was confirmed under (security review 2026-12-13).
+            with self._lock:
+                for token in list(self._forge_unlocks):
+                    if self._sessions.get(token, {}).get("username") == username:
+                        self._forge_unlocks.pop(token, None)
         user["is_admin"] = is_admin
         write_json_atomic(AUTH_FILE, self._users)
 
     def _count_admins(self) -> int:
-        return sum(1 for u in self._users["users"].values() if u.get("is_admin"))
+        return sum(1 for u in self._users["users"].values() if _stored_role(u) is _Role.ADMIN)
+
+    def admins_without_two_factor(self) -> list[str]:
+        """Admin accounts with two-step sign-in off. The public address (core/remote_tunnel.py) is not turned on
+        while there are any (Cloudflare plan 2.3, decision 6)."""
+        return [name for name, info in self._users["users"].items()
+                if _stored_role(info) is _Role.ADMIN and not info.get("totp_enabled")]
 
     def delete_user(self, username: str) -> None:
-        user = self._users["users"].get(username)
-        if not user:
-            raise KeyError(f"no such user: {username}")
-        if user.get("is_admin") and self._count_admins() <= 1:
-            raise ValueError("can't delete the last admin")
-        del self._users["users"][username]
-        write_json_atomic(AUTH_FILE, self._users)
-        _credentials_changed(username)
-        # Any live sessions for this user stop authenticating on next use
-        # anyway (validate_session re-checks the user exists), but drop them
-        # now so /api/auth/users reflects reality immediately.
-        self._drop([t for t, s in self._sessions.items() if s.get("username") == username])
+        with self._lock:
+            user = self._users["users"].get(username)
+            if not user:
+                raise KeyError(f"no such user: {username}")
+            if _stored_role(user) is _Role.ADMIN and self._count_admins() <= 1:
+                raise ValueError("can't delete the last admin")
+            self._factor_changing(username, None, devices=True)
+            removed_account = user.get("account_id")
+            del self._users["users"][username]
+            write_json_atomic(AUTH_FILE, self._users)
+        if removed_account:
+            try:   # everything this account shared by invite or link ends with it (core/share_store.py)
+                from core import share_store
+                share_store.revoke_account(removed_account)
+            except Exception:  # noqa: BLE001 - the grant also dies on its own: dead_reason checks the account on every request
+                logging.getLogger(__name__).warning("share grants of a removed account were not revoked")
 
-    def disable_totp(self, username: str) -> None:
-        user = self._users["users"].get(username)
-        if not user:
-            raise KeyError(f"no such user: {username}")
-        user["totp_secret"] = None
-        user["totp_enabled"] = False
-        user.pop("totp_pending_secret", None)
-        write_json_atomic(AUTH_FILE, self._users)
+    def disable_totp(self, username: str, session: Optional[str] = None) -> None:
+        with self._lock:
+            user = self._users["users"][username]
+            self._factor_changing(username, session)
+            user["totp_secret"] = None
+            user["totp_enabled"] = False
+            user.pop("totp_pending_secret", None)
+            user.pop("totp_last_step", None)
+            write_json_atomic(AUTH_FILE, self._users)
 
     # -- TOTP (optional 2FA) -------------------------------------------
 
@@ -448,37 +563,109 @@ class AuthManager:
         user = self._users["users"].get(username)
         return bool(user and user.get("totp_enabled"))
 
-    def start_totp_enrollment(self, username: str) -> str:
+    def start_totp_enrollment(self, username: str, session: Optional[str] = None, expires: float = 0) -> str:
         """Generates a new secret (not yet active) and returns its otpauth:// URI.
 
         Held apart from the active secret until confirmed: starting a new
         enrollment while 2FA is on must not break the authenticator in use."""
         secret = pyotp.random_base32()
-        self._users["users"][username]["totp_pending_secret"] = secret
-        write_json_atomic(AUTH_FILE, self._users)
+        if session:
+            self._totp_enrollments[username] = (session, secret, expires)
+        else:  # trusted internal callers
+            self._users["users"][username]["totp_pending_secret"] = secret
+            write_json_atomic(AUTH_FILE, self._users)
         return pyotp.totp.TOTP(secret).provisioning_uri(name=username, issuer_name="Kairos")
 
-    def confirm_totp_enrollment(self, username: str, code: str) -> bool:
-        user = self._users["users"].get(username)
-        if not user:
-            return False
-        # Enrollments started before pending secrets existed kept theirs in totp_secret.
-        pending = user.get("totp_pending_secret") or (None if user.get("totp_enabled") else user.get("totp_secret"))
-        if not pending or not pyotp.totp.TOTP(pending).verify(code):
-            return False
-        user["totp_secret"] = pending
-        user["totp_enabled"] = True
-        user.pop("totp_pending_secret", None)
-        write_json_atomic(AUTH_FILE, self._users)
-        return True
+    def confirm_totp_enrollment(self, username: str, code: str, session: Optional[str] = None) -> bool:
+        with self._lock:
+            user = self._users["users"].get(username)
+            if not user:
+                return False
+            if session:
+                enrollment = self._totp_enrollments.get(username)
+                if (not enrollment or enrollment[0] != session or enrollment[2] <= time.monotonic()
+                        or self.validate_session(session) != username):
+                    return False
+                pending = enrollment[1]
+            else:  # trusted internal callers
+                pending = user.get("totp_pending_secret")
+            if not pending or not pyotp.totp.TOTP(pending).verify(code, valid_window=1):
+                return False
+            self._factor_changing(username, session)
+            user["totp_secret"] = pending
+            user["totp_enabled"] = True
+            user.pop("totp_pending_secret", None)
+            user.pop("totp_last_step", None)  # a new secret: the old one's steps mean nothing
+            write_json_atomic(AUTH_FILE, self._users)
+            return True
 
     def verify_totp(self, username: str, code: str) -> bool:
-        user = self._users["users"].get(username)
-        if not user or not user.get("totp_enabled"):
-            return False
-        return pyotp.totp.TOTP(user["totp_secret"]).verify(code)
+        """A two-step code at sign-in. Each code works once (Cloudflare plan 2.2 item 4): the time step of the last
+        accepted code is kept on the account, and a code from that step or an earlier one is refused, so a code
+        seen over someone's shoulder or in transit cannot be used again inside its 30 seconds.
+        The current step and the one before it are accepted (David, 2026-12-10): a code typed as the 30 seconds
+        turn over used to fail. The step the code matched is the one kept, so the replay rule still holds."""
+        with self._lock:
+            user = self._users["users"].get(username)
+            if not user or not user.get("totp_enabled"):
+                return False
+            totp = pyotp.totp.TOTP(user["totp_secret"])
+            current = totp.timecode(datetime.datetime.now())
+            step = next((s for s in (current, current - 1)
+                         if pyotp.utils.strings_equal(str(code), totp.at(s * totp.interval))), None)
+            if step is None:
+                return False
+            last = user.get("totp_last_step")
+            if isinstance(last, int) and step <= last:
+                return False
+            user["totp_last_step"] = step
+            write_json_atomic(AUTH_FILE, self._users)
+            return True
 
     # -- sessions --------------------------------------------------------
+
+    def reauthenticate(self, username: str, session: str, password: str, code: Optional[str]) -> Optional[str]:
+        with self._lock:
+            if self.validate_session(session) != username or not self.verify_password(username, password):
+                return None
+            if self.totp_enabled(username) and (not code or not self.verify_totp(username, code)):
+                return None
+            proof = secrets.token_urlsafe(32)
+            self._fresh_proofs[session] = (_digest(proof), time.monotonic() + RECENT_AUTH_SECONDS)
+            return proof
+
+    def consume_recent_auth(self, username: str, session: str, proof: str) -> Optional[float]:
+        if not _TOKEN_SHAPE.fullmatch(proof):
+            return None
+        with self._lock:
+            record = self._fresh_proofs.get(session)
+            if (not record or record[1] <= time.monotonic() or self.validate_session(session) != username
+                    or not secrets.compare_digest(record[0], _digest(proof))):
+                return None
+            del self._fresh_proofs[session]
+            return record[1]
+
+    # The Forge on the public address (core/remote_tunnel.py): open for this browser session after a recent-auth
+    # proof, until 30 minutes without a Forge request or 12 hours in all, and never past the session itself.
+    def unlock_remote_forge(self, username: str, session: str) -> float:
+        now = time.monotonic()
+        with self._lock:
+            if self.validate_session(session) != username:
+                return 0.0
+            self._forge_unlocks[session] = (now + FORGE_UNLOCK_IDLE_SECONDS, now + FORGE_UNLOCK_MAX_SECONDS)
+            return FORGE_UNLOCK_IDLE_SECONDS
+
+    def remote_forge_unlocked(self, session: str, extend: bool = True) -> bool:
+        """`extend`: this request keeps the unlock alive (a change the person made, not a background poll)."""
+        now = time.monotonic()
+        with self._lock:
+            record = self._forge_unlocks.get(session)
+            if not record or record[0] <= now or record[1] <= now or not self.validate_session(session):
+                self._forge_unlocks.pop(session, None)
+                return False
+            if extend:
+                self._forge_unlocks[session] = (min(now + FORGE_UNLOCK_IDLE_SECONDS, record[1]), record[1])
+            return True
 
     def create_session(self, username: str) -> str:
         token = secrets.token_urlsafe(32)
@@ -494,6 +681,8 @@ class AuthManager:
             ending |= {t for t, s in self._sessions.items() if s.get("remember") in ending}
             for token in ending:
                 del self._sessions[token]
+                self._fresh_proofs.pop(token, None)
+                self._forge_unlocks.pop(token, None)
             if ending:
                 write_json_atomic(SESSIONS_FILE, self._sessions)
         for listener in list(revoke_listeners) if ending else []:
@@ -688,59 +877,113 @@ class AuthManager:
         sessions switching opens and closes), else the session itself. Server-side only, never sent anywhere."""
         return self.remember_of(session_token) or session_token
 
-    # -- password reset (forgot password, David's ask 2026-09-10) ---------
+    # -- account recovery ------------------------------------------------
+
+    def recovery_address(self, username: str) -> Optional[str]:
+        return self._users["users"].get(username, {}).get("verified_recovery_address")
+
+    def _code_digest(self, purpose: str, username: str, address: str, code: str) -> str:
+        message = "\0".join((purpose, username, address, code))
+        return hmac.new(self._reset_key, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def _recovery_code() -> str:
+        return f"{secrets.randbelow(10 ** RESET_CODE_DIGITS):0{RESET_CODE_DIGITS}d}"
+
+    def start_recovery_verification(self, username: str, session: str, address: str, expires: float) -> str:
+        with self._lock:
+            code = self._recovery_code()
+            digest = self._code_digest("verify", username, address, code)
+            self._recovery_pending[username] = (session, address, digest, expires, RESET_MAX_ATTEMPTS)
+            return code
+
+    def confirm_recovery_address(self, username: str, session: str, code: str) -> bool:
+        with self._lock:
+            pending = self._recovery_pending.get(username)
+            if (not pending or pending[0] != session or pending[3] <= time.monotonic()
+                    or self.validate_session(session) != username):
+                return False
+            _, address, digest, expires, tries = pending
+            if tries <= 1:
+                self._recovery_pending.pop(username, None)
+            else:
+                self._recovery_pending[username] = (session, address, digest, expires, tries - 1)
+            given = self._code_digest("verify", username, address, re.sub(r"[\s-]", "", code))
+            if not secrets.compare_digest(digest, given):
+                return False
+            self._factor_changing(username, session)
+            self._users["users"][username]["verified_recovery_address"] = address
+            write_json_atomic(AUTH_FILE, self._users)
+            return True
+
+    def remove_recovery_address(self, username: str, session: str) -> None:
+        with self._lock:
+            self._factor_changing(username, session)
+            self._users["users"][username].pop("verified_recovery_address", None)
+            write_json_atomic(AUTH_FILE, self._users)
+
     # Callers (routes/auth_routes.py) MUST return an identical response
     # whether create_password_reset returns a real code or None (unknown
     # user, or a request already outstanding) - the whole point of a
     # constant-shape response is that this method's return value never
     # leaks whether a username or email exists.
 
-    def create_password_reset(self, username: str) -> Optional[str]:
-        user = self._users["users"].get(username)
-        if not user:
-            return None
-        existing = self._resets.get(username)
-        if existing and existing["requested_at"] + RESET_REQUEST_COOLDOWN_SECONDS > time.time():
-            return None
-        code = f"{secrets.randbelow(1_000_000):06d}"
-        self._resets[username] = {
-            "code": code,
-            "requested_at": time.time(),
-            "expires_at": time.time() + RESET_CODE_TTL_SECONDS,
-            "attempts": 0,
-        }
-        write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
-        return code
+    def create_password_reset(self, username: str, entered_address: str) -> Optional[tuple[str, str]]:
+        with self._lock:
+            address = self.recovery_address(username)
+            if not address or address != entered_address:
+                return None
+            now = time.time()
+            existing = self._resets.get(username) or {}
+            if existing.get("requested_at", 0) + RESET_REQUEST_COOLDOWN_SECONDS > now:
+                return None
+            # Every code asked for in the last day, kept with the code (and after it is used or dropped).
+            asked = [t for t in existing.get("requests") or () if isinstance(t, (int, float)) and t > now - 24 * 3600]
+            if (len(asked) >= RESET_REQUESTS_PER_DAY
+                    or len([t for t in asked if t > now - 3600]) >= RESET_REQUESTS_PER_HOUR):
+                return None
+            code = self._recovery_code()
+            self._resets[username] = {
+                "digest": self._code_digest("reset", username, address, code),
+                "requested_at": now,
+                "expires_at": now + RESET_CODE_TTL_SECONDS,
+                "attempts": 0,
+                "requests": asked + [now],
+            }
+            write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
+            return address, code
+
+    def _retire_reset(self, username: str) -> None:
+        """The code is gone (used, expired or out of tries); the record of when codes were asked for stays for a
+        day, so the request limits hold."""
+        entry = self._resets.get(username) or {}
+        now = time.time()
+        asked = [t for t in entry.get("requests") or () if isinstance(t, (int, float)) and t > now - 24 * 3600]
+        if asked:
+            self._resets[username] = {"requested_at": entry.get("requested_at", 0), "requests": asked}
+        else:
+            self._resets.pop(username, None)
+        if entry:
+            write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
 
     def redeem_password_reset(self, username: str, code: str, new_password: str) -> bool:
-        entry = self._resets.get(username)
-        if not entry:
-            return False
-        if entry["expires_at"] < time.time():
-            del self._resets[username]
-            write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
-            return False
-        entry["attempts"] = entry.get("attempts", 0) + 1
-        # Checked and persisted before the compare so a script hammering
-        # guesses burns its budget even if it never sends the right code -
-        # a 6-digit space is only ~1e6, worth capping hard.
-        if entry["attempts"] > RESET_MAX_ATTEMPTS:
-            del self._resets[username]
-            write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
-            return False
-        if not secrets.compare_digest(entry["code"], code.strip()):
-            write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
-            return False
-        self.change_password(username, new_password)
-        del self._resets[username]
-        write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
-        # A password reset is exactly the moment to assume the account may
-        # have been compromised or the old password forgotten under
-        # duress - drop every existing session so a stale/leaked cookie
-        # elsewhere stops working immediately rather than outliving the
-        # password it was issued under.
-        self._drop([t for t, s in self._sessions.items() if s.get("username") == username])
-        return True
+        self._password_bytes(new_password)
+        with self._lock:
+            address = self.recovery_address(username)
+            entry = self._resets.get(username)
+            if not address or not entry or not entry.get("digest"):
+                return False
+            if entry["expires_at"] < time.time() or entry.get("attempts", 0) >= RESET_MAX_ATTEMPTS:
+                self._retire_reset(username)
+                return False
+            # Spaces and dashes are ignored, so a code copied in groups still matches.
+            given = self._code_digest("reset", username, address, re.sub(r"[\s-]", "", code))
+            if not secrets.compare_digest(entry["digest"], given):
+                entry["attempts"] = entry.get("attempts", 0) + 1
+                write_json_atomic(PASSWORD_RESETS_FILE, self._resets)
+                return False
+            self.change_password(username, new_password)
+            return True
 
 
 auth_manager = AuthManager()

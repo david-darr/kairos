@@ -34,13 +34,13 @@ def videos_dir() -> str:
 
 
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
-KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story")
+KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "shot", "world")
 CAMERAS = ("still", "push", "pull", "pan", "shake")
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")   # cinematic: the score in core/video_sound.py
 ASSET = re.compile(r"assets/[a-f0-9]{64}\.(?:png|jpg|gif|webp)")
 FIELDS = {"id", "title", "look", "bpm", "fps", "aspects", "beats", "music", "narration", "cast", "palette", "style_pack", "chapters",
-          "renderer", "tracks"}
+          "renderer", "tracks", "style_preset"}
 # Sound files the person uploads for audio clips (Content Studio Editor step 3): decoded once by FFmpeg into 48 kHz
 # stereo WAV, named by that WAV's hash, so mixing needs no decoder and the same file always mixes the same.
 AUDIO_ASSET = re.compile(r"assets/[a-f0-9]{64}\.wav")
@@ -71,7 +71,7 @@ STORY_GAP_RANGE, STORY_HOLD_RANGE = (.1, 1.6), (.4, 4.0)
 FPS_CHOICES = (30, 60)
 # Caption styles (step 7): the whole line, or the line with the word being said lit (highlight) or on a box (box). The
 # word styles use word times aligned from the narration (core/video_align.py); a line without them keeps line captions.
-CAPTION_STYLES = ("line", "highlight", "box")
+CAPTION_STYLES = ("line", "highlight", "box", "punch")
 SAY_LIMIT, CLAUSE_LIMIT = 400, 100
 DEFAULT_VOICE = "af_heart"
 VOICE_ID = re.compile(r"[a-z]{2}_[a-z0-9]{1,30}")
@@ -111,6 +111,10 @@ def validate(project: dict) -> dict:
         _error(key, "unknown project field.")
     if not isinstance(p.get("id"), str) or not re.fullmatch(r"[a-f0-9]{12}", p["id"]):
         _error("id", "use the video's 12 hexadecimal character id.")
+    if "style_preset" in p:
+        from core.style_packs import SCENE_PRESETS
+        if not isinstance(p["style_preset"], str) or p["style_preset"] not in SCENE_PRESETS or p.get("style_pack"):
+            _error("style_preset", "choose one built-in scene preset on its own.")
     _text(p.get("title"), "title", 120, True)
     _text(p.get("look"), "look", 60, True)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,59}", p["look"]):
@@ -135,7 +139,8 @@ def validate(project: dict) -> dict:
         _error("beats", f"give 1 to {most} beats.")
     ids = set()
     allowed = {"id", "kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment",
-               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold"}
+               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "sound", "shot",
+               "world"}
     for i, b in enumerate(beats):
         path = f"beats[{i}]"
         if not isinstance(b, dict):
@@ -158,8 +163,8 @@ def validate(project: dict) -> dict:
         if "say" in b:
             _say(b["say"], path + ".say")
             b.setdefault("bars", 1)   # a narrated beat lasts as long as its line; bars only matter without one
-        elif b.get("kind") == "story":
-            b.setdefault("bars", 1)   # a story shot without a line lasts its hold
+        elif b.get("kind") in ("story", "shot"):
+            b.setdefault("bars", 1)   # a story shot without a line lasts its hold, a film shot its own seconds
         _number(b.get("bars"), path + ".bars", .5, 8)
         if b["bars"] * 2 != int(b["bars"] * 2):
             _error(path + ".bars", "use half-bar steps (0.5, 1, 1.5...).")
@@ -193,6 +198,18 @@ def validate(project: dict) -> dict:
             _voxel(b.get("voxel"), path + ".voxel")
         elif "voxel" in b:
             _error(path + ".voxel", "only a voxel beat (Pack C, blocky world) has a voxel; set kind to voxel or remove it.")
+        if "sound" in b:
+            _sound(b, path + ".sound")
+        if b["kind"] == "shot":
+            _shot(b.get("shot"), path + ".shot")
+        elif "shot" in b:
+            _error(path + ".shot", "only a shot beat (the Cinematic film pack) has a shot; set kind to shot or remove it.")
+        if b["kind"] == "world":
+            # The 2.5D World pack (core/video_world.py): role figures in a 3D set, a moving camera, word-timed actions.
+            from core import video_world
+            video_world.validate_world(b.get("world"), path + ".world", b.get("say"))
+        elif "world" in b:
+            _error(path + ".world", "only a world beat (the 2.5D World pack) has a world; set kind to world or remove it.")
         if b["kind"] == "story":
             _story_beat(b, path)
         else:
@@ -214,10 +231,16 @@ def validate(project: dict) -> dict:
             p.pop("renderer")
         elif p["renderer"] not in RENDERERS_3D:
             _error("renderer", "choose threejs (built in) or blender (only when Blender is installed); it draws the 3D stage beats.")
+        elif p["renderer"] == "blender" and any(b["kind"] == "shot" for b in beats):
+            _error("renderer", "a video with film shots (kind shot) renders with three.js: the Blender Cycles route for film shots is "
+                               "designed but not built yet. Leave renderer out or use threejs.")
         elif p["renderer"] == "blender" and any(b["kind"] in ("voxel", "story") for b in beats):
             _error("renderer", "a video with blocky world beats (voxel, pastel or classic) or a Story Short renders with three.js only: "
                                "Blender is not built for Pack C (its pixel faces change every frame, and a Story Short draws two pictures "
                                "a frame and grades its flashbacks). Leave renderer out or use threejs.")
+        elif p["renderer"] == "blender" and any(b["kind"] == "world" for b in beats):
+            _error("renderer", "a video with world beats (the 2.5D World pack) renders with three.js only: its characters are "
+                               "flat drawings redrawn every frame. Leave renderer out or use threejs.")
     # Tracks and clips over the beats (core/video_tracks.py); a video without them is unchanged.
     from core import video_tracks
     from core import video_media
@@ -250,6 +273,45 @@ def validate(project: dict) -> dict:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music.get("volume"), "music.volume", 0, 1)
     return p
+
+
+def _sound(b, path):
+    """A beat's sound design (core/video_sound.py), all optional: the ambience bed under the shot and its level, hits at
+    times in the shot, whether the score builds to this shot's start (mark), and the sound of the cut to the next shot
+    when it should differ from the picture's transition. A beat without `sound` is untouched."""
+    from core import video_sound
+    v = b["sound"]
+    if b.get("kind") == "story":
+        _error(path, "a story beat's sounds go in story.sfx; remove sound.")
+    if not isinstance(v, dict):
+        _error(path, "give ambience, level, events, mark or transition.")
+    for key in sorted(v.keys() - {"ambience", "level", "events", "mark", "transition"}):
+        _error(f"{path}.{key}", "unknown sound field; use ambience, level, events, mark or transition.")
+    v.setdefault("ambience", "none")
+    if v["ambience"] not in video_sound.AMBIENCES:
+        _error(path + ".ambience", "choose " + ", ".join(video_sound.AMBIENCES) + ".")
+    v.setdefault("level", .5)
+    _number(v["level"], path + ".level", 0, 1)
+    events = v.setdefault("events", [])
+    if not isinstance(events, list) or len(events) > video_sound.MAX_EVENTS:
+        _error(path + ".events", f"give at most {video_sound.MAX_EVENTS} events, each {{t, kind, level}}.")
+    for j, e in enumerate(events):
+        where = f"{path}.events[{j}]"
+        if not isinstance(e, dict) or e.keys() - {"t", "kind", "level"}:
+            _error(where, "give {t, kind, level}: the seconds into the shot the sound hits, what it is, and how loud (0 to 1).")
+        if e.get("kind") not in video_sound.EVENT_KINDS:
+            _error(where + ".kind", "choose " + ", ".join(video_sound.EVENT_KINDS) + ".")
+        e.setdefault("t", 0)
+        _number(e["t"], where + ".t", 0, 120)
+        e.setdefault("level", .7)
+        _number(e["level"], where + ".level", 0, 1)
+    if "mark" in v:
+        if not isinstance(v["mark"], bool):
+            _error(path + ".mark", "use true or false.")
+        if not v["mark"]:
+            v.pop("mark")
+    if "transition" in v and v["transition"] not in video_sound.TRANSITION_SOUNDS:
+        _error(path + ".transition", "choose " + ", ".join(video_sound.TRANSITION_SOUNDS) + ".")
 
 
 def _scene(value, path):
@@ -482,6 +544,114 @@ def _voxel(value, path):
     _shot_labels(value, path)
 
 
+def _hex(value, path):
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        _error(path, "give a colour as #rrggbb.")
+
+
+def _shot(value, path):
+    """A film shot (the Cinematic film pack; static/motion/film.js is the same schema in the player, film3d.js draws it):
+    seconds, a built-in environment, an optional subject, a keyframed camera path of 2 to 4 keys (position, look-at, lens
+    in mm, focus distance in metres, f-stop, each with an ease), a lighting preset, the air (mist, fog, rain, snow, dust as
+    amounts from 0 to 1), the grade (tone curve, exposure, grain, bloom with a hard cap, vignette) and how it hands to the
+    next beat. Distances are metres in every environment. Whatever is left out takes the environment's own default."""
+    from core import style_packs as sp
+    if not isinstance(value, dict):
+        _error(path, "give seconds, environment, subject, camera, lighting, atmosphere, grade and into_next.")
+    known = {"seconds", "environment", "seed", "tint", "subject", "camera", "lighting", "atmosphere", "grade", "into_next", "into_seconds", "text_at"}
+    for key in sorted(value.keys() - known):
+        _error(f"{path}.{key}", "unknown shot field; use " + ", ".join(sorted(known)) + ".")
+    value.setdefault("seconds", 4)
+    _number(value["seconds"], path + ".seconds", *sp.FILM_SECONDS)
+    value.setdefault("environment", "mist")
+    if value["environment"] not in sp.FILM_ENVIRONMENTS:
+        _error(path + ".environment", "choose " + ", ".join(sp.FILM_ENVIRONMENTS) + ".")
+    value.setdefault("seed", 0)
+    if isinstance(value["seed"], bool) or not isinstance(value["seed"], int) or not 0 <= value["seed"] <= 999:
+        _error(path + ".seed", "give a whole number from 0 to 999; it varies the environment.")
+    if "tint" in value:
+        _hex(value["tint"], path + ".tint")
+    if "subject" in value:
+        subject = value["subject"]
+        if not isinstance(subject, dict):
+            _error(path + ".subject", "give {kind, color, scale}.")
+        for key in sorted(subject.keys() - {"kind", "color", "scale"}):
+            _error(f"{path}.subject.{key}", "unknown subject field; use kind, color or scale.")
+        if subject.get("kind") not in sp.FILM_SUBJECTS:
+            _error(path + ".subject.kind", "choose " + ", ".join(sp.FILM_SUBJECTS) + ".")
+        if "color" in subject:
+            _hex(subject["color"], path + ".subject.color")
+        subject.setdefault("scale", 1)
+        _number(subject["scale"], path + ".subject.scale", *sp.FILM_SUBJECT_SCALE)
+    if "camera" in value:
+        keys = value["camera"]
+        low, high = sp.FILM_CAMERA_KEYS
+        if not isinstance(keys, list) or not low <= len(keys) <= high:
+            _error(path + ".camera", f"give {low} to {high} camera keys, each {{at, pos, look, lens, focus, fstop, ease}}; "
+                                     "leave camera out for the environment's own move.")
+        last = -1.
+        for i, key in enumerate(keys):
+            where = f"{path}.camera[{i}]"
+            if not isinstance(key, dict):
+                _error(where, "give {at, pos, look, lens, focus, fstop, ease}.")
+            for name in sorted(key.keys() - {"at", "pos", "look", "lens", "focus", "fstop", "ease"}):
+                _error(f"{where}.{name}", "unknown camera key field; use at, pos, look, lens, focus, fstop or ease.")
+            key.setdefault("at", round(i / (len(keys) - 1), 4))
+            _number(key["at"], where + ".at", 0, 1)
+            if key["at"] <= last:
+                _error(where + ".at", "camera keys go in order: each at (0 to 1 along the shot) is later than the one before.")
+            last = key["at"]
+            for name in ("pos", "look"):
+                point = key.get(name)
+                if not isinstance(point, list) or len(point) != 3:
+                    _error(f"{where}.{name}", "give [x, y, z] in metres (y is up; the default camera looks along -z).")
+                for j, n in enumerate(point):
+                    _number(n, f"{where}.{name}[{j}]", -sp.FILM_REACH, sp.FILM_REACH)
+            if key["pos"] == key["look"]:
+                _error(where + ".look", "the camera cannot look at the point it stands on.")
+            key.setdefault("lens", 35)
+            _number(key["lens"], where + ".lens", *sp.FILM_LENS)
+            if "focus" in key:
+                _number(key["focus"], where + ".focus", *sp.FILM_FOCUS)
+            key.setdefault("fstop", 4)
+            _number(key["fstop"], where + ".fstop", *sp.FILM_FSTOP)
+            key.setdefault("ease", "linear")
+            if key["ease"] not in sp.FILM_EASES:
+                _error(where + ".ease", "choose " + ", ".join(sp.FILM_EASES) + ".")
+        if keys[0]["at"] != 0 or keys[-1]["at"] != 1:
+            _error(path + ".camera", "the first camera key is at 0 and the last at 1.")
+    value.setdefault("lighting", "natural")
+    if value["lighting"] not in sp.FILM_LIGHTING:
+        _error(path + ".lighting", "choose " + ", ".join(sp.FILM_LIGHTING) + ".")
+    if "atmosphere" in value:
+        air = value["atmosphere"]
+        if not isinstance(air, dict):
+            _error(path + ".atmosphere", "give amounts from 0 to 1 for any of " + ", ".join(sp.FILM_ATMOSPHERE) + ".")
+        for key in sorted(air.keys() - set(sp.FILM_ATMOSPHERE)):
+            _error(f"{path}.atmosphere.{key}", "unknown kind of air; use " + ", ".join(sp.FILM_ATMOSPHERE) + ".")
+        for key, amount in air.items():
+            _number(amount, f"{path}.atmosphere.{key}", 0, 1)
+    if "grade" in value:
+        grade = value["grade"]
+        if not isinstance(grade, dict):
+            _error(path + ".grade", "give tone, exposure, grain, bloom and vignette.")
+        for key in sorted(grade.keys() - {"tone", "exposure", "grain", "bloom", "vignette"}):
+            _error(f"{path}.grade.{key}", "unknown grade field; use tone, exposure, grain, bloom or vignette.")
+        if "tone" in grade and grade["tone"] not in sp.FILM_TONES:
+            _error(path + ".grade.tone", "choose " + ", ".join(sp.FILM_TONES) + ".")
+        for key, (low, high) in (("exposure", sp.FILM_EXPOSURE), ("grain", (0, sp.FILM_GRAIN_MAX)), ("bloom", (0, sp.FILM_BLOOM_MAX)),
+                                 ("vignette", (0, sp.FILM_VIGNETTE_MAX))):
+            if key in grade:
+                _number(grade[key], f"{path}.grade.{key}", low, high)
+    value.setdefault("into_next", "cut")
+    if value["into_next"] not in sp.FILM_INTO:
+        _error(path + ".into_next", "choose " + ", ".join(sp.FILM_INTO) + ".")
+    if "into_seconds" in value:
+        _number(value["into_seconds"], path + ".into_seconds", *sp.FILM_INTO_SECONDS)
+    if "text_at" in value:
+        _number(value["text_at"], path + ".text_at", 0, sp.FILM_SECONDS[1])
+
+
 def _ref(value, path, say, most=60):
     """A moment in a story shot: {word: n} (the n-th word of its line) or {t: seconds into the shot}."""
     if not isinstance(value, dict) or not value or not value.keys() <= {"word", "t", "after"} or ("word" in value) == ("t" in value)             or ("after" in value and "word" not in value):
@@ -656,17 +826,17 @@ def _face(value, path, count):
 
 
 def _cast(p, beats):
-    """The project's cast pins each character to one version; every scene uses only cast members. A draft can be
-    cast while its sheet waits for the person, but a video renders only approved versions (core/video_render.py)."""
+    """Validate project designs and library pins before linking them to the scenes that use them."""
     from core import character_store, style_packs
     scenes = [b for b in beats if b["kind"] == "scene"]
     cast = p.get("cast", [])
     if not isinstance(cast, list) or len(cast) > MAX_CAST:
         _error("cast", f"give at most {MAX_CAST} characters, each {{character, version}}.")
     pinned = set()
+    forms = {}
     for i, entry in enumerate(cast):
-        if not isinstance(entry, dict) or set(entry) != {"character", "version"}:
-            _error(f"cast[{i}]", "give {character, version}.")
+        if not isinstance(entry, dict) or set(entry) not in ({"character", "version"}, {"character", "version", "design"}):
+            _error(f"cast[{i}]", "give {character, version} for a library character or include its project design.")
         if not isinstance(entry["character"], str) or not re.fullmatch(r"[a-f0-9]{12}", entry["character"]):
             _error(f"cast[{i}].character", "use a character id from character_list.")
         if entry["character"] in pinned:
@@ -675,21 +845,17 @@ def _cast(p, beats):
         if isinstance(entry["version"], bool) or not isinstance(entry["version"], int) or entry["version"] < 1:
             _error(f"cast[{i}].version", "use a version number of that character.")
         try:
-            character_store.version_of(character_store.get(entry["character"]), entry["version"])
-        except LookupError as error:
-            _error(f"cast[{i}]", str(error).strip("'") + " Use character_list for ids and versions.")
-    forms = {}
-    for entry in cast:
-        try:
-            forms[entry["character"]] = character_store.form_of(character_store.spec(entry["character"], entry["version"]))
-        except LookupError:
-            forms[entry["character"]] = "2d"
+            if "design" in entry:
+                entry["design"] = character_store.validate(entry["design"])
+            forms[entry["character"]] = character_store.form_of(character_store.cast_spec(entry))
+        except (LookupError, ValueError) as error:
+            _error(f"cast[{i}]", str(error).strip("'"))
     for i, b in enumerate(beats):
         for j, member in enumerate(b["scene"]["cast"] if b["kind"] == "scene" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].scene.cast[{j}].character", "add this character to the project's cast with its version first.")
             if forms.get(member["character"]) in ("3d", "voxel"):
-                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character in a scene.")
+                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character or a role figure in a scene.")
         for j, member in enumerate(b["stage"]["cast"] if b["kind"] == "stage" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].stage.cast[{j}].character", "add this character to the project's cast with its version first.")
@@ -702,6 +868,11 @@ def _cast(p, beats):
             if forms.get(member["character"]) != ("block" if classic else "voxel"):
                 _error(f"beats[{i}].voxel.cast[{j}].character", "a classic-look voxel beat casts classic block characters (form block, such as Rook)."
                        if classic else "a voxel beat casts blocky characters (make one with form voxel, such as Pip Block).")
+        for j, member in enumerate(b["world"]["cast"] if b["kind"] == "world" else []):
+            if member["character"] not in pinned:
+                _error(f"beats[{i}].world.cast[{j}].character", "add this character to the project's cast with its version first.")
+            if forms.get(member["character"]) in ("3d", "voxel", "block"):
+                _error(f"beats[{i}].world.cast[{j}].character", "a world beat casts drawn characters (a role figure or a 2D character), drawn as ink-outlined cards in the 3D set.")
         for j, member in enumerate(b["story"]["cast"] if b["kind"] == "story" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].story.cast[{j}].character", "add this character to the project's cast with its version first.")
@@ -836,8 +1007,8 @@ def _narration(value):
     value = {"voice": DEFAULT_VOICE, "captions": True} if value is None else value
     if not isinstance(value, dict):
         _error("narration", "give voice and captions.")
-    for key in value.keys() - {"voice", "captions", "caption_style"}:
-        _error("narration." + key, "unknown narration field; use voice, captions or caption_style.")
+    for key in value.keys() - {"voice", "captions", "caption_style", "speed"}:
+        _error("narration." + key, "unknown narration field; use voice, captions, caption_style or speed.")
     out = {"voice": value.get("voice", DEFAULT_VOICE), "captions": value.get("captions", True)}
     if not isinstance(out["voice"], str) or not VOICE_ID.fullmatch(out["voice"]):
         _error("narration.voice", "use a Kokoro voice id such as af_heart or bm_george.")
@@ -845,9 +1016,18 @@ def _narration(value):
         _error("narration.captions", "use true or false.")
     style = value.get("caption_style", "line")
     if style not in CAPTION_STYLES:
-        _error("narration.caption_style", "choose line, highlight (the word being said in the accent colour) or box (on an accent box).")
+        _error("narration.caption_style", "choose line, highlight (the word being said in the accent colour), box (on an accent box) "
+                                          "or punch (one or two bold outlined words at a time, on the word).")
     if style != "line":
         out["caption_style"] = style     # the line style is the default and is not stored, so older videos stay as they were
+    # The narrator's Kokoro speed (a style pack's voice speed, Reference Video Styles); 1 is the default and is not stored.
+    speed = value.get("speed", 1)
+    from core import character_store
+    low, high = character_store.VOICE_SPEED
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not low <= speed <= high:
+        _error("narration.speed", f"give the narrator's speed from {low} to {high} (1 is Kokoro's own pace).")
+    if round(float(speed), 3) != 1:
+        out["speed"] = round(float(speed), 3)
     return out
 
 
@@ -868,15 +1048,15 @@ def beat_voice(project, beat) -> dict:
     narrator = (project.get("narration") or {}).get("voice", DEFAULT_VOICE)
     if beat.get("kind") == "story" and beat.get("speaker"):
         from core import character_store
-        version = next((c["version"] for c in project.get("cast") or [] if c["character"] == beat["speaker"]), None)
+        entry = next((c for c in project.get("cast") or [] if c["character"] == beat["speaker"]), None)
         try:
-            spec = character_store.spec(beat["speaker"], version) if version else None
+            spec = character_store.cast_spec(entry) if entry else None
         except LookupError:
             spec = None
         voice = (spec or {}).get("voice")
         if voice:
             return {"id": voice["id"], "speed": voice.get("speed", 1.), "pitch": voice.get("pitch", 0.)}
-    return {"id": narrator, "speed": 1., "pitch": 0.}
+    return {"id": narrator, "speed": float((project.get("narration") or {}).get("speed", 1.)), "pitch": 0.}
 
 
 def lead_of(beat) -> float:
@@ -900,6 +1080,8 @@ def _timing(b, narration, path, voice=None):
         b.pop("spoken", None)
         if b["kind"] == "story":
             b["seconds"] = math.ceil(b["hold"] * 30 - 1e-6) / 30
+        elif b["kind"] == "shot":
+            b["seconds"] = math.ceil(b["shot"]["seconds"] * 30 - 1e-6) / 30    # a film shot lasts its own seconds, on a frame
         return
     LEAD = lead_of(b)
     spoken = b.get("spoken")
@@ -934,7 +1116,10 @@ def _timing(b, narration, path, voice=None):
             _error(path + ".spoken", "leave spoken to the narration step (video_narrate); it is measured, not written.")
         if spoken["key"] != speech_key(voice_key(voice) if voice else narration["voice"], b["say"]):
             b.pop("spoken")       # the line or the voice changed: the next narration pass measures it again
-    speech = b["spoken"]["seconds"] if "spoken" in b else estimate(b["say"])
+    # Before it is spoken, a narrated line's length is estimated at the narrator's speed (a pack's narrator may speak
+    # faster); a story line keeps the estimate it always had.
+    pace = 1. if b["kind"] == "story" else float((voice or {}).get("speed", 1) or 1)
+    speech = b["spoken"]["seconds"] if "spoken" in b else estimate(b["say"]) / pace
     if b["kind"] == "story":
         b["seconds"] = math.ceil((LEAD + speech + b["gap"]) * 30 - 1e-6) / 30
         return
@@ -1007,7 +1192,24 @@ def videos_for_chat(key):
 
 
 def create(title, *, look, beats, owner, chat_key_=None, **options):
-    p = validate({"id": secrets.token_hex(6), "title": title, "look": look, "beats": beats, **options})
+    from core import content_lock
+    with content_lock.held():          # its cast and style are checked and written where a delete sees them
+        return _create(title, look, beats, owner, chat_key_, options)
+
+
+def _create(title, look, beats, owner, chat_key_, options):
+    from core.style_packs import SCENE_PRESETS
+
+    video_id = secrets.token_hex(6)
+    cast = options.get("cast")
+    preset = options.get("style_preset")
+    if isinstance(preset, str) and preset in SCENE_PRESETS:
+        from core.video_illustrated import episode_cast
+        beats, cast = episode_cast(video_id, title, beats, cast, preset=preset)
+        options["cast"] = cast
+    if isinstance(cast, list) and any(isinstance(entry, dict) and "design" in entry for entry in cast):
+        beats, options["cast"] = _new_cast(beats, cast)
+    p = validate({"id": video_id, "title": title, "look": look, "beats": beats, **options})
     p.update(owner=owner, chat_ids=[chat_key_] if chat_key_ else [], visible_to=[], version=1,
              created=time.time(), updated=time.time())
     folder = _folder(p["id"])
@@ -1018,9 +1220,64 @@ def create(title, *, look, beats, owner, chat_key_=None, **options):
     return p
 
 
-def save(video_id, project):
-    with _lock("video:" + video_id):
+def _new_cast(beats, cast):
+    """Give each episode role an id and a validated design that lives in the video history."""
+    from core import character_store
+
+    if len(cast) > MAX_CAST:
+        _error("cast", f"give at most {MAX_CAST} characters.")
+    local = {}
+    cast = copy.deepcopy(cast)
+    for i, entry in enumerate(cast):
+        if not isinstance(entry, dict) or "design" not in entry:
+            continue
+        alias, design = entry.get("character"), entry["design"]
+        where = f"cast[{i}]"
+        if (set(entry) != {"character", "design"} or not isinstance(alias, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", alias) or re.fullmatch(r"[a-f0-9]{12}", alias)
+                or alias in local):
+            _error(where, "give a unique role key such as messenger, and its design.")
+        if not isinstance(design, dict) or not design.get("name"):
+            _error(where + ".design", "give a character design with an original name.")
+        # A design is a role figure unless it names another form; flat people are retired (a request for one is made as
+        # its role figure, character_store.starter_for).
+        form, family = design.pop("form", "role"), design.pop("family", "round")
+        if form not in character_store.FORMS or family not in character_store.FAMILIES:
+            _error(where + ".design", "choose a supported form and family.")
+        try:
+            spec = character_store.starter_for(form, family, **design)
+        except ValueError as error:
+            _error(where + ".design", str(error))
+        local[alias] = secrets.token_hex(6)
+        entry.update(character=local[alias], version=1, design=spec)
+
+    beats = copy.deepcopy(beats)
+    for beat in beats if isinstance(beats, list) else []:
+        if not isinstance(beat, dict):
+            continue
+        kind = beat.get("kind")
+        if kind not in ("scene", "stage", "voxel", "story"):
+            continue
+        speaker = beat.get("speaker")
+        if kind == "story" and isinstance(speaker, str) and speaker in local:
+            beat["speaker"] = local[speaker]
+        scene = beat.get(kind)
+        members = scene.get("cast") if isinstance(scene, dict) else None
+        for member in members if isinstance(members, list) else []:
+            alias = member.get("character") if isinstance(member, dict) else None
+            if isinstance(alias, str) and alias in local:
+                member["character"] = local[alias]
+    return beats, cast
+
+
+def save(video_id, project, expected_version=None):
+    """Save a new revision. The video's own lock, then the account's content lock (core/content_lock.py), so its cast
+    and style are checked and written where a delete sees them. expected_version: refuse when the video changed since."""
+    from core import content_lock
+    with _lock("video:" + video_id), content_lock.held():
         old = get(video_id)
+        if expected_version is not None and old["version"] != expected_version:
+            raise ValueError(f"The video changed since it was read (version {old['version']}, not {expected_version}). Try again.")
         p = validate(project)
         if p["id"] != video_id:
             _error("id", "a saved video's id cannot change.")
@@ -1029,9 +1286,40 @@ def save(video_id, project):
         folder = _folder(video_id)
         write_json_atomic(str(folder / "history" / f"{p['version']}.json"), p)
         write_json_atomic(str(folder / "project.json"), p)
+        pinned = _pinned_versions(video_id)
         for path in sorted((folder / "history").glob("*.json"), key=lambda x: int(x.stem))[:-30]:
-            path.unlink()
+            if int(path.stem) not in pinned:      # a revision a queued or running render plays is kept until it ends
+                path.unlink()
         return p
+
+
+def _pinned_versions(video_id) -> set:
+    """The revisions of this video kept out of the 30-version trim: the ones a queued or running render plays (its
+    player reads them from history), and the ones kept for good (keep())."""
+    out = {int(v) for v in kept(video_id)}
+    try:
+        from core import video_render
+        return out | {int(j["version"]) for j in video_render.live_jobs() if j.get("video_id") == video_id}
+    except Exception:
+        return out
+
+
+def kept(video_id) -> dict:
+    """{version: why} for the revisions kept for good (beside history, not in it)."""
+    data = read_json(str(_folder(video_id) / "kept.json"), {})
+    return {int(k): str(v) for k, v in data.items() if str(k).isdigit()} if isinstance(data, dict) else {}
+
+
+def keep(video_id, version, why):
+    """Keep one revision in History for good, outside the 30-version trim. The look-and-fix loop keeps the person's own
+    version it starts from, so its passes can never push that version out."""
+    with _lock("video:" + video_id):
+        get(video_id)
+        if not (_folder(video_id) / "history" / f"{int(version)}.json").is_file():
+            raise LookupError("That video version is no longer in history.")
+        data = {str(k): v for k, v in kept(video_id).items()}
+        data.setdefault(str(int(version)), why)
+        write_json_atomic(str(_folder(video_id) / "kept.json"), data)
 
 
 def history(video_id):
@@ -1057,6 +1345,18 @@ def link_chat(video_id, key):
         p["chat_ids"] = list(dict.fromkeys(p["chat_ids"] + [key]))[-20:]
         write_json_atomic(str(_folder(video_id) / "project.json"), p)
         return p
+
+
+def mark_rendered(video_id, version, file):
+    """Record that a finished render file shows this revision (core/content_trash.py judges the latest revision by it)."""
+    with _lock("video:" + video_id):
+        path = _folder(video_id) / "renders" / "rendered.json"
+        data = read_json(str(path), None)
+        data = data if isinstance(data, dict) and isinstance(data.get("versions"), dict) else {"versions": {}}
+        files = [f for f in data["versions"].get(str(int(version)), []) if isinstance(f, str)]
+        data["versions"][str(int(version))] = list(dict.fromkeys(files + [str(file)]))[-20:]
+        data["versions"] = dict(list(data["versions"].items())[-60:])
+        write_json_atomic(str(path), data)
 
 
 def delete(video_id):

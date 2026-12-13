@@ -1,8 +1,10 @@
-import { dateOnly, eventColor, itemsOnDay, googleCalendars, eventDialog, weekGrid, deleteCalendarEvent } from '../googleCalendar.js';
+import { dateOnly, eventColor, itemsOnDay, itemsByDay, googleCalendars, eventDialog, weekGrid, deleteCalendarEvent } from '../googleCalendar.js';
 import { api, el, iconButton, openPanelDialog } from "../api.js";
 import { ICONS } from "../icons.js";
 import { segmented } from '../kairosParts.js';
 import { workspaceEmpty } from '../workspaceParts.js';
+import { weekColumn, weekStart, WEEKDAY_NAMES } from '../calendarWeek.js';
+import { motionMs, motionCurve } from '../motionTokens.js';
 
 // Real visual monthly grid, resized to leave room for a day-detail panel
 // (David's ask, 2026-08-31) that lists every event/note for whichever day
@@ -18,7 +20,8 @@ import { workspaceEmpty } from '../workspaceParts.js';
 // a `completed` field — see services/calendar_service.py — and it survives
 // a CalDAV/iCal re-sync via the feed's own UID).
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// Weeks run Sunday to Saturday (David, 2026-11-17); calendarWeek.js holds the rule the New chat card shares.
+const WEEKDAYS = WEEKDAY_NAMES;
 
 // Real bug found live (David: synced Canvas iCal items "displayed a day
 // early"). All-day items store a bare "YYYY-MM-DD" string (no time/offset —
@@ -44,7 +47,7 @@ viewMonth.setDate(1);
 viewMonth.setHours(0, 0, 0, 0);
 
 const phoneCalendar = () => window.matchMedia('(max-width: 768px)').matches;
-const weekOffset = date => ((date.getDay() + 6) % 7);
+const weekOffset = weekColumn;
 
 const hiddenSources = new Set();
 let selectedDayKey = null;
@@ -55,8 +58,13 @@ let viewWeek = new Date();
 viewWeek.setHours(0, 0, 0, 0);
 viewWeek.setDate(viewWeek.getDate() - weekOffset(viewWeek));
 
-export async function render(container) {
+export async function render(container, tab, options = {}) {
   container.innerHTML = "";
+  // A day card or link (the New chat Calendar card) opens the month on that day.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(options.day || '')) {
+    const [y, m, d] = options.day.split('-').map(Number);
+    viewDay = new Date(y, m - 1, d); viewMonth = new Date(y, m - 1, 1); viewWeek = weekStart(viewDay); viewMode = 'month';
+  }
   container.classList.add("cal-layout");
   selectedDayKey = viewDay.toDateString();
 
@@ -176,7 +184,6 @@ export async function render(container) {
     viewDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     viewMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     viewWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - weekOffset(today));
-    createBar._dateInput.value = dateOnly(today);
     selectedDayKey = today.toDateString();
     renderGrid(monthLabel, grid, createBar, dayPanel);
   };
@@ -207,10 +214,9 @@ export async function render(container) {
 
 function buildCreateBar() {
   const bar = el('div', { class: 'cal-create-bar' });
-  bar._dateInput = el('input', { type: 'date', value: dateOnly(new Date()) });
   bar._calendars = [];
   bar.append(el('button', { type: 'button', class: 'btn primary', text: (phoneCalendar() ? '+' : 'New event'), onclick: () => {
-    const day = new Date(`${bar._dateInput.value}T00:00:00`);
+    const day = selectedDayKey ? new Date(selectedDayKey) : new Date();
     eventDialog(bar._calendars, bar._refresh, null, day, bar._owner);
   } }));
   return bar;
@@ -239,7 +245,6 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
 
   const gridEnd = new Date(gridStart);
   gridEnd.setDate(gridEnd.getDate() + (mode === 'day' ? 1 : mode === 'week' ? 7 : 42));
-  if (mode === 'day') createBar._dateInput.value = dateOnly(gridStart);
 
   const items = (await api(`/api/calendar/events?start=${encodeURIComponent(gridStart.toISOString())}&end=${encodeURIComponent(gridEnd.toISOString())}`)).filter(item => !hiddenSources.has(item.source));
 
@@ -255,8 +260,7 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
   grid.parentElement.dataset.calendarRange = mode;
   if (createBar._calendarStore && !createBar._calendarStore._inDialog) createBar._calendarStore.hidden = true;
   if (createBar._phoneDays) {
-    const monday = new Date(viewDay);
-    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const monday = weekStart(viewDay);  // the week's first day: Sunday
     createBar._phoneDays.replaceChildren(...Array.from({ length: 7 }, (_, i) => {
       const date = new Date(monday); date.setDate(date.getDate() + i);
       return el('button', { type: 'button', 'aria-label': date.toDateString(), 'aria-current': dateOnly(date) === dateOnly(new Date()) ? 'date' : 'false', 'aria-pressed': String(dateOnly(date) === dateOnly(viewDay)), onclick: () => {
@@ -270,7 +274,7 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     monthLabel.textContent = mode === 'day' ? gridStart.toLocaleDateString(undefined, phoneCalendar() ? { month: 'long', year: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
       : `${gridStart.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} \u2013 ${last.toLocaleDateString(undefined, { ...(last.getMonth() !== gridStart.getMonth() ? { month: 'short' } : {}), day: 'numeric', ...(!phoneCalendar() ? { year: 'numeric' } : {}) })}`;
     weekGrid(grid, gridStart, items, (date, dayItems) => {
-      selectedDayKey = date.toDateString(); createBar._dateInput.value = dateOnly(date);
+      selectedDayKey = date.toDateString();
       viewDay = new Date(date);
       renderDayPanel(dayPanel, date, dayItems, refresh);
     }, (item, date, dayItems) => {
@@ -295,13 +299,15 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     return;
   }
   grid.parentElement.querySelector('.cal-legend')?.remove();
-  for (const wd of [...WEEKDAYS.slice(1), WEEKDAYS[0]]) grid.appendChild(el('div', { class: 'cal-weekday', text: phoneCalendar() ? wd[0] : wd }));
+  for (const wd of WEEKDAYS) grid.appendChild(el('div', { class: 'cal-weekday', text: phoneCalendar() ? wd[0] : wd }));
   const cursor = new Date(gridStart);
   const currentMonth = firstOfMonth.getMonth();
   const todayKey = new Date().toDateString();
   // Fit the grid to the actual month.
   const weeks = Math.ceil((weekOffset(firstOfMonth) + new Date(firstOfMonth.getFullYear(), firstOfMonth.getMonth() + 1, 0).getDate()) / 7);
   grid.style.setProperty('--calendar-weeks', weeks);
+  // Every event goes into its days once, not once per day.
+  const dayIndex = itemsByDay(items, gridStart, weeks * 7);
   for (let i = 0; i < weeks * 7; i++) {
     const dayKey = cursor.toDateString();
     const isOtherMonth = cursor.getMonth() !== currentMonth;
@@ -309,17 +315,15 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     if (!(phoneCalendar() && isOtherMonth)) cell.appendChild(el("div", { class: "cal-day-num", text: String(cursor.getDate()) }));
     if (phoneCalendar() && isOtherMonth) { cell.disabled = true; cell.setAttribute('aria-label', 'Outside this month'); }
 
-    const dayItems = byDay[dayKey] = itemsOnDay(items, cursor);
+    const dayItems = byDay[dayKey] = dayIndex[i];
     for (const item of (phoneCalendar() && isOtherMonth ? [] : dayItems.slice(0, 2))) {
       cell.appendChild(eventColor(el("div", { class: "cal-event-pill " + (item.source === "note" ? "note" : "event") + ` cal-src-${item.source || "event"}` + (item.completed ? " completed" : ""), text: item.title, title: item.title }), item));
     }
     const overflow = dayItems.length - 2;
     if (overflow > 0 && !(phoneCalendar() && isOtherMonth)) cell.appendChild(el("div", { class: "cal-event-pill overflow", text: `+${overflow} more` }));
 
-    const dateForForm = dateOnly(cursor);
     const dayDate = new Date(cursor);
     cell.addEventListener("click", () => {
-      createBar._dateInput.value = dateForForm;
       selectedDayKey = dayKey;
       viewDay = new Date(dayDate);
       renderDayPanel(dayPanel, dayDate, dayItems, refresh);
@@ -368,8 +372,9 @@ async function renderUpcomingPanel(dayPanel, onChange, isCurrent = () => dayPane
   }
 
   const cursor = new Date(today);
+  const dayIndex = itemsByDay(items, today, 7);
   for (let i = 0; i < 7; i++) {
-    const dayItems = itemsOnDay(items, cursor);
+    const dayItems = dayIndex[i];
     if (dayItems && dayItems.length > 0) {
       dayPanel.appendChild(el("div", {
         class: "cal-upcoming-day-label",
@@ -446,7 +451,7 @@ function appendItemCard(dayPanel, item, refreshGrid, upcoming = false) {
         await api(`/api/notes/${item.id}`, { method: "PATCH", body: JSON.stringify({ completed: checkbox.checked }) });
       }
       if (upcoming && checkbox.checked && card.isConnected && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        await card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).finished.catch(() => {});
+        await card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: motionMs('--rd-dur-fade', 200), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)'), fill: 'forwards' }).finished.catch(() => {});
       }
       await refreshGrid();
     } finally {

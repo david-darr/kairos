@@ -106,7 +106,7 @@ export async function mount(host, ctx = {}) {
     const all = h('button', { type: 'button', class: 'bots-btn bots-routines-all', text: 'See all automations', onclick: () => go('botsAutomations', { botId: ctx.agentId }) });
     let content;
     if (state.failed) content = h('p', { class: 'bots-routines-message', role: 'alert', text: 'Routines could not load. Try again in a moment.' });
-    else if (!state.loaded) content = h('p', { class: 'bots-routines-message', role: 'status', text: 'Loading...' });
+    else if (!state.loaded) content = h('p', { class: 'bots-routines-message', role: 'status', text: 'Loading…' });
     else if (!state.routines.length) content = h('p', { class: 'bots-routines-message', text: 'No routines yet. Add one and this bot works on its own, on a schedule.' });
     else content = Card({ children: state.routines.map(row) });
     // replaceChildren would print a null as the text "null", so the link is added only when there is something to see.

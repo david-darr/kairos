@@ -28,14 +28,14 @@ export function collectActivity({ chats, remote, dismissed = new Set(), chatStre
     const name = agentName(item.agent_id), question = item.kind === "question";
     need.push({ key: `inbox:${item.id}`, kind: "agent", agent: names.get(item.agent_id), finished: !question, tint: agentTint(item.agent_id), initial: initial(name),
       title: question ? `${name} asked a question` : `${name} sent a report`, detail: clip(item.title),
-      action: question ? "Reply" : "Review", go: () => go({ tab: "botsShell", agentId: item.agent_id, attention: "inbox", sourceId: item.id }),
+      action: question ? "Reply" : "Review", go: () => go({ tab: "botsShell", agentId: item.agent_id, attention: "inbox", sourceId: `item:${item.id}` }),
       done: question ? undefined : doneFor(`item:${item.id}`) });
   }
   for (const card of remote.inbox.reviews) {
     const name = agentName(card.agent_id);
     need.push({ key: `review:${card.id}`, kind: "agent", agent: names.get(card.agent_id), finished: true, tint: agentTint(card.agent_id), initial: initial(name),
       title: `${name} has a result ready`, detail: clip(card.title || card.name || "Waiting for your review"),
-      action: "Review", go: () => go({ tab: "botsShell", agentId: card.agent_id, attention: "inbox", sourceId: card.id }),
+      action: "Review", go: () => go({ tab: "botsShell", agentId: card.agent_id, attention: "inbox", sourceId: `review:${card.id}` }),
       done: doneFor(`review:${card.id}`) });
   }
   for (const pending of remote.pending) {

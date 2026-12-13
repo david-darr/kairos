@@ -11,7 +11,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   let roomId = null;
   try {
     win.setContentSize(390, 844);
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     for (const name of [`Phone Ada ${unique}`, `Phone Bo ${unique}`]) botIds.push((await call('/api/agents', 'POST', { name })).body.id);
     const [ada] = botIds;
     roomId = (await call('/api/bot-rooms', 'POST', { name: `Phone room ${unique}`, bot_ids: botIds, setup_done: true })).body.id;
@@ -26,6 +26,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     // Chats: the sidebar's list in a sheet, with the bots and the room; picking one closes the sheet.
     await js("document.querySelector('.ms-more-sheet .ms-tab-tile[data-tab=botsChats]').click()");
     await waitFor(`!!document.querySelector('#ms-bots-sheet[open] .bots-rail [data-key="bot:${ada}"]') && !!document.querySelector('#ms-bots-sheet[open] .bots-rail-room[data-room-id="${roomId}"]')`);
+    // Measure the settled sheet (2026-12-01). The rows are in the page as soon as it opens, but the sheet is still rising
+    // (rd-sheet, translateY(100%) to none on a spring over --rd-dur-sheet, 320 ms), and the check used to read it about 33 ms
+    // in. getBoundingClientRect includes that transform, and at a fractional offset its float math reports the room row,
+    // exactly 44px (min-height 44px, offsetHeight 44), as 43.99994px: 46 of 641 half-millisecond steps of the entrance do,
+    // at every commit from 06e6049f to 24ef6dc9. The bot rows (50px) and Inbox (47px) have room to spare, so only the room
+    // failed, and only when the read landed on one of those frames (ui-smoke --part 3). No person sees a smaller target.
+    const settling = "document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getComputedTiming().endTime!==Infinity&&a.effect?.target?.closest?.('#ms-bots-sheet'))";
+    await waitFor(`${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a=>a.animationName||a.transitionProperty)`), [], "the sheet's rows are measured once it has settled");
     assert.deepEqual(await js("[...document.querySelectorAll('#ms-bots-sheet .bots-rail-room, #ms-bots-sheet .nav-item')].filter(n => n.getClientRects().length).filter(n => n.getBoundingClientRect().height < 44).map(n => n.textContent.trim())"), [], 'rows in the sheet are 44 px');
     await capture?.('phone-bots-chats-sheet');
     await js(`document.querySelector('#ms-bots-sheet .bots-rail-room[data-room-id="${roomId}"]').click()`);
@@ -47,7 +56,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await js(`document.querySelector('#ms-bots-sheet [data-key="bot:${ada}"] .bots-rail-row').click()`);
     await waitFor(`!document.querySelector('#ms-bots-sheet[open]') && document.querySelector('.bots-shell')?.dataset.agentId === ${q(ada)}`);
     await waitFor("!!document.querySelector('.bots-shell .bots-composer') || !!document.querySelector('.bots-chat-blocked')");
-    assert.ok(await js("document.querySelector('.bots-shell-header').getBoundingClientRect().top < 30"), 'no blank band above the bot header');
+    assert.ok(await js("document.querySelector('.bots-topbar').getBoundingClientRect().top < 30"), 'no blank band above the bot page header');
     await waitFor("document.querySelector('.ms-menu-btn').hidden");
     assert.ok(await js("getComputedStyle(document.querySelector('.bots-head-back')).display !== 'none'"), 'a bot page has its own back button');
     await js("document.querySelector('.bots-head-back').click()");

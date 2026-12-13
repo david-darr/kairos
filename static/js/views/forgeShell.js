@@ -1,7 +1,8 @@
 import { mountMobileForgeSession } from '../mobileForgeSession.js';
 import { mobileOn } from '../mobileShared.js';
 import { api, el, modelMark, confirmDialog, toast } from '../api.js';
-import { subscribeAll } from '../chatStream.js';
+import { desktopOnlyHere, hostName } from '../hostCheck.js';
+import { subscribeState } from '../chatStream.js';
 import { navigateForge, sessionStatus, changeTotals, diffCounts, forgeRunning } from '../forgeUi.js';
 import { mountForgeSession } from '../forgeSessionPane.js';
 import { fileView, diffView, changeRole, revertFile, revertHunk } from '../forgeSurfaces.js';
@@ -113,7 +114,7 @@ export async function render(container, tabId, options = {}) {
     };
     ({ sessions: sessionPanel, explorer: explorerPanel, changes: changesPanel, git: gitPanel })[key].setAttribute('aria-labelledby', button.id);
   }
-  const unsubscribe = subscribeAll(id => {
+  const unsubscribe = subscribeState(id => {
     if (!layout || disposed) return;
     drawCards(); drawChanges(); syncHunkControls();
     // Re-read changes when a turn ends (running -> stopped), not on every stream notification: the
@@ -186,16 +187,19 @@ export async function render(container, tabId, options = {}) {
       if (disposed || version !== navigation) return;
       sessions = loadedSessions;
       for (const s of sessions) if (forgeRunning(s.id)) wasRunning.add(s.id);
+      let panelReplaced = false;
       if (session) {
         layout.sessionId = session.id;
         let tab = layout.tabs.find(t => t.type === 'session' && t.sessionId === session.id);
         if (!tab) { tab = { id: `session:${session.id}`, type: 'session', title: session.title, sessionId: session.id, session }; layout.tabs.push(tab); }
         tab.session = session; tab.fetched = { session, at: Date.now() };
         activate(tab.id, 'left');
-        if (next.initialMessage) { tab.initialMessage = next.initialMessage; const mounted = panels.get(tab.id); if (mounted) { mounted._cleanup?.(); mounted.remove(); panels.delete(tab.id); } }
+        if (next.initialMessage) { tab.initialMessage = next.initialMessage; const mounted = panels.get(tab.id); if (mounted) { mounted._cleanup?.(); mounted.remove(); panels.delete(tab.id); panelReplaced = true; } }
       } else if (layout.sessionId && !sessions.some(s => s.id === layout.sessionId)) layout.sessionId = null;
       branch.textContent = sessions.find(s => s.id === layout.sessionId)?.forge.branch || project.git?.branch || 'Project folder';
-      drawCards(); drawTabs(); drawPanes();
+      // activate() above has already drawn the tabs and panes; only a path that did not call it, or one that took a mounted panel
+      // away for a new first message, draws them again.
+      drawCards(); if (!session || panelReplaced) { drawTabs(); drawPanes(); }
       if (changedProject || !appRows) refreshApps();  // otherwise events and the running-app poll keep the strip current
       selectSidebarTab(readStorage(`kairos:forge-panel:${id}`, 'sessions'));
       await refreshReviews();
@@ -291,6 +295,8 @@ export async function render(container, tabId, options = {}) {
   async function openTerminal(sessionId, create = false) {
     const currentLayout = layout;
     let tab = !create && layout.tabs.find(t => t.type === 'terminal' && t.sessionId === sessionId);
+    // A terminal is a shell on the computer Kairos runs on: from a remote account, that computer opens it.
+    if (!tab && desktopOnlyHere()) { toast(`Open terminals in Kairos on ${hostName()}.`, 'info'); return; }
     try {
       if (!tab) {
         const result = await api(`${sessionBase(sessionId)}/terminals`, { method: 'POST', body: JSON.stringify({ rows: 24, cols: 80 }) });
@@ -323,13 +329,18 @@ export async function render(container, tabId, options = {}) {
     const version = ++reviewsVersion, id = project.id;
     const results = await Promise.allSettled(sessions.map(async session => [session.id, session.forge.removed ? [] : (await api(`${sessionBase(session.id)}/changes`)).files]));
     if (disposed || version !== reviewsVersion || project.id !== id) return;
-    for (const result of results) if (result.status === 'fulfilled') { reviews.set(...result.value); reviewsAt.set(result.value[0], Date.now()); }
+    // What the page shows comes from these lists: a session whose list is the one already held is not drawn again.
+    const changedSessions = new Set();
+    for (const result of results) if (result.status === 'fulfilled') {
+      if (JSON.stringify(reviews.get(result.value[0])) !== JSON.stringify(result.value[1])) changedSessions.add(result.value[0]);
+      reviews.set(...result.value); reviewsAt.set(result.value[0], Date.now());
+    }
     const failed = results.find(r => r.status === 'rejected');
     status.textContent = failed ? `Changes could not load: ${failed.reason.message}` : '';
-    drawCards(); drawChanges();
+    if (changedSessions.size) { drawCards(); drawChanges(); }
     for (const tab of layout.tabs.filter(t => t.type === 'diff')) {
       const panel = panels.get(tab.id);
-      if (panel) drawDiff(tab, panel);
+      if (panel && changedSessions.has(tab.sessionId)) drawDiff(tab, panel);
     }
     if (!explorerPanel.hidden) await loadExplorer(true);
     // Listeners (rail, transcript) take these instead of reading every session's changes again.

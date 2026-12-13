@@ -12,10 +12,12 @@
 import { fitMenu } from "./menuFit.js";
 import { mountChatParts } from './redesignChatParts.js';
 
-const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.3A8 8 0 1 1 21 12z"/><path d="M8.5 10h7M8.5 13.5h4.5"/></svg>';
+// The Conversations button's icon (David, 2026-12-01: change it): a clock turning back, "your earlier chats", in the
+// header's own 16 px, 1.7 line (the side-pane icons beside it). The speech bubble it replaced read as "comment".
+const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/></svg>';
 
-export function mountRedesignChat(container) {
-  const disposeParts = mountChatParts(container);
+export function mountRedesignChat(container, options = {}) {
+  const disposeParts = mountChatParts(container, options);
   const desktop = matchMedia("(min-width: 769px)");
   const header = container.querySelector(".chat-mobile-header");
   const toggle = container.querySelector("#chat-history-toggle");
@@ -28,6 +30,7 @@ export function mountRedesignChat(container) {
 
   let applied = false;
   let pillNext = null;
+  let lead = null, leadPlace = null, toolsPlace = null;
   let extras = [];
   let observers = [];
 
@@ -70,6 +73,16 @@ export function mountRedesignChat(container) {
     heading.className = "rd-chat-title";
     toggle.after(heading);
     extras = [icon, label, count, heading];
+    // The bar's left area as one element (2026-12-09): the chat list, the name and the "..." (the Chat tools menu). In the desktop
+    // app's top bar it is one flex region (redesign-chat.css .rd-bar-lead), the piece a tab strip can later replace; anywhere else it
+    // is display: contents and the header lays out as before. The "..." goes back where it was when the desktop layout is undone.
+    const tools = header.querySelector(':scope > .chat-phone-tools');
+    leadPlace = toggle.nextSibling === heading ? heading.nextSibling : toggle.nextSibling;
+    toolsPlace = tools ? tools.nextSibling : null;
+    lead = document.createElement('div');
+    lead.className = 'rd-bar-lead';
+    toggle.before(lead);
+    lead.append(toggle, heading, ...(tools ? [tools] : []));
     syncCount(); syncTitle();
 
     const watch = (target, options, fn) => { if (!target) return; const o = new MutationObserver(fn); o.observe(target, options); observers.push(o); };
@@ -77,18 +90,29 @@ export function mountRedesignChat(container) {
     watch(title, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["title"] }, syncTitle);
     watch(menu, { attributes: true, attributeFilter: ["class"] }, place);
     header.classList.add("rd-chat-header");
+    // The window's tab strip (windowTabStrip.js) moves into this region while it is the top bar.
+    document.dispatchEvent(new Event("kairos:top-bar-lead"));
   }
 
   function revert() {
     if (!applied) return;
     applied = false;
     observers.forEach((o) => o.disconnect()); observers = [];
+    if (lead) {
+      // The tab strip, if it is in here, goes back to its own bar first (it is not the chat's to keep).
+      lead.querySelector(':scope > .wt-strip')?.remove();
+      const tools = lead.querySelector(':scope > .chat-phone-tools');
+      lead.replaceWith(toggle);
+      if (tools) header.insertBefore(tools, toolsPlace && toolsPlace.parentNode === header ? toolsPlace : null);
+      lead = null; leadPlace = toolsPlace = null;
+    }
     extras.forEach((n) => n.remove()); extras = [];
     pill.classList.remove("rd-in-composer");
     header.insertBefore(pill, pillNext && pillNext.parentNode === header ? pillNext : null);
     header.classList.remove("rd-chat-header");
     menu.removeAttribute("style");
     menu.classList.add("hidden");
+    document.dispatchEvent(new Event("kairos:top-bar-lead"));
   }
 
   const sync = () => (desktop.matches ? apply() : revert());

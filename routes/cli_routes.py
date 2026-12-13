@@ -120,20 +120,20 @@ async def local_path(body: RevealBody, request: Request) -> dict:
     from pathlib import Path
 
     from core import image_gen
-    from core.auth import auth_manager
+    from core.auth import SINGLE_USER
     from services import chat_live
 
     terminal = cli_access.current(request) if cli_access.request_allowed(request) else None
     if terminal is None:
         raise HTTPException(status_code=403, detail="Only a paired Kairos terminal on this computer can ask for file paths.")
-    session = chat_live.require_session(body.session_id, "local")
+    session = chat_live.require_session(body.session_id, SINGLE_USER)
     if bool(body.url) == bool(body.forge_path):
         raise HTTPException(status_code=400, detail="Give one of url or forge_path.")
     if body.url:
         from core import chat_artifacts
         target, _ = chat_artifacts.resolve(body.session_id, body.url)
     else:
-        if not session.get("forge") or not auth_manager.is_admin("local"):
+        if not session.get("forge"):
             raise HTTPException(status_code=404, detail="This chat is not a Forge session.")
         from services.forge_sessions import confined, forge_sessions
         try:

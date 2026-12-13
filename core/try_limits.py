@@ -68,6 +68,12 @@ class TryLimit:
                 return 0
             return max(1, int(tries[-self.limit] + self.window - now) + 1)
 
+    def count(self, key: str, now: Optional[float] = None) -> int:
+        """How many wrong tries this key has inside the window."""
+        now = time.time() if now is None else now
+        with self._lock:
+            return len(self._live(self._key(key), now))
+
     def add(self, key: str, now: Optional[float] = None) -> int:
         """Record one wrong try; answers how many are now inside the window."""
         now = time.time() if now is None else now

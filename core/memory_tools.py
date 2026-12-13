@@ -21,7 +21,7 @@ import os
 import re
 from typing import Optional
 
-from core.constants import BASE_DIR, REPO_CODE_DIRS
+from core.constants import BASE_DIR, REPO_CODE_DIRS, source_checkout
 from core import session_manager_store as store
 from core.memory import vault_memory
 from services import skills_service, documents_service
@@ -264,7 +264,10 @@ def create_task(name: str, prompt: str, schedule_kind: str, run_at: Optional[str
 
 
 def update_task(task_id: str, **fields) -> dict:
-    """Editable task fields, including time_zone and daily weekday rules."""
+    """Editable task fields, including time_zone and daily weekday rules. A bot-reachable path: it never speaks for
+    the person, so a prompt change here is the bot's words (as_person is not accepted)."""
+    fields.pop("as_person", None)
+    fields.pop("authored_by", None)
     return task_service.update_task(task_id, **fields)
 
 
@@ -431,8 +434,12 @@ def write_repo_file(relative_path: str, content: str) -> str:
     """Writes (creates or overwrites) one file under jarvis-app's own
     source. Full-file replacement only — no diff/patch tool for external
     models yet, matching this pass's scope. Creates parent directories if
-    they don't exist yet, e.g. for a genuinely new module."""
+    they don't exist yet, e.g. for a genuinely new module. In an installed
+    app only user tabs (custom-tabs/, in the data folder) can be written."""
     full_path = _resolve_repo_path(relative_path)
+    if not source_checkout() and any(
+            full_path == d or os.path.commonpath([full_path, d]) == d for d in REPO_CODE_DIRS):
+        raise ValueError("Kairos's own source can be changed only in a source checkout, not in an installed app.")
     os.makedirs(os.path.dirname(full_path), exist_ok=True)
     with open(full_path, "w", encoding="utf-8") as f:
         f.write(content)
@@ -452,19 +459,31 @@ SHELL_TIMEOUT_SECONDS = 3600  # matches Odysseus's own allowance for real, long-
 SHELL_MAX_OUTPUT = 200_000
 
 
-async def run_shell(command: str, cwd: Optional[str] = None, timeout: int = SHELL_TIMEOUT_SECONDS) -> dict:
-    """Runs a shell command. cwd defaults to the jarvis-app repo root (not
-    the vault) since the actual use case is verifying/running code the
-    model just wrote there. Process is killed on timeout; whatever
-    stdout/stderr it produced up to that point is still returned, same as
-    Odysseus's own behavior."""
+def shell_cwd(cwd: Optional[str], workspace: Optional[str]) -> str:
+    """The folder a run_shell command starts in: the one asked for; else, in a source checkout, the repo root (the
+    use case is running code the model just wrote there); else, in an installed app, the chat's working folder, so a
+    command's stray files never land inside the app (mac-plan-v2 H1)."""
+    if cwd:
+        return cwd
+    if source_checkout():
+        return BASE_DIR
+    if workspace and os.path.isdir(workspace):
+        return workspace
+    return os.path.expanduser("~")
+
+
+async def run_shell(command: str, cwd: Optional[str] = None, timeout: int = SHELL_TIMEOUT_SECONDS,
+                    workspace: Optional[str] = None) -> dict:
+    """Runs a shell command, in shell_cwd(cwd, workspace). Process is killed
+    on timeout; whatever stdout/stderr it produced up to that point is still
+    returned, same as Odysseus's own behavior."""
     proc = None
     try:
         proc = await asyncio.create_subprocess_shell(
             command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd=cwd or BASE_DIR,
+            cwd=shell_cwd(cwd, workspace),
         )
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         return {

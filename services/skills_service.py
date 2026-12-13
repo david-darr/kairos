@@ -42,7 +42,9 @@ _LEGACY_SEED_HASHES = {
     # Every shipped version (git log of skill_templates/build-custom-tab), plus
     # the pre-bundling 2026-09-07 draft that early installs already had under
     # this slug, which seeding then refused to overwrite.
-    "build-custom-tab": {"d8b2798ebd65997fa039e6c9682ba2f711cccdd529739ffc8a335672b2bc1471",  # before video_narration_peaks (2026-11-10)
+    "build-custom-tab": {"9d04a12ce94b0ffe548fcb34b781fc2adf93a598239f277fda6668858716d81a",  # before the phone preview and starter
+                         "5f44bec885b403612b8ac26b33691520963a96d4a032ac8c6d7e20df65a742a4",  # before the Home card moved to build-home-card (2026-11-17)
+                         "d8b2798ebd65997fa039e6c9682ba2f711cccdd529739ffc8a335672b2bc1471",  # before video_narration_peaks (2026-11-10)
                          "5c25edf522860b764fe9287895aea9508da5a2332a3097a5a3aa39b1513bd3af",  # before per-account tab data (2026-11-06)
                          "cb601557a8d3156a08a2a10d5f6a753ca075e16c36259925250ffccfb77fd125",  # before the video tab_api (2026-11-04)
                          "9208f6c1ecd88727c39e4da118b643adda15ab4d6b9fcff5be2ffe91c678ac50",
@@ -230,7 +232,7 @@ def _seed_account(account_id: str) -> list[str]:
                     relative = src.relative_to(template_dir)
                     dst = Path(target_dir) / relative
                     # Never follow links or clobber user files, including guides.
-                    if _linked(src) or any(_linked(part) for part in [dst, *dst.parents]):
+                    if _linked(src) or _link_within(skills_dir(), dst):
                         continue
                     if not dst.exists():
                         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +260,13 @@ def _linked(path):
     return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
 
+def _link_within(root, path) -> bool:
+    """A link at root or anywhere below it on the way to path. Links above root are the system's (macOS's /var ->
+    /private/var) and are not refused (core/links.py link_within)."""
+    from core.links import link_within
+    return link_within(root, path, lambda part: _linked(Path(part)))
+
+
 def read_supporting_file(slug: str, relative: str) -> str:
     """Read one text reference inside an approved skill, without link escapes."""
     skill_root = Path(_skill_path(slug)).parent
@@ -268,7 +277,7 @@ def read_supporting_file(slug: str, relative: str) -> str:
     target = skill_root / relative
     if target.suffix.lower() not in {".md", ".txt", ".json"}:
         raise ValueError("Only text reference files can be read with read_skill")
-    if any(_linked(part) for part in [target, *target.parents]) or not target.resolve().is_relative_to(skill_root.resolve()):
+    if _link_within(skills_dir(), target) or not target.resolve().is_relative_to(skill_root.resolve()):
         raise ValueError("Skill references cannot contain links or escape their folder")
     if not target.is_file() or target.stat().st_size > 400000:
         raise ValueError("Skill reference is missing or exceeds the text limit")

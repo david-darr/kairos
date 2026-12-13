@@ -84,6 +84,25 @@ labelled run of its own), its error class and retries, tool-call quality, cost p
 compaction's record (RUN_V10_COLUMNS). Spec: the vault note "Session Usage and Model Tracking - Hermes Study
 (Build Spec)".
 
+Nested chats (schema v11, 2026-12-02)
+-------------------------------------
+`sessions` mirrors each chat's `parent_id` (the chat that started it) and `root_id` (the top of its family) out
+of its document (services/chat_family.py). Older chats keep null: none of them has a parent.
+
+Token usage (schema v12, 2026-12-02)
+------------------------------------
+`runs` keeps `usage_status` (backfilled or unverified), `fresh_input_tokens` and `legacy_usage` (the numbers as
+first recorded, kept when the check replaced or withheld them); `verified_usage_history` holds
+Codex usage confirmed from its own traces (core/usage_upgrade.py, once, by a meta marker).
+
+Recently deleted chats (2026-12-06)
+-----------------------------------
+Deleting a chat sets `trashed_at` (and `trashed_by`, `trash_group`: the chats that went in one act share a group) on
+its row instead of removing it (core/chat_trash.py). The row, its messages, runs and search rows stay exactly as they
+were, so a restore is one UPDATE and a backup carries it with the rest of the database. Every reader here skips a
+trashed chat unless it says `include_trashed`; the columns are never part of the chat's document, so no whole-document
+save can bring a chat back or send it to the trash.
+
 Upgrades
 --------
 Before an older database is upgraded, it is copied whole with SQLite's backup
@@ -132,7 +151,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -155,7 +174,21 @@ _LOCK = threading.RLock()
 _SESSION_COLUMNS = (
     "title", "starred", "created_at", "updated_at",
     "message_count", "model_endpoint_id", "project_id", "open_mic", "agent_id",
+    "parent_id", "root_id",
 )
+
+# A nested chat's place in its family is set when the chat is made and changed only by set_family(), at row level:
+# a later save of a whole document someone read earlier can never put an old link back (review N2, 2026-12-02).
+# Reads take these two from the columns.
+FAMILY_COLUMNS = ("parent_id", "root_id")
+
+
+def _family_from_row(doc: dict, row) -> dict:
+    for name in FAMILY_COLUMNS:
+        if row[name] is not None or name in doc:
+            doc[name] = row[name]
+    return doc
+
 
 _SCHEMA = """
 -- Bots acceptance and queue share the transcript's transaction (schema v9).
@@ -197,7 +230,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     model_endpoint_id TEXT,
     project_id        TEXT,
     open_mic          INTEGER NOT NULL DEFAULT 0,
-    agent_id          TEXT
+    agent_id          TEXT,
+    parent_id         TEXT,
+    root_id           TEXT,
+    -- Recently deleted chats (2026-12-06): see TRASH_COLUMNS. Null on a live chat.
+    trashed_at        REAL,
+    trashed_by        TEXT,
+    trash_group       TEXT
 );
 
 -- list_sessions() orders starred-first then newest-updated; this is that
@@ -276,11 +315,22 @@ CREATE TABLE IF NOT EXISTS runs (
     cost_status        TEXT,
     cost_source        TEXT,
     priced_as_of       TEXT,
-    compaction         TEXT
+    compaction         TEXT,
+    usage_status       TEXT,
+    fresh_input_tokens INTEGER,
+    legacy_usage       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at);
+
+CREATE TABLE IF NOT EXISTS verified_usage_history (
+    endpoint_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    fresh_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    PRIMARY KEY (endpoint_id, day)
+);
 
 -- The channel outbox (schema v5, core/outbox.py). `key` says what a message
 -- is (which run, which channel), so the same message queued twice is one row.
@@ -373,10 +423,97 @@ def _connect() -> sqlite3.Connection:
     # recursing into a second one.
     _conns[path] = _conn = conn
     _upgrade_schema(conn)
+    _ensure_family_columns(conn)
+    _ensure_trash_columns(conn)
+    _ensure_usage_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
     return conn
+
+
+USAGE_UPGRADE_MARKER = "usage_upgrade_v12"
+
+
+USAGE_COLUMNS = (("usage_status", "TEXT"), ("fresh_input_tokens", "INTEGER"), ("legacy_usage", "TEXT"))
+
+
+def _ensure_usage_columns(conn: sqlite3.Connection) -> None:
+    """Token usage's columns (schema v12) by what the runs table has, and the marker for its one-time check of older
+    CLI runs, not the version number: a database another branch stamped 12 or later still gets both. The marker is
+    set here, in the same step, to "1" when there is nothing to check (a new install, a new account) and "pending"
+    otherwise. The check itself (core/usage_upgrade.py, reading trace files) runs after startup from the
+    background migration, never inside _connect() and never holding the store lock while it reads files."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    marker = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+    missing = [(name, kind) for name, kind in USAGE_COLUMNS if name not in columns]
+    if marker and not missing:
+        return
+    with _atomic(conn):
+        for name, kind in missing:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        if not marker:
+            pending = conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (USAGE_UPGRADE_MARKER, "pending" if pending else "1"))
+
+
+def usage_upgrade_pending() -> bool:
+    with _LOCK:
+        row = _connect().execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        return bool(row) and row["value"] == "pending"
+
+
+def usage_upgrade_snapshot() -> dict:
+    from core import usage_upgrade
+    with _LOCK:
+        return usage_upgrade.snapshot(_connect())
+
+
+def apply_usage_upgrade(plan: dict) -> bool:
+    """Writes a plan made outside the lock, once: only if the check is still pending, and only to rows and readings
+    that have not changed since the snapshot. Sets the marker in the same transaction."""
+    from core import usage_upgrade
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        if not row or row["value"] != "pending":
+            return False
+        with _atomic(conn):
+            usage_upgrade.apply(conn, plan)
+            conn.execute("UPDATE meta SET value = '1' WHERE key = ?", (USAGE_UPGRADE_MARKER,))
+        return True
+
+
+def _ensure_family_columns(conn: sqlite3.Connection) -> None:
+    """Nested chats' columns (schema v11), by what the table has, not by the version number: a database another
+    branch already stamped 11 or later (its own v11 block, review M1, 2026-12-02) still gets them. Older chats keep
+    null. The index is made only once the column is there."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [name for name in ("parent_id", "root_id") if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
+        logger.info("session store: added %s to sessions (nested chats)", ", ".join(missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions (parent_id)")
+    conn.commit()
+
+
+TRASH_COLUMNS = (("trashed_at", "REAL"), ("trashed_by", "TEXT"), ("trash_group", "TEXT"))
+
+
+def _ensure_trash_columns(conn: sqlite3.Connection) -> None:
+    """Recently deleted chats' columns, by what the table has (as with the family columns, not by the version number).
+    Every chat already stored keeps null: none is in the trash."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [(name, kind) for name, kind in TRASH_COLUMNS if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name, kind in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
+        logger.info("session store: added %s to sessions (recently deleted chats)", ", ".join(n for n, _ in missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_trashed ON sessions (trashed_at)")
+    conn.commit()
 
 
 def _stored_version(conn: sqlite3.Connection) -> Optional[int]:
@@ -468,6 +605,9 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             for name, kind in RUN_V10_COLUMNS:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+
+    # v12 (token usage, on top of nested chats' v11) runs from _ensure_usage_columns(), by what the table and
+    # meta hold rather than the version number.
 
     with _atomic(conn):
         conn.execute(
@@ -675,6 +815,22 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays unset, so the next start tries again.
             logger.exception("session store: background tool-text re-index failed")
+        try:
+            from core import usage_upgrade
+            if account_id is None:
+                usage_upgrade.run_pending(stop)
+            else:
+                with accounts.as_account(account_id):
+                    usage_upgrade.run_pending(stop)
+        except Exception:
+            # Not fatal: the marker stays "pending", so the next start tries again.
+            logger.exception("session store: background check of older CLI usage failed")
+        from core import context_results  # expired and orphaned saved tool results (never raises)
+        if account_id is None:
+            context_results.sweep()
+        else:
+            with accounts.as_account(account_id):
+                context_results.sweep()
 
 
 def start_background_migration() -> Optional[threading.Thread]:
@@ -760,6 +916,8 @@ def _projection(doc: dict) -> tuple:
         # A chat with an agent (services/agent_service.py) lives in the
         # Agents tab; the column lets the Chats list leave it out cheaply.
         doc.get("agent_id"),
+        doc.get("parent_id"),
+        doc.get("root_id"),
     )
 
 
@@ -855,10 +1013,18 @@ def _write_messages(conn: sqlite3.Connection, session_id: str, messages: list,
         )
 
 
-def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES) -> dict:
+def _live(include_trashed: bool = False, alias: str = "") -> str:
+    """The clause that leaves a chat in Recently deleted out of a query on `sessions` (appended to a WHERE)."""
+    return "" if include_trashed else f" AND {alias}trashed_at IS NULL"
+
+
+def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES, include_trashed: bool = False) -> dict:
     """Persist a whole session document and its derived rows in one
     transaction. Every facade mutation funnels through here, which is what
     makes "the listing and the body disagree" unrepresentable.
+
+    A chat in Recently deleted is refused (KeyError) unless `include_trashed`: only core/chat_trash.py and the removal
+    of a deleted bot's chats write to one.
 
     `rebuild_messages_from` is the index from which message rows actually
     changed: `MESSAGES_UNCHANGED` for an edit that touched no message,
@@ -874,29 +1040,34 @@ def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES)
     with _LOCK:
         conn = _connect()
         with _atomic(conn):  # BEGIN/COMMIT, rollback on exception
+            if not include_trashed and conn.execute("SELECT 1 FROM sessions WHERE id = ? AND trashed_at IS NOT NULL",
+                                                    (session_id,)).fetchone():
+                raise KeyError(f"no such session: {session_id}")     # a chat in Recently deleted is never written to
             conn.execute(
                 f"""INSERT INTO sessions (id, doc, {', '.join(_SESSION_COLUMNS)})
                     VALUES (?, ?, {', '.join('?' * len(_SESSION_COLUMNS))})
                     ON CONFLICT(id) DO UPDATE SET
                         doc = excluded.doc,
-                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS)}""",
+                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS if c not in FAMILY_COLUMNS)}""",
                 (session_id, payload, *_projection(doc)),
             )
             _write_messages(conn, session_id, doc.get("messages") or [], rebuild_messages_from)
     return doc
 
 
-def get_session(session_id: str) -> Optional[dict]:
+def get_session(session_id: str, include_trashed: bool = False) -> Optional[dict]:
     """The full session, transcript included — the shape every caller has
     always received. Assembled from the session document plus its message
     rows, which is O(n) in the length of the conversation and paid only when
-    a caller genuinely wants the conversation."""
+    a caller genuinely wants the conversation. A chat in Recently deleted is
+    not there for any caller unless it asks for it (core/chat_trash.py only)."""
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute(f"SELECT doc, parent_id, root_id FROM sessions WHERE id = ?{_live(include_trashed)}",
+                           (session_id,)).fetchone()
         if row is None:
             return None
-        doc = json.loads(row["doc"])
+        doc = _family_from_row(json.loads(row["doc"]), row)
         rows = conn.execute(
             "SELECT doc FROM messages WHERE session_id = ? ORDER BY idx", (session_id,)
         ).fetchall()
@@ -904,7 +1075,7 @@ def get_session(session_id: str) -> Optional[dict]:
     return doc
 
 
-def get_session_header(session_id: str) -> Optional[tuple[dict, int]]:
+def get_session_header(session_id: str, include_trashed: bool = False) -> Optional[tuple[dict, int]]:
     """The session document WITHOUT its transcript, plus how many messages
     it has. Constant cost however long the chat is, which is what lets
     append_message() avoid loading a conversation in order to add one line
@@ -912,14 +1083,14 @@ def get_session_header(session_id: str) -> Optional[tuple[dict, int]]:
     with _LOCK:
         conn = _connect()
         row = conn.execute(
-            "SELECT doc, message_count FROM sessions WHERE id = ?", (session_id,)
+            f"SELECT doc, message_count, parent_id, root_id FROM sessions WHERE id = ?{_live(include_trashed)}", (session_id,)
         ).fetchone()
     if row is None:
         return None
-    return json.loads(row["doc"]), row["message_count"]
+    return _family_from_row(json.loads(row["doc"]), row), row["message_count"]
 
 
-def append_message(session_id: str, index: int, message: dict, doc: dict) -> None:
+def append_message(session_id: str, index: int, message: dict, doc: dict, include_trashed: bool = False) -> None:
     """Add one message: one message row, one FTS row, and the session's own
     small document. Nothing here scales with the length of the transcript.
 
@@ -931,6 +1102,17 @@ def append_message(session_id: str, index: int, message: dict, doc: dict) -> Non
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
+            # First, and only on a chat that is not in Recently deleted (unless asked: a child's report to a parent that
+            # was deleted meanwhile): nothing else is written to one (KeyError, as for a chat that is gone).
+            changed = conn.execute(
+                f"""UPDATE sessions
+                      SET doc = ?, title = ?, updated_at = ?, message_count = ?
+                    WHERE id = ?{_live(include_trashed)}""",
+                (json.dumps(_document_only(doc), ensure_ascii=False),
+                 doc.get("title"), doc.get("updated_at"), index + 1, session_id),
+            ).rowcount
+            if not changed:
+                raise KeyError(f"no such session: {session_id}")
             conn.execute(
                 "INSERT INTO messages (session_id, idx, role, content, ts, doc) VALUES (?, ?, ?, ?, ?, ?)",
                 (session_id, index, message.get("role"), content, message.get("ts"),
@@ -939,13 +1121,6 @@ def append_message(session_id: str, index: int, message: dict, doc: dict) -> Non
             conn.execute(
                 "INSERT INTO messages_fts (content, session_id, idx, role) VALUES (?, ?, ?, ?)",
                 (search_text(message), session_id, index, message.get("role")),
-            )
-            conn.execute(
-                """UPDATE sessions
-                      SET doc = ?, title = ?, updated_at = ?, message_count = ?
-                    WHERE id = ?""",
-                (json.dumps(_document_only(doc), ensure_ascii=False),
-                 doc.get("title"), doc.get("updated_at"), index + 1, session_id),
             )
 
 
@@ -959,7 +1134,8 @@ def update_message_fields(session_id: str, index: int, fields: dict) -> None:
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
-            row = conn.execute("SELECT doc FROM messages WHERE session_id = ? AND idx = ?",
+            row = conn.execute("SELECT m.doc FROM messages m JOIN sessions s ON s.id = m.session_id "
+                               "WHERE m.session_id = ? AND m.idx = ? AND s.trashed_at IS NULL",
                                (session_id, index)).fetchone()
             if row is None:
                 raise KeyError(f"no message {index} in session {session_id}")
@@ -971,12 +1147,13 @@ def update_message_fields(session_id: str, index: int, fields: dict) -> None:
 def get_message(session_id: str, index: int) -> Optional[dict]:
     """One stored message by its row index, without loading the transcript."""
     with _LOCK:
-        row = _connect().execute("SELECT doc FROM messages WHERE session_id = ? AND idx = ?",
-                                 (session_id, index)).fetchone()
+        row = _connect().execute(
+            "SELECT m.doc FROM messages m JOIN sessions s ON s.id = m.session_id "
+            "WHERE m.session_id = ? AND m.idx = ? AND s.trashed_at IS NULL", (session_id, index)).fetchone()
     return json.loads(row["doc"]) if row else None
 
 
-def update_document(session_id: str, mutate) -> Optional[dict]:
+def update_document(session_id: str, mutate, include_trashed: bool = False) -> Optional[dict]:
     """Change the session document alone (never its message rows) under one
     savepoint: for metadata edits that must stay cheap and compose with a
     surrounding transaction. `mutate` receives the document without its
@@ -984,7 +1161,7 @@ def update_document(session_id: str, mutate) -> Optional[dict]:
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
-            row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            row = conn.execute(f"SELECT doc FROM sessions WHERE id = ?{_live(include_trashed)}", (session_id,)).fetchone()
             if row is None:
                 return None
             doc = json.loads(row["doc"])
@@ -995,10 +1172,10 @@ def update_document(session_id: str, mutate) -> Optional[dict]:
             return doc
 
 
-def session_exists(session_id: str) -> bool:
+def session_exists(session_id: str, include_trashed: bool = False) -> bool:
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute(f"SELECT 1 FROM sessions WHERE id = ?{_live(include_trashed)}", (session_id,)).fetchone()
     return row is not None
 
 
@@ -1013,22 +1190,42 @@ def _thread_json(value) -> Optional[dict]:
     return parsed if isinstance(parsed, dict) else None
 
 
+def agent_session_ids(agent_id: str, include_trashed: bool = True) -> list[str]:
+    """Every chat of one agent, those in Recently deleted too by default: what changes with the agent (it is deleted,
+    its approval level is reset) must reach a chat that is restored later."""
+    with _LOCK:
+        rows = _connect().execute(f"SELECT id FROM sessions WHERE agent_id = ?{_live(include_trashed)}",
+                                  (agent_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def run_of_trashed_chat(run_id: str) -> bool:
+    """Whether a run belongs to a chat in Recently deleted (its steps are the chat's own and stay out of sight)."""
+    with _LOCK:
+        # The run itself, or a run above it (a helper's run has no chat of its own, its parent's has).
+        return _connect().execute(
+            "WITH RECURSIVE up(id, parent_id, session_id) AS (SELECT id, parent_id, session_id FROM runs WHERE id = ? "
+            "UNION SELECT r.id, r.parent_id, r.session_id FROM runs r JOIN up ON r.id = up.parent_id) "
+            "SELECT 1 FROM up JOIN sessions s ON s.id = up.session_id WHERE s.trashed_at IS NOT NULL LIMIT 1",
+            (run_id,)).fetchone() is not None
+
+
 def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
                   owner_user: Optional[str] = None) -> list[dict]:
     """Sidebar metadata only — never message bodies. Field set matches what
     the old `sessions_index.json` carried, because static/js reads these keys
     by name. Chats with agents are left out unless asked for: agent_id lists
     one agent's chats, include_agents lists every chat."""
-    where, params = ("WHERE agent_id = ?", (agent_id,)) if agent_id else \
-        ("", ()) if include_agents else ("WHERE agent_id IS NULL", ())
+    where, params = ("WHERE trashed_at IS NULL AND agent_id = ?", (agent_id,)) if agent_id else \
+        ("WHERE trashed_at IS NULL", ()) if include_agents else ("WHERE trashed_at IS NULL AND agent_id IS NULL", ())
     if owner_user is not None:  # a member's list: only the chats they own
-        where += (" AND" if where else "WHERE") + " json_extract(doc, '$.owner_user') = ?"
+        where += " AND json_extract(doc, '$.owner_user') = ?"
         params += (owner_user,)
     with _LOCK:
         conn = _connect()
         rows = conn.execute(
             f"""SELECT id, title, starred, created_at, updated_at, message_count,
-                       model_endpoint_id, project_id, open_mic, agent_id,
+                       model_endpoint_id, project_id, open_mic, agent_id, parent_id, root_id,
                        json_extract(doc, '$.forge') AS forge,
                        json_extract(doc, '$.launch_dir') AS launch_dir,
                        json_extract(doc, '$.thread') AS thread
@@ -1047,6 +1244,9 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
             "project_id": r["project_id"],
             "open_mic": bool(r["open_mic"]),
             "agent_id": r["agent_id"],
+            # A nested chat's parent and family root (services/chat_family.py); null on a top-level chat.
+            "parent_id": r["parent_id"],
+            "root_id": r["root_id"],
             "is_forge": bool(r["forge"]),
             "launch_dir": r["launch_dir"],
             # A bot's conversation-list record (services/bot_threads.py); null on a chat that has none.
@@ -1056,26 +1256,163 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
     ]
 
 
-def session_count() -> int:
+def family_rows(root_id: str) -> list[dict]:
+    """Every chat of one family (the root and all it started), without message bodies: id, title, parent, root,
+    owner, when it changed and how many messages it has. Oldest first, so a parent precedes its children."""
     with _LOCK:
-        conn = _connect()
-        return conn.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"]
+        rows = _connect().execute(
+            """SELECT id, title, parent_id, root_id, created_at, updated_at, message_count,
+                      json_extract(doc, '$.owner_user') AS owner_user
+                 FROM sessions WHERE (id = ? OR root_id = ?) AND trashed_at IS NULL
+                 ORDER BY created_at, id""", (root_id, root_id)).fetchall()
+    return [dict(r) for r in rows]
 
 
-def delete_session(session_id: str) -> None:
+def children_of(session_id: str, include_trashed: bool = False) -> list[str]:
+    """The chats this chat started directly, oldest first. Those in Recently deleted are not its children until
+    they are restored (core/chat_trash.py asks for them with include_trashed)."""
+    with _LOCK:
+        rows = _connect().execute(f"SELECT id FROM sessions WHERE parent_id = ?{_live(include_trashed)} "
+                                  "ORDER BY created_at, id", (session_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def set_family(session_id: str, parent_id: Optional[str], root_id: Optional[str]) -> None:
+    """Move a chat within (or out of) a family: its document and both mirrored columns in one statement."""
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
-            conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
-            conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-            conn.execute("DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)",
-                         (session_id,))
-            conn.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
-            conn.execute("DELETE FROM helpers WHERE parent = ?", (f"chat:{session_id}",))
-            # messages goes via ON DELETE CASCADE; channel mappings are left
-            # to resolve themselves the way they always did — see
-            # get_channel_session_id(), which treats a mapping to a missing
-            # session as absent rather than erroring.
+            row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                return
+            doc = json.loads(row["doc"])
+            doc["parent_id"], doc["root_id"] = parent_id, root_id
+            conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
+                         (json.dumps(doc, ensure_ascii=False), parent_id, root_id, session_id))
+
+
+def session_count() -> int:
+    with _LOCK:
+        conn = _connect()
+        return conn.execute("SELECT COUNT(*) AS n FROM sessions WHERE trashed_at IS NULL").fetchone()["n"]
+
+
+def _delete_rows(conn: sqlite3.Connection, session_id: str) -> None:
+    """Everything the store holds for one chat, inside the caller's transaction."""
+    conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
+    conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+    conn.execute("DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)",
+                 (session_id,))
+    conn.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
+    conn.execute("DELETE FROM helpers WHERE parent = ?", (f"chat:{session_id}",))
+    # messages goes via ON DELETE CASCADE; channel mappings are left
+    # to resolve themselves the way they always did — see
+    # get_channel_session_id(), which treats a mapping to a missing
+    # session as absent rather than erroring.
+
+
+def delete_session(session_id: str) -> None:
+    """Removes a chat for good, live or in Recently deleted."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            _delete_rows(conn, session_id)
+
+
+# ---------------------------------------------------------- Recently deleted
+
+def trash_sessions(session_ids: list[str], now: float, by: str, group: str) -> list[str]:
+    """Move live chats to Recently deleted, all or none, in one transaction: the chats that went together share
+    `group`. The first id must be live (KeyError, nothing changed, otherwise); others already trashed are left as they
+    are. Returns the ids that are now trashed."""
+    done = []
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            for session_id in dict.fromkeys(session_ids):
+                changed = conn.execute(
+                    "UPDATE sessions SET trashed_at = ?, trashed_by = ?, trash_group = ? "
+                    "WHERE id = ? AND trashed_at IS NULL", (now, str(by or "")[:80], group, session_id)).rowcount
+                if changed:
+                    done.append(session_id)
+                elif not done:
+                    # The first is the chat being deleted: if it is gone (trashed or removed meanwhile) nothing goes,
+                    # so the chats below it are never trashed without it.
+                    raise KeyError(f"no such session: {session_id}")
+    return done
+
+
+def trash_info(session_id: str) -> Optional[dict]:
+    """When, by whom and with which group a chat was trashed; None for a live or missing chat."""
+    with _LOCK:
+        row = _connect().execute("SELECT trashed_at, trashed_by, trash_group FROM sessions "
+                                 "WHERE id = ? AND trashed_at IS NOT NULL", (session_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_trashed() -> list[dict]:
+    """Every chat in Recently deleted, newest first, without message bodies."""
+    with _LOCK:
+        rows = _connect().execute(
+            """SELECT id, title, created_at, updated_at, message_count, agent_id, parent_id, root_id,
+                      trashed_at, trashed_by, trash_group,
+                      json_extract(doc, '$.owner_user') AS owner_user,
+                      json_extract(doc, '$.forge') AS forge
+                 FROM sessions WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC, id""").fetchall()
+    return [{**dict(r), "forge": bool(r["forge"])} for r in rows]
+
+
+def expired_trashed(cutoff: float) -> list[str]:
+    """Chats trashed at or before `cutoff`."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE trashed_at IS NOT NULL AND trashed_at <= ? "
+                                  "ORDER BY trashed_at, id", (cutoff,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def restore_sessions(session_ids: list[str], top: Optional[str] = None, detach: bool = False,
+                     root: Optional[str] = None, below: Optional[list[str]] = None,
+                     below_root: Optional[str] = None) -> list[str]:
+    """Bring chats back from Recently deleted, all or none, in one transaction. `top` is the chat being restored: with
+    `detach` it comes back as a top-level chat (its parent is gone or in the trash); otherwise it keeps its parent and
+    takes `root` as its family root. Every chat in `below` (the ones under it, trashed or live) takes `below_root` as
+    theirs. The document and both mirrored columns change together, as set_family() does, so a family never keeps a
+    root that no longer fits. Returns the ids that were trashed and are live again."""
+    back = []
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            for session_id in dict.fromkeys(session_ids):
+                changed = conn.execute(
+                    "UPDATE sessions SET trashed_at = NULL, trashed_by = NULL, trash_group = NULL "
+                    "WHERE id = ? AND trashed_at IS NOT NULL", (session_id,)).rowcount
+                if changed:
+                    back.append(session_id)
+            moves = ([(top, detach, None if detach else root)] if top else []) + [(under, False, below_root) for under in below or []]
+            for session_id, to_top_level, root_id in moves:
+                row = conn.execute("SELECT doc, parent_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+                if row is None:
+                    continue
+                doc = json.loads(row["doc"])
+                parent = None if to_top_level else row["parent_id"]
+                doc["parent_id"], doc["root_id"] = parent, root_id
+                conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
+                             (json.dumps(doc, ensure_ascii=False), parent, root_id, session_id))
+    return back
+
+
+def purge_trashed(session_id: str, cutoff: Optional[float] = None) -> bool:
+    """Remove a chat for good only while it is in Recently deleted (and, with `cutoff`, trashed at or before it), the
+    check and the removal in one transaction: a chat restored a moment before is never removed. True when it went."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            row = conn.execute("SELECT trashed_at FROM sessions WHERE id = ? AND trashed_at IS NOT NULL",
+                               (session_id,)).fetchone()
+            if row is None or (cutoff is not None and row["trashed_at"] > cutoff):
+                return False
+            _delete_rows(conn, session_id)
+    return True
 
 
 def delete_all_sessions() -> None:
@@ -1100,7 +1437,7 @@ def delete_all_sessions() -> None:
 _RUN_COLUMNS = ("id", "parent_id", "surface", "session_id", "agent_id", "task_id", "endpoint_id", "model",
                 "started_at", "ended_at", "outcome", "stop_confirmed", "tool_calls", "total_tokens",
                 "cache_read_tokens", "usage_complete", "detail", "input_tokens", "output_tokens",
-                "cache_write_tokens", "first_output_at", "last_output_at", *(name for name, _ in RUN_V10_COLUMNS))
+                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS))
 
 
 def record_run(run: dict, timeline: Optional[list] = None) -> None:
@@ -1126,6 +1463,33 @@ def record_run(run: dict, timeline: Optional[list] = None) -> None:
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
 
 
+def session_docs(include_trashed: bool = False) -> list[dict]:
+    """Every chat document of this account, read under the lock and parsed after it. A chat in Recently deleted is
+    left out unless asked for: the saved tool results it still owns must be kept (core/context_results.py)."""
+    with _LOCK:
+        raw = [row[0] for row in _connect().execute(
+            "SELECT doc FROM sessions" + ("" if include_trashed else " WHERE trashed_at IS NULL"))]
+    docs = []
+    for text in raw:
+        try:
+            docs.append(json.loads(text))
+        except ValueError:
+            continue
+    return docs
+
+
+def backfilled_usage() -> list[dict]:
+    with _LOCK:
+        return [dict(row) for row in _connect().execute("SELECT * FROM verified_usage_history")]
+
+
+def unverified_endpoints() -> set[str]:
+    """Connections whose older runs the v12 check could not verify: Codex ones, including deleted connections."""
+    with _LOCK:
+        return {row[0] for row in _connect().execute(
+            "SELECT DISTINCT endpoint_id FROM runs WHERE usage_status = 'unverified' AND endpoint_id IS NOT NULL")}
+
+
 def run_events(run_id: str) -> list[dict]:
     with _LOCK:
         rows = _connect().execute("SELECT at, kind, name, ok, detail, seconds FROM run_events WHERE run_id = ? "
@@ -1133,16 +1497,23 @@ def run_events(run_id: str) -> list[dict]:
     return [{**dict(r), "ok": None if r["ok"] is None else bool(r["ok"])} for r in rows]
 
 
+# A run of a chat in Recently deleted is not listed or opened (its tool inputs and results are the chat's own). It still
+# counts in runs_since: what the model cost was spent whether or not the chat is kept.
+_NOT_TRASHED_RUN = "(session_id IS NULL OR session_id NOT IN (SELECT id FROM sessions WHERE trashed_at IS NOT NULL))"
+
+
 def find_runs(session_id: Optional[str] = None, task_id: Optional[str] = None, agent_id: Optional[str] = None,
-              outcome: Optional[str] = None, parent_id: Optional[str] = None, limit: int = 100) -> list[dict]:
+              outcome: Optional[str] = None, parent_id: Optional[str] = None, limit: int = 100,
+              purpose: Optional[str] = None) -> list[dict]:
     """Newest first, filtered by any of chat, task, agent, outcome, parent."""
     where, params = [], []
     for column, value in (("session_id", session_id), ("task_id", task_id), ("agent_id", agent_id),
-                          ("outcome", outcome), ("parent_id", parent_id)):
+                          ("outcome", outcome), ("parent_id", parent_id), ("purpose", purpose)):
         if value:
             where.append(f"{column} = ?")
             params.append(value)
-    clause = f"WHERE {' AND '.join(where)}" if where else ""
+    where.append(_NOT_TRASHED_RUN)
+    clause = f"WHERE {' AND '.join(where)}"
     with _LOCK:
         rows = _connect().execute(f"SELECT * FROM runs {clause} ORDER BY started_at DESC LIMIT ?",
                                   (*params, max(1, min(limit, 500)))).fetchall()
@@ -1154,10 +1525,11 @@ def list_runs(session_id: Optional[str] = None, limit: int = 50) -> list[dict]:
     with _LOCK:
         conn = _connect()
         if session_id:
-            rows = conn.execute("SELECT * FROM runs WHERE session_id = ? ORDER BY started_at DESC LIMIT ?",
-                                (session_id, limit)).fetchall()
+            rows = conn.execute(f"SELECT * FROM runs WHERE session_id = ? AND {_NOT_TRASHED_RUN} "
+                                "ORDER BY started_at DESC LIMIT ?", (session_id, limit)).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+            rows = conn.execute(f"SELECT * FROM runs WHERE {_NOT_TRASHED_RUN} ORDER BY started_at DESC LIMIT ?",
+                                (limit,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1166,9 +1538,9 @@ def session_runs(session_id: str) -> list[dict]:
     they started that carry no chat of their own (parent_id). Bounded by RUNS_KEPT."""
     with _LOCK:
         rows = _connect().execute(
-            "SELECT * FROM runs WHERE session_id = ? UNION "
+            f"SELECT * FROM runs WHERE session_id = ? AND {_NOT_TRASHED_RUN} UNION "
             "SELECT * FROM runs WHERE session_id IS NULL AND parent_id IN (SELECT id FROM runs WHERE session_id = ?) "
-            "ORDER BY started_at", (session_id, session_id)).fetchall()
+            f"AND {_NOT_TRASHED_RUN} ORDER BY started_at", (session_id, session_id)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1194,7 +1566,7 @@ def runs_since(since: float, limit: int = RUNS_KEPT) -> list[dict]:
 
 def get_run(run_id: str) -> Optional[dict]:
     with _LOCK:
-        row = _connect().execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        row = _connect().execute(f"SELECT * FROM runs WHERE id = ? AND {_NOT_TRASHED_RUN}", (run_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -1261,6 +1633,7 @@ def search_archive(session_id: str, query: str, before_index: int, max_results: 
                        FROM messages_fts f
                        LEFT JOIN messages m ON m.session_id = f.session_id AND m.idx = f.idx
                        WHERE messages_fts MATCH ? AND f.session_id = ? AND f.idx < ?
+                         AND f.session_id NOT IN (SELECT id FROM sessions WHERE trashed_at IS NOT NULL)
                          AND COALESCE(json_extract(m.doc, '$.display_only'), 0) = 0
                        ORDER BY rank
                        LIMIT ?""",
@@ -1300,7 +1673,7 @@ def search_messages(query: str, exclude_session_id: Optional[str] = None,
                    FROM messages_fts f
                    JOIN sessions s ON s.id = f.session_id
                    LEFT JOIN messages m ON m.session_id = f.session_id AND m.idx = f.idx
-                   WHERE messages_fts MATCH ? {owner_clause}
+                   WHERE messages_fts MATCH ? AND s.trashed_at IS NULL {owner_clause}
                    ORDER BY rank
                    LIMIT 500""",
                 params,

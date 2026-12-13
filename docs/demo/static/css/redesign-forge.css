@@ -167,8 +167,6 @@
 .kairos-redesign .forge-project-row:hover, .kairos-redesign .forge-project-row[aria-pressed=true] { background: var(--rd-surface-solid); }
 .kairos-redesign .forge-project-row[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
 .kairos-redesign .forge-project-section > header { letter-spacing: var(--rd-label-tracking); text-transform: uppercase; font-size: var(--rd-label-size); }
-.kairos-redesign[data-app-mode="forge"] .forge-mode-switch { border-color: transparent; background: var(--rdf-tint); border-radius: 12px; }
-.kairos-redesign[data-app-mode="forge"] .forge-mode-switch .segmented-tab { border-radius: 9px; }
 
 /* -- The workspace: tabs and panes --------------------------------------------- */
 .kairos-redesign .forge-workspace { background: var(--rd-ground); }
@@ -397,7 +395,7 @@
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-logs summary { font: italic 600 26px/1.2 var(--rd-font-title); min-height: 44px; }
 }
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
-  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.rd-stagger > *, .rd-enter-rise, .mf-session) { animation: rd-opacity 120ms var(--rd-ease) both !important; animation-delay: 0ms !important; }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.rd-stagger > *, .rd-enter-rise, .mf-session) { animation: rd-opacity var(--rd-dur-tap) var(--rd-ease) both !important; animation-delay: 0ms !important; }
   .kairos-redesign[data-view="forgeHome"] .mf-project :is(.ms-switch-thumb, .ms-page-track) { transition: none; }
 }
 
@@ -434,12 +432,19 @@
 }
 
 /* -- Desktop redesign (2026-10-28, canvas board Forge) ---------------------------------------------
-   Sharp edges everywhere in Forge on desktop (Kip and model logos keep their own shape), hairlines
-   instead of shadows, and the prompt laid out like Kairos chat's: model pill with its logo,
-   permission pill, square send. Phones keep the Forge layout above. */
+   Hairlines instead of shadows, and the prompt laid out like Kairos chat's: model pill with its logo,
+   permission pill, send. The sharp edges this board had everywhere in Forge (Kip and model logos kept their
+   own shape) are reversed: David reversed the sharp board on 2026-11-16 (rounded corners, the whole app), so
+   Forge takes the role radii (--rd-r-tile 14, card 20, group 22, pill) like the rest. Phones keep the Forge
+   layout above. */
 @media (min-width: 769px) {
-  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :not(kairos-mascot, kairos-mascot *, .model-mark, .model-mark *),
-  .kairos-redesign[data-app-mode="forge"] #sidebar :not(kairos-mascot, kairos-mascot *, .model-mark, .model-mark *) { border-radius: 0; }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-session-card, .forge-widget, .forge-pane, .forge-inline-diff, .forge-inline-permission, .forge-prompt, .forge-turn-review) { border-radius: var(--rd-r-card); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-hero-composer, .forge-transcript-composer) { border-radius: var(--rd-r-group); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-composer-chips .session-chat-models, .forge-composer-chips .custom-select-btn, .session-chat-permission-pill .custom-select-btn,
+    .forge-transcript-footer .btn, .forge-session-header .btn, .forge-running-strip button, .forge-inline-permission .btn, .forge-session-search input, .forge-git-actions .forge-small-button) { border-radius: var(--rd-radius-pill); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-icon-button, .forge-tree-row, .forge-change-row, .forge-project-mark, .forge-git-content textarea) { border-radius: var(--rd-r-tile); }
+  .kairos-redesign[data-app-mode="forge"] #sidebar :is(.forge-project-row, .forge-icon-button) { border-radius: 12px; }
+  .kairos-redesign[data-app-mode="forge"] #sidebar .forge-project-mark { border-radius: 7px; }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-session-card, .forge-widget, .forge-hero-composer, .forge-pane, .forge-inline-diff, .forge-turn-review, .forge-inline-permission, .forge-transcript-composer) {
     box-shadow: none; border-color: var(--rd-line-strong);
   }
@@ -456,23 +461,12 @@
   .kairos-redesign .session-chat-permission-pill[data-mode="auto"] .custom-select-btn { border-color: var(--danger); color: var(--danger); }
   .kairos-redesign .forge-transcript-footer .forge-send { min-width: 36px; height: 36px; padding: 0 12px; }
 
-  /* Left nav in Forge mode: a hard-edged Kairos/Forge switch, plain Home row, project rows with a
-     filled letter mark. The collapsed rail keeps its own layout (expanded sidebar only). */
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch {
-    gap: 0; padding: 0; margin-bottom: 10px; border: 1px solid var(--rd-line-strong); background: transparent;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch .segmented-tab {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-height: 36px; height: auto; padding: 3px 4px;
-    background: transparent; box-shadow: none; color: var(--rd-ink-dim); font-size: 13px; font-weight: 400;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch .segmented-tab.active {
-    background: var(--rd-primary-bg); color: var(--rd-primary-fg); font-weight: 500;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch small { display: block; margin: 0; font-size: 9px; line-height: 1.1; color: inherit; opacity: .75; }
+  /* Left nav in Forge mode: a plain Home row and project rows with a filled letter mark; the logo above is the
+     app switcher (appSwitcher.js). The collapsed rail keeps its own layout (expanded sidebar only). */
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .nav-item { height: 36px; min-height: 36px; gap: 10px; padding: 0 10px; font-size: 14px; color: var(--rd-ink); }
   .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item svg { width: 17px; height: 17px; }
   .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item:hover { background: var(--rdf-tint); }
-  .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item.active { background: var(--rdf-tint); box-shadow: inset 2px 0 0 var(--point); font-weight: 500; }
+  .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item.active { background: var(--rdf-tint); box-shadow: none; font-weight: 500; }
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-project-section { margin-top: 4px; }
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-project-section > header {
     height: auto; padding: 14px 10px 4px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--rd-ink-dim);
@@ -653,4 +647,38 @@
 }
 @media (max-width: 768px) {
   .kairos-redesign .session-chat-permission-pill { display: none; }
+}
+
+/* 2026-11-24: in the Windows app the surface bar's buttons at its right end stop short of the window's own buttons above
+   them (style.css --window-controls-w, 0 elsewhere). */
+:root.electron-shell:not(.platform-mac) .forge-workspace > .forge-surface-bar { padding-right: var(--window-controls-w); }
+
+/* 2026-11-30 (David's ask): Dictate is a round glass button immediately left of Send on a desktop, in the Forge Home prompt and in a
+   session's prompt. (It was phone-only; mobileDictation.js now places it before Send when the window is wide.) It is the size of the Send
+   beside it: 36px in Forge Home, 36px in a session pane and 42px in the Forge shell, where Send is 42. Forge has no Open Mic (a session
+   here is started or continued by typing, and there is no voice conversation to open), so Dictate is the only voice button. Each state
+   reads without gold: red while it records, dimmed while it transcribes. The phone's own layout is untouched (ms-composer rules). */
+@media (min-width: 769px) {
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]) {
+    --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; gap: 0; margin: 0;
+    border: 1px solid var(--rd-line); border-radius: 50%;  /* round like Send beside it, whatever the corner scale */
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    color: var(--rd-ink-dim); cursor: pointer;
+    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
+      border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  .kairos-redesign[data-view="forgeShell"] .forge-transcript-footer > .ms-forge-mic:not([hidden]) { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .kairos-redesign .ms-forge-mic > svg { width: 16px; height: 16px; }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic.recording {
+    color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic.busy { opacity: .55; }
+  /* Reduced motion: the base rule's selector again, so it wins on specificity: no press shrink, and only colour fades. */
+  @media (prefers-reduced-motion: reduce) {
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]):active { transform: none; }
+  }
 }

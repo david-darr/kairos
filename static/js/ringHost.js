@@ -48,7 +48,8 @@ function markUsed(id, storage, now) {
 // opens and picks up (agentCall.js takes the pending ring). Returns true when it answered; false sends the caller on to
 // open the bot as an ordinary link.
 export async function answerRingFromLink(id, notify = message => toast(message), { exp = null, storage = globalThis.localStorage, now = Date.now(), answer = ringId => answerRing(ringId, document, 'link') } = {}) {
-  try { history.replaceState(null, '', '/'); } catch { /* optional */ }
+  // The used link leaves the address (only when it is the address: a notification tapped in an open window is not).
+  try { if (/[?&]ring=/.test(location.search)) history.replaceState(null, '', '/'); } catch { /* optional */ }
   if (linkUsed(id, storage)) return false;
   markUsed(id, storage, now);
   if (exp != null && Number.isFinite(Number(exp)) && Number(exp) * 1000 < now) { notify('That call has ended. Check your inbox for the missed call.'); return false; }

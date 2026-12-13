@@ -10,7 +10,7 @@ from fastapi.responses import Response, FileResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.middleware import require_admin, require_user
+from core.middleware import require_admin, require_local_backup, require_user
 from services import bot_package
 from services.bot_package_import import ImportFailure
 
@@ -146,15 +146,17 @@ class RestoreBody(PasswordBody):
 
 
 @router.post("/backups/export", dependencies=[Depends(require_admin)])
-async def backup_export(body: PasswordBody, user: str = Depends(require_user)):
+async def backup_export(body: PasswordBody, request: Request, user: str = Depends(require_user)):
     import shutil
     from services import bot_backup
+    require_local_backup(request, user)
     folder = bot_backup._scratch()
     path = folder / "workspace.kbackup"
     try:
         with guard():
             await asyncio.to_thread(bot_backup.export, body.password, path)
         return FileResponse(str(path), filename="workspace.kbackup", media_type="application/octet-stream",
+                            headers={"Cache-Control": "no-store"},
                             background=BackgroundTask(shutil.rmtree, folder))
     except BaseException:
         shutil.rmtree(folder)
@@ -197,8 +199,9 @@ async def backup_preview(request: Request, user: str = Depends(require_user)):
 
 
 @router.post("/backups/restore", dependencies=[Depends(require_admin)])
-async def backup_restore(body: RestoreBody, user: str = Depends(require_user)):
+async def backup_restore(body: RestoreBody, request: Request, user: str = Depends(require_user)):
     from services import bot_backup
+    require_local_backup(request, user)
     with guard():
         return await asyncio.to_thread(bot_backup.restore, body.upload_id, body.password, body.confirm, owner_user=user)
 

@@ -56,6 +56,23 @@ const path = require('node:path');
     revision: runs['forge-test'].revision, chunk: 'Working live' });
   assert.equal(second.getInFlight('forge-test').text, 'Working live');
   viewers[1].send({ type: 'snapshot', runs: staleSnapshot });
+  // Interim narration (2026-12-04): an `interim` packet takes the text so far out of the reply and keeps it as one
+  // quiet line for the work strip; the steps' marks start again; the text after it is the reply.
+  {
+    const run = runs['forge-test'], send = (type, more) => { run.revision++; broadcast({ type, sessionId: 'forge-test', turnId: 'turn-1', revision: run.revision, ...more }); };
+    send('tool_step', { value: { phase: 'started', id: 'a', name: 'Read', at: 1, text_at: 12 } });
+    send('interim');
+    const seen = second.getInFlight('forge-test');
+    assert.equal(seen.text, '', 'the narration left the reply');
+    assert.deepEqual(seen.interim, ['Working live'], 'and is kept as one line');
+    assert.equal(seen.toolSteps[0].text_at, 0, 'the step marks start again');
+    send('interim');
+    assert.deepEqual(second.getInFlight('forge-test').interim, ['Working live'], 'an empty stretch adds no line');
+    send('chunk', { chunk: 'Working live' });
+    assert.equal(second.getInFlight('forge-test').text, 'Working live');
+    assert.equal(second.interimLine('  Home page\n is built;\tnow fixing  '), 'Home page is built; now fixing');
+    assert.equal(second.interimLine('x'.repeat(400)).length, 240);
+  }
   assert.equal(second.getInFlight('forge-test').text, 'Working live');
   assert.equal(sent.status, 'processing');
   assert.equal(stopRequests, 0);
@@ -70,6 +87,23 @@ const path = require('node:path');
   assert.equal(first.getInFlight('forge-test').text, 'Working live');
   assert.equal(first.getInFlight('forge-test').status, 'stopped');
   assert.equal(first.stopTurn('forge-test'), false);
+
+  // A snapshot that was fetched for the previous turn can arrive after the next message was sent (a fast reply, a busy page):
+  // it shows the old turn finished, and must not finish the new one with the old turn's text (chat-scroll-checks, 2026-12-06).
+  {
+    const entry = first.startTurn('stale-test', 'Forge', 'Next message', []);
+    const old = { turnId: 'old-turn', sessionTitle: 'Forge', prompt: 'Earlier message', text: 'Earlier reply', startedAt: 1, status: 'done', stopping: false,
+      permission: null, toolEvents: [], toolSteps: [], handoffs: null, runId: null, error: null, revision: 9 };
+    viewers[0].send({ type: 'snapshot', runs: { 'stale-test': old } });
+    assert.equal(first.getInFlight('stale-test'), entry, 'the old turn does not replace the new one');
+    assert.equal(entry.status, 'processing');
+    assert.equal(entry.prompt, 'Next message');
+    assert.equal(entry.text, '');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.getInFlight('stale-test'), entry, 'nor does it once the server has accepted the new turn');
+    assert.equal(entry.turnId, 'turn-1');
+    assert.equal(entry.text, '');
+  }
 
   // The slow-reply notice, the Ollama detail and the lost-contact state
   // (static/js/waitNotice.js, fed by chatStream's last-packet time).
@@ -92,6 +126,11 @@ const path = require('node:path');
   assert.equal(at(70, waiting({ permission: { id: 'p' } })), null, 'waiting on the person, not the model');
   assert.equal(at(70, waiting({ connected: false })), null, 'only once the request is sent');
   assert.equal(at(70, waiting({ waitingSince: null })), null);
+  const codexWaiting = waiting({ text: 'Working on it', waitingOnOpenAI: true });
+  assert.equal(at(70, codexWaiting).label, 'Waiting on OpenAI');
+  assert.equal(at(80, codexWaiting).label, 'Waiting on OpenAI', 'no ticking announcement');
+  assert.equal(at(80, { ...codexWaiting, stopping: true }), null);
+  assert.equal(at(80, { ...codexWaiting, waitingOnOpenAI: false }), null);
   for (const status of ['done', 'failed', 'stopped']) assert.equal(at(500, waiting({ status })), null, `no notice after ${status}`);
   assert.equal(at(500, waiting({ status: 'done' }), (T + 400) * 1000), null, 'a finished run is never lost contact');
 

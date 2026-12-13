@@ -156,6 +156,36 @@ console.log('Builder brief handoffs passed');
             self.assertFalse(target.exists(), "A deleted seeded skill must not be resurrected")
             self.assertIn("build-custom-tab", saved["seeded_skills"])
 
+    def test_home_card_skill_is_bundled_and_matches_the_card_contract(self):
+        """build-home-card tells a model to build the tab's New chat card; its limits are the validator's."""
+        from core import home_cards
+        from unittest.mock import patch
+        saved = {}
+        with patch.object(__import__("core.settings", fromlist=["settings"]), "get_setting", side_effect=lambda key: saved.get(key)),              patch.object(__import__("core.settings", fromlist=["settings"]), "update_settings", side_effect=lambda **fields: saved.update(fields)):
+            seeded = skills_service.seed_default_skills()
+        self.assertIn("build-home-card", seeded)
+        text = (ROOT / "skill_templates" / "build-home-card" / "SKILL.md").read_text(encoding="utf-8")
+        parsed = skills_service._parse(text)
+        self.assertEqual(skills_service._frontmatter_value(parsed["frontmatter"], "name"), "build-home-card")
+        scan = skills_guard.scan_skill((ROOT / "skill_templates" / "build-home-card"), source="official")
+        self.assertEqual(scan.verdict, "safe", skills_guard.format_scan_report(scan))
+        for kind in ("stat", "progress", "list", "figures", "tiles"):
+            self.assertIn(f"`{kind}`", text)
+            self.assertIn(f"kind == \"{kind}\"", (ROOT / "core" / "home_cards.py").read_text(encoding="utf-8"))
+        for tone in home_cards.TONES:
+            self.assertIn(f"`{tone}`", text)
+        self.assertIn(home_cards.CARD_ID.pattern.strip("^$"), text)
+        for words in ("off until the person adds it", "Customize", "You never send HTML", "at most **two**", "2-second limit", "Job Tracker"):
+            self.assertIn(words, text.replace("\n", " ").replace("  ", " "))
+        tab_skill = (ROOT / "skill_templates" / "build-custom-tab" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("build-home-card", tab_skill)
+        self.assertIn("off until they add it", tab_skill.replace("\n", " "))
+        # The Job Tracker example in the skill is the fixture tab the tests run.
+        fixture = (ROOT / "scripts" / "fixtures" / "tabs" / "job_tracker" / "hooks.py").read_text(encoding="utf-8")
+        self.assertIn('"kind": "figures"', fixture)
+        self.assertTrue(home_cards.validate_card({"id": "pipeline", "title": "Job Tracker", "kind": "figures",
+                                                  "figures": [{"value": 14, "label": "applied"}, {"value": 1, "label": "offer", "tone": "ok"}]}))
+
     def test_pinned_facts(self):
         texts = {slug: (ROOT / "skill_templates" / slug / "SKILL.md").read_text(encoding="utf-8") for slug in BUILDERS}
         text = texts["build-custom-tab"]

@@ -1,0 +1,283 @@
+/* The window's open tabs in the desktop app's top bar (2026-12-10; David chose T1 with T3's Ctrl+Tab switcher, the tabs mock in
+   Documents\Kairos Media\desktop-tabs-mock). windowTabStrip.js draws the strip (T1) or the count and shelf (T3), tabSwitcher.js the
+   Ctrl+Tab switcher, goToBox.js the Go to box. The root carries wt-on while the strip shows, wt-t1 or wt-t3 for its style and
+   wt-in-chat while it sits in a chat's header (.rd-bar-lead). Shapes: T1 tab 34 tall (--wt-tab-h), 200 down to 96 wide (the open one never
+   under 176); every corner comes from the brand's corner scale (kairos-theme.css --k-r-*): the open tab's corners and feet
+   --k-r-control, lists --k-r-card, the switcher and Go to --k-r-panel, the page's container --k-r-frame. */
+
+/* -- The tab tokens, shared (2026-12-11): the top bar's tabs read these, and so does any other row of tabs that should
+   look like them (the Library's). Sizes are round 3's (a 34 px tab in the 40 px bar).
+     --wt-tab-h                    a tab's height
+     --wt-tab-pad-x                the room before a tab's icon (after its x: half of it)
+     --wt-tab-radius               a tab's top corners
+     --wt-tab-title-size           every tab's title, open or not
+     --wt-tab-title-weight         a tab's title; -active for the open tab's
+     --wt-tab-icon, --wt-tab-close the icon's box and the x's box
+     --wt-tab-gap                  between a tab's icon, title and x
+     --wt-tab-sep                  the hairline between two tabs
+     --wt-tab-hover-bg             the pill behind a tab under the pointer
+     --wt-tab-active-bg            the open tab's fill: none, the page's own ground shows through its notch
+     --wt-tab-active-line          the open tab's outline (the page container's edge it is cut from) */
+:root {
+  --wt-tab-h: 34px; --wt-tab-pad-x: 12px; --wt-tab-radius: var(--k-r-control);
+  --wt-tab-title-size: 13px; --wt-tab-title-weight: 400; --wt-tab-title-weight-active: 500;
+  --wt-tab-icon: 16px; --wt-tab-close: 20px; --wt-tab-gap: 8px;
+  --wt-tab-sep: var(--rd-line-strong, var(--rd-line)); --wt-tab-hover-bg: color-mix(in srgb, var(--rd-ink) 8%, transparent);
+  --wt-tab-active-bg: transparent; --wt-tab-active-line: var(--rd-line);
+}
+
+/* -- The bar on pages other than a chat: the same 40 px band beside the sidebar card, the window buttons kept clear -------- */
+.wt-bar { display: none; }
+@media (min-width: 769px) {
+  :root.wt-on .wt-bar:not([hidden]) {
+    position: fixed; top: 0; left: var(--top-bar-left); right: 0; z-index: 40; height: var(--top-bar-h); box-sizing: border-box;
+    /* The first tab starts past the page container's rounded corner, so even it sits in a notch of the full curve. */
+    --wt-bar-start: calc(var(--rd-side-gap, 12px) + var(--k-r-frame) + var(--k-r-control) - 4px);
+    display: flex; align-items: stretch; padding: 0 max(12px, var(--window-controls-w)) 0 var(--wt-bar-start); pointer-events: none;
+    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy); font-family: var(--rd-font-ui);
+  }
+  :root.wt-on.platform-mac:not(.single-chat-window) .wt-bar { padding-left: max(var(--wt-bar-start), calc(92px - var(--top-bar-left))); }
+  :root.wt-on .wt-bar > .wt-strip { pointer-events: auto; }
+  /* One line (David, 2026-12-11): the bar's room above the tabs (--top-bar-h less a tab's height) is kept above everything on
+     the bar, so the history button, the tabs, "+", "N more" and a chat's pane buttons share the tabs' middle. */
+  :root.wt-on .wt-bar:not([hidden]),
+  :root.wt-on.electron-shell.kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main > .chat-mobile-header.rd-chat-header,
+  :root.wt-on.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head { padding-top: calc(var(--top-bar-h) - var(--wt-tab-h)); }
+  /* The hairline before the window's own buttons, as on a chat's bar (Windows). */
+  :root.wt-on:not(.platform-mac) .wt-bar:not([hidden])::after {
+    content: ''; align-self: center; flex: none; width: 1px; height: 18px; margin-left: auto; background: var(--rd-line-strong, var(--rd-line));
+  }
+
+  /* -- The strip ------------------------------------------------------------------------------------------------------ */
+  :root.wt-on .wt-strip { display: flex; align-items: stretch; flex: 1 1 auto; min-width: 0; color: var(--rd-ink-dim); font: 400 13px/1.2 var(--rd-font-ui); }
+  /* In a chat's bar: the strip takes the room after the chat list button; the chat's "..." moves to the right end of that room. */
+  :root.wt-on.wt-in-chat.electron-shell.kairos-redesign :is(.rd-chat-header, .kc-head) > .rd-bar-lead { flex: 1 1 auto; margin-right: 0; align-self: stretch; align-items: center; }
+  :root.wt-on.wt-t1.wt-in-chat .rd-chat-header > .rd-bar-lead > .rd-chat-title { display: none; }
+  :root.wt-on.wt-t1.wt-in-chat .rd-chat-header > .rd-bar-lead > .chat-phone-tools { margin-left: auto; }
+  :root.wt-on.wt-in-chat :is(.rd-chat-header, .kc-head) > .rd-bar-lead > .wt-strip { align-self: stretch; }
+  :root.wt-on.wt-t3.wt-in-chat :is(.rd-chat-header, .kc-head) > .rd-bar-lead > .wt-strip { flex: none; align-items: center; }
+  /* T1 draws the bar's line itself (the wash below), so the chat bar's own scroll line would cross the open tab. */
+  :root.wt-on.wt-t1 :is(#chat-main > .chat-mobile-header.rd-chat-header, .bots-shell.is-companion .kc-head) { box-shadow: none; }
+
+  /* -- Pages other than a chat: what scrolls under the bar blurs, as in a chat (redesign-chat.css "The band's blur"): the
+     whole window wide, behind the sidebar card (it sits in #app under the card), full through the bar and feathered over the
+     40 px below it. It grows over the first 64 px scrolled (--wt-scrolled, windowTabStrip.js), so a page at its top is sharp. */
+  .wt-blur { display: none; }
+  :root.wt-on:not(.wt-in-chat) .wt-blur {
+    display: block; position: fixed; top: 0; left: 0; right: 12px; height: calc(var(--top-bar-h) + 40px); z-index: 4; pointer-events: none;
+    opacity: var(--wt-scrolled, 0); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    /* A light veil of the page's own ground, so a busy page (the calendar's grid) never reads through the tab names. */
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+    -webkit-mask-image: linear-gradient(to bottom, black var(--top-bar-h), transparent); mask-image: linear-gradient(to bottom, black var(--top-bar-h), transparent);
+  }
+  /* A bot's page: its top row (back, Call, More) starts below the bar, never under the tabs. (Kip's header IS the bar, kip-companion.css.) */
+  :root.wt-on .bots-page .bots-topbar { margin-top: max(0px, calc(var(--top-bar-h) - 18px)); }
+  /* ...and its notices ("That bot could not be found"). */
+  :root.wt-on .bots-home-message-page { margin-top: var(--top-bar-h); }
+
+  /* -- T1: the frame. The bar and the strip down the left (behind the sidebar card) carry a faint wash; the page sits in
+     one container cut out of it, its top left corner rounded (--k-r-frame), and the open tab is a notch in the container's
+     top edge, so the tab reads as part of the page. windowTabStrip.js draws it as one SVG outline (frameGeometry). */
+  .wt-wash { display: none; }
+  :root.wt-on.wt-t1 .wt-wash:not([hidden]) {
+    --wt-wash: color-mix(in srgb, var(--rd-ink) 4.5%, transparent);
+    display: block; position: fixed; inset: 0; z-index: 5; pointer-events: none;
+  }
+  .wt-frame { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .wt-frame-fill { fill: var(--wt-wash); }
+  .wt-frame-line { fill: none; stroke: var(--wt-tab-active-line); stroke-width: 1px; }
+  /* Switching tabs: the notch glides to the new tab (windowTabStrip.js glide). Short, and only while switching, so a
+     resize or a scroll never lags behind. Reduced motion: it moves at once. */
+  .wt-wash.is-gliding :is(.wt-frame-fill, .wt-frame-line) { transition: d var(--rd-dur-tab) var(--rd-ease); }
+  @media (prefers-reduced-motion: reduce) { .wt-wash.is-gliding :is(.wt-frame-fill, .wt-frame-line) { transition: none; } }
+  /* Where the container starts (the bar's left edge and the gutter beside the sidebar card) and the two radii, for the script. */
+  .wt-cut-probe { position: fixed; top: 0; left: 0; width: 1px; height: 1px; visibility: hidden; pointer-events: none; }
+  .wt-bar-probe { position: fixed; top: 0; left: 0; width: 0; height: var(--top-bar-h); visibility: hidden; }
+  .wt-probe { position: fixed; top: 0; left: var(--top-bar-left); width: var(--rd-side-gap, 12px); height: var(--k-r-frame); border-radius: var(--k-r-control); visibility: hidden; }
+
+  /* A tab: --wt-tab-h tall on the bar's bottom edge, its title, icon and x in its middle, on one line with the history
+     button, "+" and "N more" (the bar keeps the room above the tabs above all of them, "One line" above). */
+  :root.wt-on .wt-tabs { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; padding: 0 0 0 4px; overflow-x: clip; overflow-clip-margin: 12px; }
+  .wt-tab {
+    position: relative; display: flex; align-items: center; gap: var(--wt-tab-gap); box-sizing: border-box; height: var(--wt-tab-h); flex: 0 1 auto; width: 200px; min-width: 96px;
+    padding: 0 calc(var(--wt-tab-pad-x) / 2) 0 var(--wt-tab-pad-x); border-radius: var(--wt-tab-radius) var(--wt-tab-radius) 0 0; color: var(--rd-ink-dim); cursor: default; user-select: none; outline: none;
+    -webkit-app-region: no-drag;
+  }
+  .wt-tab::after { content: ''; position: absolute; right: 0; top: 10px; bottom: 9px; width: 1px; background: var(--wt-tab-sep); }
+  .wt-tab:last-child::after, .wt-tab.is-active::after, .wt-tab:hover::after, .wt-tab:has(+ .wt-tab:is(.is-active, :hover, .is-ghost))::after, .wt-tab.is-ghost::after { display: none; }
+  .wt-tab:not(.is-active):hover { color: var(--rd-ink); z-index: 1; }
+  /* The hover pill is centred on the tab's row, so the x sits in it with the same 4 px all round (top, bottom, right). */
+  .wt-tab:not(.is-active):hover::before { content: ''; position: absolute; inset: 3px 2px; border-radius: calc(var(--wt-tab-radius) - 2px); background: var(--wt-tab-hover-bg); z-index: -1; }
+  /* Tabs have a real width, not only a flex basis: the list sizes itself from its tabs' widths, so with one tab it is as
+     wide as that tab and the "+" after it clears the open tab's outline (a flex basis alone left the list at its content). */
+  .wt-tab { transform-origin: left center; }
+  /* The open tab is as wide as the others, so nothing shifts when another tab opens. */
+  .wt-tab.is-active { z-index: 3; height: var(--wt-tab-h); flex: 0 0.3 auto; width: 200px; min-width: 176px; color: var(--rd-ink); background: var(--wt-tab-active-bg); }
+  .wt-tab.is-active .wt-name { font-weight: var(--wt-tab-title-weight-active); }
+  .wt-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--rd-focus); }
+  /* One title size on every tab, open or not, whatever its page (David, 2026-12-11): set here, so nothing of the bar it
+     sits in (a chat's header) can change it. The open tab is only bolder, in a tab of the same width. */
+  .wt-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: var(--wt-tab-title-weight) var(--wt-tab-title-size)/18px var(--rd-font-ui); letter-spacing: 0; }
+  .wt-x {
+    display: grid; place-items: center; flex: none; width: var(--wt-tab-close); height: var(--wt-tab-close); padding: 0; border: 0; background: transparent;
+    /* Concentric with the hover pill around it (its corner less the 4 px between them). */
+    border-radius: max(4px, calc(var(--wt-tab-radius) - 6px));
+    color: var(--rd-ink-dim); opacity: 0; cursor: default; -webkit-app-region: no-drag;
+  }
+  .wt-tab:is(.is-active, :hover, :focus-visible) .wt-x { opacity: 1; }
+  .wt-x:hover { background: color-mix(in srgb, var(--rd-ink) 14%, transparent); color: var(--rd-ink); }
+
+  /* The icon and its state: working is the house blue pulse (the sidebar's running dot), needs you is gold. */
+  .wt-ico { position: relative; display: grid; place-items: center; width: var(--wt-tab-icon); height: var(--wt-tab-icon); flex: none; color: currentColor; }
+  .wt-ico svg { width: var(--wt-tab-icon); height: var(--wt-tab-icon); }
+  .wt-wk { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
+  .wt-wk::after { content: ''; position: absolute; inset: -2.5px; border-radius: 50%; border: 1.5px solid var(--rd-working); opacity: .5; animation: rd-pulse 1.5s ease-out infinite; }
+  .wt-ud { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rd-gold); }
+
+  /* "N more" and "+" */
+  .wt-more, .wt-add, .wt-count {
+    display: flex; align-items: center; gap: 4px; flex: none; box-sizing: border-box; border: 1px solid var(--rd-line); border-radius: var(--k-r-control);
+    background: transparent; color: var(--rd-ink-dim); font: 400 12.5px/1 var(--rd-font-ui); cursor: default; outline: none; -webkit-app-region: no-drag;
+  }
+  .wt-more { position: relative; align-self: center; height: 26px; margin: 0 0 0 6px; padding: 0 8px; white-space: nowrap; }
+  .wt-more[data-state]::after { content: ''; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
+  .wt-more[data-state="attention"]::after { background: var(--rd-gold); }
+  .wt-add { align-self: center; justify-content: center; width: 28px; height: 28px; margin: 0 0 0 4px; padding: 0; border-color: transparent; }
+  .wt-chev { display: grid; }
+  :is(.wt-more, .wt-add, .wt-count)[hidden] { display: none; }
+  :is(.wt-more, .wt-add, .wt-count):hover, :is(.wt-more, .wt-count).is-open { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
+  :is(.wt-more, .wt-add, .wt-count):focus-visible, .wt-row:focus-visible, .wt-go-copy:focus-visible { box-shadow: 0 0 0 2px var(--rd-focus); }
+
+  /* Drag to reorder: the tab lifts and follows the pointer, a gold caret shows where it lands. */
+  .wt-tab.is-ghost { opacity: 0; }
+  .wt-lift {
+    position: fixed; top: calc(var(--top-bar-h) - 33px); z-index: 10300; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 160px; height: 32px; padding: 0 12px;
+    border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r-control); background: var(--rd-surface-solid); color: var(--rd-ink);
+    font: var(--wt-tab-title-weight-active) var(--wt-tab-title-size)/1.2 var(--rd-font-ui); box-shadow: 0 14px 30px -12px rgba(var(--shade-rgb), .6); transform: rotate(-1.2deg); pointer-events: none;
+  }
+  .wt-caret {
+    position: fixed; top: calc(var(--top-bar-h) - 31px); z-index: 10299; width: 2px; height: 26px; border-radius: 2px; background: var(--rd-gold); pointer-events: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 22%, transparent);
+  }
+
+  /* -- T3: the page's name and the count ------------------------------------------------------------------------------ */
+  :root.wt-on.wt-t3 .wt-strip { align-items: center; gap: 6px; }
+  .wt-title { min-width: 0; max-width: 420px; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rd-ink); font: 500 14px/1.3 var(--rd-font-ui); }
+  .wt-count { position: relative; gap: 6px; height: 28px; margin-left: 6px; padding: 0 9px 0 8px; }
+  .wt-count-ico { display: grid; }
+  .wt-count-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rd-working); }
+  .wt-count-dot[data-state="attention"] { background: var(--rd-gold); }
+}
+
+/* -- Lists: "N more" and the shelf (the app's own popover, never a native menu) ----------------------------------------- */
+.wt-pop {
+  position: fixed; z-index: 10200; box-sizing: border-box; padding: 6px; overflow-y: auto; border: 1px solid var(--rd-line); border-radius: var(--k-r-card);
+  background: var(--rd-pop-bg, var(--rd-surface-solid)); -webkit-backdrop-filter: var(--rd-pop-blur, none); backdrop-filter: var(--rd-pop-blur, none);
+  box-shadow: 0 24px 60px -20px rgba(var(--shade-rgb), .55); color: var(--rd-ink); font: 400 13.5px/1.3 var(--rd-font-ui);
+  animation: wt-pop-in var(--rd-dur-menu, 160ms) var(--rd-ease, ease-out);
+}
+@keyframes wt-pop-in { from { opacity: 0; transform: translateY(-4px); } }
+.wt-cap { padding: 6px 10px 4px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
+.wt-row { position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px 0 10px; border-radius: var(--k-r-control); white-space: nowrap; outline: none; cursor: default; }
+.wt-row:hover, .wt-row:focus-visible { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); }
+.wt-row.is-current .wt-row-name { font-weight: 500; }
+.wt-row.is-dragging { opacity: .45; }
+.wt-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wt-addr, .wt-keys { color: var(--rd-ink-faint); font: 11.5px/1.2 var(--font-mono, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; }
+.wt-keys { font-family: var(--rd-font-ui); }
+.wt-row .wt-addr { max-width: 46%; }
+.wt-grip { display: grid; color: var(--rd-ink-faint); opacity: .7; cursor: grab; touch-action: none; }
+.wt-row-x { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--rd-ink-faint); cursor: default; }
+.wt-row-x:hover { background: color-mix(in srgb, var(--rd-ink) 14%, transparent); color: var(--rd-ink); }
+.wt-sep { margin: 5px 4px; border-top: 1px solid var(--rd-line); }
+.wt-row-caret { position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px; background: var(--rd-gold); pointer-events: none; }
+.wt-ud { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rd-gold); }
+
+/* The hover card: name, state, address. */
+.wt-card {
+  position: fixed; z-index: 10250; min-width: 210px; max-width: 420px; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r-tile);
+  background: var(--rd-pop-bg, var(--rd-surface-solid)); box-shadow: 0 16px 40px -16px rgba(var(--shade-rgb), .55); color: var(--rd-ink); font: 400 13px/1.3 var(--rd-font-ui);
+  pointer-events: none; animation: wt-pop-in var(--rd-dur-menu, 160ms) var(--rd-ease, ease-out);
+}
+.wt-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-card em { font-style: normal; color: var(--rd-ink-dim); font-size: 12px; }
+.wt-card .wt-addr { display: block; margin-top: 2px; }
+
+/* -- The Ctrl+Tab switcher: a card per tab, most recent first ---------------------------------------------------------- */
+.wt-scrim { position: fixed; inset: 0; z-index: 10400; background: rgba(var(--shade-rgb), .26); animation: wt-fade var(--rd-dur-fade, 140ms) ease-out; }
+:root[data-appearance="parchment"] .wt-scrim, :root[data-appearance="light"] .wt-scrim { background: rgba(var(--shade-rgb), .14); }
+@keyframes wt-fade { from { opacity: 0; } }
+.wt-switcher {
+  position: fixed; z-index: 10401; left: 50%; top: 50%; transform: translate(-50%, -54%); box-sizing: border-box; max-width: min(1180px, calc(100vw - 48px));
+  padding: 18px 18px 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r-panel);
+  background: color-mix(in srgb, var(--rd-surface-solid) 90%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.35); backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: 0 40px 90px -30px rgba(var(--shade-rgb), .7); color: var(--rd-ink); font: 400 12.5px/1.3 var(--rd-font-ui); user-select: none;
+}
+.wt-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-height: calc(100vh - 160px); overflow-y: auto; padding: 4px; }
+.wt-scard {
+  position: relative; display: flex; flex-direction: column; box-sizing: border-box; width: 150px; height: 132px; padding: 10px; border: 1px solid var(--rd-line);
+  border-radius: var(--k-r-card); background: color-mix(in srgb, var(--rd-ink) 3%, transparent); color: var(--rd-ink-dim);
+}
+.wt-scard.is-selected { border: 1.5px solid var(--rd-gold); background: var(--rd-raised, var(--rd-surface-solid)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--rd-gold) 16%, transparent); }
+.wt-scard-thumb { flex: 1; display: grid; place-items: center; margin-bottom: 8px; border-radius: calc(var(--k-r-tile) - 3px); background: color-mix(in srgb, var(--rd-ink) 5%, transparent); color: var(--rd-ink-faint); }
+.wt-scard-thumb svg { width: 26px; height: 26px; opacity: .8; }
+.wt-scard-name { display: flex; align-items: center; gap: 7px; color: var(--rd-ink); font-weight: 500; }
+.wt-scard-name > span:last-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-scard .wt-ico svg { width: 14px; height: 14px; }
+.wt-scard .wt-addr { margin-top: 2px; font-size: 10.5px; white-space: nowrap; }
+.wt-scard-dot { position: absolute; top: 14px; right: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
+.wt-scard-dot[data-state="attention"] { background: var(--rd-gold); }
+.wt-sfoot { display: flex; justify-content: space-between; gap: 30px; margin-top: 12px; color: var(--rd-ink-faint); font-size: 12px; }
+:is(.wt-sfoot, .wt-go-foot, .wt-go-in) kbd { font: 11px/1.4 var(--rd-font-ui); padding: 1px 6px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 5px; color: var(--rd-ink-dim); }
+
+/* -- Go to (Ctrl+L) ---------------------------------------------------------------------------------------------------- */
+.wt-go-scrim { background: rgba(var(--shade-rgb), .18); }
+.wt-go {
+  position: fixed; z-index: 10401; top: 64px; left: calc(50% + var(--top-bar-left, 0px) / 2); transform: translateX(-50%); box-sizing: border-box;
+  width: min(660px, calc(100vw - 32px)); overflow: hidden; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r-panel);
+  background: color-mix(in srgb, var(--rd-surface-solid) 94%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.35); backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: 0 40px 90px -30px rgba(var(--shade-rgb), .7); color: var(--rd-ink); font: 400 14px/1.3 var(--rd-font-ui);
+  animation: wt-pop-in var(--rd-dur-menu, 160ms) var(--rd-ease, ease-out);
+}
+.wt-go-in { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px; border-bottom: 1px solid var(--rd-line); }
+.wt-go-icon { display: grid; color: var(--rd-ink-dim); }
+.wt-go-field { position: relative; flex: 1; min-width: 0; height: 100%; }
+/* The field and the faint rest of the address under it share one font and box, so the rest lines up after what is typed. The
+   app's field look (style.css, redesign-parts.css) is undone here: the box itself is the field. */
+.wt-go .wt-go-field > :is(input.wt-go-input, .wt-go-ghost):not(#_) {
+  position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; font: 400 16.5px/56px var(--font-mono, Consolas, monospace); letter-spacing: 0; white-space: pre; overflow: hidden;
+}
+.wt-go .wt-go-field > input.wt-go-input:not(#_) { color: var(--rd-ink); caret-color: var(--rd-gold); outline: none; }
+.wt-go .wt-go-field > input.wt-go-input:is(:focus, :focus-visible, :hover):not(#_) { outline: none; box-shadow: none; border: 0; background: transparent; }
+.wt-go-ghost { pointer-events: none; color: transparent; }
+.wt-go-typed { color: transparent; }
+.wt-go-rest { color: var(--rd-ink-faint); }
+.wt-go-here { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--rd-line); color: var(--rd-ink-faint); font-size: 12.5px; }
+.wt-go-here-path { color: var(--rd-ink-dim); font: 12.5px/1.2 var(--font-mono, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-go-copy { display: flex; align-items: center; gap: 6px; margin-left: auto; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--rd-ink-dim); font: inherit; cursor: default; outline: none; }
+.wt-go-copy:hover { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
+.wt-go-list { max-height: min(420px, calc(100vh - 260px)); overflow-y: auto; padding: 6px; }
+.wt-go-head { padding: 8px 12px 4px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
+.wt-go-row { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border-radius: var(--k-r-control); cursor: default; }
+.wt-go-row .wt-ico { color: var(--rd-ink-dim); }
+.wt-go-row.is-selected { background: var(--rd-raised, color-mix(in srgb, var(--rd-ink) 8%, transparent)); box-shadow: inset 0 0 0 1px var(--rd-line); }
+.wt-go-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-go-path { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rd-ink-faint); font: 12px/1.2 var(--font-mono, Consolas, monospace); }
+.wt-go-act { flex: none; color: var(--rd-ink-dim); font-size: 12px; }
+.wt-go-row mark { background: color-mix(in srgb, var(--rd-gold) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.wt-go-empty { padding: 14px 12px; color: var(--rd-ink-faint); font-size: 13px; }
+.wt-go-foot { display: flex; gap: 18px; padding: 10px 18px; border-top: 1px solid var(--rd-line); color: var(--rd-ink-faint); font-size: 12px; white-space: nowrap; }
+.wt-go-foot-end { margin-left: auto; }
+
+/* Settings > Layout: the window tabs control. */
+.layout-tab-style { max-width: 420px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-pop, .wt-card, .wt-go, .wt-scrim { animation: none; }
+  .wt-wk::after { animation: none; }
+  :root.wt-on .wt-bar { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .wt-blur { display: none !important; }
+}

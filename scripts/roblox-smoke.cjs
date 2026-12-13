@@ -122,7 +122,7 @@ const server = http.createServer(async (req, res) => {
   try { res.setHeader('Content-Type', ({ '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' })[path.extname(file)] || 'application/octet-stream'); res.end(fs.readFileSync(file)); }
   catch { res.writeHead(404); res.end(); }
 });
-app.setPath('userData', path.join(root, 'data', 'roblox-smoke-profile'));
+app.setPath('userData', require('./run-isolation.cjs').perRunDir(path.join(root, 'data', 'roblox-smoke-profile'), { removeAtExit: true }));  // per run (2026-12-10)
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));

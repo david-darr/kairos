@@ -184,6 +184,9 @@ async function run(ctx) {
   // An outside edit in the meantime: 409, nothing lost, Reload or Copy my version.
   demoState.vault.versions['Projects/Projects.md'] = 'v9';
   await cm("view.dispatch({ changes: { from: view.state.doc.length, insert: 'Mine.\\n' } });");
+  // The Ctrl+S save above shows Saved before it has finished (it still reloads the tree), and Save stays disabled until it
+  // has: a click before then does nothing. Wait for the button, or a slow tree read leaves no conflict to see.
+  await waitFor("[...document.querySelectorAll('.vault-editor-bar .btn')].some(b => b.textContent.trim() === 'Save' && !b.disabled)");
   await clickText('.vault-editor-bar .btn', 'Save');
   await waitFor("!!document.querySelector('.vault-conflict-dialog')");
   ok(await js("document.querySelector('.vault-conflict-dialog').textContent.includes('Nothing was overwritten')"), 'a save after an outside edit is refused and says so');
@@ -276,12 +279,52 @@ async function run(ctx) {
     await capture(label + '-vault-map-peek');
     await clickText('dialog.ms-sheet[open] .vault-peek .btn', 'Show around');
   } else {
+    // Library Redesign 2.4: on desktop the Map is a circle in the centre pane; the notes list stays beside it.
+    ok(await js(`${map}.ring && !!document.querySelector('.library-vault-reader #vault-graph-canvas')`), 'desktop: the Map is the ring, in the centre pane');
+    ok(await js("document.querySelector('.library-vault-browser').classList.contains('vault-at-map') && getComputedStyle(document.querySelector('.library-vault-sidebar')).visibility === 'visible'"), 'desktop: Map switches the centre pane only');
+    ok(await js("location.pathname === '/library/vault/map' && !document.querySelector('.library-tabstrip .kc-libtab.is-active')"), 'desktop: the Map has its own address and no item tab is open');
+    const box = await js("(() => { const r = document.querySelector('#vault-graph-canvas').getBoundingClientRect(); return [r.width, r.height]; })()");
+    ok(box[0] > 200 && box[1] > 200, 'the ring has room: ' + box);
+    // The map's own search is the keyboard's way in: a note picked there opens as a Library tab.
     await js("(() => { const i = document.querySelector('.vault-search'); i.value = 'Projects note 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await waitFor("!!document.querySelector('.vault-search-result')");
     await click('.vault-search-result');
-    await waitFor("!!document.querySelector('.vault-panel.open .vault-note-body')");
-    ok(await js("!!document.querySelector('.vault-panel .vault-note-title') && !!document.querySelector('.vault-panel .vault-properties')"), 'desktop: the side panel is the shared reader');
-    await clickText('.vault-panel .btn', 'Show around');
+    await waitFor("document.querySelector('.library-tabstrip .kc-libtab.is-active .kc-libtab-title')?.textContent === 'Projects note 4'");
+    ok(!await js("document.querySelector('.vault-panel')?.classList.contains('open')"), 'desktop: a note picked on the ring opens in the centre pane, with no side panel');
+    // Back to the Map (it keeps this note picked). Hover: a card names a dot. A click opens it as a Library tab.
+    await click('.vault-mode-row .vault-mode-pill:nth-child(2)');
+    await waitFor(`${map}?.ring && ${map}.selected() === 'Projects/Projects note 4.md'`);
+    // The Map's dimming and hover card stay inside the Map: the app's sidebar is untouched.
+    const sideFade = () => js("[...document.querySelectorAll('.rd-chats-recent, .rd-pins, .rd-sidebar, .sidebar')].map(n => { let o = 1; for (let c = n; c && c !== document.documentElement; c = c.parentElement) o *= +getComputedStyle(c).opacity; return +o.toFixed(3); })");
+    const sideBefore = await sideFade();
+    const at = await js(`${map}.at('Projects/Projects note 8.md')`);
+    await js(`document.querySelector('#vault-graph-canvas').dispatchEvent(new PointerEvent('pointermove', { clientX: ${at[0]}, clientY: ${at[1]}, bubbles: true }))`);
+    await waitFor("!document.querySelector('.vault-map-card').hidden");
+    ok(await js("document.querySelector('.vault-map-card').textContent.startsWith('Projects note 8')"), 'the hover card names the note: ' + await js("document.querySelector('.vault-map-card').textContent"));
+    eq(await sideFade(), sideBefore, 'hovering a Map dot leaves the sidebar as it was');
+    eq(await js("document.body.className + '|' + document.documentElement.className.includes('vault')"), (await js("document.body.className")) + '|false', 'the Map puts no class on the page');
+    await capture(label + '-vault-map-hover');
+    for (const type of ['pointerdown', 'pointerup']) await js(`document.querySelector('#vault-graph-canvas').dispatchEvent(new PointerEvent('${type}', { clientX: ${at[0]}, clientY: ${at[1]}, button: 0, pointerId: 1, bubbles: true }))`);
+    await waitFor("document.querySelector('.library-vault-reader .vault-note-title')?.textContent.startsWith('Projects note 8')");
+    await waitFor("document.querySelector('.library-tabstrip .kc-libtab.is-active .kc-libtab-title')?.textContent === 'Projects note 8'");
+    ok(await js("location.search.includes('note=Projects%2FProjects+note+8.md')"), 'a dot opens its note as a Library tab');
+    // Opening the Map again while it shows replaces it (the old one is disposed, not left running).
+    await click('.vault-mode-row .vault-mode-pill:nth-child(2)');
+    await waitFor(`${map}?.ring`);
+    await click('.vault-mode-row .vault-mode-pill:nth-child(2)');
+    await waitFor(`${map}?.ring`);
+    eq(await js("document.querySelectorAll('#vault-graph-canvas').length"), 1, 'one Map at a time');
+    // A theme change keeps the Map in the centre pane.
+    await js("document.dispatchEvent(new Event('kairos:appearance'))");
+    await delay(200);
+    ok(await js("!!document.querySelector('.library-vault-reader #vault-graph-canvas')"), 'an appearance change keeps the Map');
+    await js("(() => { const i = document.querySelector('.vault-search'); i.value = 'Projects note 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await waitFor("!!document.querySelector('.vault-search-result')");
+    await click('.vault-search-result');
+    await waitFor("document.querySelector('.library-vault-reader .vault-note-title')?.textContent.startsWith('Projects note 4')");
+    // "Open in Map" in About this note: the ring around this note.
+    await waitFor("!!document.querySelector('.vault-rail .vault-open-map')");
+    await click('.vault-rail .vault-open-map');
   }
   await waitFor(`${map}.focus() === 'Projects/Projects note 4.md'`);
   await clickText('.vault-focus-bar .vault-map-pill', '2');
@@ -305,6 +348,54 @@ async function run(ctx) {
   ok(await js(`${map}.settled()`), 'reduced motion: the simulation ran to the end before the first draw');
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
   eq(await overflow(), [], 'the map has no overflow');
+
+  // -- Resizable panes (desktop, Library Redesign 2.4): arrow keys move 16 px, past the minimum collapses, a
+  // double-click restores, and the widths are kept for the account ------------------------------------------------
+  if (!phone) {
+    await navigate('library', { section: 'vault' });
+    await waitFor("document.querySelectorAll('.library-vault-browser .kc-resize').length === 2");
+    const cols = () => js("getComputedStyle(document.querySelector('.library-vault-browser')).gridTemplateColumns.split(' ').map(parseFloat)");
+    const key = (i, k, shift = false) => js(`document.querySelectorAll('.library-vault-browser .kc-resize')[${i}].dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', shiftKey: ${shift}, bubbles: true }))`);
+    eq(await js("[...document.querySelectorAll('.library-vault-browser .kc-resize')].map(h => h.getAttribute('role') + ':' + h.getAttribute('aria-label'))"), ['separator:Notes list', 'separator:About this note'], 'two separators between the panes');
+    const left0 = (await cols())[0];
+    await key(0, 'ArrowRight');
+    eq((await cols())[0], left0 + 16, 'ArrowRight widens the notes list by 16 px');
+    await key(0, 'Home');
+    eq((await cols())[0], 0, 'past the minimum the notes list collapses');
+    ok(await js("getComputedStyle(document.querySelector('.library-vault-sidebar')).visibility === 'hidden'"), 'a collapsed notes list is out of the way');
+    await js("document.querySelectorAll('.library-vault-browser .kc-resize')[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+    eq((await cols())[0], 280, 'a double-click puts back the default width');
+    await key(0, 'End');
+    eq((await cols())[0], 420, 'the notes list stops at its maximum');
+    await key(0, 'ArrowLeft', true);
+    const saved = await js("JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('kairos:vault-panes:'))))");
+    eq(saved.left, 356, 'the width is kept for the account');
+    await navigate('home'); await navigate('library', { section: 'vault' });
+    await waitFor("document.querySelectorAll('.library-vault-browser .kc-resize').length === 2");
+    eq((await cols())[0], 356, 'coming back, the notes list has the width it was left at');
+    await js("(() => { const h = document.querySelectorAll('.library-vault-browser .kc-resize')[0]; h.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()");
+    await capture(label + '-vault-panes');
+    // Narrow window (spec 2.7): "About this note" is a button; opening it floats the rail over the note, and the
+    // Map stays a whole circle.
+    const [w0, h0] = win.getContentSize();
+    win.setContentSize(960, 820); await delay(500);
+    await navigate('library', { section: 'vault' });
+    await js("(() => { const i = document.querySelector('.library-vault-search'); i.value = 'Projects note 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    const hit = "[...document.querySelectorAll('.library-vault-sidebar .library-vault-note')].find(b => b.querySelector('.vault-row-name')?.textContent === 'Projects note 4')";
+    await waitFor(`!!${hit}`);
+    await js(`${hit}.click()`);
+    await waitFor("!!document.querySelector('.library-vault-reader .vault-note-title')");
+    ok(await js("document.querySelector('.library-vault-browser').classList.contains('vault-rail-closed')"), 'narrow: About this note starts as a button');
+    await click('.vault-rail-toggle');
+    ok(await js("!document.querySelector('.library-vault-browser').classList.contains('vault-rail-closed') && document.querySelector('.vault-rail-toggle').getAttribute('aria-pressed') === 'true'"), 'narrow: the button opens it');
+    await click('.vault-rail-toggle');
+    await click('.vault-mode-row .vault-mode-pill:nth-child(2)');
+    await waitFor(`${map}?.ring`);
+    const ring = await js("(() => { const r = document.querySelector('#vault-graph-canvas').getBoundingClientRect(); return [r.width, r.height]; })()");
+    ok(ring[0] > 200 && ring[1] > 200, 'narrow: the Map still has room for its circle: ' + ring);
+    await capture(label + '-vault-narrow-map');
+    win.setContentSize(w0, h0); await delay(500);
+  }
 
   // -- Read-only users: no Edit, no Today's note ----------------------------------------------
   demoState.vaultReadOnly = true;

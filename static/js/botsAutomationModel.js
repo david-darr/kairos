@@ -244,6 +244,7 @@ export function normalizeRoutine(raw) {
     timeoutMinutes: Number(r.timeout_minutes) || null,
     overlap: r.overlap === 'queue' ? 'queue' : 'skip',
     continuity: !!r.continuity,
+    multiStep: !!r.multi_step,
     runOnStartup: !!r.run_on_startup,
     sourceThreadId: text(r.source_thread_id) || null,
     resultsThreadId: text(r.results_thread_id) || null,
@@ -449,7 +450,7 @@ export function emptyDraft(botId = '', now = Date.now()) {
     repeat: 'daily', date: dateKey(start, zone), time: timeKey(start, zone), weekdays: [],
     everyMinutes: 60, windowOn: false, windowStart: '09:00', windowEnd: '17:00', endsOn: '',
     cron: '0 9 * * 1-5', timeZone: zone, endpointId: '', resetRepeat: 'once',
-    durationMinutes: 30, timeoutMinutes: '', overlap: 'skip', runOnStartup: false, continuity: false,
+    durationMinutes: 30, timeoutMinutes: '', overlap: 'skip', runOnStartup: false, continuity: false, multiStep: true,
     resultsThreadId: '', access: 'normal', enabled: true, call: false,
   };
 }
@@ -458,7 +459,7 @@ export function emptyDraft(botId = '', now = Date.now()) {
 export function draftFromRoutine(routine, now = Date.now()) {
   const draft = { ...emptyDraft(routine.botId, now), id: routine.id, revision: routine.revision, name: routine.name, prompt: routine.prompt,
     durationMinutes: routine.durationMinutes, timeoutMinutes: routine.timeoutMinutes || '', overlap: routine.overlap, runOnStartup: routine.runOnStartup,
-    continuity: routine.continuity, resultsThreadId: routine.resultsThreadId || '', access: routine.access, enabled: routine.enabled, call: routine.call };
+    continuity: routine.continuity, multiStep: routine.multiStep, resultsThreadId: routine.resultsThreadId || '', access: routine.access, enabled: routine.enabled, call: routine.call };
   const s = routine.schedule;
   const zone = s.time_zone || localZone();
   draft.timeZone = zone;
@@ -580,6 +581,7 @@ export function bodyFromDraft(draft) {
     timeout_minutes: draft.timeoutMinutes === '' || draft.timeoutMinutes === null ? null : Number(draft.timeoutMinutes),
     overlap: draft.overlap === 'queue' ? 'queue' : 'skip',
     continuity: !!draft.continuity,
+    multi_step: !!draft.multiStep,
     run_on_startup: !!draft.runOnStartup,
     results_thread_id: draft.resultsThreadId || null,
     access: draft.access === 'read-and-draft' ? 'read-and-draft' : 'normal',

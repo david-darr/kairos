@@ -1,15 +1,34 @@
 import { api } from './api.js';
 
+// The call's streamed routes come as line-by-line JSON, or as an event stream (`data: <json>` and a blank line per
+// event) when asked: a Cloudflare Tunnel holds back anything but an event stream until it ends (Cloudflare plan U3).
+// So the client asks for the event stream and reads whichever form the desktop answers with (an older desktop: lines).
+export const STREAM_ACCEPT='text/event-stream, application/x-ndjson;q=0.9';
+export function eventLines(contentType, onEvent) {
+  const sse=/text\/event-stream/i.test(contentType||''); let data=null;
+  const dispatch=()=>{ if(data!==null){ const text=data; data=null; if(text.trim()) onEvent(JSON.parse(text)); } };
+  return {
+    line(raw) {
+      const line=raw.endsWith('\r')?raw.slice(0,-1):raw;
+      if(!sse){ if(line.trim()) onEvent(JSON.parse(line)); return; }
+      if(!line){ dispatch(); return; }
+      if(line.startsWith(':')) return;
+      if(line.startsWith('data:')){ const value=line.slice(line[5]===' '?6:5); data=data===null?value:data+'\n'+value; }
+    },
+    end(rest) { if(rest) this.line(rest); dispatch(); },
+  };
+}
+
 export async function readEvents(path, body, signal, onEvent, keepalive = false) {
-  const response = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal, keepalive });
+  const response = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json',Accept:STREAM_ACCEPT}, body:JSON.stringify(body), signal, keepalive });
   if (!response.ok) { let error; try { error=(await response.json()).detail; } catch {} throw new Error(error || `Call request failed (${response.status})`); }
-  const reader=response.body.getReader(), decoder=new TextDecoder(); let buffer='';
+  const reader=response.body.getReader(), decoder=new TextDecoder(), lines=eventLines(response.headers.get('content-type'),onEvent); let buffer='';
   try {
     while (true) {
       const {done,value}=await reader.read(); buffer+=decoder.decode(value,{stream:!done});
-      let at; while ((at=buffer.indexOf('\n'))>=0) { const line=buffer.slice(0,at); buffer=buffer.slice(at+1); if (line.trim()) onEvent(JSON.parse(line)); }
+      let at; while ((at=buffer.indexOf('\n'))>=0) { const line=buffer.slice(0,at); buffer=buffer.slice(at+1); lines.line(line); }
       if (buffer.length>3000000) throw new Error('Call stream exceeded its limit.');
-      if (done) { if(buffer.trim()) onEvent(JSON.parse(buffer)); break; }
+      if (done) { lines.end(buffer); break; }
     }
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }

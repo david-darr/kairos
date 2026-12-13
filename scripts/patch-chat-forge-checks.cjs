@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 
 module.exports = async function checkChatForgePatch({ js, win, waitFor, capture, delay, navigate }) {
   const widthKey = await js("import('/static/js/chatPaneStack.js').then(m => m.paneStorageKey('kairos:chat-pane-width'))");
@@ -8,7 +9,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   const closeDocuments = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   win.setContentSize(1440, 900);
   await navigate('home');
-  await js("document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+  await js(shell.pickApp('forge'));
   const pickBranch = async () => {
     await waitFor("!!document.querySelector('.forge-composer [aria-label=Agent]')");
     await js("{ const p = document.querySelector('.forge-composer [aria-label=Agent]').parentElement; p.value = 'm2'; p.dispatchEvent(new Event('change')); const w = document.querySelector('.forge-composer [aria-label=\"Where it runs\"]').parentElement; w.value = 'existing_branch'; w.dispatchEvent(new Event('change')); }");
@@ -54,8 +55,8 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   } finally {
     await js("window.fetch = window.patchFetch; delete window.patchFetch; delete window.patchRailState; document.documentElement.classList.remove('sidebar-collapsed'); document.dispatchEvent(new Event('kairos:forge-projects'))");
   }
-  await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
-  await waitFor("document.getElementById('view-content').dataset.view === 'home' && !document.documentElement.classList.contains('tab-transition')");
+  await js(shell.pickApp('kairos'));
+  await waitFor("document.documentElement.hasAttribute('data-home') && !document.documentElement.classList.contains('tab-transition')");
   await navigate('chat', { sessionId: 's1' }); await closeDocuments();
   await waitFor("!!document.querySelector('.chat-documents-toggle') && !!document.querySelector('.artifact-card')");
   const entries = [
@@ -64,21 +65,28 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
     ['session-document', "document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))"],
   ];
   const hidePanes = () => js("Promise.all([import('/static/js/chatContent.js'), import('/static/js/chatFilesPane.js')]).then(([docs, files]) => { docs.hideArtifact(); files.closeChatFiles(); })");
+  // Since 2026-12-05 every side pane is hosted inside the chat's ONE side panel (chatSidePanel.js hostPane): the pane's own root
+  // (.artifact-panel.chat-pane-stack) sits in .chat-side-panel.is-pane > .csp-pane-holder, no longer directly in .chat-layout.
+  // The split is still the pane layout's (chat.css .has-pane #chat-main). Hosting settles in a microtask (hostPane release), so wait for it.
+  const PANE = '.chat-layout > .chat-side-panel.is-pane .csp-pane-holder > .artifact-panel';
   const assertSettled = async label => {
-    const result = await js(`(() => {
-      const host = document.querySelector('.chat-layout'), main = host.querySelector('#chat-main'), panel = host.querySelector('.artifact-panel');
+    const result = await js(`Promise.resolve().then(() => Promise.resolve()).then(() => {
+      const host = document.querySelector('.chat-layout'), main = host.querySelector('#chat-main'), panel = host.querySelector('${PANE}');
       const saved = Number(localStorage.getItem('kairos:chat-pane-width'));
-      const expected = Math.max(380, Math.min(Math.floor(host.clientWidth * .7), saved >= 380 ? saved : Math.round(host.clientWidth * .6)));
+      const maximum = Math.max(380, Math.min(Math.floor(host.clientWidth * .7), host.clientWidth - 332));
+      const expected = Math.max(380, Math.min(maximum, saved >= 380 ? saved : Math.round(host.clientWidth * .6)));
       // Count only motion that moves the split or the pane: script/CSS animations
       // and geometry transitions. Focus outlines and the scrollbar fade are not openings.
       const moving = ['width', 'flex-basis', 'transform', 'translate', 'opacity', 'all'];
       const motion = [...main.getAnimations(), ...panel.getAnimations()].filter(a => !(a instanceof CSSTransition) || moving.includes(a.transitionProperty));
       return {width:main.getBoundingClientRect().width, expected, panel:panel.getBoundingClientRect().width,
         opening:host.classList.contains('pane-opening'), animations:motion.length,
-        names:motion.map(a => (a.animationName || a.transitionProperty || a.constructor.name) + '@' + a.effect?.target?.className)};
-    })()`);
-    assert.ok(Math.abs(result.width - result.expected) < 2 && result.panel > 0 && !result.opening && result.animations === 0,
-      `${label} settles at the clamped split without a second animation: ${JSON.stringify(result)}`);
+        names:motion.map(a => (a.animationName || a.transitionProperty || a.constructor.name) + '@' + a.effect?.target?.className),
+        shells:document.querySelectorAll('.chat-side-panel').length, shellShown:!document.querySelector('.chat-side-panel').hidden, view:document.querySelector('.chat-side-panel').dataset.view};
+    })`);
+    assert.ok(Math.abs(result.width - result.expected) < 2 && result.panel > 0 && !result.opening && result.animations === 0
+      && result.shells === 1 && result.shellShown && result.view === 'pane',
+      `${label} settles at the clamped split in the one side panel, with no leftover motion: ${JSON.stringify(result)}`);
   };
   // Sample real geometry at the start, middle and end of all three entrances,
   // using default, saved and over-limit widths. Inspect in the click's task so
@@ -90,22 +98,29 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
       const result = await js(`(() => {
         const main = document.querySelector('#chat-main'), before = main.getBoundingClientRect().width;
         ${trigger};
-        const panel = document.querySelector('.chat-layout > .artifact-panel'), widths = main.getAnimations(), entrances = panel.getAnimations();
-        if (widths.length !== 1 || entrances.length !== 1) return {widths:widths.length, entrances:entrances.length};
-        const a = widths[0], entrance = entrances[0], frames = a.effect.getKeyframes(), timing = a.effect.getTiming();
-        a.pause(); entrance.pause(); a.currentTime = entrance.currentTime = 0;
-        const start = main.getBoundingClientRect().width, opacity = getComputedStyle(panel).opacity;
-        a.currentTime = entrance.currentTime = timing.duration / 2;
-        return {before, start, opacity, from:parseFloat(frames[0].width), to:parseFloat(frames.at(-1).width),
-          mid:main.getBoundingClientRect().width, duration:timing.duration, easing:timing.easing, panelTiming:entrance.effect.getTiming()};
+        // The pane is already inside the one side panel in the click's own task (hostPane). It enters ONCE: the shell's CSS entrance
+        // (chat-side-enter), with the chat column's width animation following it at the same duration and easing. The pane and the
+        // stacked pane inside it add no entrance of their own.
+        const panel = document.querySelector('${PANE}'), shell = document.querySelector('.chat-side-panel');
+        if (!panel) return {hosted:false};
+        const widths = main.getAnimations(), shells = shell.getAnimations().filter(x => x.animationName === 'chat-side-enter');
+        // Every finite animation that moves or fades anything inside the side panel: exactly the shell's one.
+        const visible = shell.getAnimations({ subtree: true }).filter(x => x.effect.getComputedTiming().endTime !== Infinity && !(x instanceof CSSTransition) && !x.effect.target?.closest?.('svg'));
+        if (widths.length !== 1 || shells.length !== 1 || visible.length !== 1 || document.querySelectorAll('.chat-side-panel').length !== 1) return {widths:widths.length, shells:shells.length, visible:visible.map(x => (x.animationName || 'Animation') + '@' + x.effect.target?.className)};
+        const a = widths[0], enter = shells[0], frames = a.effect.getKeyframes(), timing = a.effect.getTiming();
+        a.pause(); enter.pause(); a.currentTime = enter.currentTime = 0;
+        const start = main.getBoundingClientRect().width, opacity = getComputedStyle(panel).opacity, shellOpacity = getComputedStyle(shell).opacity;
+        a.currentTime = enter.currentTime = timing.duration / 2;
+        return {before, start, opacity, shellOpacity, shellView:shell.dataset.view, shellHidden:shell.hidden, from:parseFloat(frames[0].width), to:parseFloat(frames.at(-1).width),
+          mid:main.getBoundingClientRect().width, duration:timing.duration, easing:timing.easing, panelTiming:enter.effect.getTiming(), panelEasing:enter.effect.getKeyframes()[0].easing};
       })()`);
-      assert.ok(result.from > result.mid && result.mid > result.to && Math.abs(result.start - result.before) < 2 && result.opacity === '0',
+      assert.ok(result.from > result.mid && result.mid > result.to && Math.abs(result.start - result.before) < 2 && result.shellOpacity === '0' && result.shellView === 'pane' && !result.shellHidden,
         `${label} opens without a jump or flash: ${JSON.stringify(result)}`);
-      assert.ok(result.duration >= 250 && result.duration <= 350);
-      assert.equal(result.duration, result.panelTiming.duration, 'Pane and chat use the same duration');
-      assert.equal(result.easing, result.panelTiming.easing, 'Pane and chat use the same ease-out');
+      assert.ok(result.duration >= 250 && result.duration <= 700);
+      assert.equal(result.duration, result.panelTiming.duration, 'The side panel and the chat split use the same duration');
+      assert.equal(result.easing.replace(/\s/g, ''), result.panelEasing.replace(/\s/g, ''), 'The side panel and the chat split use the same easing');
       if (saved === null) await capture(`patch-${label}-opening-mid`);
-      await js("for (const node of document.querySelectorAll('#chat-main, .chat-layout > .artifact-panel')) for (const a of node.getAnimations()) a.finish()");
+      await js("for (const node of document.querySelectorAll('#chat-main, .chat-side-panel, .chat-side-panel .artifact-panel')) for (const a of node.getAnimations()) if (!a.animationName || a.animationName === 'chat-side-enter') a.finish()");
       await delay(40); await assertSettled(label);
       await delay(350); await assertSettled(label);
       if (saved === null) await capture(`patch-${label}-open`);
@@ -113,7 +128,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   }
   await waitFor("!!document.querySelector('.chat-layout .artifact-document')");
   await js("window.patchRetainedDocument = document.querySelector('.chat-layout .artifact-document'); import('/static/js/chatContent.js').then(m => m.hideArtifact())");
-  await js("document.querySelector('.chat-documents-toggle').click()"); await delay(350);
+  await js("document.querySelector('.chat-documents-toggle').click()"); await delay(750);
   await assertSettled('Natural retained-document reopen');
   assert.ok(await js("document.querySelector('.chat-layout .artifact-document') === window.patchRetainedDocument"), 'Reopening keeps document DOM');
   await js("document.querySelector('.chat-files-toggle').click()");
@@ -129,14 +144,26 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   })()`);
   assert.ok(Math.abs(switchResult.before - switchResult.after) < 2, 'Selecting a session file keeps the open split steady');
   await assertSettled('Session file selection');
-  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click(); document.querySelector('.artifact-tab-label').click()");
+  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click()");
+  // The picker replaced the tab strip: switch to an already-open make through it.
+  await js("document.querySelector('.makes-picker-btn').click()");
+  await waitFor("!!document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick')");
+  await js("document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick').click()");
   await assertSettled('Switch already-open documents');
   await capture('patch-documents-open');
   // Rapid reopen cancels the old registration without replacing saved DOM.
   await js("import('/static/js/chatContent.js').then(m => { m.hideArtifact(); m.showArtifactPane(); m.hideArtifact(); m.showArtifactPane(); })");
-  assert.equal(await js("document.querySelectorAll('.chat-layout > .artifact-panel').length"), 1);
+  assert.equal(await js("document.querySelectorAll('.chat-layout .artifact-panel').length"), 1);
+  assert.equal(await js("document.querySelectorAll('.chat-side-panel').length"), 1);
   assert.equal(await js("document.querySelectorAll('.chat-pane-resizer').length"), 1);
-  await delay(350); await assertSettled('Rapid reopen');
+  // A pane replacing itself in one task never lets the side panel hide in between (hostPane release waits a microtask).
+  const flicker = await js(`import('/static/js/chatContent.js').then(m => new Promise(resolve => {
+    const views = [], on = e => views.push(e.detail.view); document.addEventListener('kairos:chat-side-panel', on);
+    m.hideArtifact(); m.showArtifactPane();
+    Promise.resolve().then(() => Promise.resolve()).then(() => { document.removeEventListener('kairos:chat-side-panel', on); resolve({ views, hidden:document.querySelector('.chat-side-panel').hidden }); });
+  }))`);
+  assert.ok(!flicker.views.includes(null) && !flicker.hidden, 'Replacing a pane never hides the side panel in between: ' + JSON.stringify(flicker));
+  await delay(750); await assertSettled('Rapid reopen');
   // Keyboard input immediately after a rapid reopen must cancel the entrance,
   // then land on the same default + 24px without a second opening transition.
   for (let attempt = 0; attempt < 5; attempt++) {

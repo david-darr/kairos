@@ -79,6 +79,14 @@ def dashboard(store, now=None):
         counts[state] += 1
         who, what = next_action(state, post, prep or {}, (steps.get(post["id"]) or {}).get("step"))
         package = (prep or {}).get("package") or {}
+        # The delivery checks on the file that would go out (core/video_delivery.py): a file delivered with problems,
+        # or never checked, is not posted, and the dashboard says so before anyone presses a button.
+        check = None
+        if state in ("approved", "prepared", "waiting_for_you", "failed"):
+            from . import prepare
+            check = prepare.render_check(post, package)
+            if check and check["state"] != "ok" and state in ("approved", "prepared"):
+                who, what = "you", check["text"]
         scheduled = (prep or {}).get("scheduled_at")
         # The day the post sits on in the calendar: when it went up, when it is scheduled, else when it was approved
         # or made. A post with no date of its own yet sits on its creation day.
@@ -94,5 +102,5 @@ def dashboard(store, now=None):
             "prep_id": (prep or {}).get("id"), "route": (prep or {}).get("route"), "routes": package.get("routes", []),
             "problems": package.get("problems", []), "error": (prep or {}).get("error") or "",
             "fill": (prep or {}).get("fill") or {}, "checklist": package.get("checklist", []),
-            "rejection_count": post["rejection_count"]})
+            "render_check": check, "rejection_count": post["rejection_count"]})
     return {"items": items, "counts": counts, "labels": LABELS, "now": now, "this_week": week_start(now)}

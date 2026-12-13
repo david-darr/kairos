@@ -51,7 +51,8 @@ TYPICAL_FPS = 45.0     # measured 47.6 and 48.2 on the 3.5-minute Flat 2D sample
 SAMPLES_PER_CHAPTER = 4
 SHEET_SAMPLES = 12
 YOUTUBE_MIN_CHAPTERS, YOUTUBE_MIN_SECONDS = 3, 10   # YouTube's chapter rules (support.google.com/youtube/answer/9884579)
-ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js")
+ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "flatpeople.js", "rolefigures.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js",
+                "film.js", "film3d.js", "filmworlds.js", "world.js", "world3d.js")
 _engine = {}
 
 
@@ -95,17 +96,23 @@ def spans_of(project) -> list[dict]:
              "end": video_store.duration(project), "first_frame": 0, "frames": total}]
 
 
-def chapter_keys(project, aspect, renderer=None) -> list[str]:
-    """The key of each chapter's part (see the module notes): equal keys draw equal frames."""
+def chapter_keys(project, aspect, renderer=None, spans=None, extra=None) -> list[str]:
+    """The key of each chapter's part (see the module notes): equal keys draw equal frames. `spans` (default: the
+    chapters) and `extra` (more settings that change the frames, such as a workprint's size and encoder) let another
+    kind of part use the same key: core/video_shotcache.py keys each shot of a workprint this way."""
     renderer = renderer or video_blender.effective(project)
-    beats, spans = project["beats"], spans_of(project)
+    beats, spans = project["beats"], spans if spans is not None else spans_of(project)
     shared = {"engine": engine_hash(), "look": project["look"], "tokens": _look(project["look"]), "aspect": aspect,
               "bpm": project["bpm"], "captions": (project.get("narration") or {}).get("captions", True),
               "palette": project.get("palette"), "cast": project.get("cast"), "style_pack": project.get("style_pack")}
+    if video_store.word_captions(project):   # kept out of line-style keys, so their parts keep their names
+        shared["narration"] = project["narration"]    # the style, and the voice and speed that time a highlighted word
     if video_store.fps(project) != 30:   # kept out of 30 fps keys, so parts made before 60 fps keep their names
         shared["fps"] = video_store.fps(project)
     if renderer == "blender":       # kept out of older keys, so unit 4's three-free parts keep their names
         shared.update(renderer="blender", samples=video_blender.SAMPLES)
+    if extra:
+        shared.update(extra)
     keys = []
     for span in spans:
         first, last = span["first"], span["last"]
@@ -385,7 +392,7 @@ async def _run(project, aspect, state):
                 raise ValueError(" ".join(problems))
             if aspect not in project["aspects"]:
                 raise ValueError("aspect: the video no longer has this aspect.")
-        state["version"] = project["version"]
+        video_render.adopt(state, project)     # its needs and version change together, under the content lock
         spans, keys = spans_of(project), chapter_keys(project, aspect, state.get("renderer"))
         parts.mkdir(parents=True, exist_ok=True)
         for leftover in parts.glob("*.partial.mp4"):
@@ -514,11 +521,18 @@ async def _join(project, aspect, spans, keys, parts, state):
                 image.thumbnail((480, 480))
                 image.save(renders / f"thumb-{slug}.png", "PNG")
         temp.replace(out)
+        video_store.mark_rendered(video_id, project["version"], out.name)
         if video_store.chaptered(project):
             chapters_file(video_id, out.name).write_text(text + "\n", encoding="utf-8")
+        # The delivery checks on the joined file (core/video_delivery.py): problems are errors on the job, not notes.
+        w, h = video_store.ASPECTS[aspect]
+        checked = await video_render.deliver(state, project, out, kind="master", loudness=measured, made_with={
+            "encoder": ffmpeg_tools.MASTER_ENCODER["codec"], "encoder_label": ffmpeg_tools.MASTER_ENCODER["label"],
+            "renderer": state.get("renderer") or video_blender.effective(project), "width": w, "height": h})
     finally:
         temp.unlink(missing_ok=True)
-    return {"file": out.name, "path": str(out), "loudness": measured, "notes": list(dict.fromkeys(notes)), "narration": voice or None,
+    return {**checked, "mode": "master", "encoder": ffmpeg_tools.MASTER_ENCODER["codec"], "encoder_label": ffmpeg_tools.MASTER_ENCODER["label"],
+            "file": out.name, "path": str(out), "loudness": measured, "width": w, "height": h, "notes": list(dict.fromkeys(notes)), "narration": voice or None,
             "seconds": round(video_store.duration(project), 2), "url": f"/api/videos/{video_id}/renders/{out.name}",
             "sheet": f"sheet-{slug}.png", "thumbnail": f"thumb-{slug}.png", "chapters_text": text,
             "chapters_file": chapters_file(video_id, out.name).name if video_store.chaptered(project) else None,

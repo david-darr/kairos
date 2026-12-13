@@ -48,7 +48,7 @@ from core import accounts
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 
-KINDS = ("skill", "automation", "design", "bot", "style_pack")
+KINDS = ("skill", "automation", "design", "bot", "style_pack", "make")
 MAX_ITEMS = 1000
 MAX_FILES = 60
 MAX_FILE_BYTES = 400_000
@@ -311,8 +311,27 @@ def _export_style_pack(ref: str, description: str) -> dict:
     return {"title": meta["name"][:120], "description": description or data["pack"].get("summary") or "A video style pack.", "data": data}
 
 
+def _export_make(ref: str, description: str) -> dict:
+    """A make you own (Library phase 4, the Share sheet): its latest version, type, title and code language. Its
+    chat, comments, storage and other versions stay with you."""
+    from core import chat_makes
+    try:
+        data = chat_makes.get(ref)
+    except LookupError as exc:
+        raise LibraryError("You have no such make.", 404) from exc
+    if data.get("owner") != _my_name():
+        raise LibraryError("You have no such make.", 404)
+    payload = {"type": data["type"], "title": data["title"], "language": data.get("language"),
+               "content": chat_makes.content(ref)}
+    _refuse_secrets(payload, "That make")
+    if len(_json_bytes(payload)) > MAX_JSON_BYTES:
+        raise LibraryError("That make is too large to share.")
+    kind = chat_makes.TYPE_NAMES[data["type"]].lower()
+    return {"title": data["title"][:120], "description": description or f"A shared {kind}.", "data": payload}
+
+
 _EXPORTERS = {"skill": _export_skill, "automation": _export_automation, "design": _export_design, "bot": _export_bot,
-              "style_pack": _export_style_pack}
+              "style_pack": _export_style_pack, "make": _export_make}
 
 
 # -- reading a snapshot back (untrusted: checked again) -------------------------------------
@@ -463,7 +482,7 @@ def _apply(item: dict, record: Optional[dict], confirmed: bool) -> dict:
     sharer = _view(item, {}, _me())["sharer_name"]
     try:
         local = {"skill": _apply_skill, "automation": _apply_automation, "design": _apply_design,
-                 "bot": _apply_bot, "style_pack": _apply_style_pack}[item["kind"]](item, record, confirmed, sharer)
+                 "bot": _apply_bot, "style_pack": _apply_style_pack, "make": _apply_make}[item["kind"]](item, record, confirmed, sharer)
     except skill_curator.SkillImportRefused as exc:
         raise LibraryError("The safety scan did not allow this skill." if not exc.needs_confirmation
                            else "The safety scan found something to check. Add anyway to accept it.", 422,
@@ -571,3 +590,36 @@ def _apply_style_pack(item, record, confirmed, sharer):
     except (style_pack_store.ImportRefused, ValueError, LookupError) as exc:
         raise LibraryError(f"That shared style pack cannot be added: {exc}") from exc
     return meta["id"]
+
+
+def _apply_make(item, record, confirmed, sharer):
+    """Your own copy of a shared make: a new chat of yours holding it as version 1; an update adds the newer
+    snapshot as a new version of that copy. The snapshot is checked again as any make is (chat_makes.validate_content)."""
+    from core import chat_makes
+    from core.session_manager import session_manager
+    data = _snapshot_data(item)
+    if (not isinstance(data, dict) or data.get("type") not in chat_makes.TYPE_NAMES
+            or not isinstance(data.get("content"), str) or not isinstance(data.get("title"), str)):
+        raise LibraryError("That shared item is damaged.", 410)
+    owner = _my_name() or ""
+    by = f"shared by {sharer}"[:60]
+    local = record["local_id"] if record else None
+    try:
+        mine = chat_makes.get(local) if local else None
+    except LookupError:
+        mine = None
+    try:
+        if mine and mine.get("owner") == owner:
+            chat_makes.update(local, mine["session_id"], text=data["content"], by=by)
+            return local
+        # The chat's own name is Kairos's words; the sharer's title is shown only as the make's title.
+        session = session_manager.create_session(f"Shared make from {sharer}"[:80], owner_user=owner)
+        try:
+            made, _ = chat_makes.create(session["id"], owner, data["type"], data["title"], data["content"], by=by,
+                                        language=data.get("language"), shared_by=sharer)
+        except Exception:
+            session_manager.delete_session(session["id"])
+            raise
+    except chat_makes.MakeError as exc:
+        raise LibraryError(f"That shared make cannot be added: {exc}") from exc
+    return made["id"]

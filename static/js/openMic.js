@@ -63,9 +63,9 @@ const MIN_UTTERANCE_MS = 350;
 // A hard ceiling so a stuck recorder or a noisy room cannot record forever.
 const MAX_UTTERANCE_MS = 45000;
 
-// The reading voice for Open Mic. A voice chosen for Open Mic in Settings > Speech > More options wins (saved as
+// The reading voice for Open Mic. A voice chosen for Open Mic in Settings > Models and voice > Speech and voice > More options wins (saved as
 // kairos:neural-voice:openmic, the same {provider, model, voice} shape a call keeps per bot); with none chosen, or
-// "Same as the Voice", Open Mic follows the Voice in Settings > Speech: its engine (Kokoro for Kairos Voice,
+// "Same as the Voice", Open Mic follows the Voice in Settings > Models and voice > Speech and voice: its engine (Kokoro for Kairos Voice,
 // ElevenLabs, Voicebox) when that is ready, else the OS voice. primeOpenMicVoice() looks the engine up at start.
 export const OPEN_MIC_VOICE_KEY = 'kairos:neural-voice:openmic';
 let followed = null;

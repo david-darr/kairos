@@ -34,16 +34,29 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
       const key = method + ' ' + url.pathname, body = options.body ? JSON.parse(options.body) : null;
       window.__net.push({ key, body, at: performance.now() });
       if (S.fail[key]) return reply({ detail: S.fail[key] }, 400);
-      if (key === 'GET /api/auth/status') { const j = await (await real(input, options)).json(); return reply({ ...j, auth_enabled: S.auth, totp_enabled: S.totp }); }
       if (key === 'GET /api/settings') { const j = await (await real(input, options)).json(); return reply({ ...j, vault_dir: S.vault }); }
       if (key === 'POST /api/settings/vault-dir') { S.vault = body.path; persist(); return reply({ vault_dir: S.vault }); }
+      // The server's recent-auth contract (core/auth.py): /reauth checks the password (and the code while two-factor is on)
+      // and hands back a one-use proof that the sensitive routes below demand in X-Kairos-Reauth.
+      const proofOk = () => { const sent = options.headers && options.headers['X-Kairos-Reauth']; const ok = !!S.proof && sent === S.proof; S.proof = null; persist(); return ok; };
+      const needProof = () => proofOk() ? null : reply({ detail: 'Confirm your password and authenticator code, if enabled, to continue.' }, 403);
+      if (key === 'GET /api/auth/status') { const j = await (await real(input, options)).json(); return reply({ ...j, auth_enabled: S.auth, totp_enabled: S.totp, min_password_length: 12 }); }
+      if (key === 'POST /api/auth/reauth') {
+        if (body.password !== S.password || (S.totp && body.totp_code !== '123456')) return reply({ detail: 'Check your password and authenticator code. A code you have already used needs to refresh.' }, 403);
+        S.proof = 'proof-' + (S.proofs = (S.proofs || 0) + 1); persist(); return reply({ proof: S.proof });
+      }
       if (key === 'POST /api/auth/password') {
-        if (body.current_password !== S.password) return reply({ detail: 'current password is incorrect' }, 401);
+        const refused = needProof(); if (refused) return refused;
+        if ([...String(body.new_password)].length < 12) return reply({ detail: 'Use at least 12 characters and at most 72 UTF-8 bytes for the password.' }, 400);
         S.password = body.new_password; persist(); return reply({ ok: true });
       }
-      if (key === 'POST /api/auth/totp/enroll') return reply({ provisioning_uri: 'otpauth://totp/Kairos:Alex?secret=ABCDEF' });
+      if (key === 'POST /api/auth/totp/enroll') { const refused = needProof(); return refused || reply({ provisioning_uri: 'otpauth://totp/Kairos:Alex?secret=ABCDEF' }); }
       if (key === 'POST /api/auth/totp/confirm') { if (body.code !== '123456') return reply({ detail: 'That code did not match.' }, 400); S.totp = true; persist(); return reply({ ok: true }); }
-      if (key === 'POST /api/auth/totp/disable') { S.totp = false; persist(); return reply({ ok: true }); }
+      if (key === 'POST /api/auth/totp/disable') { const refused = needProof(); if (refused) return refused; S.totp = false; persist(); return reply({ ok: true }); }
+      if (key === 'GET /api/auth/recovery') return reply({ email: S.recovery || null });
+      if (key === 'POST /api/auth/recovery') { const refused = needProof(); if (refused) return refused; S.pendingRecovery = body.email; persist(); return reply({ ok: true }); }
+      if (key === 'POST /api/auth/recovery/confirm') { if (body.code !== '1234567890' || !S.pendingRecovery) return reply({ detail: 'That code is invalid or expired. Start again if it has expired.' }, 400); S.recovery = S.pendingRecovery; S.pendingRecovery = null; persist(); return reply({ ok: true }); }
+      if (key === 'DELETE /api/auth/recovery') { const refused = needProof(); if (refused) return refused; S.recovery = null; persist(); return reply({ ok: true }); }
       // HD voice (an NVIDIA card in this test only): merged into the real fixture's Voice state.
       const voiceState = async () => ({ ...(await (await real('/api/voice-engines')).json()), hd: S.hd, quality: S.quality || 'standard', hd_voice: S.hdVoice || 'iris' });
       if (S.hd && key === 'GET /api/voice-engines') return reply(await voiceState());
@@ -74,7 +87,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await delay(60);
   };
   const reopen = async (id) => { await close(); await open(id); };
-  // Screenshots of Settings > Speech with every disclosure open, page by page (KAIROS_SPEECH_SHOT=<folder prefix>), for
+  // Screenshots of Settings > Models and voice > Speech and voice with every disclosure open, page by page (KAIROS_SPEECH_SHOT=<folder prefix>), for
   // before/after reviews of the panel's layout. The disclosures are closed again afterwards, so the checks are unchanged.
   // HD voice on an NVIDIA card (core/hd_voice.py), through the page-side stub: the quality choice appears under Kairos
   // Voice; picking HD shows one consent step with the size and saves nothing; the download shows progress; once
@@ -482,7 +495,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     from = await mark();
     await clickText('Reset appearance'); await delay(500);
     const defaults = await saved();
-    assert.equal(defaults.mode, 'default'); assert.equal(defaults.chatStyle, 'standard');
+    assert.equal(defaults.mode, 'night'); assert.equal(defaults.chatStyle, 'standard');  // Night is the default look since 2026-11-16 (David)
     assert.notEqual(defaults.effectOptions[defaults.backgroundEffect].density, 9, 'Appearance: Reset puts the effect density back');
     assert.deepEqual(await saves(from), [], 'Appearance: Reset sends no server request');
     assert.equal(await js("document.documentElement.dataset.chatStyle"), 'standard', 'Appearance: Reset restores the chat style on the page');
@@ -492,7 +505,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     const afterReset = await bubble();
     assert.ok(afterReset === 'none' || afterReset === 'normal', 'Appearance: the open chat is back to bubbles after Reset');
     await open('appearance');
-    assert.equal(await js("document.querySelector('.settings-window [data-mode=default]').getAttribute('aria-pressed')"), 'true', 'Appearance: reopening after Reset shows Kairos');
+    assert.equal(await js("document.querySelector('.settings-window [data-mode=night]').getAttribute('aria-pressed')"), 'true', 'Appearance: reopening after Reset shows Night');
     // The notch rows talk to the desktop shell: a stub plays the shell and records each call.
     await js(`(() => {
       const state = { supported: true, visible: false, edge: 'top-centre', displayId: null, offset: .5, foldOnHover: true,
@@ -523,7 +536,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await navigate('home'); await delay(300);
     // The desktop redesign keeps the full ordered list in #rd-all-tabs; #nav is its pinned strip.
     const tabs = () => js("[...document.querySelectorAll(document.querySelector('#rd-all-tabs') ? '#rd-all-tabs .nav-item[data-tab]' : '#nav .nav-item[data-tab]')].map(n => n.dataset.tab)");
-    const homeIds = () => js("[...document.querySelectorAll('[data-home-section]')].map(n => n.dataset.homeSection)");
+    const homeIds = () => js("[...document.querySelectorAll('.nc-grid > [data-card]')].map(n => n.dataset.card)");
     const layoutStore = () => lsKey('kairos:layout:v1:');
     const defaultTabs = await tabs(), defaultHome = await homeIds();
     // Bots left the sidebar for its own mode (Bots Phase 1, layout.js DEFAULT_GROUPS); the order is checked on the Workspace group.
@@ -538,15 +551,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await clickSwitch('Show Calendar'); await delay(250);
     assert.ok((await layoutStore()).hiddenTabs.includes('calendar'), 'Layout: hidden tab is saved');
     assert.ok(!(await tabs()).includes('calendar'), 'Layout: the sidebar dropped the hidden tab live');
-    await clickSwitch('Show Recent chats'); await delay(300);
-    assert.ok((await layoutStore()).hiddenHome.includes('chats'), 'Layout: hidden Home card is saved');
+    await clickSwitch('Show Model usage'); await delay(300);
+    assert.ok((await layoutStore()).hiddenHome.includes('usage'), 'Layout: hidden Home card is saved');
     const homeNow = await homeIds();
-    expect(defaultHome.includes('chats') ? !homeNow.includes('chats') : true, `LAYOUT Home still shows "chats" after it was hidden in Layout while Settings was open (data-home-section: ${homeNow.join(',')})`);
+    expect(defaultHome.includes('usage') ? !homeNow.includes('usage') : true, `LAYOUT Home still shows "chats" after it was hidden in Layout while Settings was open (data-home-section: ${homeNow.join(',')})`);
     countSaves('layout (three changes)', await saves(from), []);
     report.requestsPerSave.layout = 0;
     await reopen('layout');
     assert.equal(await switchOn('Show Calendar'), false, 'Layout: reopening shows Calendar hidden');
-    assert.equal(await switchOn('Show Recent chats'), false, 'Layout: reopening shows Recent chats hidden');
+    assert.equal(await switchOn('Show Model usage'), false, 'Layout: reopening shows Model usage hidden');
     assert.deepEqual(await js("[...document.querySelectorAll('.settings-window .layout-list[data-group=main] .layout-item')].map(n => n.dataset.id).slice(0, 2)"), ['home', 'chat'], 'Layout: reopening keeps the main group');
     assert.deepEqual(await js("[...document.querySelectorAll('.settings-window .layout-list[data-group=workspace] .layout-item')].map(n => n.dataset.id).slice(0, 2)"), ['library', 'notes'], 'Layout: reopening shows the saved order');
     await close();
@@ -560,15 +573,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     assert.deepEqual([store.groups.main, store.groups.workspace.slice(0, 2)], [['home', 'chat'], ['notes', 'library']], 'Layout: Reset sidebar restores the order');
     assert.deepEqual(store.hiddenTabs, [], 'Layout: Reset sidebar shows every tab again');
     assert.deepEqual((await tabs()).slice(0, 4), ['home', 'chat', 'notes', 'library'], 'Layout: the sidebar went back at once');
-    assert.ok(store.hiddenHome.includes('chats'), 'Layout: Reset sidebar leaves Home alone');
+    assert.ok(store.hiddenHome.includes('usage'), 'Layout: Reset sidebar leaves Home alone');
     await clickText('Reset Home'); await delay(300);
     store = await layoutStore();
-    assert.deepEqual(store.hiddenHome, ['needs', 'working'], 'Layout: Reset Home restores the default hidden cards');
-    assert.equal(await switchOn('Show Recent chats'), true, 'Layout: Reset Home redraws the switches');
+    assert.deepEqual(store.hiddenHome, ['notes', 'library', 'mail', 'tasks'], 'Layout: Reset Home restores the default hidden cards');
+    assert.equal(await switchOn('Show Model usage'), true, 'Layout: Reset Home redraws the switches');
     // Reset buttons are the only way back; there is no revert.
     assert.equal(await js("[...document.querySelectorAll('.settings-window button')].filter(b => /revert|cancel/i.test(b.textContent)).length"), 0, 'Layout has no revert control (Reset sidebar and Reset Home only)');
     await close();
-    { const ids = await homeIds(); assert.ok(ids.includes('chats') && !ids.includes('needs') && !ids.includes('working'), 'Layout: Home shows Recent chats again and the default-hidden cards stay hidden ' + ids.join(',')); }
+    { const ids = await homeIds(); assert.ok(ids.includes('usage') && !ids.includes('notes') && !ids.includes('mail'), 'Layout: Home shows Model usage again and the default-hidden cards stay hidden ' + ids.join(',')); }
   }
 
   // -- 7. Account ---------------------------------------------------------------------------------------------------
@@ -576,43 +589,76 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await open('account');
     assert.ok((await js("document.querySelector('.settings-window .set-body').textContent")).includes('Sign-in is off'), 'Account: with sign-in off the page says there is nothing to manage');
     await close();
-    await stub({ auth: true, password: 'old-password-1', totp: false });
+    await stub({ auth: true, password: 'old-password-1', totp: false, recovery: null, pendingRecovery: null, proof: null });
     await open('account');
-    const cur = 'input[autocomplete="current-password"]', nxt = 'input[autocomplete="new-password"]';
-    assert.equal(await value(cur) + await value(nxt), '', 'Account: password fields start empty');
-    // Wrong current password: the error shows, nothing is changed, the typed values stay for another try.
-    await setValue(cur, 'wrong'); await setValue(nxt, 'brand-new-pass-2');
-    let from = await mark(); await clickText('Change password'); await delay(300);
-    countSaves('account password (refused)', await saves(from), ['POST /api/auth/password ' + JSON.stringify({ current_password: 'wrong', new_password: 'brand-new-pass-2' })]);
-    assert.equal(await js("document.querySelector('.settings-window .set-error').textContent"), 'current password is incorrect', 'Account: refusal shows the server message');
+    const nxt = 'input[autocomplete="new-password"]';
+    const dialogPassword = '.panel-dialog input[autocomplete="current-password"]', dialogCode = '.panel-dialog input[autocomplete="one-time-code"]';
+    // The recent-auth dialog (static/js/recentAuth.js) asks for the password, and the code while two-factor is on.
+    const reauth = async (password, code = null) => {
+      await waitFor(`!!document.querySelector('${dialogPassword}')`);
+      await setValue(dialogPassword, password);
+      if (code !== null) await setValue(dialogCode, code);
+      await clickText('Continue', '.panel-dialog'); await delay(300);
+    };
+    const reauthRequest = (password, code = null) => 'POST /api/auth/reauth ' + JSON.stringify({ password, totp_code: code });
+    assert.equal(await value(nxt), '', 'Account: password field starts empty');
+    // Only the password-change section moved its current password into the re-auth dialog; the desktop sign-in and switch-PIN sections still ask inline.
+    assert.equal(await js("(() => { const n = document.querySelector('.settings-window .set-body input[autocomplete=\"new-password\"]'); const sec = n && (n.closest('section, .set-section, .set-card') || n.parentElement.parentElement); return !!sec && !sec.querySelector('input[autocomplete=\"current-password\"]'); })()"), true, 'Account: the password-change section no longer holds a current-password field (the dialog asks)');
+    // Wrong current password: the dialog says so and stays, nothing is changed, the typed value stays for another try.
+    await setValue(nxt, 'brand-new-pass-2');
+    let from = await mark(); await clickText('Change password');
+    await reauth('wrong');
+    countSaves('account password (wrong current password)', await saves(from), [reauthRequest('wrong')]);
+    assert.ok((await js("document.querySelector('.panel-dialog .set-error').textContent")).includes('Check your password'), 'Account: the dialog shows the server message');
     assert.equal(await js("window.__s.password"), 'old-password-1', 'Account: a refused change leaves the password');
+    await clickText('Cancel', '.panel-dialog'); await delay(200);
     assert.equal(await value(nxt), 'brand-new-pass-2', 'Account: a refusal keeps what was typed');
-    // Right current password.
-    await setValue(cur, 'old-password-1'); from = await mark(); await clickText('Change password'); await delay(300);
-    countSaves('account password', await saves(from), ['POST /api/auth/password ' + JSON.stringify({ current_password: 'old-password-1', new_password: 'brand-new-pass-2' })]);
+    // A new password under the policy: the server's refusal shows on the page.
+    await setValue(nxt, 'short');
+    from = await mark(); await clickText('Change password'); await reauth('old-password-1');
+    countSaves('account password (too short)', await saves(from), [reauthRequest('old-password-1'), 'POST /api/auth/password ' + JSON.stringify({ new_password: 'short' })]);
+    assert.ok((await js("document.querySelector('.settings-window .set-error').textContent")).includes('at least 12 characters'), 'Account: the password policy is explained');
+    assert.equal(await js("window.__s.password"), 'old-password-1', 'Account: a refused change leaves the password');
+    assert.equal(await value(nxt), 'short', 'Account: a refusal keeps what was typed');
+    // Right current password and a long enough new one.
+    await setValue(nxt, 'brand-new-pass-2'); from = await mark(); await clickText('Change password'); await reauth('old-password-1');
+    countSaves('account password', await saves(from), [reauthRequest('old-password-1'), 'POST /api/auth/password ' + JSON.stringify({ new_password: 'brand-new-pass-2' })]);
     assert.equal(await js("document.querySelector('.settings-window .set-error').textContent"), '', 'Account: the error clears on success');
     assert.ok((await js("document.querySelector('.settings-window .set-body').textContent")).includes('Password changed.'), 'Account: success is announced');
-    assert.equal(await value(cur) + await value(nxt), '', 'Account: both fields are emptied after a change');
+    assert.equal(await value(nxt), '', 'Account: the field is emptied after a change');
     assert.equal(await js('window.__s.password'), 'brand-new-pass-2', 'Account: the server holds the new password');
+    // Recovery email: needs the dialog to start, then the mailed code to confirm.
+    const mail = '.settings-window input[type="email"]', mailCode = '.settings-window input[autocomplete="one-time-code"]';
+    await setValue(mail, 'me@example.com');
+    from = await mark(); await clickText('Send verification code'); await reauth('brand-new-pass-2');
+    countSaves('account recovery email (start)', await saves(from), [reauthRequest('brand-new-pass-2'), 'POST /api/auth/recovery ' + JSON.stringify({ email: 'me@example.com' })]);
+    await waitFor(`!document.querySelector('${mailCode}').closest('[hidden]')`);
+    await setValue(mailCode, '0000000000'); from = await mark(); await clickText('Verify'); await delay(250);
+    assert.ok((await js("document.querySelector('.settings-window .set-body').textContent")).includes('That code is invalid or expired'), 'Account: a wrong recovery code is explained');
+    await setValue(mailCode, '1234567890'); await clickText('Verify'); await delay(400);
+    countSaves('account recovery email (confirm, wrong then right)', await saves(from), [
+      'POST /api/auth/recovery/confirm ' + JSON.stringify({ code: '0000000000' }), 'POST /api/auth/recovery/confirm ' + JSON.stringify({ code: '1234567890' }), 'GET /api/auth/recovery'].filter(r => !r.startsWith('GET ')));
+    assert.equal(await js('window.__s.recovery'), 'me@example.com', 'Account: the verified recovery email is saved');
+    assert.ok((await js("document.querySelector('.settings-window .set-body').textContent")).includes('me@example.com'), 'Account: the page shows the recovery email');
     await setValue(nxt, 'half-typed'); await reopen('account');
     assert.equal(await value(nxt), '', 'Account: closing and reopening drops typed passwords (never stored)');
     // Two-factor: enable, bad code, good code, disable.
-    from = await mark(); await clickText('Enable'); await waitFor("!document.querySelector('.set-totp-setup').hidden");
+    from = await mark(); await clickText('Enable'); await reauth('brand-new-pass-2'); await waitFor("!document.querySelector('.set-totp-setup').hidden");
     assert.ok((await js("document.querySelector('.set-totp-setup').textContent")).includes('otpauth://totp/Kairos:Alex'), 'Account: enrolling shows the provisioning URI');
     await setValue('input[placeholder="6-digit code"]', '000000'); await clickText('Confirm'); await delay(250);
     assert.ok((await js("document.querySelector('.set-totp-setup').textContent")).includes('That code did not match.'), 'Account: a wrong code is explained');
     assert.equal(await js('window.__s.totp'), false, 'Account: a wrong code leaves two-factor off');
     await setValue('input[placeholder="6-digit code"]', '123456'); await clickText('Confirm'); await delay(300);
     countSaves('account two-factor (enable, wrong code, right code)', await saves(from), [
-      'POST /api/auth/totp/enroll', 'POST /api/auth/totp/confirm ' + JSON.stringify({ code: '000000' }), 'POST /api/auth/totp/confirm ' + JSON.stringify({ code: '123456' })]);
+      reauthRequest('brand-new-pass-2'), 'POST /api/auth/totp/enroll', 'POST /api/auth/totp/confirm ' + JSON.stringify({ code: '000000' }), 'POST /api/auth/totp/confirm ' + JSON.stringify({ code: '123456' })]);
     assert.equal(await js('window.__s.totp'), true, 'Account: the right code turns two-factor on');
     assert.equal(await js("document.querySelector('.set-totp-setup').hidden"), true, 'Account: the setup box closes after confirming');
     await reopen('account');
     // The panel never says whether two-factor is on (both Enable and Disable are always shown).
     const buttons = await js("[...document.querySelectorAll('.settings-window .set-totp-setup')].length && [...document.querySelectorAll('.settings-window button')].map(b => b.textContent.trim() + (b.hidden || b.disabled ? '(off)' : '')).filter(t => /^(Enable|Disable)/.test(t))");
     expect(JSON.stringify(buttons) !== JSON.stringify(['Enable', 'Disable']), `ACCOUNT two-factor state is invisible: with two-factor ON the reopened page shows both "Enable" and "Disable" and no status (static/js/views/settings.js:1486-1516, no GET of the current state). Fix: read the user's totp flag from /api/auth/status and show Enable or Disable plus a "Two-factor is on" pill.`);
-    from = await mark(); await clickText('Disable'); await delay(250);
-    assert.deepEqual(await saves(from), ['POST /api/auth/totp/disable'], 'Account: Disable is one request');
+    from = await mark(); await clickText('Disable'); await reauth('brand-new-pass-2', '123456');
+    assert.deepEqual(await saves(from), [reauthRequest('brand-new-pass-2', '123456'), 'POST /api/auth/totp/disable'], 'Account: Disable asks for the password and code, then is one request');
     assert.equal(await js('window.__s.totp'), false, 'Account: Disable turns it off');
     assert.equal(await js("[...document.querySelectorAll('.settings-window button')].filter(b => /revert|reset|cancel/i.test(b.textContent)).length"), 0, 'Account has no revert or reset control (a half-done enrolment is dropped on close)');
     await close();

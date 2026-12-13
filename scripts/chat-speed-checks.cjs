@@ -102,12 +102,18 @@ app.whenReady().then(async () => {
         const n = document.querySelectorAll('#chat-messages .msg').length;
         if (n === last && n > 0) { if (++stable > 10) break; } else { stable = 0; last = n; }
       }
-      return { messages: last, total: Math.round(window.__long.reduce((a, b) => a + b, 0)), max: Math.round(Math.max(0, ...window.__long)) };
+      return { messages: last, total: Math.round(window.__long.reduce((a, b) => a + b, 0)), max: Math.round(Math.max(0, ...window.__long)), tasks: window.__long.map(Math.round), wall: Math.round(performance.now() - t) };
     })()`);
     assert.ok(open.messages >= 140, 'the whole chat opened: ' + open.messages);
-    assert.ok(open.total <= LIMITS.openLongTotal, `opening froze ${open.total} ms in total (limit ${LIMITS.openLongTotal})`);
+    assert.ok(open.total <= LIMITS.openLongTotal, `opening froze ${open.total} ms in total (limit ${LIMITS.openLongTotal}): long tasks ${open.tasks.join(', ')} ms in ${open.wall} ms`);
     assert.ok(open.max <= LIMITS.openLongMax, `opening's longest freeze ${open.max} ms (limit ${LIMITS.openLongMax})`);
     checks.push(`opened 140 messages: ${open.total} ms of freezes, longest ${open.max} ms`);
+
+    // Old replies are drawn as Markdown a few at a time after the chat opens (chatLazyBodies.js); in the end every one is.
+    await waitFor("document.querySelectorAll('#chat-messages [data-deferred]').length === 0");
+    const drawn = await js("document.querySelectorAll('#chat-messages .chat-code-block').length");
+    assert.ok(drawn >= 50, 'every reply with code is drawn as Markdown: ' + drawn + ' code blocks');
+    checks.push(`all ${drawn} code blocks of the history are drawn once the old replies fill in`);
 
     // Old messages skip layout; the newest 24 never do.
     const skip = await js(`(() => { const m = [...document.querySelectorAll('#chat-messages .msg')]; const cv = n => getComputedStyle(n).contentVisibility;

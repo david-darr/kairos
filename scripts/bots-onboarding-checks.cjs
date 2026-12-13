@@ -9,7 +9,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
   let botId, sid;
   try {
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     botId = (await call('/api/agents', 'POST', { name: `Welcome ${Date.now()} ${Math.random()}` })).id;
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Welcome checks' })).id;
     assert.ok(botId && sid);
@@ -33,17 +33,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     // A switch is named by its row's title (aria-labelledby), so find the row and press its switch.
     await js(`(()=>{const row=[...document.querySelectorAll('[data-bots-settings] .bots-switch-row')].find(r=>r.querySelector('.bots-row-title')?.textContent.trim()==='Show tool calls');if(!row)throw new Error('Missing Show tool calls');row.querySelector('[role=switch]').click();return true;})()`);
     assert.equal(await js("document.documentElement.dataset.botsTools"), 'false');
-    // Sidebar density belongs to the sidebar's own per-person layout; the open sidebar follows the row at once.
+    // Sidebar density only changes a phone's Bots list, so its row is hidden at desktop widths (2026-11-24).
     const densityRow = '[data-bots-settings] select[aria-label="Sidebar density"]';
-    await waitFor(`!document.querySelector(${q(densityRow)}).disabled`);
-    const densityBefore = await js(`document.querySelector(${q(densityRow)}).value`);
-    const setDensity = value => js(`(()=>{const node=document.querySelector(${q(densityRow)});node.value=${q('VALUE')};node.dispatchEvent(new Event('change'));return true;})()`.replace('VALUE', value));
-    await setDensity(densityBefore === 'compact' ? 'icons' : 'compact');
-    const densityNow = densityBefore === 'compact' ? 'icons' : 'compact';
-    await waitFor(`document.documentElement.dataset.botsDensity === ${q(densityNow)}`);
-    const person = (await call('/api/auth/status')).username || 'local';
-    assert.equal(await js(`JSON.parse(localStorage.getItem(${q(`kairos:bots-sidebar:${encodeURIComponent(person)}`)})).density`), densityNow, 'stored with the sidebar layout');
-    await setDensity(densityBefore); await waitFor(`document.documentElement.dataset.botsDensity === ${q(densityBefore)}`);
+    assert.equal(await js(`getComputedStyle(document.querySelector(${q(densityRow)}).closest('label')).display`), 'none', 'the density row is hidden on a desktop');
     // Universal pins (Advanced): a pinned bot leaves the list's Pinned section for the panel above the list, and back.
     await call(`/api/agents/conversations/agent/${botId}`, 'POST', { action: 'pin' });
     await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed'))");
@@ -68,7 +60,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('bots')).then(() => true)"); await waitFor("!!document.querySelector('[data-bots-settings]')");
     assert.equal(await js(`document.querySelector('[aria-label="Chat width"]').value`), 'wide');
     await clickText('[data-bots-settings] button', 'Check setup'); await waitFor("document.querySelectorAll('[data-bots-settings] .bots-setup-row').length===6");
-    await win.setContentSize(390, 844); await delay(150);
+    await win.setContentSize(390, 844);
+    // Measure the settled phone layout (2026-12-01). Settings was opened again just above, so its entrance is still running
+    // here: the page rises 14px on a spring (rd-rise, settingsKit.js staggerEntrance; about 1.1s with the nav's stagger).
+    // getBoundingClientRect includes that transform, and with a fractional offset at y≈1800 its float math reports a 44px
+    // button as 43.9998px. That, not a loaded machine, is what failed in --part 3; the layout box is 44px throughout, so no
+    // person sees a smaller target. The old wait polled the same height test and gave up silently, so it hid this.
+    const settling = "document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getComputedTiming().endTime!==Infinity&&a.effect?.target?.closest?.('.settings-window'))";
+    await waitFor(`innerWidth <= 400 && ${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a=>a.animationName||a.transitionProperty)`), [], 'the phone targets are measured once Settings has settled');
     // Switches keep their size and get a 44px target from an invisible area around them (bots-prefs.css).
     assert.ok(await js("[...document.querySelectorAll('[data-bots-settings] button:not(.bots-switch),[data-bots-settings] input,[data-bots-settings] select,[data-bots-settings] a')].filter(n=>n.getBoundingClientRect().width).every(n=>n.getBoundingClientRect().height>=44)"));
     await capture?.('phone-bots-onboarding');

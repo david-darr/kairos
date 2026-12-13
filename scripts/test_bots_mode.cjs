@@ -72,7 +72,6 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.equal(M.modeForTab('agents'), 'kairos');
     assert.ok(!M.BOTS_NAV.some(item => item.id === 'agents'));
     assert.ok(!M.BOTS_NAV.concat(M.FORGE_NAV).some(item => item.label === 'Agents'));
-    assert.ok(!Object.values(M.TAB_LABELS).includes('Agents'));
   });
 
   check('every Bots destination the navigation boundary can produce is a Bots tab', () => {
@@ -96,8 +95,8 @@ const check = (name, fn) => { fn(); passed.push(name); };
     for (const mode of M.MODES) assert.equal(M.modeForTab(M.homeTabFor(mode)), mode, mode);
   });
 
-  check('title-bar labels', () => {
-    assert.deepEqual(M.TAB_LABELS, { forgeShell: 'Forge', botsHome: 'Bots', botsShell: 'Bots', botsAutomations: 'Automations', browse: 'Browse' });
+  // The title bar and its page names are gone (2026-11-24); a Bots tab is still told by modeForTab.
+  check('automations is a Bots tab', () => {
     assert.equal(M.modeForTab('botsAutomations'), 'bots');
   });
 
@@ -123,7 +122,7 @@ const check = (name, fn) => { fn(); passed.push(name); };
   });
 
   check('mode copy has no em dash', () => {
-    const copy = JSON.stringify([M.MODE_LABELS, M.MODE_BADGES, M.TAB_LABELS, M.BOTS_NAV, M.FORGE_NAV, ...M.MODES.map(M.railLabel)]);
+    const copy = JSON.stringify([M.MODE_LABELS, M.MODE_BADGES, M.BOTS_NAV, M.FORGE_NAV, ...M.MODES.map(M.railLabel)]);
     assert.ok(!copy.includes('—'));
   });
 

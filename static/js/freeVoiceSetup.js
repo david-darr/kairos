@@ -1,5 +1,5 @@
 // Free realtime voice (core/free_voice.py): a guided setup for a free Gemini API key from Google AI Studio, so realtime
-// speech-to-speech works without paying. Shown in Settings > Speech and where a person first picks Realtime for a call.
+// speech-to-speech works without paying. Shown in Settings > Models and voice > Speech and voice and where a person first picks Realtime for a call.
 // The person makes the key; Kairos only checks it with Google and saves it sealed in their account.
 import { api, el } from './api.js';
 

@@ -21,9 +21,10 @@ NO_FILLER = ("Answer directly. Never open with filler such as \"let me think\", 
 # delegation tag, Open Mic's "the other person is waiting").
 VOICE_STYLE = (
     "Spoken-voice mode: your words are read aloud to someone who is listening and waiting to answer. "
-    "Speak in short, plain spoken sentences. Answer first, then add detail only if it helps. " + NO_FILLER + " "
+    "Answer first in 1–4 short, plain spoken sentences. "
+    "Go longer when asked or when an explanation needs it. Skip progress narration and recaps. " + NO_FILLER + " "
     "Never read out markdown, lists, tables, links or code: say what they contain in a sentence and offer to put "
-    "the details in the chat. Ask one question at a time, then stop and let them answer."
+    "the details in the chat. Ask one question at a time and only when needed, then stop and let them answer."
 )
 
 _FENCE = re.compile(r"```.*?(?:```|\Z)", re.S)

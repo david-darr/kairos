@@ -37,6 +37,9 @@ def client(router, user="david", admin=True):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[require_user] = lambda: user
+    # This harness stands in for sign-in (require_user above), so it stands in for the recent-auth proof too; that rule
+    # is tested against the real app in scripts/test_remote_tunnel.py and test_phone_api.py.
+    app.dependency_overrides[email_routes._recent_auth] = lambda: None
     if admin:
         app.dependency_overrides[require_admin] = lambda: user
     return TestClient(app)
@@ -362,6 +365,9 @@ class EmailBase(unittest.TestCase):
         self.tmp = TemporaryDirectory(dir=_DATA.name)
         self.addCleanup(self.tmp.cleanup)
         p = patch.object(email_module, "ACCOUNTS_FILE", str(Path(self.tmp.name) / "accounts.json")); p.start(); self.addCleanup(p.stop)
+        # These fixtures are the install's admin (accounts from before ownership are theirs); a member's view is
+        # tested in scripts/test_email_write.py (2026-11-16: sending opened to non-admin runs, owner-scoped).
+        p = patch("core.email_read._is_admin", lambda user: True); p.start(); self.addCleanup(p.stop)
         p = patch.object(email_triage, "TRIAGE_FILE", str(Path(self.tmp.name) / "triage.json")); p.start(); self.addCleanup(p.stop)
         self.svc = email_module.email_service
         self.old = self.svc._accounts
@@ -389,7 +395,10 @@ class EmailAccountTests(EmailBase):
         with patch.object(email_module.imaplib, "IMAP4_SSL", side_effect=OSError("imap refused")), \
              patch.object(email_module.smtplib, "SMTP_SSL", side_effect=OSError("smtp refused")):
             r = self.api.post(f"/api/email/accounts/{a['id']}/test").json()
-        self.assertEqual((r["imap"], r["smtp"], r["imap_error"], r["smtp_error"]), (False, False, "imap refused", "smtp refused"))
+        # The provider's own words are logged, never returned (security review M4): a kind of failure, in plain words.
+        reach = "Could not reach the mail server. Check the server name and port."
+        self.assertEqual((r["imap"], r["smtp"], r["imap_error"], r["smtp_error"]), (False, False, reach, reach))
+        self.assertNotIn("imap refused", json.dumps(r))
         self.assertNotIn("s3cret-pw", json.dumps(r))
         self.assertEqual(self.api.post("/api/email/accounts/nope/test").status_code, 404)
 

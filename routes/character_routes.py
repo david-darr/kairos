@@ -27,6 +27,7 @@ class Body(BaseModel):
 
 class CreateBody(Body):
     family: str = Field(max_length=20)
+    form: str = Field("2d", max_length=10)
     name: Optional[str] = Field(None, max_length=40)
     changes: dict[str, Any] = Field(default_factory=dict)
 
@@ -51,18 +52,34 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(422, str(error)) from None
 
 
+def _form(meta, version):
+    try:
+        return character_store.form_of(character_store.spec(meta["id"], version))
+    except LookupError:
+        return "2d"
+
+
 def _public(meta):
+    """A character for Studio: each version's form, and whether the character is a retired flat person (its latest version
+    is one: Studio offers the one-click conversion and never casts it)."""
     out = {k: v for k, v in meta.items() if k != "notified"}
     out["approved_version"] = character_store.approved_version(meta)
-    out["versions"] = [{**v, "sheet_url": f"/api/characters/{meta['id']}/versions/{v['version']}/sheet.png" if v["sheet"] else None}
+    out["versions"] = [{**v, "form": _form(meta, v["version"]),
+                        "sheet_url": f"/api/characters/{meta['id']}/versions/{v['version']}/sheet.png" if v["sheet"] else None}
                        for v in meta["versions"]]
+    out["form"] = out["versions"][-1]["form"] if out["versions"] else "2d"
+    out["retired"] = out["form"] in character_store.RETIRED_FORMS
+    if out["approved_version"] and _form(meta, out["approved_version"]) in character_store.RETIRED_FORMS:
+        out["approved_version"] = None          # a retired flat person's approval no longer lets a video cast it
     return out
 
 
 @router.get("")
 def list_characters(user: str = Depends(require_user)):
     return {"characters": [_public(m) for m in character_store.list_all()], "pending": character_store.pending(),
-            "families": list(character_store.FAMILIES), "starters": character_store.STARTERS}
+            "families": list(character_store.FAMILIES), "starters": character_store.STARTERS, "starters_role": character_store.STARTERS_ROLE,
+            "roles": character_store.ROLE_PRESETS, "role_styles": {k: list(v) for k, v in character_store.ROLE_STYLES.items()},
+            "role_builds": list(character_store.ROLE_BUILDS)}
 
 
 @router.post("")
@@ -70,7 +87,9 @@ def create_character(body: CreateBody, user: str = Depends(require_user)):
     changes = dict(body.changes)
     if body.name:
         changes["name"] = body.name
-    data = _call(character_store.starter, body.family, **changes)
+    if body.form not in character_store.FORMS:
+        raise HTTPException(422, "form: choose " + ", ".join(character_store.FORMS) + ".")
+    data = _call(character_store.starter_for, body.form, body.family, **changes)
     return _public(_call(character_store.create, data, by=user))
 
 
@@ -89,6 +108,12 @@ def get_version(character_id: str, version: int, user: str = Depends(require_use
 @router.post("/{character_id}/versions")
 def new_version(character_id: str, body: VersionBody, user: str = Depends(require_user)):
     return _public(_call(character_store.new_version, character_id, body.changes, by=user, note=body.note))
+
+
+@router.post("/{character_id}/to-role")
+def to_role(character_id: str, user: str = Depends(require_user)):
+    """One click: a retired flat person becomes a role figure (a new draft version keeping its colours, hair and build)."""
+    return _public(_call(character_store.to_role, character_id, by=user))
 
 
 @router.post("/{character_id}/versions/{version}/sheet")

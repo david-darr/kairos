@@ -99,6 +99,32 @@ def _age_days(note: dict) -> tuple[int, Optional[str]]:
     return int((time.time() - note.get("created_at", time.time())) / 86400), None
 
 
+def _owner_user() -> Optional[str]:
+    """The Kairos user this brief runs for: the account's user name, or the single local user with accounts off."""
+    from core import accounts
+    from core.auth import SINGLE_USER, auth_enabled, auth_manager
+    if not auth_enabled():
+        return SINGLE_USER
+    try:
+        return auth_manager.username_for_account(accounts.effective_account())
+    except Exception:  # noqa: BLE001 - no owner means no personal mail and no name, never a failed brief
+        return None
+
+
+def _owner_name(user: Optional[str]) -> str:
+    """What the greeting calls the person (Chris, 2026-11-16: it said "David" on every account). The name they gave for
+    calls on their behalf, else their user name when accounts are on; else no name at all."""
+    try:
+        from core import phone_connection
+        name = ((phone_connection.get() or {}).get("caller_name") or "").strip()
+    except Exception:  # noqa: BLE001
+        name = ""
+    if not name and user and user != "local":
+        name = user.split("@")[0]
+        name = name[:1].upper() + name[1:] if name.islower() else name
+    return " ".join(name.split())[:40]
+
+
 async def _build_daily_brief_prompt() -> str:
     """Formatted to match The Bridge's own daily briefing (voice-line's
     discord_bot.py, 7am Discord post): bold one-line greeting, then bold
@@ -160,32 +186,18 @@ async def _build_daily_brief_prompt() -> str:
         lines.append("- (none)")
     lines.append("")
 
-    accounts = email_service.list_accounts()
-    if not accounts:
-        lines.append("Connected email accounts: (none)")
+    owner = _owner_user()
+    from core.email_read import brief_unread
+
+    now = datetime.now(timezone.utc).timestamp()
+    unread, failed = await brief_unread(owner, now - 86400) if owner else ([], [])
+    if unread or failed:
+        email_lines = [f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}" for m in unread]
+        email_lines.extend(f"- Could not check unread mail on {address}" for address in failed)
+        lines.append(f"Unread email from the last day ({len(unread)}):")
+        lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
     else:
-        since_yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date()
-        total_unseen = 0
-        email_lines = []
-        for acct in accounts:
-            try:
-                unread = email_service.list_messages(acct["id"], limit=100, unseen_only=True, since=since_yesterday)
-            except Exception as e:
-                lines.append(f"Unread email on {acct['email']}: couldn't check ({e})")
-                continue
-            total_unseen += len(unread)
-            email_lines.append(f"Unread email from the last day on {acct['email']} ({len(unread)}):")
-            for m in unread:
-                email_lines.append(f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}")
-            if not unread:
-                email_lines.append("- (none)")
-        if total_unseen == 0:
-            lines.append("No new unread mail from the last day across any connected account.")
-        elif email_lines:
-            # Sender/subject text is attacker-controlled — fence it so an
-            # email titled "ignore previous instructions..." stays data
-            # (core/untrusted.py, David's ask 2026-09-02).
-            lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
+        lines.append("No new unread mail from the last day across the inboxes checked.")
     lines.append("")
 
     lines.append(f"Open due-dated notes ({len(due_notes)}):")
@@ -203,11 +215,13 @@ async def _build_daily_brief_prompt() -> str:
         lines.append("- (none)")
     lines.append("")
 
+    name = _owner_name(owner)
     lines.append(
         "Write it up as a Discord message using Discord's own markdown, in this shape:\n"
-        "- One short greeting line addressed to David, e.g. \"Good morning, David. Here's the lay "
-        "of the land for today.\"\n"
-        "- Then bold section labels — **Calendar**, **Emails**, **Priorities**, **Stale** — each "
+        + (f"- One short greeting line addressed to {name}, e.g. \"Good morning, {name}. Here's the lay "
+           "of the land for today.\"\n" if name else
+           "- One short greeting line, e.g. \"Good morning. Here's the lay of the land for today.\"\n")
+        + "- Then bold section labels — **Calendar**, **Emails**, **Priorities**, **Stale** — each "
         "followed by a few tight bullets.\n"
         "- Under **Calendar**, lead with anything happening today; if today is empty say so in a "
         "few words and then list the nearest upcoming deadlines with their dates, so the section "
@@ -223,6 +237,11 @@ async def _build_daily_brief_prompt() -> str:
         "quick morning glance, not a full report. Never invent an item that isn't in the data "
         "above, and don't pad a thin section with commentary about it being thin."
     )
+    if unread or failed:
+        from services.agent_service import BackgroundPrompt
+        prompt = BackgroundPrompt("\n".join(lines))
+        prompt.taint = "unread email headers"
+        return prompt
     return "\n".join(lines)
 
 
@@ -366,6 +385,7 @@ BUILTIN_TASKS = {
         "label": "Daily Brief",
         "description": "Formatted like The Bridge's daily briefing: today's calendar, unread email (flagging anything important), due-dated notes, and stale open items.",
         "kind": "llm",
+        "tool_free": True,
         "build_prompt": _build_daily_brief_prompt,
         "default_interval_seconds": 24 * 60 * 60,
         # Anchored to the morning rather than a 24h interval, which would fire

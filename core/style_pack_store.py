@@ -52,7 +52,8 @@ RENDERERS = ("2d-engine", "blender", "threejs")
 # The built-in pack each renderer's user packs are drawn by (the last is the default). Pack B (glossy-3d) runs on three.js,
 # built in, or on Blender when it is installed (core/blender_tools.py); a Blender pack still renders, with three.js and a
 # plain note, on a machine without Blender.
-BASES = {"2d-engine": ("motion-type", "flat-2d"), "blender": ("glossy-3d",), "threejs": ("block-classic", "voxel-3d", "glossy-3d")}
+# The 2.5D World pack (world-25d) is three.js only, like Pack C: a world pack never asks for Blender.
+BASES = {"2d-engine": ("motion-type", "flat-2d"), "blender": ("glossy-3d",), "threejs": ("block-classic", "voxel-3d", "world-25d", "glossy-3d")}
 SETTINGS = ("meadow", "city", "space", "room", "ocean", "lab")
 SHOTS = ("wide", "medium", "close")
 PROPS = ("sun", "moon", "star", "cloud", "lightbulb", "heart", "book", "planet", "drop", "leaf", "gear", "arrow",
@@ -67,8 +68,11 @@ VOXEL_PROPS = ("gem", "lantern", "crate", "flag", "ball", "star")
 VOXEL_TIMES = ("day", "dusk", "night")
 # Pack C classic (static/motion/classic.js): its places, props, times and the Story Short's shots.
 from core.style_packs import STORY_PLACES, STORY_PROPS, STORY_TIMES, STORY_SHOTS   # noqa: E402
+# The 2.5D World pack (core/video_world.py): its sets, shots, props, camera moves and times take the place of settings,
+# shots, props, cameras and times.
+from core.video_world import SETS as WORLD_SETS, SHOTS as WORLD_SHOTS, PROPS as WORLD_PROPS, MOVES as WORLD_MOVES, TIMES as WORLD_TIMES  # noqa: E402
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")
 LIGHTING = ("flat", "soft", "glow")
 CAPTION_CASES = ("sentence", "upper")
 PALETTE_LAYERS = ("far", "mid", "near", "ground", "prop", "ink", "glow")
@@ -77,7 +81,7 @@ ORIGINS = ("brief", "duplicate", "starter", "import", "shared", "reference")
 SPEC_FIELDS = ("name", "summary", "renderer", "base", "look", "characters", "scenes", "pacing", "captions", "music",
                "voice", "director_brief")
 LOOK_FIELDS = ("design_look", "palette", "families", "outline", "lighting")
-SCENE_FIELDS = ("settings", "shots", "props", "cameras", "transitions", "times")    # times: voxel-3d only
+SCENE_FIELDS = ("settings", "shots", "props", "cameras", "transitions", "times")    # times: voxel-3d, block-classic, world-25d
 PACING_FIELDS = ("words_per_second", "shot_seconds", "hook_seconds")
 HEX = re.compile(r"#[0-9a-f]{6}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 '&(),.:!?+-]{0,59}")
@@ -190,7 +194,9 @@ def validate(spec: dict) -> dict:
     look["palette"] = _palette(look.get("palette", "dawn"), "look.palette")
     look["families"] = _subset(look.get("families", list(character_store.FAMILIES)), "look.families", character_store.FAMILIES)
     look.setdefault("outline", 7)
-    _number(look["outline"], "look.outline", *character_store.OUTLINE)
+    # Outline 0 (no outlines) is for a flat-2d pack whose cast is role figures (check_characters holds the cast to it).
+    if not (s["base"] == "flat-2d" and look["outline"] == 0 and not isinstance(look["outline"], bool)):
+        _number(look["outline"], "look.outline", *character_store.OUTLINE)
     look.setdefault("lighting", "soft")
     if look["lighting"] not in LIGHTING:
         _error("look.lighting", "choose " + ", ".join(LIGHTING) + ".")
@@ -212,14 +218,15 @@ def validate(spec: dict) -> dict:
         _error("characters", "the motion-type base has no characters; use the flat-2d base for a character set.")
     scenes = s.setdefault("scenes", {})
     _fields(scenes, "scenes", SCENE_FIELDS)
-    voxel, classic = s["base"] == "voxel-3d", s["base"] == "block-classic"
+    voxel, classic, world = s["base"] == "voxel-3d", s["base"] == "block-classic", s["base"] == "world-25d"
     settings, props = (VOXEL_WORLDS, VOXEL_PROPS) if voxel else (STORY_PLACES, STORY_PROPS) if classic else \
-        (STAGE_SETS, STAGE_PROPS) if s["base"] == "glossy-3d" else (SETTINGS, PROPS)
-    rules = [("settings", settings), ("shots", STORY_SHOTS if classic else SHOTS), ("props", props), ("cameras", CAMERAS), ("transitions", TRANSITIONS)]
-    if voxel or classic:
-        rules.append(("times", STORY_TIMES if classic else VOXEL_TIMES))
+        (WORLD_SETS, WORLD_PROPS) if world else (STAGE_SETS, STAGE_PROPS) if s["base"] == "glossy-3d" else (SETTINGS, PROPS)
+    rules = [("settings", settings), ("shots", STORY_SHOTS if classic else WORLD_SHOTS if world else SHOTS), ("props", props),
+             ("cameras", WORLD_MOVES if world else CAMERAS), ("transitions", TRANSITIONS)]
+    if voxel or classic or world:
+        rules.append(("times", STORY_TIMES if classic else WORLD_TIMES if world else VOXEL_TIMES))
     elif "times" in scenes:
-        _error("scenes.times", "only a blocky world pack (voxel-3d or block-classic) has times of day.")
+        _error("scenes.times", "only a blocky world or 2.5D world pack (voxel-3d, block-classic, world-25d) has times of day.")
     for key, allowed in rules:
         scenes[key] = _subset(scenes.get(key, list(allowed)), f"scenes.{key}", allowed, 0 if key == "props" else 1)
     pacing = s.setdefault("pacing", {})
@@ -252,17 +259,27 @@ def validate(spec: dict) -> dict:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music["volume"], "music.volume", 0, 1)
     voice = s.setdefault("voice", {})
-    _fields(voice, "voice", ("voice",))
+    _fields(voice, "voice", ("voice", "speed"))
     voice.setdefault("voice", "af_heart")
     if not isinstance(voice["voice"], str) or not VOICE_ID.fullmatch(voice["voice"]):
         _error("voice.voice", "a Kokoro voice id such as af_heart or bm_george.")
+    # The narrator's speed (Reference Video Styles): 1 is Kokoro's own pace (about 2.6 words a second) and is not stored.
+    if "speed" in voice:
+        _number(voice["speed"], "voice.speed", *character_store.VOICE_SPEED)
+        voice["speed"] = round(float(voice["speed"]), 3)
+        if voice["speed"] == 1:
+            voice.pop("speed")
     return s
 
 
 # Which character form each base casts, and the plain names used in messages.
-FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block"}
-FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block"}
-BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block"}
+FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block", "world-25d": "role"}
+# A flat-2d pack casts the geometric mascots (2d) or role figures (role): both are drawn by the 2D engine. Flat people
+# (form flat) were retired from every video on 2026-12-08; a pack that still pins one is told to convert it.
+FORMS_OF_BASE = {**{base: (form,) for base, form in FORM_OF_BASE.items()}, "flat-2d": ("2d", "role")}
+FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block", "role": "role figure",
+              "flat": "flat people (retired)"}
+BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block", "world-25d": "2.5D world"}
 
 
 def check_characters(spec) -> list[str]:
@@ -278,11 +295,23 @@ def check_characters(spec) -> list[str]:
         if data["family"] not in spec["look"]["families"]:
             out.append(f"{meta['name']} is a {data['family']} character; this pack's families are "
                        + ", ".join(spec["look"]["families"]) + ".")
-        form, want = character_store.form_of(data), FORM_OF_BASE.get(spec["base"])
-        if want and form != want:
-            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character; a {BASE_NAMES[spec['base']]} pack casts {FORM_NAMES[want]} "
-                       f"characters (form {want}), approved on their own sheet.")
+        form, want = character_store.form_of(data), FORMS_OF_BASE.get(spec["base"])
+        if form in character_store.RETIRED_FORMS:
+            out.append(character_store.RETIRED_MESSAGE.format(name=meta["name"]))
+        elif want and form not in want:
+            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character; a {BASE_NAMES[spec['base']]} pack casts "
+                       + " or ".join(f"{FORM_NAMES[w]} characters (form {w})" for w in want) + ", approved on their own sheet.")
+        elif spec["look"]["outline"] == 0 and form != "role":
+            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character with outlines; a pack with no outlines (look.outline 0) "
+                       "casts only role figures (form role). Cast role figures or give the pack an outline of 4 to 14.")
     return out
+
+
+def cast_form(data: dict) -> str:
+    """The character form a pack's default cast is made in: role figures for a flat-2d pack with no outlines."""
+    if data["base"] == "flat-2d" and data["look"]["outline"] == 0:
+        return "role"
+    return FORM_OF_BASE[data["base"]]
 
 
 # -- the store ---------------------------------------------------------------------------------------------------
@@ -332,7 +361,160 @@ def list_all() -> list[dict]:
     return sorted(out, key=lambda m: m["created"])
 
 
-def _write_version(meta, data, by, note):
+# -- names and marks from a reference, checked on every write (fourth review, 2026-11-14) -----------------------------
+# A pack made from a reference video may never carry that reference's names or on-screen marks (core/style_reference
+# names_in). The check lives here, in create, new_version and the exact-match materialisation, so no caller (a tool, the
+# Studio route, a duplicate) can skip it.
+
+def reference_ids(meta) -> list[str]:
+    """Every reference a pack's origin, its carried-over references (a duplicate's) or any version was made from."""
+    origin = (meta or {}).get("origin") or {}
+    ids = [(origin.get("reference") or {}).get("id")] + list(origin.get("references") or [])
+    ids += [(v.get("reference") or {}).get("id") for v in (meta or {}).get("versions") or []]
+    return [i for i in dict.fromkeys(ids) if isinstance(i, str) and PACK_ID.fullmatch(i)]
+
+
+def protected_names(ids) -> set:
+    from core import style_reference
+    out = set()
+    for reference_id in ids:
+        try:
+            out |= style_reference.names_in(style_reference.get(reference_id))
+        except LookupError:
+            continue
+    return out
+
+
+def check_protected(names, data, characters=True, designs=()) -> None:
+    """Refuse a pack, as it will be saved, that carries a protected name: its name, summary and director brief, every
+    character in its cast, and any character designs about to be made."""
+    from core import style_reference
+    if not names:
+        return
+    fields = [("name", data.get("name")), ("summary", data.get("summary")), ("director brief", data.get("director_brief"))]
+    if characters:
+        for entry in data.get("characters") or []:
+            try:
+                fields.append(("a character's name", character_store.spec(entry["character"], entry["version"])["name"]))
+            except LookupError:
+                continue
+    fields += [("a character's name", d.get("name")) for d in designs or [] if isinstance(d, dict)]
+    for label, text in fields:
+        taken = style_reference.carried_over([text], names)
+        if taken:
+            raise ValueError(f"names: the style's {label} carries " + ", ".join(taken) + " from the reference (its speech, file "
+                             "name or on-screen text); give it our own words" + (", or a new brief" if label == "director brief"
+                                                                                  else "") + ".")
+
+
+def reference_record(value) -> dict | None:
+    """A pack's record of the reference video it was made from (Reference Video Styles): the report id, the match level
+    (inspired or exact) and what was matched, as plain short phrases. Nothing of the video itself."""
+    if not isinstance(value, dict):
+        return None
+    ref_id, match = value.get("id"), value.get("match", "inspired")
+    if not isinstance(ref_id, str) or not PACK_ID.fullmatch(ref_id) or match not in ("inspired", "exact"):
+        raise ValueError("reference: give a reference report id and a match of inspired or exact.")
+    matched = [CONTROL.sub(" ", str(m))[:80] for m in value.get("matched") or [] if isinstance(m, str) and m.strip()][:12]
+    return {"id": ref_id, "match": match, "matched": matched, "notice": bool(value.get("notice"))}
+
+
+# -- an exact match is the person's choice, made in the app (third review, 2026-11-14) -----------------------------------
+# A propose call that asks for an exact match never makes one. It makes the version inspired (original characters) and
+# leaves a pending request on that version, holding the cast designs the model drew close to the reference. Only the
+# person's click in Studio (desktop) or the paired iPhone app, on routes/style_pack_routes.py's exact-choice route (a
+# signed-in person or paired phone; never a terminal token, a tool or a bot), decides it: "Match exactly" makes the next
+# version with that cast, recorded as exact with the grant (who, when, which surface) on the pack's origin; "Keep it
+# original" closes the request and nothing changes.
+EXACT_SURFACES = ("desktop", "phone")
+
+
+def request_exact(pack_id, version, reference_id, designs, by: str = "") -> dict:
+    """Leave a pending exact-match request on a version (one at a time per version; a new request replaces an open one)."""
+    with _lock("style-pack:" + pack_id):
+        meta = get(pack_id)
+        v = version_of(meta, version)
+        if v["status"] == "approved":
+            raise ApprovalError(f"Version {version} is approved and cannot change; make a new version.")
+        from core.style_reference import EXACT_NOTICE
+        v["exact_request"] = {"status": "pending", "reference": str(reference_id), "requested_at": time.time(), "notice": EXACT_NOTICE,
+                              "requested_by": str(by or "")[:80], "designs": [character_store.validate(d) for d in designs or []]}
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+        return meta
+
+
+def pending_exact(meta) -> list[dict]:
+    return [{"version": v["version"], **{k: x for k, x in v["exact_request"].items() if k != "designs"}}
+            for v in meta["versions"] if (v.get("exact_request") or {}).get("status") == "pending"]
+
+
+def decide_exact(pack_id, version, choice: str, user: str, surface: str) -> dict:
+    """The person's choice on a pending exact-match request: "exact" makes the next version with the held cast, recorded
+    as exact with the grant on the origin; "original" declines. Called only by the exact-choice route."""
+    if choice not in ("exact", "original"):
+        raise ValueError("choice: exact or original.")
+    if surface not in EXACT_SURFACES:
+        raise ValueError("An exact match is chosen in the Kairos app on the desktop or the paired iPhone.")
+    from core import content_lock
+    with content_lock.held(), _lock("style-pack:" + pack_id):     # the content lock first: it makes characters
+        meta = get(pack_id)
+        v = version_of(meta, version)
+        pending = v.get("exact_request") or {}
+        if pending.get("status") != "pending":
+            raise ApprovalError("There is no exact match waiting for your choice on this version.")
+        newest = max(p["version"] for p in pending_exact(meta))
+        if version != newest:
+            raise ApprovalError(f"A newer exact match waits for your choice on version {newest}; choose there.")
+        designs = pending.get("designs", [])
+        base = spec(pack_id, version)            # the chosen version's own full spec, whatever came after it
+        ids = reference_ids(meta) + [pending.get("reference")]
+        names = protected_names([i for i in ids if i])
+        if choice == "exact":
+            # The held cast is checked again before any character is made, and the whole version after.
+            check_protected(names, base, designs=designs)
+        pending.update(status="declined" if choice == "original" else "granted", decided_at=time.time(),
+                       decided_by=str(user)[:80], surface=surface)
+        pending.pop("designs", None)
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+        if choice == "original":
+            return meta
+        cast = [_character_for(d, user) for d in designs] or base["characters"]
+        families = list(dict.fromkeys(base["look"]["families"] + [character_store.spec(e["character"], e["version"])["family"] for e in cast]))
+        record = dict(reference_of(meta, version) or {"id": pending.get("reference"), "matched": []})
+        record.update(match="exact", notice=True,
+                      matched=list(dict.fromkeys([m for m in record.get("matched") or [] if not m.startswith("characters")]
+                                                 + (["characters, as close as the kits draw"] if designs else []))))
+        data = validate({**base, "characters": cast, "look": {**base["look"], "families": families},
+                         "director_brief": base["director_brief"].replace("inspired by it, with original characters",
+                                                                          "matched as closely as the kits draw")})
+        problems = check_characters(data)
+        if problems:
+            raise ValueError("characters: " + " ".join(problems))
+        check_protected(names, data)
+        data["name"] = _unique_name(data["name"], skip=pack_id)
+        meta = _write_version(meta, data, user, f"Exact match of version {version} of the reference, chosen by {user} in the app "
+                                                f"({surface}).", record)
+        grant = {"version": latest(meta)["version"], "from_version": version, "by": str(user)[:80], "at": time.time(),
+                 "surface": surface}
+        meta.setdefault("origin", {}).setdefault("exact_grants", []).append(grant)
+        version_of(meta, grant["version"])["exact_grant"] = grant
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+        return meta
+
+
+def reference_of(meta, version) -> dict | None:
+    """The reference a version was made from: its own record, else the pack's origin."""
+    try:
+        own = version_of(meta, version).get("reference")
+    except LookupError:
+        own = None
+    return own or (meta.get("origin") or {}).get("reference")
+
+
+def _write_version(meta, data, by, note, reference=None):
     n = (meta["versions"][-1]["version"] + 1) if meta["versions"] else 1
     if n > MAX_VERSIONS:
         raise ValueError(f"A style pack keeps at most {MAX_VERSIONS} versions; duplicate it into a new pack instead.")
@@ -341,6 +523,9 @@ def _write_version(meta, data, by, note):
     meta["versions"].append({"version": n, "status": "draft", "created": time.time(), "by": str(by or "")[:80],
                              "note": str(note or "")[:300], "sample": None, "submitted_at": None, "decided_at": None,
                              "decided_by": None, "reason": ""})
+    record = reference_record(reference)
+    if record:
+        meta["versions"][-1]["reference"] = record
     meta["name"] = data["name"]
     meta["updated"] = time.time()
     write_json_atomic(str(base / "meta.json"), meta)
@@ -359,7 +544,15 @@ def _unique_name(name, skip=None):
 
 
 def create(data: dict, by: str = "", note: str = "", origin: dict | None = None) -> dict:
-    """A new pack (version 1, a draft). origin: {kind, from, brief}; the written brief stays attached here."""
+    """A new pack (version 1, a draft). origin: {kind, from, brief}; the written brief stays attached here. Its cast and
+    name are checked and written under the account's content lock (core/content_lock.py), so a character deleted at the
+    same moment is either seen in this cast by the delete or refused here."""
+    from core import content_lock
+    with content_lock.held():
+        return _create(data, by, note, origin)
+
+
+def _create(data: dict, by: str, note: str, origin: dict | None) -> dict:
     data = validate(data)
     problems = check_characters(data)
     if problems:
@@ -367,16 +560,33 @@ def create(data: dict, by: str = "", note: str = "", origin: dict | None = None)
     if len(list_all()) >= MAX_PACKS:
         raise ValueError(f"An account keeps at most {MAX_PACKS} style packs.")
     data["name"] = _unique_name(data["name"])
-    origin = dict(origin or {"kind": "duplicate"})
+    origin_in = origin = dict(origin or {"kind": "duplicate"})
     if origin.get("kind") not in ORIGINS:
         raise ValueError("origin: unknown way of making a pack.")
     origin = {"kind": origin["kind"], "from": str(origin.get("from") or "")[:120],
               "brief": _text(origin.get("brief") or "", "brief", BRIEF_LIMIT)}
+    # What the brief asked for that no kit can draw (core/style_pack_brief.limits), kept so Studio can show it.
+    limits = [CONTROL.sub(" ", str(item))[:200] for item in origin_limits(origin_in)]
+    if limits:
+        origin["cannot_match"] = limits
+    record = reference_record(origin_in.get("reference"))
+    if record:
+        origin["reference"] = record
+    # Every carried reference is kept (fifth review, 2026-11-14): dropping any would drop its protections.
+    carried = list(dict.fromkeys(i for i in origin_in.get("references") or [] if isinstance(i, str) and PACK_ID.fullmatch(i)))
+    if carried:
+        origin["references"] = carried
+    check_protected(protected_names(reference_ids({"origin": origin})), data)
     pack_id = secrets.token_hex(6)
     folder(pack_id).mkdir(parents=True, exist_ok=True)
     meta = {"id": pack_id, "name": data["name"], "created": time.time(), "updated": time.time(), "origin": origin, "versions": []}
     with _lock("style-pack:" + pack_id):
         return _write_version(meta, data, by, note or "First version.")
+
+
+def origin_limits(origin) -> list:
+    items = (origin or {}).get("cannot_match")
+    return [item for item in items if isinstance(item, str) and item.strip()][:10] if isinstance(items, list) else []
 
 
 def merged(base: dict, changes: dict) -> dict:
@@ -392,11 +602,15 @@ def merged(base: dict, changes: dict) -> dict:
     return validate(out)
 
 
-def new_version(pack_id, changes: dict, by: str = "", note: str = "") -> dict:
-    """Any change to a pack is a new draft version, from the latest one; older versions stay as they were."""
-    with _lock("style-pack:" + pack_id):
+def new_version(pack_id, changes: dict, by: str = "", note: str = "", reference: dict | None = None) -> dict:
+    """Any change to a pack is a new draft version, from the latest one; older versions stay as they were. Under the
+    account's content lock first (core/content_lock.py), for its cast and name."""
+    from core import content_lock
+    with content_lock.held(), _lock("style-pack:" + pack_id):
         meta = get(pack_id)
         current = spec(pack_id, latest(meta)["version"])
+        if isinstance(changes, dict) and "name" not in changes and meta["name"] != current["name"]:
+            changes = {**changes, "name": meta["name"]}     # renamed on a restore from the trash (core/content_trash.py)
         data = merged(current, changes)
         if data == current:
             _error("changes", "nothing changed; a new version needs a change.")
@@ -404,7 +618,9 @@ def new_version(pack_id, changes: dict, by: str = "", note: str = "") -> dict:
         if problems:
             raise ValueError("characters: " + " ".join(problems))
         data["name"] = _unique_name(data["name"], skip=pack_id)
-        return _write_version(meta, data, by, note)
+        ids = reference_ids(meta) + ([reference["id"]] if isinstance(reference, dict) and reference.get("id") else [])
+        check_protected(protected_names(ids), data)
+        return _write_version(meta, data, by, note, reference)
 
 
 def duplicate(pack_id, version=None, name: str = "", by: str = "") -> dict:
@@ -413,8 +629,10 @@ def duplicate(pack_id, version=None, name: str = "", by: str = "") -> dict:
     version = version or latest(meta)["version"]
     data = spec(pack_id, version)
     data["name"] = (name or f"{data['name'][:52]} copy").strip()
+    # The source's reference identities go with the copy (fourth review, 2026-11-14), so its protections hold there too.
     return create(data, by=by, note=f"Duplicated from {meta['name']} version {version}.",
-                  origin={"kind": "duplicate", "from": f"{meta['name']} v{version}", "brief": meta.get("origin", {}).get("brief", "")})
+                  origin={"kind": "duplicate", "from": f"{meta['name']} v{version}", "brief": meta.get("origin", {}).get("brief", ""),
+                          "references": reference_ids(meta)})
 
 
 def sample_path(pack_id, version, kind="mp4") -> Path:
@@ -509,11 +727,35 @@ def render_look(data) -> dict:
 def video_defaults(data) -> dict:
     """The project options a pack sets when a video is made in it (the caller's own choices win)."""
     out = {"look": data["look"]["design_look"], "music": dict(data["music"]),
-           "narration": {"voice": data["voice"]["voice"], "captions": data["captions"]["on"]}}
+           "narration": {"voice": data["voice"]["voice"], "captions": data["captions"]["on"],
+                         **({"speed": data["voice"]["speed"]} if data["voice"].get("speed") else {})}}
     if data["characters"]:
         out["cast"] = [dict(e) for e in data["characters"]]
     if data["base"] == "glossy-3d":
         out["renderer"] = data["renderer"]        # three.js or Blender; a channel's own choice can override it
+    if data["base"] == "world-25d" and data["captions"]["on"]:
+        out["narration"]["caption_style"] = "punch"     # the 2.5D World look: one or two bold words at a time
+    return out
+
+
+def _world_notes(label, world, data, allowed_cast) -> list[str]:
+    """Where a world beat strays from a 2.5D World pack's sets, times, shots, camera moves, props and cast."""
+    scenes, name, out = data["scenes"], data["name"], []
+    if world.get("set") not in scenes["settings"]:
+        out.append(f"{label} is set in {world.get('set')}, outside the {name} pack's settings.")
+    if world.get("time", "day") not in scenes.get("times", WORLD_TIMES):
+        out.append(f"{label} is set at {world.get('time')}, outside the {name} pack's times of day.")
+    for key in world.get("camera", []):
+        if key.get("shot") not in scenes["shots"]:
+            out.append(f"{label} is a {key.get('shot')} shot, outside the {name} pack's shots.")
+        if key.get("move") not in scenes["cameras"]:
+            out.append(f"{label} uses the {key.get('move')} camera, which the {name} pack does not use.")
+    for prop in world.get("props", []):
+        if prop.get("kind") not in scenes["props"]:
+            out.append(f"{label} shows a {prop.get('kind')}, outside the {name} pack's props.")
+    for member in world.get("cast", []):
+        if member.get("character") not in allowed_cast:
+            out.append(f"{label} casts a character that is not in the {name} pack's character set.")
     return out
 
 
@@ -521,10 +763,14 @@ def rule_notes(project, data) -> list[str]:
     """Where a video strays from its pack's scene rules and pacing (render and preview notes, not refusals)."""
     from core import video_store
     notes, scenes = [], data["scenes"]
+    allowed_cast = {e["character"] for e in data["characters"]}
+    allowed_cast.update(e["character"] for e in project.get("cast", []) if "design" in e)
     low, high = data["pacing"]["shot_seconds"]
     for i, b in enumerate(project["beats"]):
         label = f"Beat {b['id']}"
-        if b.get("camera", "still") not in scenes["cameras"]:
+        if b["kind"] == "world":
+            notes += _world_notes(label, b.get("world") or {}, data, allowed_cast)
+        elif b.get("camera", "still") not in scenes["cameras"]:
             notes.append(f"{label} uses the {b.get('camera')} camera, which the {data['name']} pack does not use.")
         if i < len(project["beats"]) - 1 and b.get("transition", "cut") not in scenes["transitions"]:
             notes.append(f"{label} uses the {b.get('transition')} transition, which the {data['name']} pack does not use.")
@@ -543,7 +789,7 @@ def rule_notes(project, data) -> list[str]:
                 if thing not in scenes["props"]:
                     notes.append(f"{label} shows a {thing}, outside the {data['name']} pack's props.")
             for member in scene.get("cast", []):
-                if not any(e["character"] == member["character"] for e in data["characters"]):
+                if member["character"] not in allowed_cast:
                     notes.append(f"{label} casts a character that is not in the {data['name']} pack's character set.")
         if "say" in b and b["kind"] != "end":
             seconds = video_store.beat_seconds(b, project.get("bpm", 120))
@@ -708,10 +954,45 @@ STARTER_CLASSIC = {
     "voice": {"voice": "af_heart"},
     "director_brief": STARTER_CLASSIC_BRIEF,
 }
+# The 2.5D World pack's starter: role figures with thick ink outlines and white faces in code-built 3D sets, a camera that
+# never stops, word-timed actions and sound effects, punch captions. Our own characters and sets; a generic name.
+STARTER_WORLD_ID = "world-story-explainer"
+STARTER_WORLD_BRIEF = (
+    "2.5D world explainer. Short vertical explainers about history, money and how things came to be, told by a small cast "
+    "of our own role figures (a farmer, a merchant, a robot and more, each in costume with a hand prop) walking through "
+    "simple 3D places.\n\n"
+    "Before any spending: research and fact-check every claim and keep a source for each; write the script and a "
+    "timestamped shot plan, and get them approved.\n\n"
+    "Look: role figures with thick dark outlines and pure white faces, standing in 3D sets built from simple shapes with "
+    "toon light and matching outlines: a street, an office, a hall, a market, the countryside, by day, at dusk or at night. "
+    "Passers-by and drifting leaves, dust or birds keep the background alive. Never another channel's characters, sets, "
+    "logos, titles or catchphrases.\n\n"
+    "Characters: three or more on screen most of the time, each from its approved sheet. They react on the narration's "
+    "words: a wave, a point, a jump, a shrug, a change of face, each with its sound effect.\n\n"
+    "Camera: always moving. A wide shot to set the place, a medium shot to explain, a close push for the surprising fact; "
+    "orbits, dollies and cranes that travel on from one beat to the next in the same place, a whip or zoom to change place.\n\n"
+    "Captions: one or two bold words at a time, on the words as they are said.\n\n"
+    "Pacing: about two and a half words a second, the hook in the first three seconds, a new picture every second or two.")
+STARTER_WORLD = {
+    "name": "2.5D world explainer",
+    "summary": "Vertical explainers with our own ink-outlined role figures in 3D sets, a moving camera and punch captions.",
+    "renderer": "threejs", "base": "world-25d",
+    "look": {"design_look": "nordic", "families": ["round", "triangle", "square"], "outline": 7, "lighting": "soft",
+             "palette": {"sky": ["#4f9be0", "#cfeaf7"], "far": "#8fc46a", "mid": "#e9b872", "near": "#d98570",
+                         "ground": "#bdb7aa", "prop": "#f2b233", "ink": "#17141c", "glow": "#ffffff"}},
+    "scenes": {"settings": list(WORLD_SETS), "shots": list(WORLD_SHOTS), "props": list(WORLD_PROPS), "cameras": list(WORLD_MOVES),
+               "transitions": ["cut", "whip", "zoom"], "times": list(WORLD_TIMES)},
+    "pacing": {"words_per_second": 2.6, "shot_seconds": [2, 7], "hook_seconds": 4},
+    "captions": {"on": True, "case": "upper"},
+    "music": {"mood": "playful", "volume": .5},
+    "voice": {"voice": "af_heart"},
+    "director_brief": STARTER_WORLD_BRIEF,
+}
 STARTERS = {STARTER_ID: {"spec": STARTER, "characters": STARTER_CHARACTERS},
             STARTER_3D_ID: {"spec": STARTER_3D, "characters": ("round",), "form": "3d"},
             STARTER_VOXEL_ID: {"spec": STARTER_VOXEL, "characters": ("round",), "form": "voxel"},
-            STARTER_CLASSIC_ID: {"spec": STARTER_CLASSIC, "characters": ("square", "round", "triangle"), "form": "block"}}
+            STARTER_CLASSIC_ID: {"spec": STARTER_CLASSIC, "characters": ("square", "round", "triangle"), "form": "block"},
+            STARTER_WORLD_ID: {"spec": STARTER_WORLD, "characters": ("round", "triangle", "square"), "form": "role"}}
 
 
 def _character_for(data: dict, by: str) -> dict:
@@ -736,12 +1017,13 @@ def _character_for(data: dict, by: str) -> dict:
 
 
 def default_cast(data: dict, by: str = "") -> dict:
-    """A flat-2d, glossy-3d or voxel-3d pack with no character set gets one per family it allows (up to three): the newest
-    approved character of that family and form (flat for 2D, 3D for Pack B, blocky for Pack C) in this account, else
+    """A flat-2d, glossy-3d, voxel-3d or world-25d pack with no character set gets one per family it allows (up to three):
+    the newest approved character of that family and form (flat for 2D, role figures for a flat-2d pack with no outlines or a
+    2.5D world pack, 3D for Pack B, blocky for Pack C) in this account, else
     Kairos's own starting design for it (made here as a draft)."""
     if data["base"] not in FORM_OF_BASE or data["characters"]:
         return data
-    form = FORM_OF_BASE[data["base"]]
+    form = cast_form(data)
     cast = []
     for family in data["look"]["families"][:3]:
         found = None
@@ -749,7 +1031,10 @@ def default_cast(data: dict, by: str = "") -> dict:
             version = character_store.approved_version(meta)
             if meta["family"] == family and version and character_store.form_of(character_store.spec(meta["id"], version)) == form:
                 found = {"character": meta["id"], "version": version}
-        cast.append(found or _character_for(character_store.starter_for(form, family), by))
+        starter = character_store.starter_for(form, family)
+        if form == "role" and data["look"]["outline"] == 0:
+            starter = {**starter, "outline": 0}             # a pack with no outlines: its role figures have none either
+        cast.append(found or _character_for(starter, by))
     return validate({**data, "characters": cast})
 
 

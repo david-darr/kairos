@@ -3,22 +3,23 @@ import { ICONS } from "../icons.js";
 import { appearanceName } from '../appearance.js';
 import { api, el, customSelect, toast, confirmDialog, modelMark } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
-import { openOutside } from "../browserPane.js";
 import { shortcutGroups, readQuickEntry } from '../shortcuts.js';
 import { suppressBrowser, releaseBrowser } from "../browserPane.js";
 import { renderSpeechPanel } from "./speechPanel.js";
 import { renderPhonePanel } from "./phonePanel.js";
+import { renderKairosAddress } from "./kairosAddressPanel.js";
 import { renderAppearancePanel } from './appearancePanel.js';
 import { renderLayoutPanel } from './layoutPanel.js';
-import { renderChannelsPanel } from "./settingsChannels.js";
 import { runSummary, surfaceLabel, toggleRunTimeline } from "../runTimeline.js";
 import { speedLine, statsTitle } from "../modelStats.js";
 import { renderHooksPanel } from "./settingsHooks.js";
 import { pageHeader, group, row, field, toggle, pill, note, empty, badge, hueFor, staggerEntrance } from "../settingsKit.js";
-import { addReaIntegration } from "../reaSetup.js";
 import { renderNotificationsPanel } from './settingsNotifications.js';
 import { iphonePairing } from "../iphonePairing.js";
 import { setSettingsOpen } from "../settingsOpen.js";
+import { desktopOnlyHere, isOnHost, changeOnHostNote } from "../hostCheck.js";
+import { requestRecentAuth } from "../recentAuth.js";
+import { qrEncode, qrSvg } from "../qrCode.js";
 
 // The side browser's page is a NATIVE view composited above the HTML in the
 // desktop app (see static/js/browserPane.js), so it would paint straight
@@ -64,7 +65,7 @@ const I = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const NAV_ICONS = {
   "add-models": I('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 9v6M9 12h6"/>'),
   "added-models": I('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>'),
-  integrations: I('<path d="M9 2v5M15 2v5M12 17v5"/><path d="M6 7h12v4a6 6 0 01-6 6 6 6 0 01-6-6V7z"/>'),
+  connections: I('<path d="M9 2v5M15 2v5M12 17v5"/><path d="M6 7h12v4a6 6 0 01-6 6 6 6 0 01-6-6V7z"/>'),
   images: I('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="M3 17l6-6 4 4 3-3 5 5"/>'),
   channels: I('<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 10h8M8 13h5"/>'),
   remote: I('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>'),
@@ -85,7 +86,6 @@ const NAV_ICONS = {
   runs: I('<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><path d="M5 8v8"/><path d="M10 6h10M10 12h10M10 18h10"/>'),
   "sandbox-changes": I('<path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/>'),
   "computer-use": I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 20v2M16 20v2M8 10h8M8 14h5"/>'),
-  "bot-apps": I('<path d="M12 22v-5"/><path d="M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 01-4 4h-4a4 4 0 01-4-4V8z"/>'),
   "bot-keys": I('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L21 2M16 7l3 3M14 9l2 2"/>'),
   "bot-about-you": I('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'),
   "bot-skill-library": I('<path d="M4 5a2 2 0 012-2h12v16H6a2 2 0 00-2 2V5z"/><path d="M8 7h6"/>'),
@@ -97,13 +97,14 @@ const NAV_ICONS = {
   "bots": I('<circle cx="12" cy="12" r="7"/><path d="M12 2v3M8 11h.01M16 11h.01M8 16h8"/>'),
   "phone": I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>'),
   "reach-me": I('<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>'),
+  safety: I('<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>'),
   "bot-voice": I('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'),
   "file-checkpoints": I('<path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/>'),
 };
 
 // Every page is either "My account" (saved in your own account; a member sees it) or "This Kairos" (shared by
 // everyone on this computer; admins only). A page needing this computer's shell and files also needs machine access.
-const THIS_KAIROS = new Set(["integrations", "images", "channels", "remote", "forge", "computer-use", "agent-tools", "permissions",
+const THIS_KAIROS = new Set(["images", "remote", "forge", "computer-use", "agent-tools", "permissions",
   "hooks", "users", "system", "logs", "runs", "sandbox-changes", "file-checkpoints"]);
 const NEEDS_MACHINE = new Set(["bot-computers"]);
 export const sectionScope = (section) => (section.admin || THIS_KAIROS.has(section.id) ? "kairos" : "mine");
@@ -114,23 +115,28 @@ const SECTION_GROUPS = [
       { id: "add-models", label: "Add Models", render: renderAddModelsPanel,
         description: "Kairos ships with no default model. Add at least one, then pick it from the model menu above the chat box.",
         keywords: ["provider", "api key", "openai", "anthropic", "claude", "codex", "ollama", "local model", "endpoint", "base url", "openrouter", "gemini"] },
-      { id: "added-models", label: "Added Models", render: renderAddedModelsPanel,
+      { id: "added-models", label: "Models and connections", render: renderAddedModelsPanel,
         description: "The model connections you have added. Test checks that each one answers.",
-        keywords: ["manage", "remove model", "delete model", "test connection", "endpoints", "context"] },
+        keywords: ["added models", "models", "manage", "remove model", "delete model", "test connection", "endpoints", "context"] },
     ],
   },
   {
     id: "connections", label: "Connections", sections: [
-      { id: "integrations", label: "Integrations", render: renderIntegrationsPanel,
-        description: "Tool servers, calendars, contacts and API services Kairos can use.",
-        keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service"] },
+      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17), and since 2026-12-02 "Connectors", with the
+      // messaging channels ("Channels and connectors") on it too (feat/connectors-page). The old ids still open it (SECTION_ALIASES).
+      // Everyone gets the apps, connectors and their tool modes; admins also get the chat and calendar half (API services,
+      // calendars, contacts, tool servers for chats, the catalog) and Messaging, which were admin-only pages.
+      { id: "connections", label: "Connectors", render: renderConnectionsPanel,
+        description: "The apps and connectors your bots and chats can use: connect one from the list, add a custom connector by its address, choose what each tool may do, and import from Claude Desktop or Claude Code. Admins also manage calendars, contacts, API services and messaging channels here.",
+        keywords: ["calendar", "email", "mcp", "connector", "connectors", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
+          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections",
+          "custom connector", "directory", "allowed", "ask", "tool modes", "claude desktop", "claude code",
+          "messaging", "discord", "bot", "telegram", "slack", "signal", "imessage", "sms", "whatsapp", "matrix", "mattermost", "irc", "line", "teams",
+          "google chat", "ntfy", "webhook", "channels", "channel override", "announcements", "dm"] },
       { id: "images", label: "Image generation", admin: true,
         render: async (body) => (await import("../imageConnection.js")).renderImageConnection(body),
         description: "Make pictures for designs with your own OpenAI, xAI or compatible image key.",
         keywords: ["image", "picture", "openai", "dall-e", "gpt-image", "xai", "grok", "photo", "generation", "avatar"] },
-      { id: "bot-apps", label: "Connected apps", render: (body) => renderBotResource(body, () => import("../botsSectionConnections.js")),
-        description: "The apps and MCP tool servers your bots can use, with their sign-ins, accounts and tests. Add a server by pasting a link, a setup command or a config block.",
-        keywords: ["bots", "apps", "mcp", "server", "google", "account", "alias", "connector", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in"] },
       { id: "bot-keys", label: "Keys", render: (body) => renderBotResource(body, () => import("../botsSectionKeys.js")),
         description: "API keys for the services your bots use. Keys are saved encrypted and never shown again. Also the helper model and quiet-time settings.",
         keywords: ["api key", "keys", "token", "secret", "test key", "helper model", "tidy", "memory", "voice", "computers", "servers"] },
@@ -142,25 +148,21 @@ const SECTION_GROUPS = [
       { id: "bot-skill-library", label: "Skill library", render: (body) => renderBotResource(body, () => import("../botsSectionSkillLibrary.js")),
         description: "Reviewed procedures you can share with your bots.", keywords: ["bots", "skills", "library", "reviewed"] },
       // Bots Phase 6: usage and spend, run-detail housekeeping, and the bots' computers.
-      { id: "bots", label: "Bots", render: (body) => renderBotResource(body, () => import("../botsSettingsBots.js")),
-        description: "Interface, conversations, voice, and getting started.", keywords: ["bots", "simple", "advanced", "send key", "chat width", "tool calls", "tour", "welcome"] },
-      { id: "bot-voice", label: "Bot voice", render: (body) => renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
-        description: "Live call voice, typed replies, and idle time.", keywords: ["bots", "voice", "calls", "live", "idle", "speech"] },
-      { id: "bot-usage", label: "Bot usage", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js")),
+      { id: "bots", label: "Bot preferences", render: (body) => renderBotResource(body, () => import("../botsSettingsBots.js")),
+        description: "Interface, conversations, voice, and getting started.", keywords: ["bots", "preferences", "simple", "advanced", "send key", "chat width", "tool calls", "tour", "welcome"] },
+      { id: "bot-voice", label: "Bot call voice", render: (body) => renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
+        description: "Live call voice, typed replies, and idle time.", keywords: ["bots", "bot voice", "voice", "calls", "live", "idle", "speech"] },
+      { id: "bot-usage", label: "Usage and spend", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js")),
         description: "What your bots used and cost, a monthly spend cap, and plan meters.",
-        keywords: ["bots", "usage", "spend", "cost", "budget", "cap", "tokens", "plan", "traces"] },
-      { id: "bot-housekeeping", label: "Bot housekeeping", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
-        description: "How long your bots' run details are kept.", keywords: ["bots", "retention", "housekeeping", "runs", "prune"] },
-      { id: "bot-templates", label: "Bot templates", render: (body) => renderBotResource(body, () => import("../botsTemplates.js")),
+        keywords: ["bots", "bot usage", "usage", "spend", "cost", "budget", "cap", "tokens", "plan", "traces"] },
+      { id: "bot-housekeeping", label: "Housekeeping", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
+        description: "How long your bots' run details are kept.", keywords: ["bots", "bot housekeeping", "retention", "housekeeping", "runs", "prune"] },
+      { id: "bot-templates", label: "Templates", render: (body) => renderBotResource(body, () => import("../botsTemplates.js")),
         description: "Team templates, sharing your bots as a package, and importing one.",
-        keywords: ["bots", "templates", "team", "package", "import", "export", "share", "backup"] },
+        keywords: ["bots", "bot templates", "templates", "team", "package", "import", "export", "share", "backup"] },
       { id: "bot-computers", label: "Bot computers", render: (body) => renderBotResource(body, () => import("../botsSettingsComputers.js")),
         description: "Your bots' computers and the limits they run within.", keywords: ["bots", "computers", "desktop", "browser", "limits"] },
-      { id: "channels", label: "Channels", render: renderChannelsPanel,
-        description: "Reach Kairos and your agents from Discord, Telegram, Slack and other apps, and choose where task results and notifications go.",
-        keywords: ["discord", "bot", "token", "telegram", "slack", "signal", "imessage", "email", "sms", "whatsapp", "matrix",
-                   "mattermost", "irc", "line", "teams", "google chat", "ntfy", "webhook", "connector", "channel override", "announcements", "dm"] },
-      { id: "remote", label: "Remote Access", render: renderRemotePanel,
+      { id: "remote", label: "Remote access", render: renderRemotePanel,
         description: "Reach this Kairos from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet.",
         keywords: ["tailscale", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
     ],
@@ -172,9 +174,9 @@ const SECTION_GROUPS = [
       { id: "vault", label: "Vault", render: renderVaultPanel,
         description: "The notes folder Kairos reads and writes as its memory.",
         keywords: ["obsidian", "notes folder", "memory", "path", "sync", "location"] },
-      { id: "speech", label: "Speech", render: renderSpeechPanel,
+      { id: "speech", label: "Speech and voice", render: renderSpeechPanel,
         description: "Dictate messages by voice. Audio is transcribed on this machine and never uploaded.",
-        keywords: ["voice", "dictation", "microphone", "mic", "transcribe", "whisper", "speech to text", "open mic"] },
+        keywords: ["speech", "voice / speech", "voice", "dictation", "microphone", "mic", "transcribe", "whisper", "speech to text", "open mic"] },
     ],
   },
   {
@@ -188,15 +190,18 @@ const SECTION_GROUPS = [
       { id: "layout", label: "Layout", render: renderLayoutPanel,
         description: "The order of your sidebar and Home, and what they show. Saved for you on this device only.",
         keywords: ["sidebar", "tabs", "order", "reorder", "hide", "home", "panels", "arrange", "navigation"] },
-      { id: "account", label: "Account", render: renderAccountPanel,
+      { id: "account", label: "Your account", render: renderAccountPanel,
         description: "Your sign-in, password and two-factor authentication.",
-        keywords: ["password", "2fa", "two factor", "totp", "authenticator", "username", "sign out", "security"] },
-      { id: "phone", label: "Phone", render: renderPhonePanel,
+        keywords: ["account", "password", "2fa", "two factor", "totp", "authenticator", "username", "sign out", "security"] },
+      { id: "phone", label: "Phone lines", render: renderPhonePanel,
         description: "Call a bot from your own mobile, and let your bots call or text you, through your own Twilio or Telnyx number.",
         keywords: ["phone", "call", "calls", "sms", "text", "twilio", "telnyx", "number", "mobile", "voice call", "kip"] },
       { id: "reach-me", label: "Reach me", render: (body) => import("./settingsReachMe.js").then(m => m.renderReachMePanel(body)),
         description: "Where your bots message and call you, in your order: the app, Telegram, Discord, WhatsApp, iMessage, Signal, texts or a phone call. Quiet hours, each bot, and one STOP for everything.",
         keywords: ["reach me", "message me", "call me", "notify", "telegram", "whatsapp", "discord", "imessage", "signal", "stop", "unsubscribe", "quiet hours", "do not disturb", "voice message"] },
+      { id: "safety", label: "Safety", render: (body) => import("./settingsSafety.js").then(m => m.renderSafetyPanel(body)),
+        description: "A kill switch that stops and holds every bot, task and send, and the people Kairos must never email.",
+        keywords: ["safety", "kill switch", "stop everything", "emergency stop", "hold", "blocked recipients", "block list", "do not email", "blocked domains"] },
       { id: "shortcuts", label: "Shortcuts", render: renderShortcutsPanel,
         description: "Keys and commands that save a trip to the mouse.",
         keywords: ["keyboard", "hotkey", "command palette", "keys"] },
@@ -207,9 +212,9 @@ const SECTION_GROUPS = [
       { id: "computer-use", label: "Computer use", render: renderComputerUsePanel,
         description: "Chats and agents can browse in a contained browser on this computer. Buying, sending, posting, passwords and payment are always done by the person.",
         keywords: ["browser", "computer", "take over", "docker", "profiles", "logins", "agent desktop", "libreoffice"] },
-      { id: "agent-tools", label: "Agent Tools", render: renderAgentToolsPanel,
+      { id: "agent-tools", label: "Agent tools", render: renderAgentToolsPanel,
         description: "Tools every chat may use. Open chats pick up a change on their next message.",
-        keywords: ["bash", "shell", "disabled tools", "allowed tools", "capabilities"] },
+        keywords: ["agent tools", "bash", "shell", "disabled tools", "allowed tools", "capabilities"] },
       { id: "permissions", label: "Permissions", render: renderPermissionsPanel,
         description: "What models may do without asking again. Anything not listed is asked for when it comes up.",
         keywords: ["permission", "allow", "always allow", "approval", "grant", "revoke", "prompt", "asked"] },
@@ -219,9 +224,9 @@ const SECTION_GROUPS = [
       { id: "users", label: "Users", render: renderUsersPanel,
         description: "Who can sign in to this Kairos, and who is an admin.",
         keywords: ["accounts", "add user", "roles", "admin", "people"] },
-      { id: "system", label: "System", render: renderSystemPanel,
+      { id: "system", label: "Backups and system", render: renderSystemPanel,
         description: "Health, backups, and permanent resets.",
-        keywords: ["backup", "export", "import", "diagnostics", "health", "reset", "wipe", "danger"] },
+        keywords: ["system", "backup", "export", "import", "diagnostics", "health", "reset", "wipe", "danger"] },
       { id: "logs", label: "Logs", render: renderLogsPanel,
         description: "What Kairos has been doing. Errors keeps only warnings and errors; Desktop is the app window itself. Pick a chat to see only its turns.",
         keywords: ["log", "logs", "errors", "debug", "troubleshoot", "crash", "backend", "desktop", "warnings"] },
@@ -327,22 +332,34 @@ export async function render(container) {
   await openSettingsWindow();
 }
 
+// Pages that were merged into another keep opening it (deep links from the Tool Store and the Kip front desk, the tour, a saved
+// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17, and "Channels and connectors" joined it as
+// Messaging on 2026-12-02, when the page became "Connectors".
+const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections", channels: "connections" };
+const resolveSection = (id) => SECTION_ALIASES[id] || id;
+
 export async function openSettingsWindow(section) {
   const version = ++openVersion;
   mobile = null;
+  section = resolveSection(section);
   // Settings opened with no page asked for starts on Appearance (David, 2026-10-28).
   activeSectionId = SECTION_GROUPS.some(group => group.sections.some(item => item.id === section)) ? section : "appearance";
   if (pillEl) { pillEl.remove(); pillEl = null; }
   cachedStatus = await api("/api/auth/status");
   if (version !== openVersion) return;
   const modal = getModal();
+  // Remember what had the keys, so closing hands them back (a keyboard user opened Settings from somewhere).
+  if (modal.classList.contains("hidden")) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   modal.classList.remove("hidden");
+  markDialog(true);
   hidePageBehind();
   try {
     const panel = modal.querySelector(".settings-window");
     pinInitialRect(panel);
     clampToViewport(panel);
     buildNav();
+    // Keys start inside the window, on the open page's row (a ring shows only if the keyboard opened it).
+    modal.querySelector(".settings-nav-item.active")?.focus({ preventScroll: true });
     await selectSection(activeSectionId);
   } catch (error) {
     closeSettingsWindow();
@@ -393,8 +410,7 @@ export async function renderMobilePage(container, section, onExit) {
       barTitle.textContent = "Settings";
       this.subBack = null;
       content.replaceChildren();
-      const themeValue = nav.querySelector('[data-section="appearance"] .settings-nav-value');
-      if (themeValue) themeValue.textContent = appearanceName() || '';
+      refreshNavValues();
       if (mobileOn()) {
         nav.scrollTop = this.listScroll;
         // Only coming back from a page returns focus to its row; a fresh list shows no focus ring.
@@ -422,20 +438,50 @@ export async function renderMobilePage(container, section, onExit) {
 // jump to Home). The window floats over that tab, so hiding it is enough.
 function closeSettingsWindow() {
   openVersion++;
+  routeChanged(null);
   dropBotResource();
+  const had = modalEl && !modalEl.classList.contains("hidden") && modalEl.contains(document.activeElement);
   if (modalEl) modalEl.classList.add("hidden");
+  markDialog(false);
   restorePageBehind();
+  returnFocus(had);
 }
+
+// The window is a dialog only while it is on screen: the Bots notice and welcome lanes wait while any [role=dialog] is not [hidden],
+// and a closed Settings window (hidden by class, still in the page) must not hold them back.
+function markDialog(on) {
+  const panel = modalEl?.querySelector(".settings-window");
+  if (!panel) return;
+  if (on) { panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); }
+  else { panel.removeAttribute("role"); panel.removeAttribute("aria-modal"); }
+}
+
+// Focus goes back to what opened Settings, when it is still there; if the keys were not inside the window (a mouse user), nothing moves.
+let opener = null;
+function returnFocus(wasInside) {
+  const target = opener;
+  opener = null;
+  if (wasInside && target?.isConnected) target.focus({ preventScroll: true });
+}
+
+// Back from a Settings address closes the window (router.js); the page underneath is already there.
+export function closeSettings() { if (modalEl && !modalEl.classList.contains("hidden")) closeSettingsWindow(); }
+// Settings' address follows the open page, /settings/<section>, and goes when it closes (router.js, routes plan 2026-12-09).
+function routeChanged(section) { document.dispatchEvent(new CustomEvent("kairos:settings-route", { detail: { section } })); }
 
 function minimizeSettingsWindow() {
   openVersion++;
+  routeChanged(null);
+  const had = modalEl && !modalEl.classList.contains("hidden") && modalEl.contains(document.activeElement);
   if (modalEl) modalEl.classList.add("hidden");
+  markDialog(false);
   // Minimized leaves only a small pill on screen, so the page behind is
   // meant to be visible again — same as closing, from the pane's side.
   restorePageBehind();
+  returnFocus(had);
   if (pillEl) return;
   pillEl = el("div", { class: "glass bracket settings-minimized-pill", onclick: () => {
-    pillEl.remove(); pillEl = null; modalEl.classList.remove("hidden"); hidePageBehind();
+    pillEl.remove(); pillEl = null; opener = document.activeElement instanceof HTMLElement ? document.activeElement : null; modalEl.classList.remove("hidden"); markDialog(true); hidePageBehind(); routeChanged(activeSectionId);
     const panel = modalEl.querySelector(".settings-window");
     pinInitialRect(panel); clampToViewport(panel);
   } }, [
@@ -459,7 +505,7 @@ function getModal() {
   const content = el("div", { class: "settings-content", id: "settings-content" });
   const body = el("div", { class: "settings-body" }, [nav, content]);
 
-  const panel = el("div", { class: "glass settings-window" }, [titlebar, body]);
+  const panel = el("div", { class: "glass settings-window", "aria-label": "Settings" }, [titlebar, body]);
   const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeSettingsWindow(); });
   panel.addEventListener("click", (e) => e.stopPropagation());
@@ -520,7 +566,7 @@ function clampToViewport(panel) {
   // Hidden panels have no layout box. Keep their last real size until open.
   if (panel.closest(".modal-backdrop")?.classList.contains("hidden")) return;
   if (!panel.offsetWidth || !panel.offsetHeight) pinInitialRect(panel);
-  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h")) || 0;
+  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-controls-h")) || 0;
   const maxWidth = window.innerWidth;
   const maxHeight = Math.max(0, window.innerHeight - top);
   const width = Math.min(Math.max(panel.offsetWidth, Math.min(MIN_WIDTH, maxWidth)), maxWidth);
@@ -528,7 +574,7 @@ function clampToViewport(panel) {
   panel.style.width = `${width}px`;
   panel.style.height = `${height}px`;
   panel.style.left = `${Math.max(0, Math.min(parseFloat(panel.style.left) || 0, window.innerWidth - width))}px`;
-  // Never under the desktop title bar, which sits above everything.
+  // Never under the desktop window's buttons and drag strip (--window-controls-h, style.css), which sit above everything.
   panel.style.top = `${Math.max(top, Math.min(parseFloat(panel.style.top) || 0, window.innerHeight - height))}px`;
 }
 
@@ -601,6 +647,22 @@ function attachResizeHandles(panel) {
   }
 }
 
+// The value a row shows before its chevron (the phone's rows do the same).
+function navValue(id) {
+  if (id === 'appearance') return appearanceName() || '';
+  if (id === 'account') return cachedStatus?.auth_enabled ? cachedStatus.username || '' : 'Sign-in off';
+  return '';
+}
+// The theme named on the Appearance row follows a change made on the page beside it (the Appearance page fires this event on every
+// change), so the list never says "Night" next to a Parchment window.
+function refreshNavValues() {
+  for (const id of ['appearance', 'account']) {
+    const node = document.querySelector(`#settings-nav [data-section="${id}"] .settings-nav-value`);
+    if (node) node.textContent = navValue(id);
+  }
+}
+document.addEventListener('kairos:appearance', refreshNavValues);
+
 // Which sections this user can actually reach. One place, so the nav, the
 // search, and selectSection() can never disagree about it.
 function visibleSections() {
@@ -614,19 +676,19 @@ function visibleSections() {
   // Regroup only after applying both group and section authorization gates.
   // The original section objects retain their renderers, keywords and deep links.
   const sections = new Map(groups.flatMap(group => group.sections).map(section => [section.id, section]));
-  for (const [id, label] of [['added-models', 'Models and connections'], ['speech', 'Voice / Speech'], ['system', 'Backups and system']]) {
-    const section = sections.get(id);
-    if (section) sections.set(id, { ...section, label, keywords: [...section.keywords, section.label.toLowerCase()] });
-  }
+  // The list follows the phone app's Settings (2026-11-29, David: "more similar to the mobile app"): the same groups in the same
+  // order with the same names (kairos-ios YouView.swift YouIndex.groups). Desktop-only pages sit where the phone would put them:
+  // Add Models under Models and connections, Phone lines with the other lines, Shortcuts with General (a member can open it,
+  // and the phone's Administration group is for admins). "You" is the phone's unlabelled first card (Your account).
   return [
-    ['general', 'General', ['appearance', 'layout', 'notifications', 'speech', 'shortcuts', 'phone', 'reach-me']],
-    ['models', 'Models', ['added-models', 'add-models']],
-    ['connections', 'Connections', ['integrations', 'images', 'channels', 'remote']],
-    ['agents', 'Agents', ['agent-tools', 'permissions', 'hooks', 'computer-use']],
-    ['bots', 'Bots', ['bots', 'bot-voice', 'bot-apps', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-computers', 'bot-templates', 'bot-usage', 'bot-housekeeping']],
-    ['your-data', 'Your data', ['vault', 'file-checkpoints', 'sandbox-changes', 'system']],
-    ['access', 'Access', ['account', 'users']],
-    ['advanced', 'Advanced', ['forge', 'runs', 'logs']],
+    ['you', 'You', ['account']],
+    ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
+    ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
+    ['connections', 'Connections', ['connections', 'remote', 'phone']],
+    ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
+    ['your-data', 'Your data', ['vault']],
+    ['access', 'Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
+    ['administration', 'Administration', ['users', 'logs', 'runs', 'sandbox-changes', 'file-checkpoints', 'hooks', 'system']],
   ].map(([id, label, ids]) => ({ id, label, sections: ids.map(id => sections.get(id)).filter(Boolean) }))
     .filter(group => group.sections.length);
 }
@@ -636,7 +698,10 @@ function buildNav() {
   nav.innerHTML = "";
   const search = el("input", { class: "settings-search", type: "search", placeholder: "Search settings", "aria-label": "Find settings" });
   const navList = el("div", { class: "settings-nav-list" });
-  nav.append(el('h1', { class: 'rd-settings-title', text: 'Settings' }), search, navList);
+  // The magnifier is drawn only at desktop width (settings-desk.css); the phone list has none.
+  const searchIcon = el('span', { class: 'settings-search-icon', 'aria-hidden': 'true' });
+  searchIcon.innerHTML = ICONS.search;
+  nav.append(el('h1', { class: 'rd-settings-title', text: 'Settings' }), el('div', { class: 'settings-search-wrap' }, [searchIcon, search]), navList);
 
   const entries = [], folds = [];
   const setFold = (fold, block, collapsed) => {
@@ -644,15 +709,20 @@ function buildNav() {
     fold.setAttribute("aria-expanded", String(!collapsed));
   };
   for (const group of visibleSections()) {
-    const heading = el("div", { class: "settings-nav-group", text: group.label });
-    const block = el("div", { class: "settings-nav-block" });
+    // The label over each card is a level-2 heading and the card is a group named by it, so a screen reader hears "Models and voice,
+    // group" and not loose text. The unlabelled top card (Your account) names itself, so its hidden heading is left out of the tree.
+    const heading = el("div", { class: "settings-nav-group", id: `settings-group-${group.id}`, role: "heading", "aria-level": "2", text: group.label });
+    const block = el("div", { class: "settings-nav-block", id: `settings-block-${group.id}` });
+    if (group.id === "you") heading.setAttribute("aria-hidden", "true"); else { block.setAttribute("role", "group"); block.setAttribute("aria-labelledby", heading.id); }
+    heading.dataset.group = block.dataset.group = group.id;
     navList.append(heading, block);
-    // Redesign preview: Advanced can fold. The button has no text and
+    // Redesign preview: Administration can fold. The button has no text and
     // stays display:none until redesign-settings.css shows it, so with the
     // switch off nothing about the nav changes.
-    if (group.id === "advanced") {
-      const fold = el("button", { type: "button", class: "settings-nav-fold", "aria-expanded": "true", "aria-label": "Advanced pages" });
+    if (group.id === "administration") {
+      const fold = el("button", { type: "button", class: "settings-nav-fold", "aria-expanded": "true", "aria-label": "Administration pages" });
       fold.dataset.count = String(group.sections.length);
+      fold.setAttribute("aria-controls", block.id);
       fold.addEventListener("click", () => setFold(fold, block, block.dataset.collapsed !== "true"));
       heading.append(fold);
       folds.push({ fold, block });
@@ -666,10 +736,10 @@ function buildNav() {
         class: "settings-nav-item" + (sec.id === activeSectionId ? " active" : ""),
         onclick: () => selectSection(sec.id),
       }, [icon, el("span", { class: 'settings-nav-label', text: sec.label })]);
-      if (sec.id === 'appearance') {
-        const value = appearanceName();
-        if (value) item.append(el('span', { class: 'settings-nav-value', text: value }));
-      }
+      if (sec.id === activeSectionId) item.setAttribute("aria-current", "page");
+      // A row's saved value sits before its chevron, as on the phone: the theme, who is signed in, or that sign-in is off. The span
+      // is always there for those two rows (empty spans take no room) so a change of look can be written into it (refreshNavValues).
+      if (sec.id === 'appearance' || sec.id === 'account') item.append(el('span', { class: 'settings-nav-value', text: navValue(sec.id) }));
       // data-section rather than matching on text: two groups could hold
       // panels with the same label.
       item.dataset.section = sec.id;
@@ -703,13 +773,22 @@ function buildNav() {
 // a sub-page with its own title and a way back.
 async function selectSection(id) {
   dropBotResource();
+  id = resolveSection(id);
   const groups = visibleSections();
   const reachable = groups.flatMap((group) => group.sections);
   const section = reachable.find((s) => s.id === id) || reachable[0];
   if (!section) return;
   activeSectionId = section.id;
+  // What the page just left registered outside its own content (a Electron subscription, a poll) is let go of now; the content
+  // being replaced below does not tell it anything.
+  for (const leave of pageLeaves.splice(0)) { try { leave(); } catch { /* already gone */ } }
+  routeChanged(section.id);
   const mine = ++renderVersion;
-  document.querySelectorAll(".settings-nav-item").forEach((n) => n.classList.toggle("active", n.dataset.section === section.id));
+  document.querySelectorAll(".settings-nav-item").forEach((n) => {
+    const on = n.dataset.section === section.id;
+    n.classList.toggle("active", on);
+    if (on) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
+  });
   const content = document.getElementById("settings-content");
   const headerSlot = el("div", { class: "set-header-slot" });
   const body = el("div", { class: "set-body" });
@@ -728,6 +807,8 @@ async function selectSection(id) {
       if (mobile && mine === renderVersion) { mobile.subBack = back; mobile.showPage(title); }
     },
     get current() { return mine === renderVersion; },
+    // `leave` runs when another page is chosen (or this one is drawn again).
+    onLeave(leave) { pageLeaves.push(leave); },
   };
   page.actions();
   await section.render(body, cachedStatus, page);
@@ -738,12 +819,13 @@ async function selectSection(id) {
 // a host and returns {destroy, refresh, flush}. The host carries data-app-mode="bots", so the page gets the Bots tokens and
 // type without changing the application's selected mode.
 let botResource = null;
+const pageLeaves = [];
 function dropBotResource() {
   const handle = botResource;
   botResource = null;
   try { handle?.destroy(); } catch { /* a page that is already gone */ }
 }
-async function renderBotResource(body, load, exportName = "mount") {
+async function renderBotResource(body, load, exportName = "mount", extra = {}) {
   const mine = renderVersion;
   const host = el("div", { class: "bots-settings-host", "data-app-mode": "bots" });
   body.replaceChildren(host);
@@ -751,12 +833,12 @@ async function renderBotResource(body, load, exportName = "mount") {
   try { module = await load(); }
   catch { if (mine === renderVersion) host.replaceChildren(el('p', { role: 'status', text: 'This settings page could not load. Choose it again to retry.' })); return; }
   if (mine !== renderVersion) return;  // another page was chosen while this one loaded
-  const pages = { keys: "bot-keys", apps: "bot-apps", logins: "bot-logins" };
+  const pages = { keys: "bot-keys", apps: "connections", logins: "bot-logins" };
   // Phase 6 pages mount asynchronously and clean up when their signal aborts; earlier ones return {destroy}.
   const control = new AbortController();
   const mounted = module[exportName](host, {
     agentId: "", state: { agent: null }, advanced: () => true, embedded: true, flush: async () => true, refresh() {},
-    go: (name) => { if (pages[name]) selectSection(pages[name]); }, close: closeSettingsWindow, signal: control.signal,
+    go: (name) => { if (pages[name]) selectSection(pages[name]); }, close: closeSettingsWindow, signal: control.signal, ...extra,
   });
   botResource = {
     destroy() {
@@ -893,6 +975,10 @@ async function renderAddedModelsPanel(body, status, page) {
     }));
   }
   page.actions([el("button", { class: "btn", text: "Test all", onclick: () => tests.forEach((run) => run()) })]);
+  // Several Claude and ChatGPT sign-ins per profile (settingsSignIns.js): their groups lead the page.
+  const signIns = await import("../settingsSignIns.js")
+    .then((m) => m.signInGroups({ endpoints, refresh: () => selectSection("added-models") }))
+    .catch(() => ({ groups: [], nameFor: () => null }));
 
   function endpointRow(ep) {
     const result = el("span", { class: "set-row-result" });
@@ -917,7 +1003,7 @@ async function renderAddedModelsPanel(body, status, page) {
     // Shared by someone else: a name and a model, never an address or key, and not the member's to remove.
     const meta = ep.shared ? [ep.model || "CLI default", `Shared by ${ep.shared_by || "another account"}`].join(" · ")
       : ep.kind === "claude_cli" || ep.kind === "codex_cli" || ep.kind === "antigravity_cli"
-      ? `Model: ${ep.model || "CLI default"}`
+      ? [`Model: ${ep.model || "CLI default"}`, signIns.nameFor(ep.id) ? `Sign-in: ${signIns.nameFor(ep.id)}` : null].filter(Boolean).join(" · ")
       : [ep.model, ep.base_url, ep.has_api_key ? "key saved" : null, ep.kind === "local" && ep.num_ctx ? `context ${ep.num_ctx}` : null].filter(Boolean).join(" · ");
     const controls = [result];
     // Kairos's own instructions and core tools take about 2,100 tokens of
@@ -943,7 +1029,7 @@ async function renderAddedModelsPanel(body, status, page) {
       below = shares.panel;
     }
     controls.push(el("button", { class: "btn", text: "Test", onclick: runTest }));
-    if (!ep.shared) controls.push(remove);
+    if (!ep.shared && !ep.cli_sign_in) controls.push(remove);  // a sign-in's own connection goes with the sign-in
     const speed = speedLine(measured[ep.id]);
     if (speed) below = [el("div", { class: "set-row-description model-stats-line", text: speed, title: statsTitle(measured[ep.id]) }), below];
     return row({ title: [modelMark(ep.mark, ep.name), el("span", { text: ep.name })].filter(Boolean), description: meta, control: controls, below,
@@ -980,13 +1066,77 @@ async function renderAddedModelsPanel(body, status, page) {
 
   const kinds = [["claude_cli", "Claude Code CLI"], ["codex_cli", "Codex CLI"], ["antigravity_cli", "Antigravity"], ["local", "Local"], ["api", "API"]];
   const settings = await api("/api/settings").catch(() => ({}));
-  // Roadmap phase 3 (2026-10-05): local and API models have small windows
-  // and never compact themselves (services/chat_service.py).
+  const claudeMinWindow = 150000;
+  const claudeMinNote = "Claude Code uses a minimum window of 150K tokens to avoid repeated compaction.";
+  const compactTokens = el("input", { type: "number", min: "100000", max: "1000000", step: "1",
+    value: settings.auto_compact_tokens ?? "", placeholder: "Automatic", "aria-label": "Compaction token limit" });
+  const saveCompactTokens = el("button", { type: "button", class: "btn btn-secondary", text: "Save", onclick: async () => {
+    if (!compactTokens.reportValidity()) return;
+    saveCompactTokens.disabled = true;
+    try {
+      const saved = await api("/api/settings/auto-compact", { method: "POST",
+        body: JSON.stringify({ tokens: compactTokens.value === "" ? null : compactTokens.valueAsNumber }) });
+      compactTokens.value = saved.auto_compact_tokens ?? "";
+      const belowClaudeMinimum = compactTokens.value !== "" && compactTokens.valueAsNumber < claudeMinWindow;
+      toast(belowClaudeMinimum ? `Compaction limit saved. ${claudeMinNote}` : "Compaction limit saved", "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      saveCompactTokens.disabled = false;
+    }
+  } });
   const longChats = group({ title: "Long chats", cls: "long-chats" }, [row({
-    title: "Compact local and API chats automatically",
-    description: "When a chat fills 85% of the model's context window, Kairos summarises its earlier part in the background, so your next message does not wait. Only what is sent to the model shrinks: the whole conversation stays in the chat, the last messages stay word for word, and nothing is deleted. Chat details shows when it happened. Claude Code and Codex manage their own.",
-    control: toggle({ checked: settings.auto_compact !== false, label: "Compact local and API chats automatically",
+    title: "Compact every chat automatically",
+    description: "Claude Code, Codex, API and local chats are shortened in the background while idle, so a message rarely waits. "
+      + "Defaults: Claude Code works in a 400K window and compacts itself near 367K; Kairos compacts an idle one from 340K. "
+      + "Codex compacts at 90% of the model's window by default (450K on GPT-6.1 Sol). Kairos compacts an idle Codex chat at 85% of its limit. "
+      + "API and local chats use the same numbers when their window fits them, otherwise 85% of the window. "
+      + "The whole conversation stays visible. Off stops Kairos's own compaction; Claude Code and Codex still compact when full.",
+    control: toggle({ checked: settings.auto_compact !== false, label: "Compact every chat automatically",
       onChange: (on) => api("/api/settings/auto-compact", { method: "POST", body: JSON.stringify({ enabled: on }) }) }),
+  }), row({
+    title: "Compaction token limit",
+    description: "Leave blank for the model default. Claude Code treats the value as a window and reserves room for its reply. "
+      + claudeMinNote + " Lower limits can still apply to Codex, API and local chats.",
+    control: el("div", { class: "set-row-actions" }, [compactTokens, saveCompactTokens]),
+  })]);
+  // Replies (chat workspace unit A1, 2026-12-03; core/system_prompt.py REPLY_STYLE): Direct (the default) tells an ordinary chat to
+  // lead with the answer and not narrate its steps; Detailed leaves that out. Per account; an open chat takes it at its next message.
+  const replyStyle = customSelect({ class: "reply-style", "aria-label": "Replies" }, [
+    el("option", { value: "direct", text: "Direct" }), el("option", { value: "detailed", text: "Detailed" })]);
+  replyStyle.value = settings.chat_reply_style === "detailed" ? "detailed" : "direct";
+  replyStyle.addEventListener("change", async () => {
+    try {
+      const saved = await api("/api/settings/reply-style", { method: "POST", body: JSON.stringify({ style: replyStyle.value }) });
+      replyStyle.value = saved.chat_reply_style;
+      toast(saved.chat_reply_style === "detailed" ? "Replies are detailed" : "Replies are direct", "success");
+    } catch (problem) { toast(problem.message, "error"); }
+  });
+  const replies = group({ title: "Replies", cls: "reply-style-settings" }, [row({
+    title: "How chats write replies",
+    description: "Direct leads with the answer and leaves out the step-by-step narration, since every tool call is already shown. "
+      + "Detailed lets the model explain as it goes. Bots keep their own voice either way. A chat already open takes the change at its next message.",
+    control: replyStyle,
+  })]);
+  // Design (inventory #23, 2026-12-06; core/design_turns.py): which model a chat that is designing runs on. "The chat's model" (the default) keeps
+  // the model already chosen for the chat; "Strongest" uses the strongest model this account has for the design turns. Per account; an open
+  // chat takes it at its next message (POST /api/settings/design-model).
+  const designModel = customSelect({ class: "design-model-setting", "aria-label": "Model for designing" }, [
+    el("option", { value: "chat", text: "The chat's model" }), el("option", { value: "strongest", text: "Strongest" })]);
+  designModel.value = settings.design_model === "strongest" ? "strongest" : "chat";
+  designModel.addEventListener("change", async () => {
+    const before = designModel.value === "chat" ? "strongest" : "chat";
+    try {
+      const saved = await api("/api/settings/design-model", { method: "POST", body: JSON.stringify({ mode: designModel.value }) });
+      designModel.value = saved.design_model;
+      toast(saved.design_model === "strongest" ? "Designs use the strongest model" : "Designs use the chat's model", "success");
+    } catch (problem) { designModel.value = before; toast(problem.message, "error"); }
+  });
+  const design = group({ title: "Design", cls: "design-model-settings" }, [row({
+    title: "Model for designing",
+    description: "A chat that is designing (a poster, a website design, a deck, a logo) keeps the chat's own model by default. Strongest uses the strongest model "
+      + "its connection offers, with high reasoning effort, which may cost more. A model you picked for a chat is always kept. A chat already open takes the change at its next message.",
+    control: designModel,
   })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
   // delegate tool's read-only helpers run on. Never Claude or Codex, whose own
@@ -1011,375 +1161,21 @@ async function renderAddedModelsPanel(body, status, page) {
   })]);
   const sharedList = endpoints.filter((e) => e.shared);
   const ownKinds = status?.is_admin || endpoints.some((e) => !e.shared) ? kinds : [];
-  body.replaceChildren(...ownKinds.map(([kind, title]) => {
+  body.replaceChildren(...signIns.groups, ...ownKinds.map(([kind, title]) => {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),
-  longChats, helpers);
+  longChats, replies, design, helpers);
   if (!endpoints.length) body.prepend(note(["Nothing added yet. ", el("button", { type: "button", class: "btn quiet", text: "Add a model", onclick: () => selectSection("add-models") })]));
 }
 
-// -- Integrations (David's ask, 2026-08-31, after Odysseus's "Add
-// Integration" menu). CalDAV/CardDAV are a real one-way read sync
-// (core/dav_client.py); Email reuses the Email tab's own account management
-// rather than duplicating it. -----------------------------------------------
-const INTEGRATION_KIND_LABELS = {
-  api_service: "API service",
-  mcp_server: "MCP tool server",
-  caldav_calendar: "CalDAV calendar",
-  carddav_contacts: "Contacts (CardDAV)",
-  ical_feed: "iCal feed",
-};
-
-// Generic per-kind glyphs: brand logos would mean faking icons for services
-// we don't actually connect to, or fetching them.
-const CONNECTOR_ICONS = {
-  api_service: I('<path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/>'),
-  mcp_server: I('<path d="M9 2v6M15 2v6M12 17v5"/><path d="M6 8h12a2 2 0 012 2v2a6 6 0 01-6 6h-4a6 6 0 01-6-6v-2a2 2 0 012-2z"/>'),
-  caldav_calendar: I('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
-  ical_feed: I('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 15h.01M12 15h.01M16 15h.01"/>'),
-  carddav_contacts: I('<path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
-};
-
-function connectorIsConnected(item) {
-  if (item.kind === "api_service") return item.has_api_key || !!item.base_url;
-  if (item.kind === "mcp_server") return item.auth === "oauth" ? item.signed_in : true; // sign-in servers count once signed in
-  return item.last_synced_count != null; // dav/ical: connected once it has synced at least once
-}
-
-let connectorsFilter = "all";
-let connectorsQuery = "";
-
-async function renderIntegrationsPanel(body, status, page) {
-  const items = await api("/api/integrations");
-  const rerender = () => renderIntegrationsPanel(body, status, page);
-  const formHost = el("div", { class: "integration-form-host" });
-
-  const addBtn = el("button", { class: "btn primary", text: "Add integration" });
-  const menu = el("div", { class: "overflow-menu below hidden", style: "min-width:200px;right:0;left:auto;" });
-  const menuItem = (text, onclick) => el("button", { type: "button", class: "overflow-menu-item", text,
-    onclick: () => { menu.classList.add("hidden"); onclick(); } });
-  menu.append(
-    menuItem("API service", () => renderApiServiceForm(formHost, rerender)),
-    menuItem("CalDAV calendar", () => renderDavForm(formHost, rerender, "caldav_calendar")),
-    menuItem("iCal feed", () => renderIcalForm(formHost, rerender)),
-    menuItem("Contacts (CardDAV)", () => renderDavForm(formHost, rerender, "carddav_contacts")),
-    menuItem("Email (IMAP/SMTP)", () => {
-      // Email has full account management as its own tab; jump there.
-      closeSettingsWindow();
-      document.querySelector('.nav-item[data-tab="email"]')?.click();
-    }),
-    menuItem("MCP tool server", () => renderMcpServerForm(formHost, rerender)),
-  );
-  addBtn.addEventListener("click", (e) => { e.stopPropagation(); menu.classList.toggle("hidden"); });
-  document.addEventListener("click", () => menu.classList.add("hidden"));
-  page.actions([el("div", { style: "position:relative;" }, [addBtn, menu])]);
-
-  const parts = [formHost];
-
-  // Popular: only GitHub. Its remote MCP server's automatic sign-in fails
-  // (no dynamic client registration, confirmed live), but GitHub documents a
-  // personal-access-token fallback that works with the bearer-token field.
-  // Services with no such fallback are not offered as fake "Connect" buttons.
-  const githubAdded = items.some((i) => i.kind === "mcp_server" && i.url === "https://api.githubcopilot.com/mcp/");
-  if (!githubAdded) {
-    const pat = el("input", { type: "password", placeholder: "GitHub personal access token", autocomplete: "off" });
-    pat.hidden = true;
-    const err = el("div", { class: "set-error" });
-    const connect = el("button", { class: "btn", text: "Connect" });
-    connect.addEventListener("click", async () => {
-      if (pat.hidden) { pat.hidden = false; pat.focus(); connect.textContent = "Save"; return; }
-      if (!pat.value.trim()) { err.textContent = "A token is required."; return; }
-      try {
-        await api("/api/integrations/mcp-server", { method: "POST",
-          body: JSON.stringify({ name: "GitHub", mcp_type: "http", url: "https://api.githubcopilot.com/mcp/", api_key: pat.value.trim() }) });
-        await rerender();
-      } catch (e) { err.textContent = errorText(e); }
-    });
-    const icon = el("span", { class: "set-icon" }); icon.innerHTML = CONNECTOR_ICONS.mcp_server;
-    parts.push(group({ title: "Popular" }, [row({ icon, title: "GitHub",
-      description: "GitHub's remote MCP server. Needs a personal access token: GitHub Settings, Developer settings, Personal access tokens.",
-      control: [pat, connect], below: err })]));
-  }
-
-  // Search plus All / Connected / Not connected, after Claude's Connectors.
-  const search = el("input", { class: "connectors-search", type: "search", placeholder: "Search integrations", value: connectorsQuery });
-  const tabs = el("div", { class: "segmented-tabs" });
-  for (const [id, label] of [["all", "All"], ["connected", "Connected"], ["not_connected", "Not connected"]]) {
-    tabs.append(el("button", { type: "button", class: "segmented-tab" + (connectorsFilter === id ? " active" : ""), text: label,
-      onclick: () => { connectorsFilter = id; rerender(); } }));
-  }
-  search.addEventListener("input", () => { connectorsQuery = search.value; rerender(); });
-
-  const filtered = items.filter((item) => {
-    if (connectorsQuery && !item.name.toLowerCase().includes(connectorsQuery.toLowerCase())) return false;
-    const connected = connectorIsConnected(item);
-    if (connectorsFilter === "connected" && !connected) return false;
-    if (connectorsFilter === "not_connected" && connected) return false;
-    return true;
-  });
-
-  const rows = filtered.map((item) => {
-    const connected = connectorIsConnected(item);
-    const icon = el("span", { class: "set-icon" }); icon.innerHTML = CONNECTOR_ICONS[item.kind] || "";
-    const actions = [];
-    if (item.kind === "mcp_server" && item.auth === "oauth") {
-      const host = el("span", { class: "set-row-control" });
-      host.append(el("button", { class: "btn", text: item.signed_in ? "Sign in again" : "Sign in",
-        onclick: () => signInToMcp(item.id, item.name, rerender, host) }));
-      if (item.signed_in) {
-        host.append(el("button", { class: "btn", text: "Sign out", onclick: async () => {
-          await api(`/api/integrations/${item.id}/oauth`, { method: "DELETE" });
-          toast(`Signed out of ${item.name}`, "success");
-          await rerender();
-        } }));
-      }
-      actions.push(host);
-    }
-    if (["caldav_calendar", "carddav_contacts", "ical_feed"].includes(item.kind)) {
-      const sync = el("button", { class: "btn", text: "Sync now" });
-      sync.addEventListener("click", async () => {
-        sync.textContent = "Syncing…";
-        try {
-          await api(`/api/integrations/${item.id}/sync`, { method: "POST" });
-          toast(`${item.name} synced`, "success");
-        } catch (e) { toast(errorText(e), "error"); }
-        await rerender();
-      });
-      actions.push(sync);
-    }
-    actions.push(el("button", { class: "btn quiet danger", text: "Remove", onclick: async () => {
-      const ok = await confirmDialog({
-        title: "Remove this integration?",
-        message: `"${item.name}" will be disconnected and its stored credentials deleted.`,
-        confirmLabel: "Remove integration",
-      });
-      if (!ok) return;
-      await api(`/api/integrations/${item.id}`, { method: "DELETE" });
-      toast("Integration removed", "success");
-      await rerender();
-    } }));
-    return row({ icon, title: item.name, description: INTEGRATION_KIND_LABELS[item.kind],
-      control: [connected ? pill(item.auth === "oauth" ? "Signed in" : "Connected", "ok")
-        : pill(item.auth === "oauth" ? "Needs sign-in" : "Not connected", "muted"), ...actions],
-      cls: "integration-row", attrs: { "data-integration": item.name } });
-  });
-  parts.push(group({ title: "Your integrations", cls: "integrations-list" }, [
-    el("div", { class: "set-toolbar set-group-toolbar" }, [search, tabs]),
-    ...(items.length === 0 ? [empty("No integrations yet. Add one, or pick a server from the catalog below.")]
-      : filtered.length === 0 ? [empty("No integrations match.")] : rows),
-  ]));
-
-  const contacts = items.length ? await api("/api/integrations/contacts") : [];
-  if (contacts.length) {
-    parts.push(group({ title: "Synced contacts", description: "There is no Contacts tab yet, so they are listed here." },
-      contacts.map((c) => row({ title: c.name, description: [c.email, c.phone].filter(Boolean).join(" · ") }))));
-  }
-  parts.push(await mcpCatalogSection(rerender));
-  if (!page.current) return;
-  body.replaceChildren(...parts);
-}
-
-// OAuth sign-in to an MCP server (core/mcp_oauth.py). The provider's page
-// opens in a browser, the provider sends that browser back to this backend,
-// and this polls until the sign-in lands, fails, or times out. The link stays
-// in the row in case no window appeared.
-async function signInToMcp(itemId, name, rerender, host) {
-  let started;
-  try {
-    started = await api(`/api/integrations/${itemId}/oauth/start`, { method: "POST" });
-  } catch (problem) { toast(errorText(problem), "error"); return; }
-  if (started.signed_in) {
-    toast(`Already signed in to ${name}`, "success");
-    await rerender();
-    return;
-  }
-  // The provider sends the browser back to Kairos's own address, so this
-  // sign-in happens in the system browser (browserPane.js openOutside).
-  openOutside(started.url);
-  host.replaceChildren(el("span", { class: "meta", text: "Waiting for sign-in…" }),
-    el("a", { class: "meta mcp-signin-link", href: started.url, rel: "noopener", text: "Open the sign-in page", onclick: (event) => { event.preventDefault(); openOutside(started.url); } }));
-  const deadline = Date.now() + 5 * 60 * 1000;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    if (!host.isConnected) return; // the page was left or redrawn
-    let state;
-    try { state = await api(`/api/integrations/${itemId}/oauth`); } catch { continue; }
-    if (state.signed_in) { toast(`Signed in to ${name}`, "success"); break; }
-    if (!state.pending) { toast(state.error ? `Sign-in failed: ${state.error}` : "Sign-in did not finish", "error"); break; }
-  }
-  await rerender();
-}
-
-// The MCP catalog (Hermes track 2026-09-23): known servers from
-// core/mcp_catalog.json. Those needing no sign-in add in one step; the rest
-// are added as sign-in servers and go straight to signing in.
-async function mcpCatalogSection(rerender) {
-  const catalog = await api("/api/integrations/catalog");
-  const details = el("details", { class: "disclosure-panel mcp-catalog" });
-  const search = el("input", { type: "search", class: "mcp-catalog-search", placeholder: "Search servers" });
-  const list = el("div", { class: "mcp-catalog-list" });
-  const draw = () => {
-    const q = search.value.trim().toLowerCase();
-    const shown = catalog
-      .filter((s) => !q || `${s.name} ${s.description}`.toLowerCase().includes(q))
-      .sort((a, b) => (a.auth === "none" ? 0 : 1) - (b.auth === "none" ? 0 : 1) || a.name.localeCompare(b.name));
-    list.replaceChildren(...shown.map((server) => {
-      let action;
-      if (server.added) action = pill("Added", "ok");
-      else if (server.id === "rea") {
-        action = el("button", { class: "btn", text: "Add", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          try {
-            const item = await addReaIntegration();
-            if (item) { toast("REA added", "success"); await rerender(); }
-            else button.disabled = false;
-          } catch (problem) { toast(errorText(problem), "error"); button.disabled = false; }
-        } });
-      }
-      else if (server.auth === "none") {
-        action = el("button", { class: "btn", text: "Add", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          try {
-            await api("/api/integrations/mcp-server", { method: "POST",
-              body: JSON.stringify({ name: server.name, mcp_type: "http", url: server.url }) });
-            toast(`${server.name} added`, "success");
-            await rerender();
-          } catch (problem) { toast(problem.message, "error"); button.disabled = false; }
-        } });
-      } else {
-        action = el("span", { class: "set-row-control" });
-        action.append(el("button", { class: "btn", text: "Add and sign in", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          let item;
-          try {
-            item = await api("/api/integrations/mcp-server", { method: "POST",
-              body: JSON.stringify({ name: server.name, mcp_type: "http", url: server.url, auth: "oauth" }) });
-          } catch (problem) { toast(problem.message, "error"); button.disabled = false; return; }
-          await signInToMcp(item.id, server.name, rerender, action);
-        } }));
-      }
-      return row({ title: server.name, control: action, cls: "mcp-catalog-row", attrs: { "data-server": server.id },
-        description: [server.description, server.docs ? el("a", { class: "set-link", href: server.docs, target: "_blank", rel: "noopener", text: " Documentation" }) : null] });
-    }));
-    if (!shown.length) list.append(empty("No server matches."));
-  };
-  search.addEventListener("input", draw);
-  details.append(
-    el("summary", { text: `Browse the MCP catalog (${catalog.length} servers)` }),
-    note("Added tool servers are available in chats: Claude directly, and local and API models through Kairos. Codex can use REA through Kairos's bridge. Select REA in each chat or Forge session. Tool calls follow the chat's permission mode. Sign-in, when needed, happens in a browser on this computer."),
-    el("div", { class: "set-toolbar" }, [search]), list,
-  );
-  draw();
-  return group({ title: "Catalog" }, [details]);
-}
-
-function integrationForm(host, { title, description, fields, submit, label = "Add" }) {
-  const err = el("div", { class: "set-error" });
-  const save = el("button", { class: "btn primary", text: label });
-  const cancel = el("button", { class: "btn quiet", text: "Cancel", onclick: () => host.replaceChildren() });
-  save.addEventListener("click", async () => {
-    err.textContent = "";
-    const problem = fields.check?.();
-    if (problem) { err.textContent = problem; return; }
-    save.disabled = true;
-    const before = save.textContent;
-    if (label.includes("Sync")) save.textContent = "Syncing…";
-    try { await submit(); }
-    catch (e) { err.textContent = errorText(e); save.disabled = false; save.textContent = before; }
-  });
-  host.replaceChildren(group({ title, description, cls: "integration-form" },
-    [...fields.rows, el("div", { class: "set-row-actions" }, [err, cancel, save])]));
-  host.querySelector("input")?.focus();
-}
-
-function renderDavForm(host, rerender, kind) {
-  const isCal = kind === "caldav_calendar";
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: isCal ? "Calendar collection URL" : "Address book collection URL" });
-  const user = el("input", { placeholder: "Username", autocomplete: "off" });
-  const pass = el("input", { type: "password", placeholder: "Password", autocomplete: "off" });
-  integrationForm(host, {
-    title: isCal ? "Add a CalDAV calendar" : "Add contacts (CardDAV)",
-    description: "One-way read sync into Kairos, nothing written back. Use a specific calendar or address-book collection URL, not the server root.",
-    label: "Add and sync",
-    fields: { rows: [field("Name", name), field("URL", url), field("Username", user), field("Password", pass)],
-      check: () => (!name.value.trim() || !url.value.trim() || !user.value.trim() || !pass.value) ? "All fields are required." : null },
-    submit: async () => {
-      await api(`/api/integrations/${isCal ? "caldav" : "carddav"}`, { method: "POST",
-        body: JSON.stringify({ name: name.value.trim(), url: url.value.trim(), username: user.value.trim(), password: pass.value }) });
-      await rerender();
-    },
-  });
-}
-
-function renderIcalForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: "https://… or webcal://… .ics feed URL" });
-  const user = el("input", { placeholder: "Only if the feed needs it", autocomplete: "off" });
-  const pass = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  integrationForm(host, {
-    title: "Add an iCal feed",
-    description: "A single .ics subscription URL, such as Google Calendar's secret iCal address or an Apple share link. One-way read sync.",
-    label: "Add and sync",
-    fields: { rows: [field("Name", name), field("Feed URL", url), field("Username", user), field("Password", pass)],
-      check: () => (!name.value.trim() || !url.value.trim()) ? "Name and URL are required." : null },
-    submit: async () => {
-      await api("/api/integrations/ical", { method: "POST", body: JSON.stringify({
-        name: name.value.trim(), url: url.value.trim(), username: user.value.trim() || null, password: pass.value || null }) });
-      await rerender();
-    },
-  });
-}
-
-function renderApiServiceForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: "Base URL" });
-  const key = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  integrationForm(host, {
-    title: "Add an API service",
-    fields: { rows: [field("Name", name), field("Base URL", url), field("API key", key)],
-      check: () => (!name.value.trim() || !url.value.trim()) ? "Name and URL are required." : null },
-    submit: async () => {
-      await api("/api/integrations/api-service", { method: "POST",
-        body: JSON.stringify({ name: name.value.trim(), base_url: url.value.trim(), api_key: key.value.trim() || null }) });
-      await rerender();
-    },
-  });
-}
-
-function renderMcpServerForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const type = customSelect({}, [el("option", { value: "stdio", text: "Local command (stdio)" }), el("option", { value: "http", text: "Remote URL (http)" })]);
-  const cmd = el("input", { placeholder: "npx @scope/server" });
-  const url = el("input", { placeholder: "https://example.com/mcp" });
-  const key = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  const cmdRow = field("Command", cmd);
-  const urlRow = field("URL", url);
-  urlRow.hidden = true;
-  type.addEventListener("change", () => { cmdRow.hidden = type.value !== "stdio"; urlRow.hidden = type.value === "stdio"; });
-  integrationForm(host, {
-    title: "Add an MCP tool server",
-    description: "A registered server widens what the models can really do. Open chats pick up a change on their next message.",
-    fields: { rows: [field("Name", name), field("Type", type), cmdRow, urlRow, field("Auth token", key)],
-      check: () => {
-        if (!name.value.trim()) return "Name is required.";
-        if (type.value === "stdio" && !cmd.value.trim()) return "A command is required for a local server.";
-        if (type.value !== "stdio" && !url.value.trim()) return "A URL is required for a remote server.";
-        return null;
-      } },
-    submit: async () => {
-      const isStdio = type.value === "stdio";
-      const parts = cmd.value.trim().split(/\s+/);
-      await api("/api/integrations/mcp-server", { method: "POST", body: JSON.stringify({
-        name: name.value.trim(), mcp_type: type.value, command: isStdio ? parts[0] : null, args: isStdio ? parts.slice(1) : null,
-        url: isStdio ? null : url.value.trim(), api_key: key.value.trim() || null }) });
-      await rerender();
-    },
-  });
+// -- Connections (2026-11-17) ----------------------------------------------------------------------------
+// One page for what used to be "Integrations" (David's ask 2026-08-31, after Odysseus's "Add Integration" menu: CalDAV and CardDAV
+// are a real one-way read sync, core/dav_client.py; Email reuses the Email tab's account management) and "Connected apps". The page
+// itself is botsSectionConnections.js; its chat and calendar half is settingsIntegrations.js, for admins only (the old Integrations
+// page was admin-only). Every request either old page made is still made, by the same calls.
+function renderConnectionsPanel(body, status, page) {
+  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin, messaging: !!status?.is_admin, page });
 }
 
 // -- Forge --------------------------------------------------------------
@@ -1456,6 +1252,15 @@ async function renderVaultPanel(body, status, page) {
 // firewall, a login) is a separate thing someone might be missing, and one
 // opaque failure gives them nothing to act on. See core/remote_access.py.
 async function renderRemotePanel(body) {
+  // A remote account (another computer's Kairos shown here) is a signed-in device: remote access and pairing are that computer's (hostCheck.js).
+  if (desktopOnlyHere()) { body.replaceChildren(await changeOnHostNote("remote access and pairing")); return; }
+  // The Kairos address through Cloudflare sits above Tailscale, in its own box that keeps itself current
+  // (kairosAddressPanel.js). Tailscale below is unchanged; both can be on while people move over.
+  const address = el("div", { class: "kairos-address" });
+  const tailscale = el("div", { class: "remote-tailscale" });
+  body.replaceChildren(address, tailscale);
+  renderKairosAddress(address);
+  body = tailscale;
   async function refresh() {
     let s;
     try {
@@ -1566,7 +1371,7 @@ async function renderRemotePanel(body) {
         control: enable })]));
     } else if (!s.auth_ready) {
       const user = el("input", { placeholder: "Username", autocomplete: "off" });
-      const pass = el("input", { type: "password", placeholder: "8 or more characters", autocomplete: "new-password" });
+      const pass = el("input", { type: "password", placeholder: "12 or more characters", autocomplete: "new-password" });
       const create = el("button", { class: "btn primary", text: "Create account" });
       create.addEventListener("click", async () => {
         if (!user.value.trim() || !pass.value) { toast("Enter a username and password", "error"); return; }
@@ -1655,23 +1460,34 @@ async function renderAccountPanel(body, status) {
       description: "Kairos trusts this computer's single user, so there is nothing to manage here. Turn on logins in Remote Access, or with AUTH_ENABLED." })]));
     return;
   }
+  if (desktopOnlyHere()) {
+    body.replaceChildren(group({}, [row({ icon: badge(status.username, hueFor(status.username)), title: status.username,
+      description: status.is_admin ? "Admin" : "Member" })]), await changeOnHostNote("your password, two-factor and account switching"));
+    return;
+  }
   const err = el("div", { class: "set-error" });
   const ok = el("span", { class: "meta" });
-  const current = el("input", { type: "password", autocomplete: "current-password" });
-  const next = el("input", { type: "password", autocomplete: "new-password" });
+  const next = el("input", { type: "password", autocomplete: "new-password", placeholder: `${status.min_password_length || 12} or more characters` });
   const change = el("button", { class: "btn primary", text: "Change password" });
   change.addEventListener("click", async () => {
     err.textContent = ""; ok.textContent = "";
     try {
-      await api("/api/auth/password", { method: "POST", body: JSON.stringify({ current_password: current.value, new_password: next.value }) });
-      current.value = ""; next.value = "";
+      const headers = await requestRecentAuth("Change password");
+      if (!headers) return;
+      await api("/api/auth/password", { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ new_password: next.value }), toast: false });
+      next.value = "";
       ok.textContent = "Password changed.";
     } catch (e) { err.textContent = errorText(e); }
   });
   const totp = el("div");
-  await renderTotpSection(totp);
+  await renderTotpSection(totp, status.totp_enabled);
+  const recovery = el("div");
+  await renderRecoverySection(recovery);
   const switching = el("div");
   await renderSwitchingSection(switching, status);
+  const otherDesktops = el("div");
+  renderDesktopSignInSection(otherDesktops, status);
   body.replaceChildren(
     group({}, [row({ icon: badge(status.username, hueFor(status.username)), title: status.username,
       description: status.is_admin ? "Admin" : "Member" }),
@@ -1680,11 +1496,54 @@ async function renderAccountPanel(body, status) {
           : status.machine_access ? "An admin allowed your chats and bots to run commands and open files on this computer."
             : "Your chats and bots can't run commands or open files on this computer. Ask an admin if you need that.",
         control: pill(status.is_admin || status.machine_access ? "Allowed" : "Not allowed", status.is_admin || status.machine_access ? "ok" : "muted") })]),
-    group({ title: "Password" }, [field("Current password", current), field("New password", next),
+    group({ title: "Password" }, [field("New password", next),
       el("div", { class: "set-row-actions" }, [err, ok, change])]),
     switching,
+    otherDesktops,
     totp,
+    recovery,
   );
+}
+
+// Remote accounts (2026-12-10): whether another computer's Kairos may add this account to its account switcher, signed
+// in with this password (and two-step code). Off by default; turning it on asks the password, turning it off signs every
+// such computer out at once (routes/auth_routes.py). They are listed, and removed one by one, in Remote access.
+function renderDesktopSignInSection(host, status) {
+  let allowed = !!status.desktop_sign_in;
+  const send = (body) => fetch("/api/auth/account/desktop-sign-in", { method: "PUT", credentials: "same-origin", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", "X-Kairos-Switch": "1" } }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+  const password = el("input", { type: "password", autocomplete: "current-password", placeholder: "Your password" });
+  const err = el("div", { class: "set-error" });
+  const allow = el("button", { class: "btn primary", text: "Allow", "data-desktop-sign-in": "allow" });
+  const stop = el("button", { class: "btn quiet danger", text: "Turn off", "data-desktop-sign-in": "off" });
+  const state = el("span");
+  const askBox = el("div", {}, [field("Password", password), el("div", { class: "set-row-actions" }, [err, allow])]);
+  const paint = () => {
+    state.replaceChildren(pill(allowed ? "On" : "Off", allowed ? "ok" : "muted"));
+    askBox.style.display = allowed ? "none" : "";
+    stop.style.display = allowed ? "" : "none";
+  };
+  allow.addEventListener("click", async () => {
+    err.textContent = "";
+    const answer = await send({ enabled: true, password: password.value });
+    if (!answer.ok) { err.textContent = answer.data.detail || "That could not be saved."; return; }
+    allowed = true; password.value = ""; paint();
+    toast("Other Kairos desktops can now sign in to this account.", "success");
+  });
+  stop.addEventListener("click", async () => {
+    if (!await confirmDialog({ title: "Turn off sign-in from other desktops?", message: "Every other computer signed in to this account is signed out at once.",
+      confirmLabel: "Turn off", danger: true })) return;
+    const answer = await send({ enabled: false });
+    if (!answer.ok) { toast(answer.data.detail || "That could not be saved.", "error"); return; }
+    allowed = false; paint();
+    toast(answer.data.signed_out ? `Turned off. ${answer.data.signed_out === 1 ? "One computer was" : `${answer.data.signed_out} computers were`} signed out.` : "Turned off.", "success");
+  });
+  paint();
+  host.replaceChildren(group({ title: "Other computers" }, [
+    row({ title: "Allow sign-in from other Kairos desktops", attrs: { "data-desktop-sign-in-row": "" },
+      description: "Lets the Kairos app on another computer add this account to its account switcher, with this password and your two-step code. It then sees what you see here, like a paired phone. They are listed in Remote access, where you can remove each one.",
+      control: el("div", { class: "set-row-actions" }, [state, stop]), below: askBox }),
+  ]));
 }
 
 // The account switcher (2026-11-11): this account's colour, and the PIN asked when switching into it on a device.
@@ -1736,36 +1595,96 @@ async function renderSwitchingSection(host, status) {
 
 async function renderTotpSection(host, on) {
   if (on === undefined) on = !!(await api("/api/auth/status")).totp_enabled;
-  const enroll = el("button", { class: "btn", text: "Enable" });
+  const enroll = el("button", { class: "btn", text: on ? "Replace" : "Enable" });
   const disable = el("button", { class: "btn quiet danger", text: "Disable" });
-  enroll.hidden = on;
   disable.hidden = !on;
   const uri = el("div", { class: "set-mono", style: "word-break:break-all;" });
+  const qr = el("div", { class: "set-totp-qr", style: "margin:8px 0;" });
+  const keyValue = el("span", { class: "set-mono", style: "user-select:all;word-break:break-all;" });
+  const keyLine = el("div", { class: "set-row-description" }, [el("span", { text: "Setup key: " }), keyValue]);
   const code = el("input", { placeholder: "6-digit code", inputmode: "numeric", style: "width:140px;" });
   const confirm = el("button", { class: "btn primary", text: "Confirm" });
   const msg = el("div", { class: "set-row-description" });
-  const setup = el("div", { class: "set-totp-setup" }, [msg, uri, el("div", { class: "set-row-control", style: "justify-content:flex-start;margin-top:8px;" }, [code, confirm])]);
+  const scanLine = el("div", { class: "set-row-description", text: "Scan with your authenticator app, or enter the key below." });
+  const setup = el("div", { class: "set-totp-setup" }, [msg, scanLine, qr, keyLine, uri, el("div", { class: "set-row-control", style: "justify-content:flex-start;margin-top:8px;" }, [code, confirm])]);
   setup.hidden = true;
+  // The secret lives in the page only while setup is open: confirming re-draws the section (QR, key and link go with it),
+  // closing Settings drops the panel, and Enable/Replace again replaces all three.
   enroll.addEventListener("click", async () => {
-    const res = await api("/api/auth/totp/enroll", { method: "POST" });
-    uri.textContent = res.provisioning_uri;
-    msg.textContent = "Add this to your authenticator app (or paste the URI), then enter the 6-digit code.";
-    setup.hidden = false;
+    try {
+      const headers = await requestRecentAuth(on ? "Replace authenticator" : "Enable two-factor authentication");
+      if (!headers) return;
+      const res = await api("/api/auth/totp/enroll", { method: "POST", headers });
+      uri.textContent = res.provisioning_uri;
+      const secret = (/[?&]secret=([^&]+)/.exec(res.provisioning_uri) || [])[1] || "";
+      keyValue.textContent = secret ? decodeURIComponent(secret) : "";
+      keyLine.hidden = !secret;
+      try { qr.replaceChildren(qrSvg(qrEncode(res.provisioning_uri).matrix, { label: "QR code for your authenticator app" })); }
+      catch { qr.replaceChildren(); }  // too long to draw: the key and link below still work
+      code.value = "";
+      msg.textContent = "Enter the 6-digit code from your authenticator app within five minutes.";
+      setup.hidden = false;
+      code.focus();
+    } catch (e) { toast(errorText(e), "error"); }
   });
   confirm.addEventListener("click", async () => {
     try {
-      await api("/api/auth/totp/confirm", { method: "POST", body: JSON.stringify({ code: code.value.trim() }) });
+      await api("/api/auth/totp/confirm", { method: "POST", body: JSON.stringify({ code: code.value.trim() }), toast: false });
       toast("Two-factor authentication is on", "success");
       await renderTotpSection(host, true);
     } catch (e) { msg.textContent = errorText(e); }
   });
   disable.addEventListener("click", async () => {
-    await api("/api/auth/totp/disable", { method: "POST" });
-    toast("Two-factor authentication is off", "success");
-    await renderTotpSection(host, false);
+    try {
+      const headers = await requestRecentAuth("Disable two-factor authentication");
+      if (!headers) return;
+      await api("/api/auth/totp/disable", { method: "POST", headers });
+      toast("Two-factor authentication is off", "success");
+      await renderTotpSection(host, false);
+    } catch (e) { toast(errorText(e), "error"); }
   });
   host.replaceChildren(group({ title: "Two-factor authentication" }, [row({ title: "Authenticator app",
     description: "A code from your phone on every sign-in.", control: [pill(on ? "On" : "Off", on ? "ok" : "muted"), enroll, disable], below: setup })]));
+}
+
+async function renderRecoverySection(host) {
+  const { email } = await api("/api/auth/recovery");
+  const address = el("input", { type: "email", autocomplete: "email", maxlength: "254" });
+  const code = el("input", { autocomplete: "one-time-code", inputmode: "numeric", maxlength: "64" });
+  const message = el("div", { class: "meta", role: "status" });
+  const send = el("button", { class: "btn", text: "Send verification code", onclick: async () => {
+    if (!address.value.trim() || !address.reportValidity()) return;
+    try {
+      const headers = await requestRecentAuth(email ? "Change recovery email" : "Add recovery email");
+      if (!headers) return;
+      await api("/api/auth/recovery", { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: address.value.trim() }), toast: false });
+      message.textContent = "Check the inbox and enter the code within five minutes.";
+      verify.hidden = false;
+      code.value = "";
+      code.focus();
+    } catch (e) { message.textContent = errorText(e); }
+  } });
+  const confirm = el("button", { class: "btn primary", text: "Verify", onclick: async () => {
+    try {
+      await api("/api/auth/recovery/confirm", { method: "POST", body: JSON.stringify({ code: code.value.trim() }), toast: false });
+      await renderRecoverySection(host);
+      toast("Recovery email verified", "success");
+    } catch (e) { message.textContent = errorText(e); }
+  } });
+  const verify = el("div", { hidden: true }, [field("Verification code", code), confirm]);
+  const remove = email && el("button", { class: "btn quiet danger", text: "Remove", onclick: async () => {
+    try {
+      const headers = await requestRecentAuth("Remove recovery email");
+      if (!headers) return;
+      await api("/api/auth/recovery", { method: "DELETE", headers, toast: false });
+      await renderRecoverySection(host);
+    } catch (e) { message.textContent = errorText(e); }
+  } });
+  host.replaceChildren(group({ title: "Password recovery" }, [row({ title: "Recovery email",
+    description: email || "Connect an outgoing account with TLS in Email, then verify a recovery address to reset your password if you forget it.",
+    control: remove,
+    below: el("div", {}, [field(email ? "New recovery email" : "Email address", address), send, verify, message]) })]));
 }
 
 // -- Shortcuts --------------------------------------------------------------
@@ -1820,12 +1739,16 @@ async function renderUsersPanel(body, status, page) {
     body.replaceChildren(group({}, [row({ title: "Sign-in is off", description: "Managing users needs logins turned on (Remote Access, or AUTH_ENABLED)." })]));
     return;
   }
+  if (desktopOnlyHere()) { body.replaceChildren(await changeOnHostNote("who can sign in")); return; }
   const users = await api("/api/auth/users");
   const rerender = () => renderUsersPanel(body, status, page);
   const rows = users.map((u) => {
     const promote = el("button", { class: "btn", text: u.is_admin ? "Make member" : "Make admin", onclick: async () => {
       try {
-        await api(`/api/auth/users/${u.username}/admin`, { method: "POST", body: JSON.stringify({ is_admin: !u.is_admin }) });
+        const headers = u.is_admin ? {} : await requestRecentAuth("Promote to admin");
+        if (!headers) return;
+        await api(`/api/auth/users/${encodeURIComponent(u.username)}/admin`, { method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ is_admin: !u.is_admin }), toast: false });
         toast(`${u.username} ${u.is_admin ? "is now a member" : "is now an admin"}`, "success");
         await rerender();
       } catch (e) { toast(errorText(e), "error"); }
@@ -1835,7 +1758,9 @@ async function renderUsersPanel(body, status, page) {
         message: "This account will be permanently removed and can no longer sign in.", confirmLabel: "Delete user" });
       if (!ok) return;
       try {
-        await api(`/api/auth/users/${u.username}`, { method: "DELETE" });
+        const headers = await requestRecentAuth("Delete account");
+        if (!headers) return;
+        await api(`/api/auth/users/${u.username}`, { method: "DELETE", headers });
         toast(`User ${u.username} deleted`, "success");
         await rerender();
       } catch (e) { toast(errorText(e), "error"); }
@@ -1850,17 +1775,23 @@ async function renderUsersPanel(body, status, page) {
       controls.push(el("label", { class: "set-inline-switch", title: "Lets this person's chats and bots run commands and open files on this computer" }, [
         el("span", { class: "meta", text: "This computer" }),
         toggle({ checked: u.machine_access, label: `${u.username} can use this computer`, onChange: async (on) => {
-          await api(`/api/auth/users/${encodeURIComponent(u.username)}/machine-access`, { method: "PUT", body: JSON.stringify({ enabled: on }) });
+          const headers = on ? await requestRecentAuth("Grant access to this computer") : {};
+          if (!headers) throw new Error("Canceled");
+          await api(`/api/auth/users/${encodeURIComponent(u.username)}/machine-access`, { method: "PUT",
+            headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on }) });
           u.machine_access = on;
           toast(on ? `${u.username} can now use this computer` : `${u.username} can no longer use this computer`, "success");
         } })]));
       if (u.username !== status.username) {
-        const newPass = el("input", { type: "password", autocomplete: "new-password", placeholder: "New password (8 or more characters)", "aria-label": `New password for ${u.username}` });
+        const newPass = el("input", { type: "password", autocomplete: "new-password", placeholder: `New password (${status.min_password_length || 12}+ characters)`, "aria-label": `New password for ${u.username}` });
         const resetErr = el("div", { class: "set-error" });
         const save = el("button", { class: "btn primary", type: "button", text: "Set password", onclick: async () => {
           resetErr.textContent = ""; save.disabled = true;
           try {
-            await api(`/api/auth/users/${encodeURIComponent(u.username)}/password`, { method: "POST", body: JSON.stringify({ new_password: newPass.value }), toast: false });
+            const headers = await requestRecentAuth("Reset account password");
+            if (!headers) return;
+            await api(`/api/auth/users/${encodeURIComponent(u.username)}/password`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify({ new_password: newPass.value }), toast: false });
             toast(`${u.username}'s password was changed and they were signed out`, "success");
             newPass.value = ""; panel.hidden = true;
           } catch (e) { resetErr.textContent = errorText(e); } finally { save.disabled = false; }
@@ -1878,14 +1809,18 @@ async function renderUsersPanel(body, status, page) {
   });
 
   const name = el("input", { autocomplete: "off" });
-  const pass = el("input", { type: "password", autocomplete: "new-password" });
+  const pass = el("input", { type: "password", autocomplete: "new-password", placeholder: `${status.min_password_length || 12} or more characters` });
   const admin = toggle({ label: "Admin" });
   const err = el("div", { class: "set-error" });
   const add = el("button", { class: "btn primary", text: "Add user" });
   add.addEventListener("click", async () => {
     err.textContent = "";
     try {
-      await api("/api/auth/users", { method: "POST", body: JSON.stringify({ username: name.value.trim(), password: pass.value, is_admin: admin.checked }) });
+      const is_admin = admin.checked;
+      const headers = is_admin ? await requestRecentAuth("Add an admin") : {};
+      if (!headers) return;
+      await api("/api/auth/users", { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ username: name.value.trim(), password: pass.value, is_admin }), toast: false });
       await rerender();
     } catch (e) { err.textContent = errorText(e); }
   });
@@ -1899,12 +1834,13 @@ async function renderUsersPanel(body, status, page) {
 
 // -- Admin: System (diagnostics, backup, wipe) -------------------------------
 async function renderSystemPanel(body, status, page) {
+  if (desktopOnlyHere()) { body.replaceChildren(await changeOnHostNote("backups and resets")); return; }
   const diag = await api("/api/system/diagnostics");
   const facts = [
     ["Vault", diag.vault_exists ? diag.vault_dir : "missing"],
     ["Chats", diag.sessions_count],
     ["Notes", diag.notes_count],
-    ["Tasks", diag.tasks_count],
+    ["Automations", diag.tasks_count],
     ["Skills", diag.skills_count],
     ["Model connections", diag.model_endpoints_count],
     ["Data on disk", `${(diag.data_dir_bytes / 1024).toFixed(1)} KB`],
@@ -1913,32 +1849,49 @@ async function renderSystemPanel(body, status, page) {
 
   const importInput = el("input", { type: "file", accept: "application/json", hidden: true });
   const backupMsg = el("span", { class: "meta" });
+  const authorize = title => requestRecentAuth(title, { localBackup: true });
+  function downloadBackup(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = el("a", { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   importInput.addEventListener("change", async () => {
     const file = importInput.files[0];
     importInput.value = "";
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      const res = await api("/api/system/backup/import", { method: "POST", body: JSON.stringify({ data }) });
+      const headers = await authorize("Import settings, notes and skills");
+      if (!headers) return;
+      const res = await api("/api/system/backup/import", { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ data }), toast: false });
       toast(`Imported ${res.settings} settings, ${res.notes} notes, ${res.skills} skills`, "success");
       await renderSystemPanel(body, status, page);
     } catch (e) { backupMsg.textContent = `Import failed: ${e.message}`; }
   });
   const exportBackup = async () => {
-    const data = await api("/api/system/backup/export");
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    const a = el("a", { href: url, download: `jarvis-backup-${new Date().toISOString().slice(0, 10)}.json` });
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
+    try {
+      const headers = await authorize("Export settings, notes and skills");
+      if (!headers) return;
+      const data = await api("/api/system/backup/export", { headers });
+      downloadBackup(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), `jarvis-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    } catch (e) { toast(errorText(e), "error"); }
   };
 
   // Back up everything and restore it (roadmap phase 8, core/backup.py).
-  const restoreState = await api("/api/system/backup/restore").catch(() => ({}));
-  const withKeys = toggle({ label: "Include saved passwords and keys" });
-  const fullBackupLink = () => {
-    const a = el("a", { href: `/api/system/backup/full?include_keys=${withKeys.checked ? "true" : "false"}`, download: "" });
-    document.body.appendChild(a); a.click(); a.remove();
-    toast("Preparing the backup; it downloads when ready", "success");
+  const restoreState = isOnHost() ? await api("/api/system/backup/restore").catch(() => ({})) : {};
+  const fullBackupLink = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const headers = await authorize("Back up Kairos");
+      if (!headers) return;
+      toast("Preparing the backup; it downloads when ready", "success");
+      const response = await api("/api/system/backup/full", { headers });
+      downloadBackup(await response.blob(), `jarvis-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+    } catch (e) { toast(errorText(e), "error"); }
+    finally { button.disabled = false; }
   };
   const restoreInput = el("input", { type: "file", accept: ".zip,application/zip", hidden: true });
   const restoreMsg = el("span", { class: "meta" });
@@ -1950,11 +1903,13 @@ async function renderSystemPanel(body, status, page) {
       message: "At the next start, Kairos replaces its data with this backup. Your current data is kept first as a safety copy in the data folder. Your vault is not touched.",
       confirmLabel: "Restore at next start" });
     if (!ok) return;
-    restoreMsg.textContent = "Checking the backup…";
     const form = new FormData();
     form.append("file", file);
     try {
-      const res = await fetch("/api/system/backup/restore", { method: "POST", body: form });
+      const headers = await authorize("Restore Kairos backup");
+      if (!headers) return;
+      restoreMsg.textContent = "Checking the backup…";
+      const res = await fetch("/api/system/backup/restore", { method: "POST", body: form, headers });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : `HTTP ${res.status}`);
       toast("Backup ready: restart Kairos to finish restoring", "success");
@@ -1965,9 +1920,11 @@ async function renderSystemPanel(body, status, page) {
   const restoreRows = [];
   if (restoreState.pending) {
     restoreRows.push(row({ title: "A restore is waiting", cls: "backup-pending",
-      description: `The backup from ${when(restoreState.pending.created_at)}${restoreState.pending.includes_keys ? " (with keys)" : ""} replaces the current data when Kairos next starts.`,
+      description: `The backup from ${when(restoreState.pending.created_at)} replaces the current data when Kairos next starts.`,
       control: el("button", { class: "btn quiet", text: "Cancel", onclick: async () => {
-        await api("/api/system/backup/restore", { method: "DELETE" });
+        const headers = await authorize("Cancel backup restore");
+        if (!headers) return;
+        await api("/api/system/backup/restore", { method: "DELETE", headers });
         await renderSystemPanel(body, status, page);
       } }) }));
   }
@@ -1995,19 +1952,18 @@ async function renderSystemPanel(body, status, page) {
   body.replaceChildren(
     group({ title: "Diagnostics" }, facts.map(([label, value]) => row({ title: label,
       control: el("span", { class: "set-row-value", text: String(value) }) }))),
-    group({ title: "Backup" }, [
+    isOnHost() ? group({ title: "Backup" }, [
       row({ title: "Back up everything", cls: "backup-full",
-        description: "Chats, agents, tasks, triggers, connections, skills and settings as one zip. Your vault is not included: it is your own folder. Saved passwords and keys stay out unless you include them, and a backup with them is as private as the passwords themselves.",
-        control: [el("label", { class: "set-inline-switch" }, [el("span", { class: "meta", text: "Keys" }), withKeys]),
-          el("button", { class: "btn", text: "Back up", onclick: fullBackupLink })] }),
+        description: "Download chats, agents, tasks, triggers, skills and settings as a ZIP. The vault, credentials and remote address stay on this computer.",
+        control: el("button", { class: "btn", text: "Back up", onclick: fullBackupLink }) }),
       row({ title: "Restore from a backup", cls: "backup-restore",
-        description: "Replaces Kairos's data with a backup at the next start, keeping the current data as a safety copy first.",
+        description: "Replaces Kairos's data at the next start, keeps the existing accounts and signs everyone out. The current data is kept as a safety copy.",
         control: [restoreMsg, restoreInput, el("button", { class: "btn", text: "Restore…", onclick: () => restoreInput.click() })] }),
       ...restoreRows,
       row({ title: "Export settings, notes and skills", description: "A small JSON file that works on another computer or version.", control: el("button", { class: "btn quiet", text: "Export", onclick: exportBackup }) }),
       row({ title: "Import settings, notes and skills", description: "From a file made with Export.", control: [backupMsg, importInput,
         el("button", { class: "btn quiet", text: "Import…", onclick: () => importInput.click() })] }),
-    ]),
+    ]) : group({ title: "Backup" }, [row({ title: "Manage backups on the host computer" })]),
     group({ title: "Danger zone", description: "Permanent, with no undo.", cls: "set-danger" },
       ["chats", "notes", "tasks", "skills"].map((kind) => row({ title: `All ${kind}`, description: `Erase every ${kind.slice(0, -1)} for every user.`, control: wipe(kind) }))),
   );
@@ -2020,7 +1976,7 @@ async function renderSystemPanel(body, status, page) {
 const LOG_FOLLOW_MS = 2000;
 const LOG_MAX_SHOWN = 1000;
 
-async function renderLogsPanel(body) {
+async function renderLogsPanel(body, _status, page) {
   const [files, chats] = await Promise.all([
     api("/api/system/logs/files"),
     api("/api/sessions").catch(() => []),
@@ -2076,6 +2032,18 @@ async function renderLogsPanel(body) {
   };
 
   const stopFollowing = () => { if (timer) { clearInterval(timer); timer = null; } };
+  // Following stops the moment Settings is closed or minimised (its window is only hidden, so the output stays in the document) and
+  // goes on from where it was when the window is shown again on this page.
+  const onRoute = event => {
+    if (!output.isConnected) { document.removeEventListener("kairos:settings-route", onRoute); return; }
+    if (!event.detail?.section) stopFollowing();
+    else if (follow.checked && !timer && event.detail.section === output.closest(".set-page")?.dataset.page) {
+      const mine = generation;
+      poll(mine); timer = setInterval(() => poll(mine), LOG_FOLLOW_MS);
+    }
+  };
+  document.addEventListener("kairos:settings-route", onRoute);
+  page?.onLeave?.(() => { stopFollowing(); document.removeEventListener("kairos:settings-route", onRoute); });
 
   const poll = async (mine) => {
     if (!document.body.contains(output)) { stopFollowing(); return; }
@@ -2295,7 +2263,7 @@ async function renderPermissionsPanel(body, status, page) {
   const parts = [group({ title: "Standing grants" }, rows.length ? rows : [empty("Nothing is granted yet.")])];
   // Kairos CLI terminals paired from this window (core/cli_access.py). Each
   // lasts until its terminal closes, 12 hours at most; Revoke ends it now.
-  const paired = await api("/api/auth/cli/terminals").catch(() => null);
+  const paired = desktopOnlyHere() ? null : await api("/api/auth/cli/terminals").catch(() => null);
   if (paired?.pairing) {
     const terminals = paired.terminals.map((item) => row({ title: `${item.terminal} · ${item.words}`, cls: "settings-row",
       description: `Paired ${new Date(item.created_at * 1000).toLocaleString()} · ends by ${new Date(item.expires_at * 1000).toLocaleTimeString()}`,
@@ -2320,4 +2288,11 @@ async function renderPermissionsPanel(body, status, page) {
     parts.push(group({}, [log]));
   }
   body.replaceChildren(...parts);
+}
+
+// The Settings sections this person can open, for the Go to box (goToBox.js): names, ids and search words only.
+export async function settingsSections() {
+  if (!cachedStatus) cachedStatus = await api("/api/auth/status").catch(() => null);
+  if (!cachedStatus) return [];
+  return visibleSections().flatMap(group => group.sections).map(({ id, label, keywords }) => ({ id, label, keywords: keywords || [] }));
 }

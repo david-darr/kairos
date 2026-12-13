@@ -80,15 +80,13 @@ class ContextTests(unittest.TestCase):
     def codex(self, used, summed):
         return {"total_tokens": used + 900, "input_tokens": used, "cached_input_tokens": 0, "output_tokens": 900, "input_summed": summed}
 
-    def test_a_summed_reading_past_the_window_gets_no_percent(self):
-        state = build_context_state(self.codex(707_646, True), self.WINDOW, "gpt")
-        self.assertIsNone(state["percent"])
-        self.assertEqual(state["measurement"], "summed")
-        self.assertEqual(state["used_tokens"], 707_646)
+    def test_summed_readings_are_unavailable_at_any_size(self):
+        self.assertIsNone(build_context_state(self.codex(707_646, True), self.WINDOW, "gpt"))
+        self.assertIsNone(build_context_state(self.codex(129_200, True), self.WINDOW, "gpt"))
 
-    def test_other_readings_keep_their_percent(self):
-        self.assertEqual(build_context_state(self.codex(129_200, True), self.WINDOW, "gpt")["percent"], 50.0)
-        self.assertEqual(build_context_state(self.codex(707_646, False), self.WINDOW, "gpt")["percent"], 100.0)
+    def test_request_readings_keep_their_percent(self):
+        self.assertEqual(build_context_state(self.codex(129_200, False), self.WINDOW, "gpt")["percent"], 50.0)
+        self.assertEqual(build_context_state(self.codex(707_646, False), self.WINDOW, "gpt")["percent"], 273.9)
 
 
 class AttentionTests(unittest.TestCase):
@@ -140,9 +138,21 @@ class NeedsYouTests(unittest.TestCase):
         self.assertEqual(self.summary(None)["status"], "idle")
 
     def test_a_bot_count_drops_what_was_marked_done(self):
-        items = [{"id": "q1", "kind": "report"}, {"id": "q2", "kind": "report"}]
+        items = [{"id": "q1", "kind": "question"}, {"id": "q2", "kind": "question"}]
         self.assertEqual(self.summary(None, items)["needs_you"], 2)
         self.assertEqual(self.summary(None, items, done=["item:q1"])["needs_you"], 1)
+
+    def test_reports_are_not_needs_you_in_the_bots_status(self):
+        # 2026-11-17: the page's Needs you leaves reports out, so the bot's status and count must too.
+        import time
+        fresh = time.time()
+        items = [{"id": "r1", "kind": "report", "created_at": fresh}, {"id": "r2", "kind": "report", "created_at": fresh},
+                 {"id": "q1", "kind": "question", "created_at": fresh}]
+        got = self.summary(None, items)
+        self.assertEqual((got["needs_you"], got["unread_reports"]), (1, 2))
+        only = self.summary(None, items[:2])
+        self.assertEqual((only["needs_you"], only["unread_reports"], only["status"]), (0, 2, "idle"))
+        self.assertEqual(self.summary(None, items[:2], done=["item:r1"])["unread_reports"], 1)
 
 
 class SetupCardTests(unittest.TestCase):

@@ -1,16 +1,19 @@
 """Session CRUD — the sidebar list, create/rename/delete surface."""
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictInt
 from functools import wraps
 from typing import Literal, Optional
 
-from core import attachments, chat_references, workspace, model_catalog, model_endpoints, permissions
+from core import attachments, chat_references, workspace, model_endpoints
 from core.auth import auth_manager
 from core.middleware import require_admin, require_user
 from core.session_manager import session_manager
-from services import chat_service
+from services import chat_controls, chat_service
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+logger = logging.getLogger(__name__)
 
 
 def idle_session(fn):
@@ -33,6 +36,7 @@ def _require_owned(session_id: str, user: str) -> None:
 
 class CreateSessionRequest(BaseModel):
     title: str = "New Chat"
+    project_id: str | None = Field(default=None, min_length=1, max_length=128)
     # The folder a Kairos CLI terminal was started in, so `kairos -c` can
     # carry on the latest chat from that folder. Recorded, never used as a
     # workspace: it grants the chat no file access.
@@ -101,7 +105,10 @@ def _for_client(session: dict) -> dict:
     not the chat window, and can be large - a whole file read, say - so they
     stay on the server."""
     messages = [{k: v for k, v in m.items() if k != "tool_rounds"} for m in session.get("messages") or []]
-    return {**session, "messages": messages} if "messages" in session else session
+    result = {**session, "messages": messages} if "messages" in session else dict(session)
+    if "compactions" in result:
+        result["compactions"] = [{k: v for k, v in c.items() if k != "native"} for c in result["compactions"]]
+    return result
 
 
 @router.get("")
@@ -120,7 +127,15 @@ async def create_session(body: CreateSessionRequest, user: str = Depends(require
         import re
         if not os.path.isabs(launch_dir) or re.search(r"[\x00-\x1f]", launch_dir):
             raise HTTPException(400, "launch_dir must be an absolute folder path")
-    return session_manager.create_session(body.title, owner_user=user, launch_dir=launch_dir)
+    try:
+        return session_manager.create_session(
+            body.title, owner_user=user, launch_dir=launch_dir, project_id=body.project_id,
+            allow_workspace=body.project_id is not None and auth_manager.is_admin(user),
+        )
+    except KeyError as error:
+        raise HTTPException(404, "project not found") from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 @router.get("/{session_id}")
@@ -163,73 +178,17 @@ async def star_session(session_id: str, body: StarSessionRequest, user: str = De
 
 @router.post("/{session_id}/model")
 async def set_session_model(session_id: str, body: SetModelRequest, user: str = Depends(require_user)) -> dict:
-    """Select a provider and a session-local model variant."""
+    """Select a provider and a session-local model variant (services/chat_controls.py, shared with the same
+    change typed in plain words, 2026-11-30)."""
     _require_owned(session_id, user)
-    endpoint = model_endpoints.get_endpoint(body.model_endpoint_id) if body.model_endpoint_id else None
-    if body.model_endpoint_id and endpoint is None:
-        raise HTTPException(400, "model endpoint not found")
-    override = body.model_override
-    if override is not None:
-        if not endpoint or endpoint["kind"] not in ("claude_cli", "codex_cli", "antigravity_cli", "api"):
-            raise HTTPException(400, "Model versions are available only for CLI and API endpoints")
-        override = override.strip()
-        import re
-        if len(override) > 160 or (override and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]*", override)):
-            raise HTTPException(400, "Enter a valid model ID (160 characters maximum)")
-    # Reasoning effort (David's ask 2026-09-15). Validated server-side
-    # against what the provider actually advertises for the chosen model,
-    # because the CLI itself won't catch a bad one: `codex exec
-    # --strict-config` rejects unknown config keys but not unknown values,
-    # so an invalid effort would reach the provider and fail the turn with a
-    # far less useful message. The model being validated against is the one
-    # this call is setting, not the session's current one.
-    effort = body.effort
-    if effort is not None:
-        effort = effort.strip() or None
-    if effort is not None:
-        if not endpoint:
-            raise HTTPException(400, "Choose a model before setting a reasoning level")
-        resolved_model = (endpoint.get("model") if override is None else override) or None
-        # 2026-10-14: an attached bot chat inherits its bot's version when
-        # the session has no pin. Validate a new effort against that actual
-        # version, while ordinary sessions keep the connection rule above.
-        if override is None:
-            session = session_manager.get_session(session_id) or {}
-            if session.get("agent_id") and session.get("model_endpoint_id") == body.model_endpoint_id:
-                from services.agent_service import agent_service
-                agent = agent_service.get(session["agent_id"])
-                if agent and agent.get("endpoint_id") == body.model_endpoint_id and agent.get("model_override") is not None:
-                    resolved_model = agent["model_override"] or None
-        if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort):
-            raise HTTPException(400, "That reasoning level isn't supported by the selected model")
-    async with chat_service.session_operation(session_id):
-        await chat_service.close_session_brain(session_id)
-        previous = session_manager.get_session(session_id)
-        if endpoint and endpoint["kind"] == "codex_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:
-            # A resumed thread may retain its old explicit model. Re-enter
-            # through CLI defaults, with saved transcript replay, when the
-            # user explicitly resets to an unpinned model.
-            session_manager.set_codex_thread_id(session_id, None)
-        if endpoint and endpoint["kind"] == "antigravity_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:
-            session_manager.set_antigravity_conversation_id(session_id, None)
-        session_manager.set_model_endpoint(session_id, body.model_endpoint_id, override, effort)
-    return {"ok": True, "model_endpoint_id": body.model_endpoint_id, "model_override": override, "effort": effort}
+    return await chat_controls.set_model(session_id, body.model_endpoint_id, body.model_override, body.effort)
 
 
 @router.post("/{session_id}/permission-mode")
 @idle_session
 async def set_session_permission_mode(session_id: str, body: SetPermissionModeRequest,
                                       user: str = Depends(require_user)) -> dict:
-    if body.mode == "auto" and not auth_manager.is_admin(user):
-        raise HTTPException(403, "Auto mode is available only to admins")
-    session = session_manager.get_session(session_id)
-    if session is None:
-        raise HTTPException(404, "session not found")
-    if session.get("permission_mode", "base") != body.mode:
-        await chat_service.close_session_brain(session_id)
-        session_manager.set_permission_mode(session_id, body.mode)
-        permissions.record_mode_change(session_id, body.mode, user)
-    return {"mode": body.mode}
+    return await chat_controls.apply_permission_mode(session_id, body.mode, user)
 
 
 @router.post("/{session_id}/fallback")
@@ -281,6 +240,19 @@ async def retry_with_model(session_id: str, body: FallbackRequest, user: str = D
     return {"ok": True, "model_endpoint_id": endpoint["id"]}
 
 
+def _display_context(session, endpoint):
+    from core import compaction_limits
+
+    state = session.get("context_state")
+    if not state or endpoint.get("kind") != "codex_cli" or compaction_limits.override() is None:
+        return state
+    limit = compaction_limits.codex_threshold(state.get("model"), state.get("capacity_tokens"))
+    if limit is None:
+        return state
+    return {**state, "capacity_tokens": limit, "percent": round(state["used_tokens"] / limit * 100, 1),
+            "capacity_source": "codex_compact_limit", "estimated_capacity": False}
+
+
 @router.get("/{session_id}/context")
 async def get_session_context(session_id: str, user: str = Depends(require_user)) -> dict:
     """This chat's current context occupancy (David's ask 2026-09-15), for
@@ -295,10 +267,18 @@ async def get_session_context(session_id: str, user: str = Depends(require_user)
     """
     from services.chat_live import require_session
     session = require_session(session_id, user)
-    state = session.get("context_state")
+    endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
+    state = _display_context(session, endpoint)
     if not state:
         return {"available": False}
-    return {"available": True, **state}
+    return {"available": True, **state, **_compaction(endpoint, state)}
+
+
+def _compaction(endpoint, state):
+    """When this chat compacts itself (core/session_usage.py compaction_point), and which kind of model it runs on."""
+    from core import session_usage, settings
+    return {"kind": endpoint.get("kind"),
+            **session_usage.compaction_point(endpoint.get("kind"), state, auto_compact=bool(settings.get_setting("auto_compact")))}
 
 
 @router.get("/{session_id}/usage")
@@ -309,7 +289,7 @@ async def get_session_usage(session_id: str, user: str = Depends(require_user)) 
     from services.chat_live import require_session
     session = require_session(session_id, user)
     endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
-    context = session.get("context_state") or None
+    context = _display_context(session, endpoint)
     model = {"model": session.get("model_override") or endpoint.get("model") or (context or {}).get("model"),
              "provider": endpoint.get("name"), "kind": endpoint.get("kind"),
              "context_window": (context or {}).get("capacity_tokens"),
@@ -464,14 +444,81 @@ async def append_message(session_id: str, body: AppendMessageRequest, user: str 
     return {"ok": True}
 
 
+def _outputs(session_id: str, user: str) -> Optional[dict]:
+    """How many designs and makes this chat has, counted as GET /api/designs?chat= and GET /api/makes?chat= list them
+    (same visibility), so the chat toolbar's Designs and Makes buttons cost no requests of their own on a chat switch
+    (g2's switch budget). None when either cannot be counted: the page then reads the lists itself."""
+    try:
+        from core import chat_makes, design_store
+        admin = auth_manager.is_admin(user)
+        designs = sum(1 for d in design_store.list_designs()
+                      if design_store.visible_to(d, user, admin) and session_id in (d.get("chat_ids") or []))
+        makes = sum(1 for d in chat_makes.for_session(session_id) if d.get("owner") == user or admin)
+        return {"designs": designs, "makes": makes}
+    except Exception:
+        logger.exception("could not count the designs and makes of chat %s", session_id)
+        return None
+
+
+@router.get("/{session_id}/family")
+async def session_family(session_id: str, user: str = Depends(require_user)) -> dict:
+    """The Session Rail (services/chat_family.py): this chat's parent, itself and the chats below it, with status."""
+    _require_owned(session_id, user)
+    from services import chat_family, chat_workspace
+    try:
+        # `workspace` says whether this chat has a reason to offer its workspace, and `outputs` how many designs and
+        # makes it has (no extra requests for the page).
+        return {**chat_family.family(session_id), "workspace": chat_workspace.reason(session_manager.get_session(session_id)),
+                "outputs": _outputs(session_id, user)}
+    except KeyError:
+        raise HTTPException(status_code=404, detail="session not found")
+
+
+@router.get("/{session_id}/rail")
+async def session_rail(session_id: str, user: str = Depends(require_user)) -> dict:
+    """The Session Rail's Environment and Connectors (services/chat_rail.py): where this chat runs, its folder, branch,
+    project, model and permission, and the connectors it can use. Owner only."""
+    from services import chat_rail
+    from services.chat_live import require_session
+    from services import chat_workspace
+    session = require_session(session_id, user)
+    # The Context section: the chat's own reading, as GET /context gives it (None until a turn has reported one).
+    endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
+    state = _display_context(session, endpoint) or {}
+    # With its parts (local and API chats), or what Claude Code reports and what Kairos sends (Claude Code and Codex), the room kept for compaction and what is left until it (R2).
+    context = ({**{key: state.get(key) for key in ("used_tokens", "capacity_tokens", "percent", "parts", "engine_parts", "engine_total_tokens", "kairos_parts", "measurement", "estimated_occupancy", "estimated_capacity")},
+                **_compaction(endpoint, state)}
+               if isinstance(state.get("used_tokens"), (int, float)) else None)
+    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context,
+            "outputs": _outputs(session_id, user)}
+
+
 @router.delete("/{session_id}")
 @idle_session
-async def delete_session(session_id: str, user: str = Depends(require_user)) -> dict:
-    from core import computer
-    await computer.stop(f"chat:{session_id}")
-    await chat_service.close_session_brain(session_id)
-    session_manager.delete_session(session_id)
-    # A folder allowed "once" from the notch ends with its chat.
-    from core import notch_folders
-    notch_folders.forget_session(session_id)
-    return {"ok": True}
+async def delete_session(session_id: str, children: Optional[Literal["keep", "delete"]] = None,
+                         user: str = Depends(require_user)) -> dict:
+    """Deleting a chat moves it to Recently deleted for 30 days (core/chat_trash.py); it can be restored there, and
+    "Delete forever" there removes it at once. A chat that started other chats asks first what happens to them
+    (`children`: keep them as top-level chats, or delete them with it); only its owner may delete it."""
+    from core import chat_trash
+    from services import chat_family
+    header = chat_family.store.get_session_header(session_id)
+    if header is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    # Whoever may restore or delete it forever from Recently deleted may put it there (the owner, an admin by
+    # chat_trash._may: whoever may open it; a forge chat is an admin's): otherwise it could not be got back.
+    if not chat_trash.may(header[0], user):
+        raise HTTPException(status_code=403, detail="Only the owner of this chat can delete it.")
+    below = chat_family.descendants(session_id)
+    if below:
+        if children is None:
+            raise HTTPException(status_code=409, detail={"message": "This chat started other chats. Keep them, or delete them with it?",
+                                                          "children": len(chat_family.store.children_of(session_id)),
+                                                          "below": len(below)})
+    try:
+        moved = await chat_trash.trash(session_id, user, children)
+    except chat_family.Refused as problem:
+        raise HTTPException(status_code=409, detail=str(problem))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"ok": True, "trashed": moved["trashed"], "removed": moved.get("removed", []), "retention_days": moved["retention_days"]}

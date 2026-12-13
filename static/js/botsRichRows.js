@@ -16,10 +16,11 @@ const registry = new Map([
   ['data_result', renderDataResultRow],
 ]);
 // Kinds drawn by another unit's module: the file, and the export that draws the row.
+// [file, render names, loader]: the loader names its file literally so the website demo's bundle includes it (2026-11-25).
 const LAZY = {
-  voice_note: ['./botsVoiceNote.js', ['renderVoiceNoteRow', 'renderRichRow', 'default']],
-  help: ['./botsHelpCard.js', ['renderHelpRow', 'renderRichRow', 'default']],
-  quota_switch: ['./botsQuotaCard.js', ['renderQuotaRow', 'renderRichRow', 'default']],
+  voice_note: ['./botsVoiceNote.js', ['renderVoiceNoteRow', 'renderRichRow', 'default'], () => import('./botsVoiceNote.js')],
+  help: ['./botsHelpCard.js', ['renderHelpRow', 'renderRichRow', 'default'], () => import('./botsHelpCard.js')],
+  quota_switch: ['./botsQuotaCard.js', ['renderQuotaRow', 'renderRichRow', 'default'], () => import('./botsQuotaCard.js')],
 };
 
 export const RICH_KINDS = ['widget', 'app', 'data_result', ...Object.keys(LAZY)];
@@ -48,7 +49,7 @@ export function renderRichRow(message, ctx = {}) {
   const lazy = LAZY[kind];
   if (!lazy) return null;
   const slot = wrap(kind, h('p', { class: 'bots-rich-note', role: 'status', text: 'Loading' }));
-  import(/* @vite-ignore */ lazy[0]).then(mod => {
+  lazy[2]().then(mod => {
     const render = lazy[1].map(name => mod?.[name]).find(fn => typeof fn === 'function');
     if (!render) throw new Error(`${lazy[0]} has no ${lazy[1][0]}`);
     registry.set(kind, render);

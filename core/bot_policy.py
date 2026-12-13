@@ -66,6 +66,34 @@ MODE_BLURB = {
 }
 SCOPES = ("bot", "thread", "all_threads")
 
+
+def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", access: str = "normal") -> dict:
+    """What an approval level lets a bot do without asking, for the sentence in its prompt. The table
+    authorize_operation applies, written down once for words: reads always; drafts at Edits, Auto and Full; Kairos's
+    own data and the bot's own folders at Edits and Full; commands, outside edits and deletions at Full only; sends at
+    Full, else within the allowance when the person allows one, else asking; and Auto's reviewer only while someone is
+    there for it (a routine, card or goal has nobody, so every step but a read or a draft asks). Reaching the person
+    themselves goes ahead below Full. `reviewer`: Auto decides each other step by judgement, so no promise is made.
+    scripts/test_bots_background_context.py checks every cell against authorize_operation."""
+    full = mode == "full"
+    own = mode in ("edits", "full")
+    if access == "read-and-draft":
+        # A read-and-draft routine reads and drafts, whatever its level; Full does not lift that.
+        return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": False,
+                "outside_edit": False, "command": False, "destructive": False, "send": "no", "reach_person": False,
+                "command_rules": False, "outside_content_asks": True, "phone_asks": True, "reviewer": False,
+                "read_and_draft": True}
+    return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": own,
+            "outside_edit": full, "command": full, "destructive": full,
+            "send": "go" if full else ("allowance" if outbound == "allow" else "ask"),
+            "reach_person": True,
+            # An exact command the person approved goes ahead below Full, unattended too.
+            "command_rules": not full,
+            # After outside content, the explicit-review steps (a send, a post, a hand-off ...) ask at every level,
+            # before any allowance is looked at. Phoning someone asks on every call.
+            "outside_content_asks": True, "phone_asks": True,
+            "reviewer": mode == "auto" and not unattended, "read_and_draft": False}
+
 STATE_FILE: Optional[str] = None  # a test can point it at its own file
 DECISIONS_DIR: Optional[str] = None  # a test can point it at its own folder
 
@@ -414,7 +442,7 @@ def codex_transport_ready() -> bool:
         return False
 
 
-def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
+def provider_support(provider: Optional[str], mode: str, bot_id: Optional[str] = None) -> tuple[bool, str]:
     """Can this provider hold this level? A provider whose own tools cannot ask first is limited to Full
     (design 5.1). Never silently run a stricter level as Full."""
     if provider is None:
@@ -424,6 +452,9 @@ def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
             return False, "Custom is for Codex. This bot's AI runs at Ask, Edits, Auto or Full."
         return True, ""
     if provider == "codex":
+        from core.bot_codex_transport import uses_tool_broker
+        if uses_tool_broker(bot_id, provider):
+            return True, ""
         if mode == "full" or codex_transport_ready():
             return True, ""
         return False, ("Codex cannot ask before it runs commands or edits files yet, so it can only run at Full. "
@@ -485,7 +516,7 @@ def effective_policy(bot_id: str, thread_id: Optional[str] = None, provider: Opt
             mode, reason = "ask", reason or capped
     supported = True
     if provider:
-        supported, why = provider_support(provider, mode)
+        supported, why = provider_support(provider, mode, bot_id)
         if not supported and mode == "custom" and provider in ("claude", "openai"):
             mode, reason = "ask", why
         elif not supported:
@@ -505,7 +536,8 @@ def provider_refusal(bot_id: Optional[str], session_id: Optional[str], provider:
         return (f"This bot is set to {LABELS.get(policy.mode, policy.mode)}, and {label} cannot ask before it runs "
                 "commands or edits files. Pick another connected AI for this bot, or set its approval to Full.")
     run = run_context(bot_id)
-    if run and run.get("access") == "read-and-draft":
+    from core.bot_codex_transport import uses_tool_broker
+    if run and run.get("access") == "read-and-draft" and not uses_tool_broker(bot_id, provider):
         return (f"This routine can only read and draft, and {label} cannot be held to that. "
                 "Pick another connected AI for the bot.")
     return None
@@ -550,18 +582,23 @@ PERSON_ASK_TOOLS = frozenset({"agent_ask"})
 # Every post still waits for the person's OK in Studio (the locked rule): content_studio_submit_post only queues it.
 CONTENT_STUDIO_INTERNAL_TOOLS = frozenset({
     "content_studio_add_topic", "content_studio_pick_topic", "content_studio_save_script", "content_studio_save_shot_plan",
-    "content_studio_submit_plan", "content_studio_check_post", "content_studio_record_render", "content_studio_submit_post",
+    "content_studio_submit_plan", "content_studio_approve_plan", "content_studio_check_post", "content_studio_record_render", "content_studio_submit_post",
     "content_studio_mark_posted", "content_studio_propose_niche", "content_studio_save_format", "content_studio_propose_port",
     "content_studio_check_port", "content_studio_decide_port", "content_studio_run_review", "content_studio_confirm_decision",
     "content_studio_reject_decision", "content_studio_watch", "content_studio_send_report", "content_studio_record_warning",
     "content_studio_record_metrics", "content_studio_propose_style_pack",
     # Refuses unless the person switched hands-off posting on (services/content_studio/handsoff.py).
     "content_studio_approve_post"})
+STUDIO_VIDEO_TOOLS = frozenset({"video_create", "video_edit", "video_narrate", "video_render"})
 # Posting through the person's connected app: asks, except for the team's Publisher while hands-off posting is on.
 HANDS_OFF_PUBLISH_TOOLS = frozenset({"content_studio_publish_youtube", "content_studio_publish_instagram"})
 CONTENT_STUDIO_ASKS = frozenset({"content_studio_prepare_post", "content_studio_publish_youtube",
                                  "content_studio_publish_instagram", "content_studio_read_analytics",
-                                 "content_studio_style_pack_sample"})
+                                 "content_studio_style_pack_sample",
+                                 "style_sample",  # the any-chat alias renders the same sample (review finding, 2026-11-14)
+                                 "style_reference"})  # reads a video file from disk and runs FFmpeg on it (Reference Video Styles)
+# Tools that read one of the person's files from disk (an attachment or a path) and are judged by that file.
+PERSON_FILE_READ_TOOLS = frozenset({"style_reference"})
 # Handing work to a teammate. Inside one team these go ahead; a bot outside the team, or a person, still asks.
 TEAM_HANDOFF_TOOLS = frozenset({"coordinate_bots", "agent_assign", "agent_answer_assignment"})
 DESTRUCTIVE_TOKENS = frozenset("delete remove drop destroy purge wipe erase revoke trash kill uninstall reset clear "
@@ -619,6 +656,24 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
         return build(EXECUTE, "shell", destructive=_is_destructive_command(command or ""))
     if name in FILE_EDIT_TOOLS:
         return build(EDIT, "file")
+    if name in PERSON_FILE_READ_TOOLS:
+        # Reading one of the person's files (security review, 2026-11-14): judged like a file edit by its real target, so
+        # at Edits it goes ahead only inside the bot's own folders and otherwise asks; never an internal change.
+        # The path is read exactly as core/style_reference.resolve_source reads it (one shared normaliser): a path it
+        # would not accept has no target here, so it asks.
+        from core import style_reference
+        attachment, raw = args.get("attachment"), args.get("path")
+        target = None
+        if raw is not None:
+            clean = style_reference.clean_path(raw)
+            target = os.path.realpath(clean) if clean and os.path.isabs(clean) else clean
+        elif isinstance(attachment, str) and re.fullmatch(r"[a-f0-9]{12}", attachment):
+            try:
+                from core import attachments
+                target = os.path.join(attachments.staging_dir(), attachment)
+            except Exception:
+                target = None
+        return Operation(EDIT, "file", name, label, command, target or "", None)   # never a model-given cwd: the same base resolve_source uses
     if name.startswith(catalog.PROXY_PREFIX):
         words = catalog.tokens(name[len(catalog.PROXY_PREFIX):])
         return _by_words(build, words, catalog.classify_name(name[len(catalog.PROXY_PREFIX):]), "external")
@@ -1048,6 +1103,25 @@ def team_internal(bot_id: str, tool: str, mcp, op=None, args: Optional[dict] = N
     """Why this call is the bot's team's own record keeping (a reason to log), or None."""
     if mcp is not None or not isinstance(tool, str):
         return None
+    if tool in STUDIO_VIDEO_TOOLS:
+        from services.content_studio import StudioError, db_path, studio, team as studio_team
+        if not os.path.isfile(db_path()) or studio_team.role_of(studio, bot_id) != "editor" or studio.settings()["team_paused"]:
+            return None
+        supplied = args or {}
+        try:
+            if tool == "video_create":
+                post_id = supplied.get("content_post_id")
+                post = studio.get_post(post_id) if type(post_id) is int else None
+            else:
+                video_id = supplied.get("video_id")
+                post = studio.draft_for_video(video_id) if isinstance(video_id, str) else None
+            if post and post["state"] == "drafted":
+                channel = studio.get_channel(post["channel_id"])
+                if channel["status"] == "live" and not channel["paused"]:
+                    return "The Content Studio Editor is building a video for a live draft. It is logged."
+        except StudioError:
+            pass
+        return None
     if tool in CONTENT_STUDIO_INTERNAL_TOOLS:
         try:
             from services.content_studio import studio, team as studio_team
@@ -1180,6 +1254,10 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
 
     if policy.source == "missing":
         return done("deny", policy.reason, "missing")
+    if op.tool == "agent_ask" and (run or route):
+        from services.content_studio import team as studio_team
+        if studio_team.without_prompts(bot_id, True):
+            return done("deny", studio_team.DEFER_WITHOUT_PROMPT, "studio-unattended")
     # 2. A read-and-draft run reads and drafts, whatever its level; Full does not lift that.
     if run and run.get("access") == "read-and-draft" and op.kind not in (READ, DRAFT):
         verb = {OUTBOUND: "send", EDIT: "change things", EXECUTE: "run things", DESTRUCTIVE: "delete things"}.get(
@@ -1594,8 +1672,9 @@ def decisions_csv(rows: list[dict]) -> str:
 # -- changing the level ------------------------------------------------------------------------
 
 def _threads_of(bot_id: str) -> list[str]:
-    from core.session_manager import session_manager
-    return [h["id"] for h in session_manager.list_sessions(agent_id=bot_id)]
+    from core import session_manager_store as sstore
+    # Chats in Recently deleted too: a level reset must reach a conversation that is restored later.
+    return sstore.agent_session_ids(bot_id)
 
 
 def _owned_thread(bot_id: str, thread_id: str, user: Optional[str]) -> dict:
@@ -1625,16 +1704,24 @@ def view(bot_id: str, thread_id: Optional[str] = None, user: Optional[str] = Non
     policy = effective_policy(bot_id, thread_id, provider)
     levels = []
     for mode in MODES:
-        ok, why = provider_support(provider, mode)
+        ok, why = provider_support(provider, mode, bot_id)
         levels.append({"mode": mode, "label": LABELS[mode], "blurb": MODE_BLURB[mode], "available": ok,
                        "reason": why or None})
     return {**policy.public(), "levels": levels, "provider": provider, "stored_bot": agent.get("approval_mode"),
             "commands": len(list_command_rules(bot_id)), "state_corrupt": state_corrupt()}
 
 
-def _set_thread_mode(thread_id: str, mode: Optional[str]) -> None:
-    from core.session_manager import session_manager
-    session_manager.set_thread(thread_id, approval_mode=mode)
+def _set_thread_mode(thread_id: str, mode: Optional[str], include_trashed: bool = False) -> None:
+    """Only a reset (all_threads) reaches a thread in Recently deleted, so a restored one keeps no override; a raise
+    to a trashed thread fails (commit_elevation then revokes it)."""
+    from core import session_manager_store as sstore
+
+    def apply(doc):
+        thread = dict(doc.get("thread") or {})
+        thread["approval_mode"] = mode
+        doc["thread"] = thread
+    if sstore.update_document(thread_id, apply, include_trashed=include_trashed) is None:
+        raise KeyError(f"no such session: {thread_id}")
 
 
 def _set_bot_mode(bot_id: str, mode: str) -> None:
@@ -1719,7 +1806,7 @@ def change_mode(bot_id: str, mode: Optional[str], *, scope: str = "bot", thread_
         _set_bot_mode(bot_id, mode)
         if scope == "all_threads":
             for each in threads:
-                _set_thread_mode(each, None)
+                _set_thread_mode(each, None, include_trashed=True)
     with _mutate() as data:
         data["revisions"][bot_id] = int(data["revisions"].get(bot_id, 0)) + 1
         if scope == "thread":
@@ -1770,7 +1857,7 @@ def prepare_elevation(bot_id: str, mode: str, *, scope: str = "bot", thread_id: 
     if not is_elevation(before.mode if scope == "thread" else before.bot_mode, mode):
         raise PolicyError(f"This is not higher than {LABELS[before.mode]}. Use the ordinary change.")
     provider = provider_for(bot_id, _session(thread_id) if thread_id else None)
-    ok, why = provider_support(provider, mode)
+    ok, why = provider_support(provider, mode, bot_id)
     if not ok:
         raise PolicyError(why)
     request_id = uuid.uuid4().hex

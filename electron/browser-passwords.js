@@ -270,9 +270,9 @@ function createPasswords({ backend, send = () => {}, log = console }) {
     let known = null;
     try { known = await backend("known", { url: capture.origin, username: capture.username, password: capture.password }); }
     catch (err) { return quiet("known")(err); }
-    if (!known || known.saved || known.never) return;
+    if (pages.get(tabId) !== state || !known || known.saved || known.never) return;
     const offerId = nextOffer++;
-    offers.set(offerId, { tabId, ...capture, expires: Date.now() + OFFER_MS });
+    offers.set(offerId, { tabId, ...capture, update: !!known.update, expires: Date.now() + OFFER_MS });
     setTimeout(() => offers.delete(offerId), OFFER_MS).unref?.();
     matchCache.delete(capture.origin);
     send("browse:password-offer", { offerId, tabId, origin: capture.origin, username: capture.username, update: !!known.update });
@@ -287,8 +287,8 @@ function createPasswords({ backend, send = () => {}, log = console }) {
       const logins = (saved && Array.isArray(saved.logins) ? saved.logins : []).slice(0, 20).map((l) => ({ id: String(l.id), username: String(l.username || "") }));
       const generate = found.kind === "password" && !!found.newPassword;
       if (logins.length || generate) {
-        state.suggestion = { origin, kind: found.kind };
-        send("browse:password-suggest", { tabId, origin, kind: found.kind, logins, generate });
+        state.suggestion = { tabId, origin, kind: found.kind, logins, generate };
+        send("browse:password-suggest", state.suggestion);
       }
       // A username-first sign-in shows its password field next.
       if (found.kind === "username") watchPresence(tabId, state, gen, origin, "password");
@@ -336,7 +336,18 @@ function createPasswords({ backend, send = () => {}, log = console }) {
     pages.clear(); offers.clear(); matchCache.clear();
   }
 
-  return { attach, fill, useGenerated, answer, close, forget, _offers: offers, _pages: pages };
+  function resend(tabId) {
+    const suggestion = pages.get(tabId)?.suggestion;
+    if (suggestion) send("browse:password-suggest", suggestion);
+    for (const [offerId, offer] of offers) {
+      if (offer.tabId === tabId && offer.expires >= Date.now()) {
+        const { origin, username, update } = offer;
+        send("browse:password-offer", { offerId, tabId, origin, username, update });
+      }
+    }
+  }
+
+  return { attach, fill, useGenerated, answer, close, forget, resend, tabOfOffer: (id) => offers.get(id)?.tabId, _offers: offers, _pages: pages };
 }
 
 // Import another browser's exported CSV (Chrome, Edge, Opera, Firefox and

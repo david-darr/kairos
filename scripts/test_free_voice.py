@@ -5,11 +5,12 @@ import asyncio
 import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-_DATA = tempfile.TemporaryDirectory(prefix="kairos-free-voice-", ignore_cleanup_errors=True)
+from test_data_support import TestDataDirectory
+
+_DATA = TestDataDirectory("kairos-free-voice-")
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

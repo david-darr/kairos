@@ -45,22 +45,25 @@ async function run(ctx) {
   const menuShown = async () => { await frames(); await waitFor("!document.querySelector('.ms-menu-btn').hidden && !!document.querySelector('.ms-menu-btn').getClientRects().length"); };
   const menuGone = async () => { await frames(); await waitFor("document.querySelector('.ms-menu-btn').hidden"); };
   const noAvatar = () => js("!document.getElementById('mobile-menu-btn') && !document.querySelector('.ms-avatar, .menu-stroke, .ms-tabbar')");
-  const checkChrome = async (tab, current = 'more', menu = true) => {
+  const checkChrome = async (tab, current = 'more', menu = true, frosted = true) => {
     ok(await noAvatar(), tab + ' has no avatar, hamburger or tab bar');
     if (menu) await menuShown(); else await menuGone();
     eq(await navCurrent(), current, tab + ' marks ' + current + ' in the sidebar');
     ok(await js("document.getElementById('view-content').getBoundingClientRect().left === 0"), tab + ' page keeps the full width');
-    const frost = await js("(() => { const n = document.querySelector('.ms-global-frost'); const i = n.querySelector('i'); const s = getComputedStyle(i); return { top: n.getBoundingClientRect().top, bg: s.backgroundColor, blur: parseFloat((s.backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), mask: s.maskImage.includes('linear-gradient'), shown: getComputedStyle(n).visibility !== 'hidden' }; })()");
-    ok(frost.top === 0 && frost.shown && frost.mask && frost.blur <= 8 && /rgba\(0, 0, 0, 0\)|transparent/.test(frost.bg), tab + ' frost starts at y=0 as a light, masked, untinted blur: ' + JSON.stringify(frost));
-    // 2026-10-21 (David, on device): the frost covers only the status bar area (safe area + a short fade), and the older tinted strip is gone.
-    const band = await js("(() => { const n = document.querySelector('.ms-global-frost'); const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:var(--mobile-safe-top, env(safe-area-inset-top, 0px))'; document.body.append(probe); const safe = probe.getBoundingClientRect().height; probe.remove(); return { height: n.getBoundingClientRect().height, safe, blur: parseFloat((getComputedStyle(n.querySelector('i')).backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), strip: getComputedStyle(document.documentElement, '::after').display }; })()");
-    ok(band.height <= band.safe + 0.5 && band.blur <= 1 && band.strip === 'none', tab + ' frost ends at the bottom of the status bar area, light, with no tinted strip: ' + JSON.stringify(band));
+    // Home on a phone is the Chats launch page (2026-11-17), which hides the global frost and draws its own (mobile-shell checks).
+    if (frosted) {
+      const frost = await js("(() => { const n = document.querySelector('.ms-global-frost'); const i = n.querySelector('i'); const s = getComputedStyle(i); return { top: n.getBoundingClientRect().top, bg: s.backgroundColor, blur: parseFloat((s.backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), mask: s.maskImage.includes('linear-gradient'), shown: getComputedStyle(n).visibility !== 'hidden' }; })()");
+      ok(frost.top === 0 && frost.shown && frost.mask && frost.blur <= 8 && /rgba\(0, 0, 0, 0\)|transparent/.test(frost.bg), tab + ' frost starts at y=0 as a light, masked, untinted blur: ' + JSON.stringify(frost));
+      // 2026-10-21 (David, on device): the frost covers only the status bar area (safe area + a short fade), and the older tinted strip is gone.
+      const band = await js("(() => { const n = document.querySelector('.ms-global-frost'); const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:var(--mobile-safe-top, env(safe-area-inset-top, 0px))'; document.body.append(probe); const safe = probe.getBoundingClientRect().height; probe.remove(); return { height: n.getBoundingClientRect().height, safe, blur: parseFloat((getComputedStyle(n.querySelector('i')).backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), strip: getComputedStyle(document.documentElement, '::after').display }; })()");
+      ok(band.height <= band.safe + 0.5 && band.blur <= 1 && band.strip === 'none', tab + ' frost ends at the bottom of the status bar area, light, with no tinted strip: ' + JSON.stringify(band));
+    }
     // The menu button covers nothing in the page header.
     if (menu) ok(await js("(() => { const a = document.querySelector('.ms-menu-btn').getBoundingClientRect(); return [...document.querySelectorAll('#view-content > header, #view-content .view-header, #view-content .settings-titlebar, #view-content .bots-home')].flatMap(h => [...h.querySelectorAll('h1, h2, h3, button, input')]).filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').every(n => { const r = n.getBoundingClientRect(); return r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom; }); })()"), tab + ' header controls sit clear of the menu button');
   };
   // Agents became the Bots mode (2026-10-29): its roster is the sidebar's Bots row.
   for (const [tab, current] of [['home', 'home'], ['tool-store', 'more'], ['school', 'more'], ['botsHome', 'bots']]) {
-    await navigate(tab); await delay(500); await checkChrome(tab, current);
+    await navigate(tab); await delay(500); await checkChrome(tab, current, true, tab !== 'home');
   }
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
   const centeredComposer = async (selector, expanded = false) => {
@@ -287,12 +290,12 @@ async function run(ctx) {
 
   // ---- D. Library: documents, vault, drive, editor -----------------------------------------
   const libTab = text => {
-    const section = { Vault: 'vault', Files: 'documents', Designs: 'designs', 'Google Drive': 'google' }[text];
+    const section = { Vault: 'vault', Files: 'documents', Makes: 'makes', 'Google Drive': 'google' }[text];
     assert.ok(section, 'Known Library section: ' + text);
     return js(`document.querySelector('[data-library-section="${section}"]').click()`);
   };
   await navigate('library', { section: 'all' });
-  await waitFor("!!document.querySelector('.library-overview-search') && document.querySelectorAll('.library-phone-sections button').length === 5");
+  await waitFor("!!document.querySelector('.library-overview-search') && document.querySelectorAll('.library-phone-sections button').length === 6");
   ok(await js("!!document.querySelector('.library-recent-list')"), 'Library opens the board layout: searchable All overview');
   await shot('library-all');
   await libTab('Files');
@@ -468,7 +471,7 @@ async function run(ctx) {
   await js("window.__search = document.querySelector('.ms-page-search input'); window.__search.value = 'keep me'");
   for (let i = 0; i < 3; i++) {
     await resize(1440, 900);
-    ok(await js("document.querySelectorAll('.ms-dock').length === 0 && document.querySelector('.library-view .card-row').contains(window.__search)"), 'Desktop puts the search back in its toolbar (cycle ' + i + ')');
+    ok(await js("document.querySelectorAll('.ms-dock').length === 0 && document.querySelector('.library-view .library-document-toolbar').contains(window.__search)"), 'Desktop puts the search back in its toolbar (cycle ' + i + ')');
     await resize(390, 844);
     ok(await js("document.querySelectorAll('.ms-page-search').length === 1 && document.querySelector('.ms-page-search').contains(window.__search) && window.__search.value === 'keep me'"), 'Phone moves the same search node under the title with its text (cycle ' + i + ')');
   }
@@ -545,8 +548,8 @@ async function run(ctx) {
   ok(nav && nav.t < 130 && nav.h >= 844 - 130, 'The section list fills the screen instead of taking half: ' + JSON.stringify(nav));
   eq(await js("document.getElementById('settings-content').getClientRects().length === 0 || document.getElementById('settings-content').getBoundingClientRect().height === 0"), true, 'No page content shares the screen with the list');
   const ids = await sectionIds();
-  eq(await js("[...document.querySelectorAll('.settings-nav-group')].map(n => n.textContent)"), ['General', 'Models', 'Connections', 'Agents', 'Bots', 'Your data', 'Access', 'Advanced'], 'Settings follows the group order');
-  eq(await js("[...document.querySelectorAll('.settings-nav-item')].slice(0, 3).map(n => n.dataset.section)"), ['appearance', 'layout', 'notifications'], 'General starts with appearance, layout and notifications');
+  eq(await js("[...document.querySelectorAll('.settings-nav-group')].map(n => n.textContent)"), ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data', 'Access', 'Administration'], 'Settings follows the phone app\'s group order');
+  eq(await js("[...document.querySelectorAll('.settings-nav-item')].slice(0, 4).map(n => n.dataset.section)"), ['account', 'appearance', 'layout', 'notifications'], 'Your account first, then General starting with appearance, layout and notifications');
   ok(await js("document.querySelector('[data-section=appearance] .settings-nav-value').textContent.length > 0"), 'Appearance shows its saved theme value');
 
   ok(ids.length >= 10, 'The list holds every section: ' + ids.length);
@@ -592,7 +595,7 @@ async function run(ctx) {
   // The Bots pages (bot-*) read /api/bots/*, which the Bots fixture lanes answer only while botsLive is on.
   const botsLiveBefore = ctx.demoState.botsLive;
   for (const id of ids) {
-    ctx.demoState.botsLive = (id === 'bots' || id.startsWith('bot-')) ? true : botsLiveBefore;
+    ctx.demoState.botsLive = (id === 'bots' || id === 'connections' || id.startsWith('bot-')) ? true : botsLiveBefore;  // Connections is one page with the bots' connections since 2026-11-17
     await js(`document.querySelector('.settings-nav-item[data-section="${id}"]').click()`);
     await waitFor("document.querySelector('.settings-mobile-page').dataset.mobileView === 'page'");
     await delay(450);
@@ -689,14 +692,9 @@ async function run(ctx) {
       const tops = [...v.querySelectorAll('*')].filter(n => n.getClientRects().length && !title?.contains(n) && !n.closest('.settings-titlebar, .ms-header, .ms-background, .hm-heading') && !headerButtons.some(b => b.contains(n)) && getComputedStyle(n).position !== 'fixed' && getComputedStyle(n).visibility !== 'hidden' && n.getBoundingClientRect().height > 0 && (!n.children.length || n.matches('button, input, textarea, select, img, canvas, .tool-store-top, .dashboard-hero')))
         .map(n => ({ t: n.getBoundingClientRect().top, n: (n.className || n.tagName) + ' ' + n.textContent.trim().slice(0, 16) }));
       const first = tops.sort((a, b) => a.t - b.t)[0];
-      const greeting = document.querySelector('#view-content .hm-heading');
-      return { row, greeting: greeting && box(greeting), title: title && box(forgeTitle ? title.parentElement : title), indent: !forgeTitle && !!title?.classList.contains('ms-menu-indent'), text: title && title.textContent.trim(), first, width: innerWidth, buttons, align: style?.textAlign, italic: style?.fontStyle, family: style?.fontFamily };
+      return { row, title: title && box(forgeTitle ? title.parentElement : title), indent: !forgeTitle && !!title?.classList.contains('ms-menu-indent'), text: title && title.textContent.trim(), first, width: innerWidth, buttons, align: style?.textAlign, italic: style?.fontStyle, family: style?.fontFamily };
     })()`);
-    // Home's independently redesigned hero has no shell title; keep checking
-    // its first-content clearance without treating a section heading as one.
-    if (!label.endsWith(': home')) ok(r.title && r.text, `${label}: the page title is present`);
-    // 2026-11-03 (David): Home's greeting starts in the top row, where the other tabs' titles sit.
-    else ok(r.greeting && r.greeting.t >= r.row.t - 1 && r.greeting.t <= r.row.t + 16, `${label}: the greeting starts on the top row: ${JSON.stringify({ greeting: r.greeting, row: r.row })}`);
+    ok(r.title && r.text, `${label}: the page title is present`);
     if (r.title) {
       ok(Math.abs((r.title.t + r.title.b) / 2 - (r.row.t + r.row.b) / 2) <= 1 && Math.abs(r.title.l - (r.row.l + (r.indent ? 52 : 0))) <= 1 && r.title.r <= r.row.r + 1 && r.align === 'left' && r.italic === 'italic' && /serif/i.test(r.family),
         `${label}: the serif italic title leads the top row on the left (beside the menu button on a top-level page): ${JSON.stringify(r)}`);
@@ -766,8 +764,9 @@ async function run(ctx) {
     await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'forge-changes');
     await js("document.querySelector('dialog.ms-sheet[open] .ms-sheet-header button').click()"); await waitFor("!document.querySelector('dialog.ms-sheet[open]')");
     if (!nudge) continue;
-    // Titles and first content on every tab, Settings and one of its pages included.
-    for (const tab of ['home', 'notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
+    // Titles and first content on every tab, Settings and one of its pages included. Home is the launch page on a phone
+    // (2026-11-17: no greeting, no hero), and its header is checked above by chat-header-checks.
+    for (const tab of ['notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
       await navigate(tab); await delay(500); await titleRow(`${name}: ${tab}`, top + nudge + (['notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome'].includes(tab) ? 18 : 6));
       ok(await noAvatar(), `${name}: ${tab} has no avatar`);
       if (tab === 'forgeHome') {
@@ -782,8 +781,11 @@ async function run(ctx) {
       await titleRow(`${name}: Library ${section}`, top + nudge + 18);
     }
     await js("document.querySelector('.design-card').click()");
-    await waitFor("!!document.querySelector('.design-page-identity h2')"); await delay(500);
-    await titleRow(`${name}: Library design view`, top + nudge + 18);
+    // 2026-12-07: a design covers a phone's screen under floating pills (makesPane.js createMakesPhoneBar) instead of a title row:
+    // Close leads them, clear of the status bar, and the sidebar's menu button stays off it.
+    await waitFor("!!document.querySelector('.design-page .makes-phone-bar .makes-phone-close')?.getClientRects().length"); await delay(500);
+    const pills = await js(`(() => { const bar = document.querySelector('.design-page .makes-phone-bar'); const close = bar?.querySelector('.makes-phone-close')?.getBoundingClientRect(); const menu = document.querySelector('.ms-menu-btn'); return close ? { top: Math.round(close.top), w: Math.round(close.width), h: Math.round(close.height), fits: [...bar.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= innerWidth + 1), menu: !menu || menu.hidden || !menu.getClientRects().length } : null; })()`);
+    ok(pills && pills.w >= 44 && pills.h >= 44 && pills.fits && pills.menu && pills.top >= top + nudge, `${name}: Library design view: Close leads its pills below the status bar, with no menu button: ${JSON.stringify(pills)}`);
     await openSettings('notes'); await titleRow(`${name}: Settings`, top + nudge + 6);
     await js("document.querySelector('.settings-nav-item[data-section=\"remote\"]').click()"); await waitFor("document.querySelector('.settings-mobile-page').dataset.mobileView === 'page'"); await delay(400);
     await titleRow(`${name}: a Settings page`, top + nudge + 6);
@@ -810,9 +812,9 @@ async function run(ctx) {
     await menuShown(); await js(MORE + ".click()"); await waitFor("!!document.querySelector('.ms-tab-sheet[open]')"); await delay(300);
     await popupClear('.ms-tab-sheet[open]', `${name}: More sheet`, top);
     await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'more-sheet'); await js("document.querySelector('.ms-tab-sheet').close()");
-    await navigate('home'); await delay(500); await js("document.querySelector('.hm-customize').click()"); await waitFor("!!document.querySelector('.hm-sheet')"); await delay(300);
-    await popupClear('.hm-sheet-root', `${name}: Home customize sheet`, top); await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'home-customize');
-    await js("[...document.querySelectorAll('.hm-sheet button')].find(b => b.textContent.trim() === 'Done')?.click()"); await delay(300);
+    await navigate('home'); await delay(500); await js("document.querySelector('.nc-customize').click()"); await waitFor("!!document.querySelector('.nc-drawer')"); await delay(300);
+    await popupClear('.nc-drawer', `${name}: Home customize drawer`, top); await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'home-customize');
+    await js("document.querySelector('.nc-done')?.click()"); await delay(300);
     await navigate('tool-store'); await delay(600); await js("document.querySelector('.ts-row-hit').click()"); await delay(500);
     await popupClear('.ts-sheet-backdrop', `${name}: Tool Store details`, top);
     await js("document.querySelector('.ts-sheet-close')?.click()"); await delay(300);
@@ -945,7 +947,7 @@ if (process.argv.slice(1).some(arg => path.resolve(arg) === __filename)) {
     await win.loadURL(base);
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton'))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     const result = await require('./mobile-tabs-checks.cjs').run({ js, win, waitFor, delay, navigate, capture, overflow, writes, reads, demoState, calendarFixtures, errors, openPopup, closePopup, liveChange, liveChunk, mutate, fixture });
     assert.deepEqual(errors, [], 'No renderer errors');
     console.log('PASS: phone tabs, in-page search, sheets and Settings navigation' + (result ? ' (' + result.assertions + ' assertions).' : '.'));

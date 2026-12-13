@@ -55,6 +55,16 @@ export function resolveTheme(root = (typeof document !== 'undefined' ? document.
   out.scheme = /dark/.test(scheme) ? 'dark' : 'light';
   return out;
 }
+// Sends the page its look again when the look changed: the document is watched for class, style and theme changes, but a change that
+// leaves the resolved colours as they were (a page fade, a state class) sends nothing. The look is read once a frame. Returns {disconnect}.
+export function watchTheme(post, attributeFilter = ['class', 'data-theme', 'data-appearance', 'style']) {
+  if (typeof MutationObserver !== 'function' || typeof document === 'undefined') return { disconnect() {} };
+  let last = null, frame = 0;
+  const run = () => { frame = 0; const theme = resolveTheme(), key = JSON.stringify(theme); if (key !== last) { last = key; post(theme); } };
+  const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(run); });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter });
+  return { disconnect() { observer.disconnect(); if (frame) cancelAnimationFrame(frame); frame = 0; } };
+}
 export function themeCss(vars) {
   const rules = Object.entries(vars || {}).filter(([k, v]) => k.startsWith('--k-') && safeCssValue(v)).map(([k, v]) => `${k}:${safeCssValue(v)}`);
   return `:root{${rules.join(';')}}body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-font-sans,system-ui,sans-serif)}`;

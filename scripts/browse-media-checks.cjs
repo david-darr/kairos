@@ -22,7 +22,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-browse-media-'));
 app.setPath('userData', path.join(tmp, 'userData'));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 
-const PORT = 8486;
+const [PORT] = require('./run-isolation.cjs').freePortsSync(1);  // free, so two runs side by side never share it (2026-12-10)
 const SITE = `http://localhost:${PORT}`;
 const OTHER = `http://127.0.0.1:${PORT}`;
 

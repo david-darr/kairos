@@ -9,7 +9,7 @@ literal unfilled {{placeholder}} tokens.
 import os
 from typing import Optional
 
-from core import accounts
+from core import account_migration, accounts
 from core.constants import DATA_DIR
 from core import settings as settings_store
 
@@ -90,18 +90,18 @@ def chosen_vault_dir(account_id: Optional[str] = None) -> str:
         chosen = settings_store.get_setting("vault_dir") or os.getenv("JARVIS_VAULT_DIR")
         if chosen:
             return chosen
-        with accounts.as_account(account_id):
-            return accounts.path("vault")
+        base = accounts.account_dir(account_id, create=False) if account_migration.is_moved("vault") else DATA_DIR
+        return os.path.join(base, "vault")
     chosen = settings_store.get_account_setting("vault_dir", account_id)
     if chosen and not accounts.has_machine_access(account_id) and not inside_account(chosen, account_id):
         chosen = None  # a folder chosen before the grant was withdrawn is not honoured
-    return chosen or os.path.join(accounts.account_dir(account_id), "vault")
+    return chosen or os.path.join(accounts.account_dir(account_id, create=False), "vault")
 
 
 def inside_account(path: str, account_id: Optional[str] = None) -> bool:
     """Whether a folder is inside the account's own folder (the only place an account without machine access
     may keep its vault)."""
-    root = os.path.realpath(accounts.account_dir(account_id))
+    root = os.path.realpath(accounts.account_dir(account_id, create=False))
     target = os.path.realpath(path)
     try:
         return os.path.commonpath([root, target]) == root

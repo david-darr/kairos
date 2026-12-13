@@ -58,7 +58,8 @@ MEMBER_OK = {
     ("POST", "/api/file-checkpoints/{event_id}/restore"): "per account since phase 4c: a member reaches only their own file checkpoints (restoring needs machine access)",
 }
 # Answers the Electron window's cookie only, never a session (routes/cli_routes.py).
-APP_WINDOW_ONLY = {"/api/auth/cli/terminals"}
+# Backups also need the host computer and a fresh password check (core/middleware.py require_local_backup).
+APP_WINDOW_ONLY = {"/api/auth/cli/terminals", "/api/system/backup/export", "/api/system/backup/full"}
 CALL = re.compile(r"""api\(\s*[`"']([^`"']+)[`"']""")
 
 
@@ -86,11 +87,7 @@ def admin_surface_paths() -> dict[str, str]:
     for name in sorted(renders):
         for path in CALL.findall(_function_body(settings, name)):
             found.setdefault(path, f"Settings {name}")
-    home = (ROOT / "static/js/views/home.js").read_text(encoding="utf-8")
-    admin_reads = home[home.index("const adminReads"):]
-    admin_reads = admin_reads[admin_reads.index("Promise.allSettled"):admin_reads.index("].map")]
-    for path in re.findall(r'"(/api/[^"]+)"\]', admin_reads):
-        found.setdefault(path, "Home admin card")
+    # Home (the New chat cards) reads no admin-only route: its cards use per-user routes only (homeCards.js).
     clean = {}
     for path, where in found.items():
         path = re.sub(r"\$\{[^}]*\}", "probe-id", path.split("?")[0])
@@ -125,7 +122,7 @@ class NavAuthorizationTests(unittest.TestCase):
 
     def test_the_audit_found_the_admin_surfaces(self):
         wheres = set(self.paths.values())
-        for expected in ("renderUsersPanel", "renderSystemPanel", "renderFileCheckpointsPanel", "Home admin card"):
+        for expected in ("renderUsersPanel", "renderSystemPanel", "renderFileCheckpointsPanel"):
             self.assertTrue(any(expected in w for w in wheres), f"{expected} was not parsed; the audit would be silently empty")
         self.assertGreater(len(self.paths), 20)
         unmatched = [p for p in self.paths if not routes_for(p)]

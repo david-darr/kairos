@@ -1,0 +1,275 @@
+/* A make in its Library tab (Library Redesign build spec section 3, phase 4; static/js/libraryMake.js) and its Share sheet
+   (libraryShareSheet.js). Theme tokens only, so Night and Light both follow kairos-theme.css; radii are the theme's. */
+.kairos-redesign .lib-make { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; gap: 0; color: var(--rd-ink); }
+
+/* The Library's reset for the controls this view draws itself (the Share sheet's download links, the canvas). */
+.kairos-redesign .lib-make :is(button, a, [tabindex]), .lib-make-sheet :is(button, a) { -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .lib-make-world { will-change: auto; }
+  .kairos-redesign .lib-make.makes-fullscreen { animation: none; }
+}
+
+/* -- header -------------------------------------------------------------------------------------------------------- */
+.kairos-redesign .lib-make-head { display: flex; flex-direction: column; gap: 10px; padding: 0 0 12px; border-bottom: 1px solid var(--rd-line); }
+.kairos-redesign .lib-make-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.kairos-redesign .lib-make-back { flex: none; }
+.kairos-redesign .lib-make-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.kairos-redesign .lib-make-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kairos-redesign .lib-make-title { margin: 0; font: 600 20px/1.2 var(--rd-font-title); letter-spacing: -.01em; color: var(--rd-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .lib-make-badge { display: none; }
+.kairos-redesign .lib-make-detail { color: var(--rd-ink-dim); font: 500 12.5px/1.3 var(--rd-font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .lib-make-people { display: flex; align-items: center; gap: 10px; flex: none; }
+.kairos-redesign .lib-make-presence { color: var(--rd-ink-faint); font: 500 12px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-make-tools { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.kairos-redesign .lib-make-tools .makes-actions { display: flex; align-items: center; gap: 2px; }
+.kairos-redesign .lib-make-tools .makes-close, .kairos-redesign .lib-make-tools .makes-picker-btn { display: none; }
+.kairos-redesign .lib-make-spacer { flex: 1; }
+.kairos-redesign .lib-make-extra-tools { display: contents; }
+.kairos-redesign .lib-make-tool[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.kairos-redesign .lib-make-tool[aria-pressed="true"] { border-color: var(--rd-gold); color: var(--rd-ink); background: color-mix(in srgb, var(--rd-gold) 12%, transparent); }
+
+/* -- body: stage and drawer ----------------------------------------------------------------------------------------- */
+.kairos-redesign .lib-make-body { display: flex; flex: 1; min-height: 0; }
+.kairos-redesign .lib-make-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+.kairos-redesign .lib-make-canvas {
+  position: relative; flex: 1; min-width: 0; overflow: hidden; outline: none; cursor: grab;
+  background-color: var(--rd-ground);
+  background-image: radial-gradient(color-mix(in srgb, var(--rd-ink) 16%, transparent) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+.kairos-redesign .lib-make-canvas.is-panning { cursor: grabbing; }
+.kairos-redesign .lib-make-canvas:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+.kairos-redesign .lib-make-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.kairos-redesign .lib-make-board { display: flex; flex-direction: column; cursor: default; }
+.kairos-redesign .lib-make-board-label { display: flex; align-items: baseline; gap: 8px; height: 28px; color: var(--rd-ink-dim); font: 500 13px/1 var(--rd-font-ui); }
+.kairos-redesign .lib-make-board-label strong { color: var(--rd-ink); font-weight: 600; }
+.kairos-redesign .lib-make-board-size { color: var(--rd-ink-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.kairos-redesign .lib-make-panel {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile); background: var(--rd-surface-2); box-shadow: var(--rd-shadow);
+}
+.kairos-redesign .lib-make-panel > .lib-make-content { flex: 1; min-height: 0; overflow: auto; }
+.kairos-redesign .lib-make-overlay { position: absolute; inset: 0; pointer-events: none; }
+.kairos-redesign .lib-make-overlay > * { pointer-events: auto; }
+/* Code view: the source full-pane, no board. */
+.kairos-redesign .lib-make.is-code .lib-make-canvas { cursor: auto; background-image: none; }
+.kairos-redesign .lib-make.is-code .lib-make-world { position: static; transform: none !important; width: 100%; height: 100%; }
+.kairos-redesign .lib-make.is-code .lib-make-board { width: 100% !important; height: 100% !important; }
+.kairos-redesign .lib-make.is-code .lib-make-board-label { display: none; }
+.kairos-redesign .lib-make.is-code .lib-make-panel { border-radius: 0; border-width: 0; box-shadow: none; }
+
+.kairos-redesign .lib-make-drawer { display: flex; flex-direction: column; flex: none; min-height: 0; border-left: 1px solid var(--rd-line); background: var(--rd-surface); }
+.kairos-redesign .lib-make-drawer[hidden] { display: none; }
+.kairos-redesign .lib-make-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 8px 16px; }
+.kairos-redesign .lib-make-drawer-title { margin: 0; font: 600 15px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-make-drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.kairos-redesign .lib-make-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--rd-radius-pill); border: 1px solid var(--rd-line); color: var(--rd-ink-dim); font: 500 11.5px/1 var(--rd-font-ui); }
+
+.kairos-redesign .lib-make-versions, .kairos-redesign .lib-make-comments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.kairos-redesign :is(.lib-make-version, .lib-make-comment) { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile); background: var(--rd-surface-2); }
+.kairos-redesign .lib-make-version.is-shown { border-color: var(--rd-gold); }
+.kairos-redesign .lib-make-version-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font: 500 13.5px/1.3 var(--rd-font-ui); }
+.kairos-redesign :is(.lib-make-version-meta, .lib-make-comment-meta) { color: var(--rd-ink-dim); font: 500 12px/1.35 var(--rd-font-ui); }
+.kairos-redesign :is(.lib-make-version-actions, .lib-make-comment-actions) { display: flex; gap: 4px; margin: 2px -6px -4px; flex-wrap: wrap; }
+.kairos-redesign .lib-make-comment-text { margin: 0; font: 400 13.5px/1.45 var(--rd-font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.kairos-redesign .lib-make-comment-new { display: flex; flex-direction: column; gap: 8px; }
+.kairos-redesign .lib-make-comment-new-row { display: flex; justify-content: flex-end; }
+.kairos-redesign .lib-make-empty { color: var(--rd-ink-dim); font: 400 13px/1.45 var(--rd-font-ui); padding: 8px 2px; }
+
+/* -- compare ------------------------------------------------------------------------------------------------------ */
+.kairos-redesign .lib-make-compare { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; background: var(--rd-ground); }
+.kairos-redesign .lib-make-compare[hidden] { display: none; }
+.kairos-redesign .lib-make-compare-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font: 500 13px/1.2 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.kairos-redesign .lib-make-compare-bar strong { color: var(--rd-ink); }
+.kairos-redesign .lib-make-compare-slider { width: 160px; }
+/* The slider keeps its label for screen readers; the bar already says what it compares. */
+.kairos-redesign .lib-make-compare-slider .kc-slider-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.kairos-redesign .lib-make-compare-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; position: relative; }
+.kairos-redesign .lib-make-compare-pane { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.kairos-redesign .lib-make-compare-pane figcaption { color: var(--rd-ink-dim); font: 500 12.5px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-make-compare-pane.is-right figcaption { color: var(--rd-ink); }
+.kairos-redesign .lib-make-compare-board { flex: 1; min-height: 0; display: flex; border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile); overflow: hidden; background: var(--rd-surface-2); }
+.kairos-redesign .lib-make-still { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.kairos-redesign .lib-make-still-content { flex: 1; min-height: 0; overflow: auto; }
+/* Slider: the two boards stacked, the newer one clipped from the left at --lib-make-split. */
+.kairos-redesign .lib-make-compare-panes[data-mode="slider"] { grid-template-columns: 1fr; }
+.kairos-redesign .lib-make-compare-panes[data-mode="slider"] > .lib-make-compare-pane { grid-area: 1 / 1; }
+.kairos-redesign .lib-make-compare-panes[data-mode="slider"] > .is-right { clip-path: inset(0 0 0 var(--lib-make-split, 50%)); }
+.kairos-redesign .lib-make-compare-panes[data-mode="slider"] > .is-right figcaption { text-align: right; }
+.kairos-redesign .lib-make-compare-panes[data-mode="slider"]::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: var(--lib-make-split, 50%); width: 2px; margin-left: -1px; background: var(--rd-gold); pointer-events: none;
+}
+
+/* -- footer ------------------------------------------------------------------------------------------------------- */
+.kairos-redesign .lib-make-foot { display: grid; grid-template-columns: auto minmax(240px, 560px) 1fr; align-items: center; gap: 16px; padding: 10px 0 0; border-top: 1px solid var(--rd-line); }
+.kairos-redesign .lib-make-foot-zoom { display: flex; align-items: center; gap: 8px; }
+.kairos-redesign .lib-make-foot-label, .kairos-redesign .lib-make-pan-help { color: var(--rd-ink-dim); font: 500 12.5px/1 var(--rd-font-ui); }
+.kairos-redesign .lib-make-pan-help { color: var(--rd-ink-faint); }
+.kairos-redesign .lib-make.is-code .lib-make-foot-zoom { visibility: hidden; }
+.kairos-redesign .lib-make-foot-ask { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kairos-redesign .lib-make-ask-field { flex: 1; min-width: 0; }
+.kairos-redesign .lib-make-foot-status { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.kairos-redesign .lib-make-status { color: var(--rd-ink-dim); font: 500 12.5px/1.2 var(--rd-font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .lib-make.is-asking .lib-make-status { color: var(--rd-working, var(--rd-gold)); }
+.kairos-redesign .lib-make-after { display: flex; gap: 4px; }
+
+/* -- maximize and full screen ------------------------------------------------------------------------------------- */
+.kairos-redesign .library-page.is-make-maximized > :not(.library-item-host) { display: none; }
+.kairos-redesign .library-page.is-make-maximized > .library-item-host { padding-top: 12px; }
+.kairos-redesign .lib-make.makes-fullscreen { position: fixed; inset: 0; z-index: 900; height: auto; padding: 14px 20px 12px; background: var(--rd-surface-solid); }
+
+/* -- narrow windows (still desktop: a phone has openMakePage) ----------------------------------------------------- */
+@media (max-width: 1100px) {
+  .kairos-redesign .lib-make-presence { display: none; }
+  .kairos-redesign .lib-make-foot { grid-template-columns: auto 1fr; }
+  .kairos-redesign .lib-make-foot-status { grid-column: 1 / -1; justify-content: flex-start; }
+  .kairos-redesign .lib-make-pan-help { display: none; }
+  .kairos-redesign .lib-make-tool > span:not(.kc-icon) { display: none; }
+  .kairos-redesign .lib-make-drawer { position: absolute; right: 0; top: 0; bottom: 0; z-index: 3; box-shadow: var(--rd-shadow); }
+  .kairos-redesign .lib-make-body { position: relative; }
+  .kairos-redesign .lib-make-body > .kc-resize-handle { display: none; }
+}
+
+/* -- a design in its Library tab (static/js/libraryDesign.js): the make's frame around the design's own canvas ---------- */
+.kairos-redesign .lib-design-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+.kairos-redesign .lib-design-canvas > .design-canvas { flex: 1; min-width: 0; min-height: 0; }
+/* The canvas's own toolbar is not drawn here: the header's buttons drive the same canvas (and its keys still work). */
+.kairos-redesign .lib-design .design-canvas-library > .design-toolbar { display: none; }
+/* The canvas speaks the Library's tokens, and its surface is the make's dotted one. */
+.kairos-redesign .lib-design .design-canvas-library {
+  --bg: var(--rd-ground); --bg-panel-solid: var(--rd-surface-solid); --surface-2: var(--rd-surface-2); --text: var(--rd-ink); --text-dim: var(--rd-ink-dim);
+  --accent: var(--rd-gold); --accent-dim: color-mix(in srgb, var(--rd-gold) 14%, transparent); --hairline-soft: var(--rd-line); --border: var(--rd-line);
+  --border-strong: var(--rd-line-strong); font-family: var(--rd-font-ui); min-height: 0;
+}
+.kairos-redesign .lib-design .design-canvas-library .design-stage {
+  background-color: var(--rd-ground); background-image: radial-gradient(color-mix(in srgb, var(--rd-ink) 16%, transparent) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+.kairos-redesign .lib-design .design-canvas-library .design-panel { background: var(--rd-surface); border-left: 1px solid var(--rd-line); }
+.kairos-redesign .lib-design .design-canvas-library .design-panel h3 { font: 600 15px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-design .design-canvas-library .design-banner { border-bottom: 1px solid var(--rd-line); }
+.kairos-redesign .lib-design .lib-design-modes { flex: none; }
+.kairos-redesign .lib-design .lib-design-modes button { min-height: 32px; padding: 0 11px; font-size: 13px; }
+.kairos-redesign .lib-design .lib-make-tools { row-gap: 8px; }
+.kairos-redesign .lib-design-zoom { min-width: 54px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--rd-radius-pill); background: none; color: var(--rd-ink); font: 500 12.5px/1 var(--rd-font-ui); font-variant-numeric: tabular-nums; cursor: pointer; }
+.kairos-redesign .lib-design-zoom:hover { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); }
+.kairos-redesign .lib-design-zoom:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+/* Footer: the composer's chips above its field, the field and Ask Kairos, and (on the right) the model with what it sends to. */
+.kairos-redesign .lib-design-foot { grid-template-columns: auto minmax(220px, 360px) minmax(320px, 1fr); grid-template-areas: ". chips ." "zoom ask side"; row-gap: 8px; }
+.kairos-redesign .lib-design-foot > .lib-make-foot-zoom { grid-area: zoom; }
+.kairos-redesign .lib-design-ask { display: contents; }
+.kairos-redesign .lib-design-ask > .design-composer { display: contents; }
+.kairos-redesign .lib-design-ask .design-composer-chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 6px; }
+.kairos-redesign .lib-design-ask .design-composer-chips[hidden] { display: none; }
+.kairos-redesign .lib-design-ask .design-composer-row:not(.design-composer-meta) { grid-area: ask; align-items: center; display: flex; gap: 8px; min-width: 0; }
+.kairos-redesign .lib-design-ask .design-composer-input {
+  flex: 1 1 0; width: 0; min-width: 0; height: 40px; min-height: 40px; max-height: 160px; padding: 9px 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field);
+  background: var(--rd-surface); color: var(--rd-ink); font: 400 14px/1.3 var(--rd-font-ui); resize: none;
+}
+.kairos-redesign .lib-design-ask .design-composer-input:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+.kairos-redesign .lib-design-ask .design-composer-input:disabled { opacity: .6; }
+.kairos-redesign .lib-design-side { grid-area: side; flex-direction: row; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; overflow: hidden; }
+.kairos-redesign .lib-design-foot .lib-design-zoom { min-width: 40px; color: var(--rd-ink-dim); font: 500 12.5px/1 var(--rd-font-ui); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; height: auto; padding: 0; }
+.kairos-redesign .lib-design-side .design-model-host { padding: 0; border: 0; flex: none; }
+.kairos-redesign .lib-design-side .design-model-menu { top: auto; bottom: calc(100% + 8px); right: 0; }
+.kairos-redesign .lib-design-side .design-composer-meta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--rd-ink-dim); font: 500 12.5px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-design-side .design-composer-status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .lib-design-link-menu { display: flex; flex-direction: column; max-height: 320px; overflow: auto; min-width: 240px; padding: 4px; }
+.kairos-redesign .lib-design-link-row { text-align: left; padding: 8px 10px; border: 0; border-radius: var(--rd-r-field); background: none; color: var(--rd-ink); font: 500 13.5px/1.2 var(--rd-font-ui); cursor: pointer; }
+.kairos-redesign .lib-design-link-row:hover, .kairos-redesign .lib-design-link-row:focus-visible { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); outline: none; }
+.kairos-redesign .lib-design-forge { display: flex; flex-direction: column; gap: 10px; padding: 14px; width: 300px; }
+.kairos-redesign .lib-design-forge .design-field { display: grid; gap: 4px; }
+@media (max-width: 1100px) {
+  .kairos-redesign .lib-design-foot { grid-template-columns: auto 1fr; grid-template-areas: ". chips" "zoom ask" "side side"; }
+  .kairos-redesign .lib-design-side { justify-content: flex-start; }
+}
+
+/* -- Share sheet -------------------------------------------------------------------------------------------------- */
+.lib-make-share-dialog { width: min(560px, calc(100vw - 32px)); }
+.lib-make-sheet { display: flex; flex-direction: column; gap: 18px; }
+.lib-make-share-section { display: flex; flex-direction: column; gap: 8px; }
+.lib-make-share-section + .lib-make-share-section { padding-top: 16px; border-top: 1px solid var(--rd-line); }
+.lib-make-share-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lib-make-share-head h3 { margin: 0; font: 600 14px/1.2 var(--rd-font-ui); color: var(--rd-ink); }
+.lib-make-share-note { margin: 0; color: var(--rd-ink-dim); font: 400 13px/1.45 var(--rd-font-ui); }
+.lib-make-share-row, .lib-make-share-invite, .lib-make-share-link { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lib-make-share-invite .kc-field { flex: 1; min-width: 180px; }
+.lib-make-share-link > .kc-icon { width: 18px; height: 18px; color: var(--rd-ink-faint); }
+.lib-make-share-people { list-style: none; margin: 0; padding: 0; }
+.lib-make-share-person { display: flex; align-items: center; gap: 10px; padding: 6px 0; font: 500 13.5px/1.2 var(--rd-font-ui); }
+.lib-make-share-person-name { flex: 1; }
+.lib-make-share-person-role { color: var(--rd-ink-dim); font-size: 12.5px; }
+.lib-make-share-section.is-soon > :not(.lib-make-share-head) { opacity: .55; }
+.lib-make-soon { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: var(--rd-radius-pill); border: 1px dashed var(--rd-line-strong); color: var(--rd-ink-dim); font: 600 11.5px/1 var(--rd-font-ui); letter-spacing: .02em; }
+.lib-make-share-download { text-decoration: none; }
+.lib-make-share-foot { display: flex; justify-content: flex-end; }
+
+/* -- phase 4b: picking a part, its bar, Tweak and comment pins (static/js/libraryMakeEdit.js) ------------------------- */
+.kairos-redesign .lib-make.is-selecting .lib-make-content [data-pick] { cursor: crosshair; }
+.kairos-redesign .lib-make-overlay > :is(.lib-make-hover, .lib-make-pick) { position: absolute; pointer-events: none; border-radius: var(--rd-r-field); }
+.kairos-redesign .lib-make-hover { outline: 1px dashed var(--rd-gold); outline-offset: 1px; }
+.kairos-redesign .lib-make-pick { outline: 2px solid var(--rd-gold); outline-offset: 1px; background: color-mix(in srgb, var(--rd-gold) 8%, transparent); }
+.kairos-redesign .lib-make-overlay > .lib-make-pins { position: absolute; inset: 0; pointer-events: none; }
+.kairos-redesign .lib-make-pin {
+  position: absolute; pointer-events: auto; transform: translate(-50%, -100%); display: grid; place-items: center;
+  min-width: 24px; height: 24px; padding: 0 6px; border: 2px solid var(--rd-surface); border-radius: 50% 50% 50% 0;
+  background: var(--rd-gold); color: var(--rd-on-gold); font-weight: 600; font-size: 11px; line-height: 1; box-shadow: var(--rd-shadow); cursor: pointer;
+}
+.kairos-redesign .lib-make-pin[hidden] { display: none; }
+.kairos-redesign .lib-make-pin:hover { background: var(--rd-gold-deep); }
+.kairos-redesign .lib-make-pin:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.kairos-redesign .lib-make-pin.is-flash { animation: lib-make-flash 0.4s ease-in-out 3; }
+@keyframes lib-make-flash { 50% { transform: translate(-50%, -100%) scale(1.25); } }
+.kairos-redesign .lib-make-pickbar {
+  position: absolute; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: min(640px, calc(100% - 16px));
+  padding: 6px 6px 6px 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel); background: var(--rd-surface); box-shadow: var(--rd-shadow-menu);
+}
+.kairos-redesign .lib-make-pickbar[hidden] { display: none; }
+.kairos-redesign .lib-make-pickbar.is-wide { flex-direction: column; align-items: stretch; width: min(420px, calc(100% - 16px)); padding: 10px 12px; }
+.kairos-redesign .lib-make-pickbar-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13px; color: var(--rd-ink); }
+.kairos-redesign .lib-make-pickbar-head, .kairos-redesign .lib-make-pickbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kairos-redesign .lib-make-pickbar-row { justify-content: flex-end; }
+.kairos-redesign .lib-make-pickbar-ask { flex: 1 1 160px; min-width: 140px; }
+.kairos-redesign .lib-make-content > .makes-view:has(> .lib-make-svg-viewport) { height: 100%; }
+.kairos-redesign .lib-make-svg-viewport { display: block; width: 100%; height: 100%; }
+.kairos-redesign .lib-make-svg-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.kairos-redesign .lib-make-tweak { display: flex; flex-direction: column; gap: 14px; }
+.kairos-redesign .lib-make-tweak-for { margin: 0; color: var(--rd-ink-dim); font-size: 13px; }
+.kairos-redesign .lib-make-tweak-row { display: flex; flex-direction: column; gap: 6px; }
+.kairos-redesign .lib-make-tweak-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .lib-make-pin.is-flash { animation: none; outline: 2px solid var(--rd-focus); }
+}
+/* Share sheet: People and Link (Share build, 2026-12-13). */
+.kairos-redesign .lib-make-share-invite .kc-select, .kairos-redesign .lib-make-share-person .kc-select { flex: none; }
+.kairos-redesign .lib-make-share-person { flex-wrap: nowrap; }
+.kairos-redesign .lib-make-share-person .kc-btn { flex: none; }
+.kairos-redesign .lib-make-share-person-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.kairos-redesign .lib-make-share-person-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .lib-make-share-person-status { color: var(--rd-ink-dim); font: 400 12px/1.2 var(--rd-font-ui); }
+.kairos-redesign .lib-make-share-person > .kc-icon { width: 18px; height: 18px; color: var(--rd-ink-faint); }
+.kairos-redesign .lib-make-share-result { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); }
+.kairos-redesign .lib-make-share-url { flex: 1; min-width: 200px; height: 36px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-surface); color: var(--rd-ink); font: 400 12.5px/1 var(--rd-font-mono, monospace); }
+.kairos-redesign .lib-make-share-dialog { width: min(720px, calc(100vw - 32px)); }
+/* Library > Makes > Shared with you (Share build, 2026-12-13). */
+.kairos-redesign .swm-bar { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+.kairos-redesign .swm-card { display: flex; }
+.kairos-redesign .swm-card-open { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-card, 14px); background: var(--rd-surface); color: var(--rd-ink); text-align: left; cursor: pointer; font: inherit; }
+.kairos-redesign .swm-card-open:hover, .kairos-redesign .swm-card-open:focus-visible { border-color: var(--rd-gold, var(--rd-line)); outline: none; }
+.kairos-redesign .swm-card-title { font: 600 15px/1.3 var(--rd-font-ui); }
+.kairos-redesign .swm-card-meta { color: var(--rd-ink-dim); font: 400 12.5px/1.3 var(--rd-font-ui); }
+.kairos-redesign .swm-badge { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--rd-line); color: var(--rd-ink-dim); font: 500 11.5px/1.4 var(--rd-font-ui); }
+.kairos-redesign .swm-badge.is-ended { color: var(--rd-danger, #c0533f); }
+.kairos-redesign .swm-add-body, .kairos-redesign .swm-edit { display: flex; flex-direction: column; gap: 12px; }
+.kairos-redesign .swm-viewer { display: flex; flex-direction: column; gap: 10px; }
+.kairos-redesign .swm-stage { min-height: 50vh; max-height: 70vh; overflow: auto; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-surface); }
+/* No forced background: a shared document follows light or dark (its own color-scheme), as a make does. */
+.kairos-redesign .swm-frame { display: block; width: 100%; height: 66vh; border: 0; }
+.kairos-redesign .swm-boards { display: flex; flex-direction: column; gap: 20px; padding: 16px; background: var(--rd-surface); }
+.kairos-redesign .swm-board { margin: 0; }
+.kairos-redesign .swm-board figcaption { margin: 0 0 6px; color: var(--rd-ink-dim); font: 500 12.5px/1.2 var(--rd-font-ui); }
+.kairos-redesign .swm-board-box { width: 100%; max-width: 100%; overflow: hidden; border-radius: 6px; background: #fff; }
+.kairos-redesign .swm-board-box iframe { border: 0; display: block; transform-origin: 0 0; background: #fff; }
+.kairos-redesign .swm-foot { gap: 8px; }
+.kairos-redesign .swm-editor { min-height: 50vh; width: 100%; padding: 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-surface); color: var(--rd-ink); font: 400 12.5px/1.5 var(--rd-font-mono, monospace); resize: vertical; }
+.kairos-redesign .lib-make-share-result[hidden], .kairos-redesign .swm-add-body .kc-field[hidden] { display: none; }

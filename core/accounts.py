@@ -61,9 +61,19 @@ def account_for_user(username: Optional[str]) -> Optional[str]:
     from core.auth import SINGLE_USER, auth_manager
     if not username:
         return None
-    if username == SINGLE_USER:
+    if username is SINGLE_USER:
         return local_account()
     return auth_manager.account_id(username)
+
+
+def account_for_owner(owner: Optional[str]) -> Optional[str]:
+    """Resolve an owner saved in a local record, including the serialized single-user identity."""
+    from core.auth import SINGLE_USER, auth_enabled, auth_manager
+    if owner == SINGLE_USER:
+        if not auth_enabled():
+            return local_account()
+        return LOCAL_ID if auth_manager.username_for_account(LOCAL_ID) else None
+    return account_for_user(owner)
 
 
 def current_account() -> Optional[str]:
@@ -128,39 +138,32 @@ class MachineAccessDenied(PermissionError, ValueError):
     admin's machine-access grant."""
 
 
-def has_machine_access(account_id: Optional[str] = None) -> bool:
-    """Whether the account (default: the current one) may run things with this computer's permissions.
-    Accounts off, or the single local user: yes. Nobody signed in: no. Otherwise the user's grant (admins always)."""
-    from core.auth import auth_enabled, auth_manager
+def _permission_identity(account_id: Optional[str]) -> Optional[str]:
+    from core.auth import SINGLE_USER, auth_enabled, auth_manager
     if account_id is None:
         try:
             account_id = effective_account()
         except NoAccount:
-            return False
-    if not auth_enabled() and not auth_manager.has_any_users():
-        return True
-    username = auth_manager.username_for_account(account_id)
-    if username is None:
-        # The "local" folder with no user behind it: the single local user's, before any account exists.
-        return account_id == LOCAL_ID
-    if not auth_enabled():
-        return True
-    return auth_manager.has_machine_access(username)
+            return None
+    if (account_id == LOCAL_ID and not auth_manager.has_any_users()
+            or not auth_enabled() and account_id == local_account()):
+        return SINGLE_USER
+    return auth_manager.username_for_account(account_id)
+
+
+def has_machine_access(account_id: Optional[str] = None) -> bool:
+    """Whether this scoped account can run commands and open files on this computer."""
+    from core.auth import SINGLE_USER, auth_enabled, auth_manager
+    identity = _permission_identity(account_id)
+    if identity is not None and not auth_enabled():  # accounts off: whoever is at this computer owns it
+        identity = SINGLE_USER
+    return auth_manager.has_machine_access(identity)
 
 
 def is_admin_account(account_id: Optional[str] = None) -> bool:
-    """Whether the account (default: the current one) belongs to an admin. Accounts off, or the "local"
-    folder with no user behind it: yes (the single local user owns the machine). Nobody signed in: no."""
+    """Whether this scoped account belongs to an admin or the local principal."""
     from core.auth import auth_manager
-    if account_id is None:
-        try:
-            account_id = effective_account()
-        except NoAccount:
-            return False
-    username = auth_manager.username_for_account(account_id)
-    if username is None:
-        return account_id == LOCAL_ID
-    return auth_manager.is_admin(username)
+    return auth_manager.is_admin(_permission_identity(account_id))
 
 
 def refuse_host_only_address(url: str, what: str = "reach") -> None:

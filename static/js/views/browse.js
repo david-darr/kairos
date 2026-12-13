@@ -2,10 +2,16 @@
 // "Kairos Browser - Phase 1 (Build Spec)", U3).
 //
 // Layout from David's references (2026-11-03): a sidebar on the left with the
-// address field, pinned sites, the tab list and a bottom row; the page as a
-// rounded inset beside it. The page itself is a native view owned by the
-// main process (electron/browser-tabs.js), composited ABOVE this HTML, so:
-//   - nothing here is ever drawn over the page. Suggestions and site info open
+// address field, pinned sites, the tab list and a row of tools; the page as a
+// rounded inset beside it. Since 2026-11-24 that sidebar is Kairos's own: Browse
+// fills the body of the normal #sidebar (the logo and app switcher, Search and
+// collapse, the profile row with the account switcher and Settings are the
+// app's, as in Forge), and a collapsed sidebar shows the open tabs as icons. A
+// detached Browse window and a window narrower than a desktop (no #sidebar) draw
+// the same content as a panel beside the page instead. The page itself is a
+// native view owned by the main process (electron/browser-tabs.js), composited
+// ABOVE this HTML, so:
+//   - right-click menus use native popups. Suggestions and site info open
 //     inside the sidebar; the find bar, permission prompt and notices are
 //     strips above the page, which shrinks to make room;
 //   - History, Downloads and Site settings replace the page while open, and
@@ -24,6 +30,10 @@ import { mountPasswords } from "../browsePasswords.js";
 // Line icons in Kairos's style (24-unit grid, 1.8 stroke, currentColor), set
 // as fixed markup on Kairos's own buttons, never page content.
 const ICON = Object.fromEntries(Object.entries({
+  window: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M12 11.5v5M9.5 14h5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  newFolder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6m-3-3h6"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   home: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6.5 10v9h11v-9"/><path d="M10 19v-5h4v5"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
@@ -47,7 +57,10 @@ function iconButton(name, label, onClick, { disabled = false, className = "" } =
 }
 
 const bridge = () => (window.jarvis && window.jarvis.browse) || null;
-const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden)';
+// The app switcher's menu (2026-11-17) drops from the logo over the page, so it counts too, as do the account PIN
+// sheet and the sign-in sheet that adding an account opens, and the Updates flyout of the "needs you" card (2026-11-24: all
+// are reached from the sidebar, beside which they open over the page area).
+const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on, dialog.acct-pin-dialog[open], #onboarding-overlay:not(.hidden), .rd-flyout:not([hidden])';
 const SETTING_NAMES = { camera: "Camera", microphone: "Microphone", "camera+microphone": "Camera and microphone",
   location: "Location", notifications: "Notifications", clipboard: "Read the clipboard", screen: "Screen sharing" };
 // What a site asks for, as the prompt says it: "meet.google.com wants to use your microphone".
@@ -75,6 +88,7 @@ const usingText = (kinds) => {
   return "your " + (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]);
 };
 
+const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const safeIcon = (src) => (typeof src === "string" && /^data:image\/(png|x-icon|vnd\.microsoft\.icon|gif|jpeg|webp|svg\+xml);base64,/.test(src) ? src : null);
 const when = (ms) => new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -85,7 +99,7 @@ function favicon(src, label) {
   return el("span", { class: "browse-favicon browse-favicon-letter", "aria-hidden": "true", text: (label || "?").trim().charAt(0).toUpperCase() || "?" });
 }
 
-export async function render(container) {
+export async function render(container, { detached = false } = {}) {
   const b = bridge();
   container.replaceChildren();
   container.classList.add("browse-view");
@@ -96,6 +110,9 @@ export async function render(container) {
 
   // -- state
   let tabs = [], activeId = null, pinned = [], suggestions = [], suggestIndex = -1;
+  let folders = [], renderedPins = null;
+  let pinRevision = 0;
+  const expandedFolders = new Set();
   let siteOpen = false, site = null, siteHost = "", findOpen = false, findCount = "", page = null;
   let prompts = [], notice = null, overlaid = false, destroyed = false, sideHidden = false, innerKey = "";
   let askOpen = false, asking = false;
@@ -108,7 +125,7 @@ export async function render(container) {
   let settingsHandle = null, outputs = [], outputLabel = "";
   // The home screen (browseHome.js) while a tab has no page, and the tab whose
   // right-click menu is open.
-  let home = null, tabMenuId = null;
+  let home = null, tabRevision = 0;
   // Browse's own look (browseLook.js), laid over Kairos's appearance while Browse shows.
   let look = loadLook(), lookOpen = false;
   // Screen sharing: the site's request while the picker is open, the source
@@ -127,9 +144,14 @@ export async function render(container) {
   const addrRow = el("div", { class: "browse-address-row" }, [address, addrExtras]);
   const dropBox = el("div"), pinsBox = el("div"), tabsBox = el("div"), bottomBox = el("div");
   const botWork = el("div", { class: "browse-botwork" });
+  const pinEditorBox = el("dialog", { class: "browse-pin-editor-dialog", "aria-labelledby": "browse-pin-editor-title" });
+  const newTabRow = el("div", { class: "browse-new-row" }, [
+    el("button", { type: "button", class: "browse-new-tab", text: "+  New Tab", onclick: () => newTab() }),
+    b.editFolder ? iconButton("newFolder", "New pinned folder", () => editFolder(), { className: "browse-new-folder" }) : null,
+  ]);
   // Collapsed, the sidebar is a rail of the open tabs' icons (David, 2026-11-04).
   const rail = el("div", { class: "browse-rail", hidden: true });
-  const side = el("nav", { class: "browse-side", "aria-label": "Browser" }, [rail, topBox, addrRow, dropBox, pinsBox, tabsBox, el("span", { class: "browse-grow" }), botWork, bottomBox]);
+  const side = el("div", { class: "browse-side", role: "group", "aria-label": "Browser" }, [rail, topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, el("span", { class: "browse-grow" }), botWork, bottomBox]);
   const findCountEl = el("span", { class: "browse-find-count" });
   const findStrip = el("div", { class: "browse-strip browse-find", hidden: true }, [findInput, findCountEl,
     el("button", { type: "button", class: "browse-icon-btn", "aria-label": "Previous match", text: "↑", onclick: () => active() && b.find(active().id, findInput.value, { forward: false, findNext: true }) }),
@@ -155,11 +177,55 @@ export async function render(container) {
   const viewport = el("div", { class: "browse-viewport" });
   const inner = el("div", { class: "browse-inner" });
   const pageCol = el("section", { class: "browse-page", "aria-label": "Page" }, [strips, viewport, inner]);
-  const root = el("div", { class: "browse" }, [side, pageCol]);
+  const root = el("div", { class: "browse" }, [pageCol, pinEditorBox]);
   container.append(root);
 
+  // -- where the sidebar content lives (2026-11-24)
+  // In the app on a desktop it goes into Kairos's #nav, the body of the normal sidebar, the way Forge fills it. The
+  // sidebar is rebuilt whenever the layout, the tabs or the window width change (app.js buildSidebar clears #nav and
+  // then says so), and the content goes back in. A detached Browse window and a narrow window have no such sidebar:
+  // the content is a panel beside the page, with a collapse button of its own.
+  const wide = matchMedia("(min-width: 769px)");
+  // Only in Browse mode: while a switch to another app is under way the sidebar is rebuilt before this view is torn down,
+  // and the content must not appear in that app's sidebar.
+  const docked = () => !detached && wide.matches && document.documentElement.dataset.appMode === "browse" && !!document.getElementById("nav");
+  const collapsed = () => (docked() ? document.documentElement.classList.contains("sidebar-collapsed") : sideHidden);
+  function placeSide() {
+    if (destroyed) return;
+    const nav = docked() ? document.getElementById("nav") : null;
+    side.classList.toggle("is-docked", !!nav);
+    if (nav) { if (!nav.contains(side)) nav.append(side); }
+    else if (side.parentElement !== root) root.prepend(side);
+  }
+  placeSide();
+  // A rebuild empties #nav; the content goes back, and the address field gets its focus back if it had it.
+  const onSidebarRebuilt = () => {
+    if (document.documentElement.dataset.appMode !== "browse") { side.remove(); return; }
+    const typing = rebuildFocus; rebuildFocus = null;
+    placeSide(); draw();
+    if (typing && !destroyed) { address.focus({ preventScroll: true }); try { address.setSelectionRange(typing[0], typing[1]); } catch { /* not a text field right now */ } }
+  };
+  // buildSidebar clears #nav before it announces the rebuild: the field is only noted as focused while the content is in the page,
+  // so a blur caused by the removal itself (the content is already out of the page) keeps the note.
+  let rebuildFocus = null;
+  address.addEventListener("focus", () => { rebuildFocus = [address.selectionStart ?? 0, address.selectionEnd ?? 0]; });
+  address.addEventListener("blur", () => { if (side.isConnected) rebuildFocus = null; });
+
+  document.addEventListener("kairos:sidebar-rebuilt", onSidebarRebuilt);
+  wide.addEventListener("change", onSidebarRebuilt);
+  // The shared collapse button flips a class on the page; the rail and the full sidebar follow it.
+  let drawnCollapsed = null;
+  const collapseWatch = new MutationObserver(() => { if (docked() && collapsed() !== drawnCollapsed) draw(); });
+  collapseWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  cleanups.push(() => {
+    document.removeEventListener("kairos:sidebar-rebuilt", onSidebarRebuilt);
+    wide.removeEventListener("change", onSidebarRebuilt);
+    collapseWatch.disconnect();
+    side.remove();
+  });
+
   // -- the native view follows the viewport box
-  const nativeShown = () => !destroyed && !overlaid && !page && !!active() && !!active().url;
+  const nativeShown = () => !destroyed && !overlaid && !pinEditorBox.open && !page && !!active() && !!active().url;
   const syncBounds = () => {
     if (destroyed) return;
     const r = viewport.getBoundingClientRect();
@@ -174,11 +240,30 @@ export async function render(container) {
     const now = !!document.querySelector(OVERLAYS);
     if (now !== overlaid) { overlaid = now; syncBounds(); }
   });
-  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
   cleanups.push(() => overlayWatch.disconnect());
 
   // -- actions
-  const switchApp = (fn) => import("../app.js").then(fn).catch(() => {});
+  function openKairos(id, destination) {
+    if (detached) { b.showKairos(id, destination); return; }
+    import("../app.js").then(async (app) => {
+      if (destination === "bot") await app.switchTab("botsShell", { agentId: id });
+      else {
+        await app.switchMode("kairos");
+        if (id) await app.switchTab("chat", { sessionId: id });
+      }
+    }).catch(() => {});
+  }
+  async function openWindow(tabId) {
+    try {
+      const result = tabId === undefined ? await b.newWindow() : await b.moveToNewWindow(tabId);
+      if (result?.ok) return;
+      notice = { kind: "error", text: result?.reason || "The Browse window could not open." };
+    } catch {
+      notice = { kind: "error", text: "The Browse window could not open." };
+    }
+    draw();
+  }
   async function go(input) {
     const text = String(input || "").trim();
     if (!text) return;
@@ -190,11 +275,25 @@ export async function render(container) {
     address.blur();
     draw();
   }
-  const newTab = async () => { page = null; await b.open(null); address.value = ""; address.focus(); draw(); };
-  async function openSite() {
-    const t = active();
+  async function newTab() {
+    const result = await b.open(null);
+    if (destroyed) return;
+    if (!result?.ok) {
+      notice = { kind: "error", text: result?.reason || "The new tab could not open." };
+      draw();
+      return;
+    }
+    page = null;
+    sideHidden = false;
+    draw();
+    if (!active()?.url) {
+      address.value = "";
+      address.focus();
+    }
+  }
+  async function openSite(t = active(), forceOpen = false) {
     if (!t || !t.url) return;
-    siteOpen = !siteOpen;
+    siteOpen = forceOpen || !siteOpen;
     siteHost = hostOf(t.url);
     site = siteOpen ? await b.site(t.url) : null;
     draw();
@@ -207,10 +306,17 @@ export async function render(container) {
     if (key === "adblock") b.reload(t.id);
     draw();
   }
-  async function refreshPinned() { pinned = await b.pinned(); draw(); }
+  async function refreshPinned() {
+    const revision = ++pinRevision;
+    const [sites, groups] = await Promise.all([b.pinned(), b.folders?.() || []]);
+    if (destroyed || revision !== pinRevision) return;
+    pinned = sites;
+    folders = groups;
+    draw();
+  }
   function openFind() { findOpen = true; draw(); findInput.focus(); findInput.select(); }
   function closeFind() { findOpen = false; findCount = ""; const t = active(); if (t) b.find(t.id, ""); draw(); }
-  function openPage(name) { page = name; siteOpen = false; tabMenuId = null; draw(); }
+  function openPage(name) { page = name; siteOpen = false; draw(); }
 
   // Home: the open blank tab if there is one, else a new one.
   function goHome() {
@@ -220,20 +326,41 @@ export async function render(container) {
     draw();
   }
 
-  // Right-click a tab: that tab's actions and its site info, at the tab.
-  async function openTabMenu(t) {
-    page = null;
-    if (t.id !== activeId) b.activate(t.id);
-    tabMenuId = t.id;
-    siteOpen = !!t.url;
-    siteHost = hostOf(t.url);
-    site = t.url ? await b.site(t.url) : null;
-    draw();
+  async function contextMenu(event, kind, id, actions) {
+    if (!b.contextMenu) return;
+    event.preventDefault();
+    const selected = await b.contextMenu(kind, id).catch(() => null);
+    if (!destroyed && Object.hasOwn(actions, selected)) actions[selected]();
   }
-  function closeTabMenu() { if (tabMenuId === null) return; tabMenuId = null; siteOpen = false; draw(); }
-  const onOutside = (e) => { if (tabMenuId !== null && !e.target.closest(".browse-tab-menu, .browse-tab")) closeTabMenu(); };
-  document.addEventListener("mousedown", onOutside);
-  cleanups.push(() => document.removeEventListener("mousedown", onOutside));
+
+  function openTabMenu(event, t) {
+    contextMenu(event, "tab", t.id, {
+      pin: () => b.pin(t.id, !t.pinned),
+      mute: () => b.mute(t.id, !t.muted),
+      duplicate: () => { page = null; b.duplicate(t.id); },
+      site: () => {
+        page = null;
+        sideHidden = false;
+        if (t.id !== activeId) b.activate(t.id);
+        openSite(t, true);
+      },
+      move: () => openWindow(t.id),
+      close: () => b.close(t.id),
+    });
+  }
+
+  side.addEventListener("contextmenu", (event) => {
+    if (event.defaultPrevented || event.target.closest("input, textarea, select, [contenteditable]")) return;
+    contextMenu(event, "sidebar", null, {
+      "new-tab": newTab,
+      "new-window": () => openWindow(),
+      reopen: () => b.reopenClosed(),
+      folder: () => editFolder(),
+      history: () => openPage("history"),
+      downloads: () => openPage("downloads"),
+      settings: () => openPage("settings"),
+    });
+  });
 
   function openAsk() { askOpen = !askOpen; askStatus.textContent = ""; draw(); if (askOpen) askText.focus(); }
   async function ask() {
@@ -258,7 +385,7 @@ export async function render(container) {
       await api("/api/chat/live", { method: "POST", toast: false, body: JSON.stringify({ session_id: session.id, message: question,
         attachment_ids: attachments, references: [], request_id: crypto.randomUUID() }) });
       askText.value = ""; askShare.checked = false; askOpen = false;
-      switchApp(async (m) => { await m.switchMode("kairos"); await m.switchTab("chat", { sessionId: session.id }); });
+      openKairos(session.id, "chat");
     } catch (error) {
       askStatus.textContent = (error && error.message) || "Kairos couldn't start that chat.";
     } finally {
@@ -269,17 +396,19 @@ export async function render(container) {
   // Shortcuts while the sidebar has focus; main sends the same names while
   // the page has focus (browser-tabs.js shortcutFor).
   function shortcut(name) {
-    if (name === "new-tab") newTab();
+    if (name === "new-window") openWindow();
+    else if (name === "new-tab") newTab();
     else if (name === "focus-address") { address.focus(); address.select(); }
     else if (name === "find") openFind();
-    else if (name === "escape") { if (findOpen) closeFind(); else if (tabMenuId !== null) closeTabMenu(); else if (siteOpen) { siteOpen = false; draw(); } else if (page) { page = null; draw(); } }
+    else if (name === "escape") { if (findOpen) closeFind(); else if (siteOpen) { siteOpen = false; draw(); } else if (page) { page = null; draw(); } }
     else if (active()) b.shortcut(name, active().id);
   }
   const onKey = (event) => {
-    if (!container.isConnected || document.querySelector(OVERLAYS)) return;
+    if (!container.isConnected || pinEditorBox.open || document.querySelector(OVERLAYS)) return;
     const mod = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
     let name = null;
-    if (mod && key === "t") name = event.shiftKey ? "reopen-closed" : "new-tab";
+    if (mod && key === "n" && !event.shiftKey && !event.altKey && !event.repeat && b.newWindow) name = "new-window";
+    else if (mod && key === "t") name = event.shiftKey ? "reopen-closed" : "new-tab";
     else if (mod && key === "l") name = "focus-address";
     else if (mod && key === "f") name = "find";
     else if (mod && key === "w") name = "close-tab";
@@ -295,11 +424,11 @@ export async function render(container) {
   address.addEventListener("input", async () => {
     const q = address.value;
     const found = q.trim() ? await b.suggest(q) : [];
-    if (address.value === q) { suggestions = found; suggestIndex = -1; drawSide(); }
+    if (address.value === q) { suggestions = found; suggestIndex = -1; drawDrop(); }
   });
   address.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" && suggestions.length) { event.preventDefault(); suggestIndex = (suggestIndex + 1) % suggestions.length; drawSide(); }
-    else if (event.key === "ArrowUp" && suggestions.length) { event.preventDefault(); suggestIndex = (suggestIndex - 1 + suggestions.length) % suggestions.length; drawSide(); }
+    if (event.key === "ArrowDown" && suggestions.length) { event.preventDefault(); suggestIndex = (suggestIndex + 1) % suggestions.length; moveSuggestion(); }
+    else if (event.key === "ArrowUp" && suggestions.length) { event.preventDefault(); suggestIndex = (suggestIndex - 1 + suggestions.length) % suggestions.length; moveSuggestion(); }
     else if (event.key === "Enter") { event.preventDefault(); go(suggestIndex >= 0 ? suggestions[suggestIndex].url : address.value); }
     else if (event.key === "Escape") { event.stopPropagation(); suggestions = []; address.value = active()?.url || ""; address.blur(); drawSide(); }
   });
@@ -314,6 +443,7 @@ export async function render(container) {
 
   // -- events from main
   cleanups.push(b.onState((state) => {
+    tabRevision += 1;
     tabs = state.tabs || []; activeId = state.activeId;
     // Site info belongs to one site: it closes when the active tab moves to another.
     if (siteOpen && active() && hostOf(active().url) !== siteHost) siteOpen = false;
@@ -325,6 +455,11 @@ export async function render(container) {
     else if (event.event === "found" && event.tabId === activeId) findCount = event.matches ? `${event.active} of ${event.matches}` : "No matches";
     else if (event.event === "crashed" && event.tabId === activeId) notice = { kind: "error", text: "This tab stopped working. Reload to try again." };
     else if (event.event === "home-changed") { home?.refresh(); return; }
+    else if (event.event === "pins-changed") { refreshPinned(); home?.refresh(); return; }
+    else if (event.event === "tab-moved") {
+      pwSuggest.delete(event.tabId);
+      if (pwOffer?.tabId === event.tabId) pwOffer = null;
+    }
     else if (event.event === "permission-closed") prompts = prompts.filter((p) => p.requestId !== event.requestId);
     else if (event.event === "screen-closed") { if (screenReq && screenReq.requestId === event.requestId) { screenReq = null; if (page === "screen") page = null; } }
     else if (event.event === "media-os-blocked" && Array.isArray(event.kinds) && event.kinds.length) notice = { kind: "error", text: osBlockedText(event.kinds, event.platform) };
@@ -336,7 +471,7 @@ export async function render(container) {
   if (b.onScreenRequest) cleanups.push(b.onScreenRequest((request) => {
     if (screenReq) b.answerScreen(screenReq.requestId, null, false);
     screenReq = request; screenPick = null; screenAudio = !!request.audio;
-    page = "screen"; siteOpen = false; tabMenuId = null;
+    page = "screen"; siteOpen = false;
     draw();
   }));
   cleanups.push(b.onShortcut(({ name }) => shortcut(name)));
@@ -354,13 +489,16 @@ export async function render(container) {
   // -- drawing
   function topRow() {
     const t = active();
+    // Move around the page, then Home and a new window. (The sidebar's own collapse button is the app's, beside Search;
+    // only the panel form has one here.)
     return el("div", { class: "browse-top" }, [
-      iconButton("sidebar", "Collapse sidebar", () => { sideHidden = true; draw(); }),
-      iconButton("home", "Home", goHome),
-      el("span", { class: "browse-spacer" }),
+      docked() ? null : iconButton("sidebar", "Collapse sidebar", () => { sideHidden = true; draw(); }),
       iconButton("back", "Back", () => t && b.back(t.id), { disabled: !t || !t.canGoBack }),
       iconButton("forward", "Forward", () => t && b.forward(t.id), { disabled: !t || !t.canGoForward }),
       t && t.loading ? iconButton("stop", "Stop loading", () => b.stop(t.id)) : iconButton("reload", "Reload", () => t && b.reload(t.id), { disabled: !t || !t.url }),
+      el("span", { class: "browse-spacer" }),
+      iconButton("home", "Home", goHome),
+      b.newWindow ? iconButton("window", "New window", () => openWindow()) : null,
     ]);
   }
 
@@ -370,7 +508,7 @@ export async function render(container) {
     const extras = [];
     if (t && t.url) {
       if (t.blocked) extras.push(el("span", { class: "browse-blocked", title: `${t.blocked} ads and trackers blocked on this page`, "aria-label": `${t.blocked} blocked`, text: String(t.blocked) }));
-      extras.push(expanded(iconButton("site", "Site info", openSite, { className: "browse-site-btn" }), siteOpen));
+      extras.push(expanded(iconButton("site", "Site info", () => openSite(), { className: "browse-site-btn" }), siteOpen));
     }
     addrExtras.replaceChildren(...extras);
     addrRow.classList.toggle("open", siteOpen);
@@ -418,18 +556,134 @@ export async function render(container) {
     ]);
   }
 
-  function pinnedGrid() {
-    if (!pinned.length) return null;
-    return el("div", { class: "browse-pins", role: "group", "aria-label": "Pinned sites" }, pinned.map((p) => {
-      const open = tabs.find((t) => hostOf(t.url) === hostOf(p.url));
-      return el("button", { type: "button", class: "browse-pin" + (open && open.id === activeId ? " active" : ""), title: p.title || p.url, "aria-label": p.title || hostOf(p.url),
-        onclick: () => (open ? b.activate(open.id) : b.open(p.url)) }, [favicon(open && open.favicon, p.title || hostOf(p.url))]);
+  function activatePin(pin) {
+    const matching = tabs.find((t) => originOf(t.url) === originOf(pin.url));
+    page = null;
+    if (matching) b.activate(matching.id); else b.open(pin.url);
+    draw();
+  }
+
+  function pinGrid(sites) {
+    if (!sites.length) return null;
+    return el("div", { class: "browse-pins", role: "group", "aria-label": "Pinned sites" }, sites.map((pin) => {
+      const label = pin.title || hostOf(pin.url);
+      const tipId = `browse-pin-tip-${pin.id}`;
+      const pinMenu = (event) => contextMenu(event, "pin", pin.id, {
+        open: () => activatePin(pin),
+        "open-tab": () => { page = null; b.open(pin.url); },
+        organize: () => editPinFolder(pin),
+        unpin: async () => { if ((await b.unpinSite(pin.id))?.ok) await refreshPinned(); },
+      });
+      const open = el("button", { type: "button", class: "browse-pin", "data-pin-origin": originOf(pin.url) || "",
+        "aria-label": label, "aria-describedby": tipId, onclick: () => activatePin(pin),
+        oncontextmenu: pinMenu,
+      }, [favicon(pin.favicon, label)]);
+      const tip = el("span", { class: "browse-pin-tip", id: tipId, role: "tooltip" }, [
+        el("strong", { text: label }), el("span", { text: hostOf(pin.url) }),
+      ]);
+      const menu = b.putInFolder ? iconButton("more", `Organize ${label}`, pinMenu, { className: "browse-pin-more" }) : null;
+      return el("div", { class: "browse-pin-slot" }, [open, tip, menu]);
     }));
+  }
+
+  function showPinEditor(label, control, submit, remove = null) {
+    const status = el("span", { role: "status", class: "browse-list-meta" });
+    const save = el("button", { type: "submit", class: "btn primary", text: "Save" });
+    const close = () => pinEditorBox.close();
+    const finish = async (change) => {
+      if (save.disabled) return;
+      save.disabled = true;
+      try {
+        if ((await change())?.ok) { close(); await refreshPinned(); return; }
+      } catch { /* the status below covers a closed window or unavailable store */ }
+      save.disabled = false;
+      status.textContent = "The change could not be saved.";
+    };
+    pinEditorBox.replaceChildren(el("form", { class: "browse-pin-editor",
+      onsubmit: (event) => { event.preventDefault(); finish(submit); },
+    }, [
+      el("label", { class: "browse-pin-editor-label" }, [el("span", { id: "browse-pin-editor-title", text: label }), control]),
+      el("div", { class: "browse-site-actions" }, [
+        save, el("button", { type: "button", class: "btn quiet", text: "Cancel", onclick: close }),
+        remove ? el("button", { type: "button", class: "btn quiet", text: "Delete folder", onclick: () => finish(remove) }) : null,
+      ]),
+      status,
+    ]));
+    if (!pinEditorBox.open) pinEditorBox.showModal();
+    syncBounds();
+    control.focus();
+  }
+
+  pinEditorBox.addEventListener("close", () => {
+    if (!pinEditorBox.open) pinEditorBox.replaceChildren();
+    syncBounds();
+  });
+
+  function editPinFolder(pin) {
+    const select = el("select", {}, [
+      el("option", { value: "", text: "Top level", selected: !pin.folderId }),
+      ...folders.map((folder) => el("option", { value: folder.id, text: folder.name, selected: folder.id === pin.folderId })),
+    ]);
+    showPinEditor(`Folder for ${pin.title || hostOf(pin.url)}`, select, async () => {
+      const id = Number(select.value) || null;
+      if (id) expandedFolders.add(id);
+      return b.putInFolder(pin.id, id);
+    });
+  }
+
+  function editFolder(folder = null) {
+    const name = el("input", { type: "text", value: folder?.name || "", maxlength: "64", required: true });
+    showPinEditor(folder ? "Rename folder" : "New pinned folder", name, async () => {
+      const result = await b.editFolder(folder?.id ?? null, name.value.trim());
+      if (result?.ok) expandedFolders.add(result.id);
+      return result;
+    }, folder ? () => b.deleteFolder(folder.id) : null);
+    name.select();
+  }
+
+  function folderRow(folder) {
+    const grid = pinGrid(pinned.filter((pin) => pin.folderId === folder.id));
+    const contents = el("div", { class: "browse-folder-contents", hidden: !expandedFolders.has(folder.id) }, [
+      grid || el("span", { class: "browse-list-meta", text: "Empty folder" }),
+    ]);
+    function toggleFolder() {
+      contents.hidden = !contents.hidden;
+      toggle.setAttribute("aria-expanded", String(!contents.hidden));
+      if (contents.hidden) expandedFolders.delete(folder.id); else expandedFolders.add(folder.id);
+    }
+    const folderMenu = (event) => contextMenu(event, "folder", folder.id, {
+      toggle: toggleFolder,
+      edit: () => editFolder(folder),
+    });
+    const toggle = el("button", { type: "button", class: "browse-folder-toggle",
+      "aria-expanded": String(!contents.hidden), onclick: toggleFolder,
+    }, [el("span", { class: "browse-folder-icon", "aria-hidden": "true" }), el("span", { text: folder.name }),
+      el("span", { class: "browse-folder-chevron", "aria-hidden": "true", text: "›" })]);
+    toggle.firstElementChild.innerHTML = ICON.folder;
+    return el("div", { class: "browse-folder" }, [
+      el("div", { class: "browse-folder-row", oncontextmenu: folderMenu }, [
+        toggle, iconButton("more", `Edit folder ${folder.name}`, folderMenu),
+      ]),
+      contents,
+    ]);
+  }
+
+  function drawPins() {
+    if (renderedPins !== pinned) {
+      renderedPins = pinned;
+      pinsBox.replaceChildren(...[pinGrid(pinned.filter((pin) => !pin.folderId)), ...folders.map(folderRow)].filter(Boolean));
+    }
+    const origin = !page && originOf(active()?.url);
+    for (const button of pinsBox.querySelectorAll(".browse-pin")) {
+      const selected = !!origin && origin === button.dataset.pinOrigin;
+      button.classList.toggle("active", selected);
+      if (selected) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current");
+    }
   }
 
   function tabList() {
     const row = (t) => el("div", { class: "browse-tab" + (t.id === activeId && !page ? " active" : ""), role: "listitem",
-      oncontextmenu: (e) => { e.preventDefault(); openTabMenu(t); } }, [
+      oncontextmenu: (e) => openTabMenu(e, t) }, [
       el("button", { type: "button", class: "browse-tab-main", title: t.url || "New tab", onclick: () => { page = null; b.activate(t.id); },
         onauxclick: (e) => { if (e.button === 1) b.close(t.id); } }, [
         t.url ? favicon(t.favicon, t.title || hostOf(t.url)) : el("span", { class: "browse-favicon browse-favicon-letter", "aria-hidden": "true", text: "+" }),
@@ -439,41 +693,29 @@ export async function render(container) {
       ]),
       el("button", { type: "button", class: "browse-icon-btn browse-tab-close", "aria-label": `Close ${t.title || "tab"}`, text: "×", onclick: () => b.close(t.id) }),
     ]);
-    // The right-click menu sits under its tab, inside the sidebar, so it is
-    // never under the native page.
-    const withMenu = (t) => (t.id === tabMenuId ? [row(t), tabMenu(t)] : [row(t)]);
     const pins = tabs.filter((t) => t.pinned), rest = tabs.filter((t) => !t.pinned);
     return el("div", { class: "browse-tabs" }, [
-      el("button", { type: "button", class: "browse-new-tab", text: "+  New Tab", onclick: newTab }),
-      pins.length ? el("div", { class: "browse-tab-group", role: "list", "aria-label": "Pinned tabs" }, pins.flatMap(withMenu)) : null,
+      pins.length ? el("div", { class: "browse-tab-group", role: "list", "aria-label": "Pinned tabs" }, pins.map(row)) : null,
       pins.length && rest.length ? el("hr", { class: "browse-divider" }) : null,
-      el("div", { class: "browse-tab-group", role: "list", "aria-label": "Tabs" }, rest.flatMap(withMenu)),
-    ]);
-  }
-
-  function tabMenu(t) {
-    const act = (label, fn) => el("button", { type: "button", class: "btn quiet", text: label, onclick: () => { fn(); closeTabMenu(); } });
-    return el("div", { class: "browse-tab-menu", role: "dialog", "aria-label": `Tab: ${t.title || hostOf(t.url) || "New tab"}` }, [
-      el("div", { class: "browse-tab-menu-actions" }, [
-        act(t.pinned ? "Unpin tab" : "Pin tab", () => b.pin(t.id, !t.pinned)),
-        t.url ? act(t.muted ? "Unmute" : "Mute", () => b.mute(t.id, !t.muted)) : null,
-        t.url ? act("Duplicate", () => b.duplicate(t.id)) : null,
-        act("Close", () => b.close(t.id)),
-      ]),
-      t.url ? siteInfo() : null,
+      el("div", { class: "browse-tab-group", role: "list", "aria-label": "Tabs" }, rest.map(row)),
     ]);
   }
 
   // Bots' own computers, running now (Aside's recent tasks, kept to D1: they
   // work in their contained computers, never in these tabs).
+  let botWorkShown = "";
   async function loadBotWork() {
     const [running, agents] = await Promise.all([api("/api/computer", { toast: false }).catch(() => []), api("/api/agents", { toast: false }).catch(() => [])]);
     if (destroyed) return;
     const names = Object.fromEntries((Array.isArray(agents) ? agents : agents.agents || []).map((a) => [a.id, a.name]));
     const items = (Array.isArray(running) ? running : []).filter((c) => String(c.owner).startsWith("agent:"));
+    // The same bots on the same pages as the last read: the rows are already right.
+    const shown = JSON.stringify(items.map((c) => [c.owner, c.title, c.url, names[c.owner.slice(6)]]));
+    if (shown === botWorkShown) return;
+    botWorkShown = shown;
     botWork.replaceChildren(...(items.length ? [el("div", { class: "browse-side-label", text: "Bot work" }), ...items.map((c) => {
       const id = c.owner.slice(6);
-      return el("button", { type: "button", class: "browse-botwork-row", title: c.url || "", onclick: () => switchApp((m) => m.switchTab("botsShell", { agentId: id })) }, [
+      return el("button", { type: "button", class: "browse-botwork-row", title: c.url || "", onclick: () => openKairos(id, "bot") }, [
         el("span", { class: "browse-bot-dot", "aria-hidden": "true" }),
         el("span", { class: "browse-tab-title", text: `${names[id] || "A bot"}: ${c.title || hostOf(c.url) || "working"}` }),
       ]);
@@ -483,16 +725,18 @@ export async function render(container) {
   const botTimer = setInterval(loadBotWork, 10000);
   cleanups.push(() => clearInterval(botTimer));
 
+  // The tools, one small row at the foot of Browse's part of the sidebar (2026-11-24; they were the bottom icon row).
+  // History and Downloads open their pages, Ask Kairos opens the ask strip, Customize opens the look panel and Browser
+  // settings opens its page. Back to Kairos is the logo's app menu in the app; the profile dot is the profile row's avatar.
   function bottomRow() {
-    return el("div", { class: "browse-bottom" }, [
-      iconButton("kairos", "Back to Kairos", () => switchApp((m) => m.switchMode("kairos"))),
-      expanded(iconButton("ask", "Ask Kairos", openAsk, { className: "browse-ask-btn" }), askOpen),
-      el("span", { class: "browse-profile-dot", title: "Personal profile", "aria-label": "Personal profile" }),
-      el("span", { class: "browse-spacer" }),
-      expanded(iconButton("look", "Customize the browser", () => { lookOpen = !lookOpen; siteOpen = false; draw(); }, { className: "browse-look-btn" }), lookOpen),
-      iconButton("settings", "Browser settings", () => openPage("settings"), { className: "browse-settings-btn" }),
+    return el("div", { class: "browse-bottom", role: "group", "aria-label": "Browse tools" }, [
+      // No app menu in the detached window (or the narrow panel), so Back to Kairos stays a button there.
+      docked() ? null : iconButton("kairos", "Back to Kairos", () => openKairos()),
       iconButton("history", "History", () => openPage("history")),
       iconButton("download", "Downloads", () => openPage("downloads")),
+      expanded(iconButton("ask", "Ask Kairos", openAsk, { className: "browse-ask-btn" }), askOpen),
+      expanded(iconButton("look", "Customize the browser", () => { lookOpen = !lookOpen; siteOpen = false; draw(); }, { className: "browse-look-btn" }), lookOpen),
+      iconButton("settings", "Browser settings", () => openPage("settings"), { className: "browse-settings-btn" }),
     ]);
   }
 
@@ -530,30 +774,44 @@ export async function render(container) {
     ]);
   }
 
-  // The collapsed rail: show the sidebar, Home, the open tabs, a new tab.
+  // The collapsed rail: Home, the open tabs, a new tab (and, in the panel form, the button that shows the sidebar).
   function drawRail() {
     const icon = (t) => el("button", { type: "button", class: "browse-rail-tab" + (t.id === activeId && !page ? " active" : "") + (t.pinned ? " pinned" : ""),
       title: t.title || hostOf(t.url) || "New tab", "aria-label": t.title || hostOf(t.url) || "New tab",
       onclick: () => { page = null; b.activate(t.id); },
       onauxclick: (e) => { if (e.button === 1) b.close(t.id); },
-      oncontextmenu: (e) => { e.preventDefault(); sideHidden = false; openTabMenu(t); } },
+      oncontextmenu: (e) => openTabMenu(e, t) },
       [t.url ? favicon(t.favicon, t.title || hostOf(t.url)) : el("span", { class: "browse-favicon browse-favicon-letter", "aria-hidden": "true", text: "+" })]);
     const ordered = [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)];
-    rail.replaceChildren(
-      iconButton("sidebar", "Show sidebar", () => { sideHidden = false; draw(); }, { className: "browse-show-side" }),
+    rail.replaceChildren(...[
+      docked() ? null : iconButton("sidebar", "Show sidebar", () => { sideHidden = false; draw(); }, { className: "browse-show-side" }),
       iconButton("home", "Home", goHome),
+      b.newWindow ? iconButton("window", "New window", () => openWindow()) : null,
       el("hr", { class: "browse-divider" }),
       el("div", { class: "browse-rail-tabs", role: "list", "aria-label": "Tabs" }, ordered.map(icon)),
       iconButton("plus", "New tab", newTab),
-    );
+    ].filter(Boolean));
+  }
+
+  // The suggestions are the one part of the sidebar that typing in the address changes (the address box is focused, so it keeps its
+  // text): only the dropdown is made again, and arrow keys only move the selection.
+  function drawDrop() {
+    if (destroyed) return;
+    dropBox.replaceChildren(...[suggestionList() || siteInfo() || lookPanel()].filter(Boolean));
+  }
+  function moveSuggestion() {
+    if (destroyed) return;
+    const items = [...dropBox.querySelectorAll(".browse-suggest li")];
+    if (items.length !== suggestions.length) { drawDrop(); return; }
+    items.forEach((item, i) => { item.setAttribute("aria-selected", String(i === suggestIndex)); item.classList.toggle("selected", i === suggestIndex); });
   }
 
   function drawSide() {
     if (destroyed) return;
     topBox.replaceChildren(topRow());
     drawAddress();
-    dropBox.replaceChildren(...[suggestionList() || (tabMenuId === null ? siteInfo() : null) || lookPanel()].filter(Boolean));
-    pinsBox.replaceChildren(...[pinnedGrid()].filter(Boolean));
+    dropBox.replaceChildren(...[suggestionList() || siteInfo() || lookPanel()].filter(Boolean));
+    drawPins();
     tabsBox.replaceChildren(tabList());
     bottomBox.replaceChildren(bottomRow());
   }
@@ -814,10 +1072,12 @@ export async function render(container) {
     if (destroyed) return;
     // The picker closed some other way (another tab, History, Escape): the share is cancelled.
     if (screenReq && page !== "screen") { const req = screenReq; screenReq = null; b.answerScreen(req.requestId, null, false); }
-    root.classList.toggle("side-hidden", sideHidden);
-    rail.hidden = !sideHidden;
-    for (const box of [topBox, addrRow, dropBox, pinsBox, tabsBox, botWork, bottomBox]) box.hidden = sideHidden;
-    if (sideHidden) drawRail(); else drawSide();
+    placeSide();
+    drawnCollapsed = collapsed();
+    root.classList.toggle("side-hidden", drawnCollapsed && !docked());
+    rail.hidden = !drawnCollapsed;
+    for (const box of [topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, botWork, bottomBox]) box.hidden = drawnCollapsed;
+    if (drawnCollapsed) drawRail(); else drawSide();
     applyNow();
     drawStrips();
     const showInner = !!page || !active() || !active().url;
@@ -831,10 +1091,11 @@ export async function render(container) {
   }
 
   // -- start
+  const initialRevision = tabRevision;
   const state = await b.list();
-  tabs = state.tabs || []; activeId = state.activeId;
-  pinned = await b.pinned();
-  if (!tabs.length) await b.open(null);
+  if (initialRevision === tabRevision) { tabs = state.tabs || []; activeId = state.activeId; }
+  await refreshPinned();
+  if (!tabs.length && !detached) await b.open(null);
   draw();
   b.setVisible(nativeShown());
 
@@ -843,6 +1104,7 @@ export async function render(container) {
     destroyed = true;
     home?.destroy();
     settingsHandle?.destroy();
+    if (pinEditorBox.open) pinEditorBox.close();
     clearLook();
     b.setVisible(false);
     for (const fn of cleanups) { try { fn(); } catch { /* best effort */ } }

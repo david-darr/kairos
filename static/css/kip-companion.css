@@ -1,0 +1,289 @@
+/* Kip's page (2026-12-04 redesign; the header, the background and the messages made one with Chats on 2026-12-12). Kip's page is Kip's one
+   conversation (botsShell.js with options.companion, opened by views/kip.js inside Kairos mode). It carries the Bots scope on its own
+   wrapper, because every Bots rule is scoped to [data-app-mode="bots"].
+     1. The top bar and the identity. In the desktop app the header is the window's top bar, as a chat's header is (redesign-chat.css):
+        the window's tabs in .rd-bar-lead (windowTabStrip.js), More, Call, Settings and Details at the right. Kip's face with its name
+        under it sits centred below the bar. Elsewhere (a phone, a browser) the header is a plain row above the identity.
+     2. The conversation, laid out and drawn as Chats draws it: the same background (views/kip.js mounts the chat backdrop), the same
+        column, margins and gap, your turn in the gold bubble, Kip's replies as plain text with the halo. Day names are one quiet line.
+     3. The prompt bar is the Chats prompt bar itself (chatComposerBar.js, styled by the Chats rules in redesign-chat.css, which name
+        [data-view=kip]). Only its place on the page is set here, and the phone layout, which mirrors the Chats phone bar. Call is not
+        in it: Call is in the header (and in Details).
+     4. ONE right panel: the shared shell (side-panel.css) holds Details, Look and Today. Only what is inside is styled here (kp-*).
+   Kairos tokens only (--rd-*, and --bots-* for the transcript); no raw colours. */
+
+/* -- The view and the shell ---------------------------------------------------------------------------------------------- */
+.view.kip-view { padding: 0; overflow: hidden; animation: none; }
+/* The same background Chats has: its own backdrop (chatBackdrop.js, mounted by views/kip.js), not the page backdrop the other pages share. */
+.view.kip-view > .chat-backdrop { opacity: .42; }
+@media (min-width: 769px) { .kairos-redesign #content > #view-content.view.kip-view > .chat-backdrop { position: fixed; inset: 0; } }
+[data-app-mode="bots"] .bots-shell.is-companion { position: relative; display: flex; flex-direction: row; background: transparent; --kc-head-h: 56px; --kc-who-top: 0px; }
+[data-app-mode="bots"] .is-companion .bots-shell-main { flex: 1; min-width: 0; }
+[data-app-mode="bots"] .bots-shell.is-companion .bots-page { position: relative; padding: 0; --top-blur-h: var(--kc-head-h); }
+
+/* -- 1. The header and the identity --------------------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-companion .kc-head {
+  position: relative; z-index: 5; display: flex; align-items: center; flex: none; gap: 4px; height: var(--kc-head-h); padding: 0 16px; box-sizing: border-box;
+  font-family: var(--rd-font-ui); pointer-events: none;
+}
+[data-app-mode="bots"] .is-companion .kc-head > :not(.top-blur-layer) { pointer-events: auto; }
+[data-app-mode="bots"] .is-companion .kc-head .bots-head-fill { flex: 1; pointer-events: none; }
+[data-app-mode="bots"] .is-companion .kc-head > .rd-bar-lead:empty { display: none; }
+/* The header's buttons are bare icons, as in the Chats header. */
+[data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn { width: 36px; height: 36px; min-width: 36px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn:hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-companion .kc-menu { display: none; }
+[data-app-mode="bots"] .is-companion :is(.kc-details, .kc-settings)[aria-pressed="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
+/* Kip, centred: the face, and just its name under it. */
+[data-app-mode="bots"] .is-companion .kc-who {
+  display: flex; flex-direction: column; align-items: center; align-self: center; flex: none; gap: 6px; max-width: calc(100% - 32px);
+  margin: var(--kc-who-top) 0 0; padding: 8px 22px 8px; border: 0; border-radius: 28px; background: transparent; color: var(--rd-ink); font: inherit; text-align: center; cursor: pointer;
+}
+[data-app-mode="bots"] .is-companion .kc-who:hover, [data-app-mode="bots"] .is-companion .kc-who[aria-expanded="true"] { background: var(--rd-surface-2); }
+[data-app-mode="bots"] .is-companion .kc-who:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-companion .kc-who .bots-hero-face { display: grid; place-items: center; flex: none; width: 64px; height: 64px; }
+[data-app-mode="bots"] .is-companion .kc-who .bots-hero-face .bots-kip { --kip-size: 64px; }
+[data-app-mode="bots"] .is-companion .kc-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 16px/1.2 var(--rd-font-ui); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion .fd-watching-dock:not([hidden]) { display: none; }
+
+/* The desktop app: the header IS the window's top bar, as a chat's is (redesign-chat.css "The desktop top bar"): one --top-bar-h band from
+   the sidebar card's right edge to the window's right edge, over the page and over the panel's column (the panel starts below it, style.css),
+   the window's own buttons closing it. The tabs (windowTabStrip.js) take the room at its left. A phone-width window keeps the plain row. */
+@media (min-width: 769px) {
+  :root.electron-shell.kairos-redesign[data-view=kip] .bots-shell.is-companion { --kc-who-top: var(--top-bar-h); }
+  :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head {
+    position: fixed; top: 0; left: var(--top-bar-left); right: 0; z-index: 40; height: var(--top-bar-h); min-height: 0; margin: 0; gap: 2px;
+    padding: 0 max(12px, var(--window-controls-w)) 0 12px; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--rd-line) calc(var(--top-blur, 0) * 100%), transparent);
+    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  :root.electron-shell.platform-mac.kairos-redesign[data-view=kip] .is-companion .kc-head { padding-left: max(12px, calc(92px - var(--top-bar-left))); }
+  :root.electron-shell.platform-mac.single-chat-window.kairos-redesign[data-view=kip] .is-companion .kc-head { padding-left: 78px; }
+  :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head > .bots-head-fill { display: none; }
+  /* The room the window's tabs take; with no tabs the region is empty and the buttons sit at the right. */
+  :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head > .rd-bar-lead { display: flex; flex: 1 1 auto; align-items: center; align-self: stretch; min-width: 0; }
+  :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head > .rd-bar-lead:empty { display: block; }
+  :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head .bots-glass-btn { width: 32px; height: 32px; min-width: 32px; }
+  /* The hairline between the bar's own buttons and the window's (Windows; a Mac's lights are at the other end). */
+  :root.electron-shell:not(.platform-mac).kairos-redesign[data-view=kip] .is-companion .kc-head::after { content: ''; flex: none; width: 1px; height: 18px; margin: 0 0 0 10px; background: var(--rd-line-strong, var(--rd-line)); }
+  /* The page arrives with a fade and a 6 px rise (style.css view-in); a transform would make the page the frame of the fixed bar. */
+  :root.electron-shell.kairos-redesign[data-view=kip] #view-content.view.active { animation-name: view-in-fade; }
+}
+@media (min-width: 769px) and (prefers-reduced-motion: reduce) { :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head { transition: none; } }
+
+/* Away from the chat (Tasks, Make, Inbox, Routines, Access): no identity; the way back and the section's name under the bar. */
+[data-app-mode="bots"] .is-companion.kc-away .kc-who { display: none; }
+[data-app-mode="bots"] .is-companion .kc-sectionbar { display: flex; align-items: center; gap: 12px; flex: none; margin-top: var(--kc-who-top); padding: 4px 24px 12px; }
+[data-app-mode="bots"] .is-companion .kc-sectionbar[hidden] { display: none; }
+[data-app-mode="bots"] .is-companion .kc-back { display: inline-flex; align-items: center; gap: 6px; }
+[data-app-mode="bots"] .is-companion .kc-section-title { margin: 0; font: 600 18px/1.2 var(--rd-font-ui); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion.kc-away .bots-secwrap { padding: 0 24px; }
+
+/* -- 2. The conversation, as Chats draws it --------------------------------------------------------------------------------- */
+/* The column, the margins and the gap are Chats' own (style.css --chat-column; interface.css #chat-messages): nothing here is Kip's. */
+[data-app-mode="bots"] .is-companion .bots-msg-face { display: none; }
+[data-app-mode="bots"] .is-companion .is-companion-chat .bots-log { --chat-message-gap: 32px; max-width: var(--chat-column); gap: var(--chat-message-gap); padding: 26px 32px 24px; }
+[data-app-mode="bots"] .is-companion .bots-msg { margin-top: 0; }
+[data-app-mode="bots"] .is-companion .bots-msg.join-prev { margin-top: calc(10px - var(--chat-message-gap, 32px)); }
+[data-app-mode="bots"] .is-companion .bots-msg.bot { max-width: 100%; }
+[data-app-mode="bots"] .is-companion .bots-msg.user { max-width: min(78%, 640px); }
+/* Your turn: the gold bubble (redesign-chat.css, the desktop rule for #chat-messages .msg.user .msg-body). */
+[data-app-mode="bots"] .is-companion .bots-msg.user .bots-msg-bubble {
+  padding: 12px 16px; border: 0; border-radius: 22px 22px 8px 22px; box-shadow: none; background: var(--rd-gold-fill); color: var(--rd-on-gold); font: 16px/1.8 var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-companion .bots-msg.user .bots-msg-bubble :is(a, code) { color: inherit; }
+[data-app-mode="bots"] .is-companion .bots-msg.user .bots-msg-bubble::selection, [data-app-mode="bots"] .is-companion .bots-msg.user .bots-msg-bubble *::selection { background: var(--rd-on-gold); color: var(--rd-gold-hi); }
+/* Kip's replies: plain text on the background, no bubble, with the halo of the background's colour so they stay legible. */
+[data-app-mode="bots"] .bots-shell.is-companion .bots-msg.bot .bots-msg-bubble {
+  padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--rd-ink); font: 15px/1.65 var(--rd-font-ui);
+}
+:root[data-chat-messages=plain] [data-app-mode="bots"] .is-companion .bots-msg.bot .bots-msg-bubble { text-shadow: 0 0 2px var(--rd-ground), 0 0 10px var(--rd-ground), 0 0 18px var(--rd-ground); }
+:root[data-chat-messages=plain] [data-app-mode="bots"] .is-companion .bots-msg.bot .bots-msg-bubble :is(pre, code, table) { text-shadow: none; }
+/* A day's name ("Sunday"): one quiet line, as the Chats page draws a quiet note. */
+[data-app-mode="bots"] .is-companion .bots-day { margin: 0; padding: 0; font: 500 12px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+/* Approvals and drafts keep their card, as wide as the column. */
+[data-app-mode="bots"] .is-companion .fd-card { max-width: min(640px, 100%); border-radius: 20px; }
+
+/* The brief, as a message from Kip: plain text like any reply, with what it says, the things that need the person as a short list, and one
+   quiet line for routine runs (the runs themselves are in Details, under Recent activity). */
+[data-app-mode="bots"] .is-companion .fd-card.fd-talk {
+  align-self: flex-start; gap: 10px; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+[data-app-mode="bots"] .is-companion .fd-talk .fd-card-head { display: none; }
+[data-app-mode="bots"] .is-companion .fd-talk-lead { margin: 0; font: 15px/1.65 var(--rd-font-ui); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion .fd-talk .fd-brief-section { margin-top: 4px; }
+[data-app-mode="bots"] .is-companion .fd-talk .fd-brief-row { padding: 10px 0; }
+[data-app-mode="bots"] .is-companion .fd-talk .fd-brief-row:last-child { padding-bottom: 2px; }
+[data-app-mode="bots"] .is-companion .fd-talk .fd-brief-section > h3 { margin: 2px 0 0; font: 600 11px/1.3 var(--rd-font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-companion .fd-talk-none { margin: 0; color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .is-companion .fd-talk-quiet { margin: 0; font-size: 12.5px; color: var(--rd-ink-faint, var(--bots-ink-tertiary)); }
+[data-app-mode="bots"] .is-companion .fd-talk-link { padding: 0; border: 0; background: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+[data-app-mode="bots"] .is-companion .fd-talk-link:hover { color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion .fd-talk-link:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: 4px; }
+
+/* -- 3. The prompt bar's place ---------------------------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-companion .is-companion-chat .bots-composer-host { max-width: none; padding: 0 0 14px; }
+[data-app-mode="bots"] .is-companion .bots-composer.is-bar { gap: 6px; }
+[data-app-mode="bots"] .is-companion .bots-composer.is-bar #chat-input { field-sizing: content; max-height: 9rem; }
+/* What used to be a loose banner over the chat ("limit reached", "context") is one quiet line above the bar. */
+[data-app-mode="bots"] .is-companion .bots-chat-notices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; flex: none; box-sizing: border-box;
+  width: min(calc(100% - 40px), var(--chat-column)); margin: 0 auto; padding: 0 8px 6px; font: 12.5px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-companion .bots-chat-notices:not(:has(.bots-limit:not([hidden]) > *, .bots-context-pill:not([hidden]))) { display: none; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-host { display: contents; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit { gap: 4px 12px; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-pill { min-height: 20px; padding: 0; border: 0; background: none; color: inherit; font: inherit; gap: 6px; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-pill:hover { color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-companion .bots-chat-notices :is(.bots-context-pill, .bots-limit-continue) { min-height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices :is(.bots-context-pill, .bots-limit-continue) svg { display: none; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices button:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* -- 4. Inside the one panel (the shell is side-panel.css) ------------------------------------------------------------------ */
+.side-panel .kp-ident { display: flex; align-items: center; gap: 14px; }
+.side-panel .kp-face { display: grid; place-items: center; flex: none; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.side-panel .kp-face:hover { background: var(--rd-surface-2); }
+.side-panel .kp-face:focus-visible, .side-panel .kp-field:focus-visible, .side-panel .kp-link:focus-visible, .side-panel :is(.kp-tab, .kp-tile, .kp-swatch):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-ident-text { min-width: 0; }
+.side-panel .kp-name { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 18px/1.25 var(--rd-font-ui); color: var(--rd-ink); }
+.side-panel .kp-status { margin: 2px 0 0; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: -6px; }
+.side-panel .kp-field { box-sizing: border-box; width: 150px; height: 32px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 16px; background: var(--rd-ground, transparent); color: var(--rd-ink); font: 14px/1 var(--rd-font-ui); }
+.side-panel .kp-field::placeholder { color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-field.kp-time { width: 124px; padding: 0 8px 0 12px; font-size: 13px; }
+.side-panel .kp-field:disabled { opacity: .6; }
+.side-panel select.kp-field { padding: 0 8px 0 10px; text-overflow: ellipsis; cursor: pointer; }
+.side-panel .kp-account { display: flex; flex-direction: column; }
+.side-panel .kp-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: calc(var(--sp-lead) + var(--sp-gap)); margin: -2px 0 8px; }
+.side-panel .kp-scope { display: inline-grid; place-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-scope:disabled { opacity: .55; cursor: default; }
+.side-panel .kp-scope:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-scope.is-on { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); border-color: color-mix(in srgb, var(--rd-gold) 45%, transparent); color: var(--rd-ink); }
+.side-panel .sp-sec > .sp-btn-ghost { margin-top: 6px; }
+/* Recent activity: one line each, the text cut with an ellipsis, the count and the time in their own columns. Nothing wraps. */
+.side-panel .kp-act { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-gap); align-items: baseline; min-height: 32px; font-size: 13.5px; line-height: 32px; color: var(--rd-ink-dim); }
+.side-panel .kp-act-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.side-panel .kp-act-text { overflow: hidden; text-overflow: ellipsis; }
+.side-panel .kp-act-count { flex: none; font-style: normal; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-act-time { font-size: 12px; white-space: nowrap; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-link { padding: 0; border: 0; background: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.side-panel .kp-link:hover { color: var(--rd-ink); }
+.side-panel .kp-act-more { align-self: flex-start; margin-top: 4px; font-size: 12.5px; }
+.side-panel .kc-today { min-width: 0; }
+.side-panel .kc-today .fd-today-title { display: none; }
+
+/* The look editor */
+.side-panel[data-view="look"] .sp-body { gap: 14px; }
+.side-panel .kp-look-preview { display: grid; place-items: center; height: 136px; flex: none; }
+.side-panel .kp-look-preview.is-pop > * { animation: kp-pop var(--rd-dur-spring-snappy, .2s) var(--rd-spring-snappy, ease) both; }
+@keyframes kp-pop { from { transform: scale(.94); } to { transform: none; } }
+.side-panel .kp-tabs { display: flex; justify-content: space-between; gap: 2px; flex: none; }
+.side-panel .kp-tab { height: 32px; padding: 0 10px; border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink-faint, var(--rd-ink-dim)); font: 600 13.5px/1 var(--rd-font-ui); cursor: pointer; }
+.side-panel .kp-tab:hover { color: var(--rd-ink); }
+.side-panel .kp-tab[aria-selected="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
+.side-panel .kp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: none; }
+.side-panel .kp-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 6px 2px 5px; border: 2px solid transparent; border-radius: 16px; background: var(--rd-ground, var(--rd-surface-2)); color: var(--rd-ink-dim); cursor: pointer; }
+.side-panel .kp-tile img { display: block; width: 52px; height: 52px; }
+.side-panel .kp-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/1.3 var(--rd-font-ui); }
+.side-panel .kp-tile[aria-checked="true"] { border-color: var(--rd-ink); color: var(--rd-ink); }
+.side-panel .kp-tile:disabled { opacity: .45; cursor: default; }
+.side-panel .kp-swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; flex: none; padding: 10px; border: 1px solid var(--rd-line); border-radius: 24px; }
+.side-panel .kp-swatch { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px var(--rd-line-strong, var(--rd-line)); cursor: pointer; }
+.side-panel .kp-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--rd-surface-solid, var(--rd-surface)), 0 0 0 4px var(--rd-ink); }
+.side-panel .kp-look-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-gap); align-items: center; }
+.side-panel .kp-look-hint { margin: 0; }
+
+/* Settings (kipSettings.js): the same rows, in groups. A select and a text area take the field look. */
+.side-panel[data-view="settings"] .sp-body, .side-panel[data-view="instructions"] .sp-body { gap: 18px; }
+.side-panel .kp-set-intro { margin: 0; font-size: 13px; line-height: 1.45; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel select.kp-field { width: 150px; }
+.side-panel .kp-text { box-sizing: border-box; width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 16px; background: var(--rd-ground, transparent); color: var(--rd-ink); font: 13.5px/1.5 var(--rd-font-ui); resize: vertical; }
+.side-panel .kp-text:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-text:disabled { opacity: .6; }
+.side-panel .kp-memory { min-width: 0; }
+
+/* Kip's own picture (kipPicture.js), at the bottom of the look editor. */
+.side-panel .kp-picture-host { flex: none; }
+.side-panel .kp-pic-stage { display: grid; place-items: center; width: 148px; height: 148px; margin: 4px auto 10px; border-radius: 20px; background: var(--rd-ground, var(--rd-surface-2)); touch-action: none; cursor: grab; }
+.side-panel .kp-pic-stage:active { cursor: grabbing; }
+.side-panel .kp-pic-stage:focus-visible, .side-panel .kp-pic-slider input:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-pic-stage .agent-avatar { pointer-events: none; }
+.side-panel .kp-pic-sizes { display: flex; align-items: flex-end; justify-content: center; gap: 18px; margin-bottom: 12px; }
+.side-panel .kp-pic-size { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.side-panel .kp-pic-size small { font-size: 11px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-pic-shapes { justify-content: center; margin-bottom: 6px; }
+.side-panel .kp-pic-shapes .kp-tab[aria-checked="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
+.side-panel .kp-pic-slider { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--sp-gap); min-height: 32px; font-size: 13px; color: var(--rd-ink-dim); }
+.side-panel .kp-pic-slider input { width: 100%; accent-color: var(--rd-gold); }
+.side-panel .kp-pic-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.side-panel .kp-pic-actions .sp-btn-wide { flex: 1 1 100%; }
+
+/* The look picker and Custom (kipLooks.js): a big preview with a pencil, the name, eight ready-made looks and a "+" tile. */
+.side-panel .kl-preview { position: relative; height: 164px; }
+.side-panel .kl-edit { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--rd-surface-2); color: var(--rd-ink-dim); cursor: pointer; }
+.side-panel .kl-edit:hover { color: var(--rd-ink); }
+.side-panel .kl-edit:focus-visible, .side-panel .kl-plus:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kl-name-row { display: flex; align-items: center; gap: 10px; flex: none; }
+.side-panel .kl-name-label { flex: none; font: 600 13px/1 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.side-panel .kp-field.kl-name { flex: 1; width: auto; min-width: 0; }
+.side-panel .kl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: none; }
+.side-panel .kl-radios { display: contents; }
+.side-panel .kl-tile img { width: 64px; height: 64px; }
+.side-panel .kl-tile { min-height: 92px; justify-content: center; }
+.side-panel .kl-plus { border: 2px dashed var(--rd-line-strong, var(--rd-line)); background: transparent; }
+.side-panel .kl-plus-mark { display: grid; place-items: center; width: 64px; height: 64px; font: 300 34px/1 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.side-panel .kl-hint, .side-panel .kl-why, .side-panel .kl-count { margin: 0; }
+.side-panel .kl-count { text-align: right; }
+.side-panel .kl-describe { min-height: 110px; }
+.side-panel .kl-result { display: flex; flex-direction: column; gap: 12px; }
+.side-panel .kl-picture { position: relative; width: 148px; height: 148px; margin: 4px auto; }
+.side-panel .kl-picture-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--rd-surface-2); }
+.side-panel .kl-point { position: absolute; top: 6px; right: 8px; width: 20px; height: 20px; border-radius: 50%; background: var(--rd-gold); box-shadow: 0 0 0 3px var(--rd-surface-solid, var(--rd-surface)); }
+
+/* -- A phone ------------------------------------------------------------------------------------------------------------------ */
+@media (max-width: 768px) {
+  /* Kip's header is the top of the screen on a phone: the view keeps no room for the app's own top bar. */
+  .kairos-redesign[data-view=kip] #view-content.view.kip-view:not(.chat-layout):not(.settings-mobile-page):not(.ms-home) { padding: 0; }
+  [data-app-mode="bots"] .bots-shell.is-companion { --kc-head-h: calc(56px + var(--mobile-safe-top, 0px)); }
+  [data-app-mode="bots"] .is-companion .kc-head { padding: var(--mobile-safe-top, 0px) 6px 0; }
+  [data-app-mode="bots"] .is-companion .kc-menu { display: grid; }
+  [data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn { width: 44px; height: 44px; min-width: 44px; }
+  /* The menu at the left, More, Call, Settings and Details at the right, the face and name centred under them. */
+  [data-app-mode="bots"] .is-companion .kc-who { padding: 4px 16px 6px; gap: 4px; }
+  [data-app-mode="bots"] .is-companion .kc-who .bots-hero-face, [data-app-mode="bots"] .is-companion .kc-who .bots-hero-face .bots-kip { --kip-size: 56px; width: 56px; height: 56px; }
+  /* The phone chat's own page: its margins and your turn's bubble (redesign-chat.css, .ms-conversation and the phone rule for .msg.user). */
+  [data-app-mode="bots"] .is-companion .is-companion-chat .bots-log { padding: 18px 20px; }
+  [data-app-mode="bots"] .is-companion .bots-msg.user { max-width: 92%; }
+  [data-app-mode="bots"] .is-companion .bots-msg.user .bots-msg-bubble { padding: 13px 16px; border-radius: 22px 22px 6px 22px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); font: 16px/1.8 var(--rd-font-ui); }
+  [data-app-mode="bots"] .is-companion .kc-sectionbar { padding: 4px 12px 10px; }
+  [data-app-mode="bots"] .is-companion.kc-away .bots-secwrap { padding: 0 8px; }
+  [data-app-mode="bots"] .is-companion .is-companion-chat .bots-composer-host { padding: 0 0 calc(10px + var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px))); }
+  [data-app-mode="bots"] .is-companion .bots-composer.is-bar.chat-composer-dock, [data-app-mode="bots"] .is-companion .bots-chat-notices { width: calc(100% - 20px); }
+  /* The phone bar mirrors the Chats phone bar (redesign-chat.css, .ms-composer): one row, + | text | Send, 44 px targets, Dictate
+     in the + menu. Chats draws that bar only inside its own phone shell (.ms-conversation), so the layout is repeated here. */
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-bar { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 0 6px; margin: 0; padding: 8px;
+    border: 1px solid var(--rd-line); border-radius: 30px; background: var(--rd-surface-solid); }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar :is(.chat-input-top, .chat-input-bottom, .chat-input-left, .chat-input-right) { display: contents; }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-input { grid-column: 2; grid-row: 1; min-height: 44px; padding: 10px 0; font: 15px/24px var(--rd-font-ui); }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .overflow-wrapper { position: relative; inset: auto; transform: none; grid-column: 1; grid-row: 1; }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar #overflow-plus-btn { width: 44px; height: 44px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-send { display: grid; place-items: center; transform: none; grid-column: 3; grid-row: 1; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-mic { display: none; }
+  .side-panel .kp-field { height: 44px; border-radius: 22px; }
+  .side-panel .kp-field.kp-time { width: 144px; }
+  .side-panel .kp-tab { height: 40px; }
+  .side-panel .kp-pic-slider { min-height: 44px; }
+  .side-panel .kp-text { min-height: 220px; }
+  .side-panel .kp-swatch { width: 36px; height: 36px; }
+  .side-panel .kl-edit { width: 44px; height: 44px; }
+  .side-panel .kp-field.kl-name { height: 44px; border-radius: 22px; }
+  .side-panel .kl-tile { min-height: 100px; }
+  #kc-panel .sp-btn, #kc-panel .sp-back, #kc-panel .sp-close { min-height: 44px; min-width: 44px; }
+  /* A 44 px switch: the button is the target, the pill and the knob are drawn inside it. */
+  #kc-panel .sp-switch { width: 52px; height: 44px; border: 0; border-radius: 0; background: transparent; }
+  #kc-panel .sp-switch::before { content: ""; position: absolute; top: 8px; left: 2px; right: 2px; height: 28px; box-sizing: border-box; border-radius: 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); background: var(--rd-surface-2); }
+  #kc-panel .sp-switch[aria-checked="true"]::before { background: var(--rd-gold-fill); border-color: transparent; }
+  #kc-panel .sp-switch::after { top: 11px; left: 5px; }
+  .side-panel .kp-face { width: 72px; height: 72px; }
+  .side-panel .kp-scope { height: 44px; padding: 0 16px; border-radius: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) { .side-panel .kp-look-preview.is-pop > * { animation: none; } }

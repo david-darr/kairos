@@ -5,15 +5,16 @@ owns the actual turn logic.
 """
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, UploadFile, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
-from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_references, cli_access, office_preview
+from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_makes, chat_references, cli_access, office_preview
 from core.auth import auth_manager
 from core.middleware import require_user, get_current_user, phone_device
-from services import chat_live, chat_service
+from services import chat_live, chat_service, chat_text_controls
 from services import chat_summary
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -117,6 +118,20 @@ class ChatRequest(BaseModel):
     attachment_ids: list[str] = []
     references: list[dict] = []
     request_id: str | None = None
+    # The header's controls in words (services/chat_text_controls.py, security review 2026-11-30):
+    # approval_id is the approval card the client is showing, so a typed "yes" answers that card and no other;
+    # origin says how the words came: "typed" by the person, "voice" (Open Mic, never raises or approves) or
+    # "script" (kairos -p, pipes: never read as a command). Unset means typed, except from a terminal's token.
+    approval_id: str | None = None
+    origin: Literal["typed", "voice", "script"] | None = None
+
+    @model_validator(mode="after")
+    def _app_text_stays_fenced(self):
+        # Makes (review N2, 2026-11-30): the composer names each chip in the message ("@make_message: <label>"). An app's
+        # message chip's label is replaced by Kairos's own here, for every send path, so the app's words reach the model
+        # only in the fenced reference, never as the person's message.
+        self.message = chat_makes.clean_message(self.message, self.references)
+        return self
 
 
 class ChatResponse(BaseModel):
@@ -145,13 +160,13 @@ async def validate_attachments(body: ValidateAttachmentsRequest, user: str = Dep
 
 
 @router.post("", response_model=ChatResponse)
-async def send_chat_message(body: ChatRequest, user: str = Depends(require_user)) -> ChatResponse:
+async def send_chat_message(body: ChatRequest, user: str = Depends(require_user), request: Request = None) -> ChatResponse:
     # Shell execution for connected AI models (David's ask 2026-09-02,
     # modeled on Odysseus's own agent-tool gating — see core/brain.py's
     # _options() and core/external_brain.py) is admin-only; this is the
     # single point that decides that for every turn.
     is_admin = auth_manager.is_admin(user)
-    chat_live.require_session(body.session_id, user)
+    _forge_unlocked(request, chat_live.require_session(body.session_id, user))
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         reference_context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)
@@ -163,9 +178,9 @@ async def send_chat_message(body: ChatRequest, user: str = Depends(require_user)
 
 
 @router.post("/stream")
-async def stream_chat_message(body: ChatRequest, user: str = Depends(require_user)) -> StreamingResponse:
+async def stream_chat_message(body: ChatRequest, user: str = Depends(require_user), request: Request = None) -> StreamingResponse:
     is_admin = auth_manager.is_admin(user)
-    chat_live.require_session(body.session_id, user)
+    _forge_unlocked(request, chat_live.require_session(body.session_id, user))
     if chat_service.session_manager.get_session(body.session_id) is None:
         raise HTTPException(404, "session not found")
     if chat_service.is_busy(body.session_id):
@@ -192,6 +207,7 @@ async def stream_chat_message(body: ChatRequest, user: str = Depends(require_use
                        if kind == "rate_limited" else
                        "The message could not be completed. Check its attachments and references before retrying."
                        if kind == "request_error" else
+                       chat_service.user_error_message(error) or
                        "The selected model failed. Check its connection or choose another model. Any partial reply has been saved.")
             yield f"data: {json.dumps({'error': message, 'error_kind': kind})}\n\n"
 
@@ -231,12 +247,31 @@ async def live_chat_events(request: Request = None, user: str = Depends(require_
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+def _forge_unlocked(request: Request, session: dict) -> None:
+    """A Forge session's turn on the public address needs the Forge unlock (core/middleware.py)."""
+    if session.get("forge") and request is not None:
+        from core.middleware import require_forge_unlock_here
+        require_forge_unlock_here(request)
+
+
 @router.post("/live")
 async def start_live_chat(body: ChatRequest, request: Request, user: str = Depends(require_user)) -> dict:
     is_admin = auth_manager.is_admin(user)
     session = chat_live.require_session(body.session_id, user)
+    _forge_unlocked(request, session)
     if session.get("agent_id"):
         return await _start_bot_turn(body, session, user, is_admin, from_phone=phone_device(request) is not None)
+    # The header's controls in the person's own words (2026-11-30): "switch to supervised", "use Opus", or
+    # "yes" to the approval card on screen. Only this message counts, never anything a model read. A terminal
+    # that does not say its words were typed is treated as a script (kairos -p, pipes), whose words are never read.
+    origin = body.origin or ("script" if cli_access.current(request) is not None else "typed")
+    controlled = await chat_text_controls.handle(body.session_id, user, body.message,
+                                                 has_extras=bool(body.attachment_ids or body.references),
+                                                 request_id=body.request_id, approval_id=body.approval_id, origin=origin)
+    if controlled is not None:
+        return controlled
+    from services import chat_family
+    chat_family.person_wrote(body.session_id)   # its family of nested chats may start turns on its own again
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)
@@ -273,6 +308,19 @@ async def _start_bot_turn(body: ChatRequest, session: dict, user: str, is_admin:
 async def stop_live_chat(body: StopLiveRequest, user: str = Depends(require_user)) -> dict:
     chat_live.require_session(body.session_id, user)
     return {"stopping": chat_live.stop(body.session_id, body.turn_id)}
+
+
+class WatchRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/live/watch")
+async def watch_live_chat(body: WatchRequest, user: str = Depends(require_user)) -> dict:
+    """A window has this chat open (core/chat_watch.py): a nested chat's turn asks here instead of the Inbox."""
+    chat_live.require_session(body.session_id, user)
+    from core import chat_watch
+    chat_watch.note(body.session_id)
+    return {"ok": True, "every": chat_watch.WATCH_PING}
 
 
 class CompactRequest(BaseModel):

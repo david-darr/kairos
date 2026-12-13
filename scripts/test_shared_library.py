@@ -63,6 +63,45 @@ class SharedLibrary(unittest.TestCase):
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text(text, encoding="utf-8")
 
+    # -- makes (Library phase 4, the Share sheet) ------------------------------------------------
+
+    def test_a_make_is_shared_as_its_latest_version_and_added_as_a_new_chat_of_mine(self):
+        from core import chat_makes
+        from core.session_manager import session_manager
+        with accounts.as_account(self.david):
+            session = session_manager.create_session("David's chat", owner_user="david")["id"]
+            made, _ = chat_makes.create(session, "david", "document", "Trip notes", "# Trip\n\nOne", by="Model")
+            chat_makes.update(made["id"], session, text="# Trip\n\nTwo", by="Model")
+            item = shared_library.share("make", made["id"])
+        self.assertEqual(item["kind"], "make")
+        self.assertNotIn(session, snapshot_text(), "the chat stays with its owner")
+        with accounts.as_account(self.bea):
+            with self.assertRaises(shared_library.LibraryError):
+                shared_library.share("make", made["id"])
+            added = shared_library.add(item["id"])
+            mine = chat_makes.get(added["local_id"])
+            self.assertEqual((mine["owner"], mine["type"], mine["latest"]), ("bea", "document", 1))
+            self.assertEqual(chat_makes.content(mine["id"]), "# Trip\n\nTwo", "the latest version only")
+            self.assertNotEqual(mine["session_id"], session)
+            self.assertEqual(mine["shared_by"], "david", "a copy knows its title is another person's words")
+        with accounts.as_account(self.david):
+            chat_makes.update(made["id"], session, text="# Trip\n\nThree", by="Model")
+            shared_library.share("make", made["id"])
+        with accounts.as_account(self.bea):
+            shared_library.update(item["id"])
+            self.assertEqual(chat_makes.content(added["local_id"]), "# Trip\n\nThree", "an update is a new version of my copy")
+            self.assertEqual(chat_makes.get(added["local_id"])["latest"], 2)
+
+    def test_a_make_holding_a_secret_is_not_shared(self):
+        from core import chat_makes
+        from core.session_manager import session_manager
+        with accounts.as_account(self.david):
+            session = session_manager.create_session("Secret chat", owner_user="david")["id"]
+            made, _ = chat_makes.create(session, "david", "code", "Client", f"KEY = '{SECRET}'", by="Model", language="python")
+            with self.assertRaises(shared_library.LibraryError):
+                shared_library.share("make", made["id"])
+        self.assertNotIn(SECRET, snapshot_text())
+
     # -- skills -----------------------------------------------------------------------------
 
     def test_a_skill_is_shared_added_as_a_private_copy_and_survives_unshare(self):

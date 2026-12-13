@@ -29,7 +29,7 @@ export function renderAppearancePanel(content, _status, page) {
   ]);
   const modeButtons = new Map();
   const modes = el('div', { class: 'appearance-modes', role: 'group', 'aria-label': 'Background style' });
-  for (const [mode, title, subtitle] of [['default', 'Kairos', 'Parchment & bistre'], ['color', 'Color', 'A clean canvas'], ['image', 'Image', 'Your perspective'], ['shader', 'Flow', 'Color in motion'], ['glass', 'Liquid glass', 'A see-through window'], ['animated', 'Animated', 'Art sets the colours']]) {
+  for (const [mode, title, subtitle] of [['night', 'Night', 'Warm and dark'], ['default', 'Kairos', 'Parchment & bistre'], ['color', 'Color', 'A clean canvas'], ['image', 'Image', 'Your perspective'], ['shader', 'Flow', 'Color in motion'], ['glass', 'Liquid glass', 'A see-through window'], ['animated', 'Animated', 'Art sets the colours']]) {
     const button = el('button', { type: 'button', class: 'appearance-mode', 'data-mode': mode, onclick: () => {
       updateAppearance({ mode }); sync();
     } }, [el('span', { class: `appearance-mode-art art-${mode}`, 'aria-hidden': 'true' }), el('strong', { text: title }), el('span', { text: subtitle })]);
@@ -315,6 +315,14 @@ export function renderAppearancePanel(content, _status, page) {
     el('h3', { class: 'rd-appearance-label', text: 'Liquid glass' }), papers, glassStrength.row, glassDither.row, desktopOptions,
     el('p', { class: 'meta', text: 'Glass is how much of the wallpaper shows through the window, sidebar, panes and prompt. Dither adds the grain. Desktop is how much of your real desktop shows through the wallpaper.' }),
   ]);
+  // Solid chrome (2026-11-17): every glass surface (sidebar, menus, popouts, pills, the composer) uses its solid
+  // colour and no backdrop blur, for slower graphics. One root attribute, one CSS block (appearance.css).
+  const solidChrome = toggle({ label: 'Solid chrome', onChange: on => { updateAppearance({ solidChrome: on }); sync(); } });
+  solidChrome.id = 'appearance-solid-chrome';
+  const chromeSection = el('div', { class: 'appearance-chrome-setting' }, [
+    el('h3', { class: 'rd-appearance-label', text: 'Chrome' }),
+    group({}, [row({ title: 'Solid chrome', description: 'No glass, for slower graphics. The sidebar, menus and popouts use plain solid colours.', control: solidChrome })]),
+  ]);
   const reset = el('button', { type: 'button', class: 'btn quiet', text: 'Reset appearance', onclick: async () => {
     try { await resetAppearance(); sync(); } catch { status.textContent = 'Appearance could not be reset. Try again.'; }
   } });
@@ -358,10 +366,12 @@ export function renderAppearancePanel(content, _status, page) {
     };
     overlay.state().then(syncOverlay).catch(() => { overlayNote.textContent = 'Overlay setting unavailable.'; });
     const unsubscribe = overlay.onState(syncOverlay);
-    const observer = new MutationObserver(() => {
-      if (!root.isConnected) { unsubscribe(); observer.disconnect(); }
-    });
-    observer.observe(content, { childList: true });
+    // Settings tells the page when another one is chosen (replacing the page's parent never reached an observer on `content`).
+    if (page?.onLeave) page.onLeave(unsubscribe);
+    else {
+      const observer = new MutationObserver(() => { if (!root.isConnected) { unsubscribe(); observer.disconnect(); } });
+      observer.observe(content, { childList: true });
+    }
     overlayToggle.addEventListener('click', async () => {
       overlayToggle.disabled = true;
       try { syncOverlay(await overlay.setVisible(overlayToggle.checked)); }
@@ -402,7 +412,7 @@ export function renderAppearancePanel(content, _status, page) {
     el('h3', { class: 'rd-appearance-label', text: 'Kip' }), mascotSection,
   ]);
   const styleRow = el('div', { class: 'appearance-style-row' }, [palette, chatStyleSection]);
-  root.append(previewFrame, modeSection, styleRow, glassOptions, artOptions, halftoneSection, effectSection, imageOptions, shaderOptions, characterSection, overlaySection, status);
+  root.append(previewFrame, modeSection, styleRow, glassOptions, artOptions, halftoneSection, effectSection, imageOptions, shaderOptions, characterSection, chromeSection, overlaySection, status);
   for (const list of [modes, effectGrid, chatStyles, halftoneSection.querySelector('.appearance-halftone-grid')]) staggerEntrance(list);
   content.replaceChildren(root);
   function sync() {
@@ -410,6 +420,7 @@ export function renderAppearancePanel(content, _status, page) {
     for (const [mode, button] of modeButtons) button.setAttribute('aria-pressed', String(mode === value.mode));
     for (const [style, button] of styleButtons) button.setAttribute('aria-pressed', String(style === value.chatStyle));
     for (const [style, button] of messageButtons) button.setAttribute('aria-pressed', String(style === value.chatMessages));
+    solidChrome.checked = value.solidChrome;
     glassOptions.hidden = value.mode !== 'glass';
     for (const [id, button] of paperButtons) button.setAttribute('aria-pressed', String(id === value.glassWallpaper));
     glassDesktop.checked = value.glassDesktop; glassWindow.row.hidden = !value.glassDesktop;
@@ -431,10 +442,10 @@ export function renderAppearancePanel(content, _status, page) {
       // Still frames: five more players would only compete with the backdrop.
       lookPreviewStops = [...lookButtons].map(([id, { thumb }]) => mountArt(thumb, { piece: value.animatedPiece, look: id, still: true, crop: true }));
     }
-    palette.hidden = ['default', 'glass', 'animated'].includes(value.mode); imageOptions.hidden = value.mode !== 'image'; shaderOptions.hidden = value.mode !== 'shader';
-    halftoneSection.hidden = !['default', 'color'].includes(value.mode); halftone.checked = value.halftone;
+    palette.hidden = ['night', 'default', 'glass', 'animated'].includes(value.mode); imageOptions.hidden = value.mode !== 'image'; shaderOptions.hidden = value.mode !== 'shader';
+    halftoneSection.hidden = !['night', 'default', 'color'].includes(value.mode); halftone.checked = value.halftone;
     kip.sync();
-    effectSection.hidden = !['default', 'color'].includes(value.mode);
+    effectSection.hidden = !['night', 'default', 'color'].includes(value.mode);
     for (const [effect, { input }] of effectChoices) input.checked = value.backgroundEffect === effect;
     const effectPrefs = value.effectOptions[value.backgroundEffect];
     density.value = effectPrefs.density; densityValue.textContent = `${effectPrefs.density} px`;
@@ -443,7 +454,7 @@ export function renderAppearancePanel(content, _status, page) {
     if (!piece.options.length) fillPieces();
     piece.value = value.animatedPiece;
     const nextPreviewSource = halftoneSource('home');
-    previewScene.hidden = !animated && (!['default', 'color'].includes(value.mode) || !value.halftone);
+    previewScene.hidden = !animated && (!['night', 'default', 'color'].includes(value.mode) || !value.halftone);
     const homeFocus = value.halftoneSlots.home, ownArt = animated && own ? ownArtSource() : null;
     const sceneKey = animated ? `art:${value.animatedPiece}:${value.artLook}:${ownArt?.url}` : `${nextPreviewSource}:${homeFocus.focusX}:${homeFocus.focusY}`;
     if (sceneKey !== previewSceneKey) {

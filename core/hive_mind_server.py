@@ -43,7 +43,7 @@ def _handler(name: str, ctx: tool_registry.ToolContext):
             ctx.turn_taint.mark(f"MCP result: {name}")
         if isinstance(result, tool_registry.ToolResult):
             return {"content": [{"type": "text", "text": result.text}] +
-                    [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/png"}
+                    [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg" if image.startswith(b"\xff\xd8") else "image/png"}
                      for image in result.images]}
         return {"content": [{"type": "text", "text": result}]}
     return run
@@ -58,7 +58,7 @@ def get_hive_mind_server(exclude_session_id: str | None = None, is_admin: bool =
     from core import task_scope
     ctx = tool_registry.ToolContext(session_id=exclude_session_id, is_admin=is_admin, turn_taint=turn_taint,
                                     agent_id=agent_id, read_only=tool_registry.session_read_only(exclude_session_id),
-                                    owner_user=task_scope.current_owner(agent_id))
+                                    owner_user=task_scope.current_owner(agent_id), task_id=task_scope.current_task_id())
     # `only`: a narrower server for one purpose (scripts/computer_bench.py
     # offers Claude the computer alone).
     chosen = [spec for spec in tool_registry.specs(tool_registry.CLAUDE, is_admin, agent=bool(agent_id), read_only=ctx.read_only, session_id=exclude_session_id or '')

@@ -11,10 +11,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-app.setPath('userData', path.join(root, 'data', 'usage-overlay-smoke-profile'));
+// The test window is parked off every screen (see below), which Windows reports as covered. Chromium then starts any
+// page loaded after that as hidden, backgroundThrottling: false or not: no animation frames, nothing painted, and the
+// first capturePage of it fails with UnknownVizError (2026-12-07: every capture after the suite's first reload did).
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.setPath('userData', require('./run-isolation.cjs').perRunDir(path.join(root, 'data', 'usage-overlay-smoke-profile'), { removeAtExit: true }));  // per run (2026-12-10)
 const output = path.join(root, 'data', 'usage-overlay-review');
 const now = Date.now() / 1000;
-let claudeStatus = 'ok', codexStatus = 'ok', quotaForbidden = false;
+let claudeStatus = 'ok', codexStatus = 'ok', quotaForbidden = false, twoClaude = false;
 let liveRuns = {}, cliPairs = [];
 // What the notch posted (answers, responses) and asked the main process for.
 const posts = [], focus = [];
@@ -49,6 +53,18 @@ function quota() {
       recorded: { today_tokens: 12000, week_tokens: 30000, total_tokens: 90000 } },
     { id: 'a1', name: 'Grok', kind: 'api', model: 'grok-4', mark: 'grok', provider: null, status: 'connected', quota: null, recorded: none },
   ];
+  if (twoClaude) {
+    // David's real shape: the first Claude sign-in is "Personal" (the default), an added one is "Work" with its own reading.
+    const account = (sign_in, name, isDefault) => ({ sign_in, name, email: null, default: isDefault });
+    claude.account = account('first', 'Personal', true);
+    models[0] = { ...models[0], name: 'Claude Code', account: claude.account };
+    const fed = { provider: 'claude', status: 'ok', stale: false, note: '', updated_at: now, account: account('fe0d57ac01', 'Work', false), windows: [
+      { name: '5-hour', used_percent: 72, resets_at: now + 3600 * 3 },
+      { name: 'Weekly', used_percent: 90, resets_at: now + 86400 * 2 },
+    ] };
+    models.splice(1, 0, { id: 'c2', name: 'Claude Code (Work)', kind: 'claude_cli', model: '', mark: 'claude', provider: 'claude', status: 'connected', quota: fed, account: fed.account, recorded: none });
+    return { providers: [claude, fed, codex], models };
+  }
   return { providers: [claude, codex], models };
 }
 const files = {
@@ -60,6 +76,17 @@ const files = {
 for (const name of ['notchShell', 'notchIcons', 'notchModelMarks', 'notchQuiet', 'notchSide', 'notchSteps', 'notchGlow', 'notchPanels', 'notchDrop', 'notchComposer',
   'kipStyle', 'activityModel', 'chatStream', 'mascot', 'agentAvatar', 'dither', 'kip']) files[`/static/js/${name}.js`] = [`static/js/${name}.js`, 'text/javascript'];
 for (const name of ['kairos-theme', 'mascot']) files[`/static/css/${name}.css`] = [`static/css/${name}.css`, 'text/css'];
+// Every module the overlay's own import graph reaches, followed from usage-overlay.js (2026-12-02: the fixed list above
+// missed motionTokens.js, imported since 3fe23a3a, so the page never started and the first wait timed out on a blank page).
+(function addImports(file, seen = new Set()) {
+  if (seen.has(file)) return; seen.add(file);
+  let text; try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return; }
+  files['/' + file] ||= [file, 'text/javascript'];
+  for (const [, spec] of text.matchAll(/(?:import\s[^'"]*?from\s*|import\s*\(\s*|export\s[^'"]*?from\s*)['"]([^'"]+)['"]/g)) {
+    if (spec.startsWith('.')) addImports(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)), seen);
+    else if (spec.startsWith('/static/')) addImports(spec.slice(1), seen);
+  }
+})('static/js/usage-overlay.js');
 // Phase 3: what the composer and the drop zone asked the stub backend for.
 const backend = { sessions: [], models: [], dropped: [], live: [], deleted: [], uploads: [], folderAsks: [] };
 let failNextLive = false, folderStream = null;
@@ -213,7 +240,16 @@ async function run() {
       preload: path.join(root, 'electron/usage-overlay-preload.js') } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
   const js = code => win.webContents.executeJavaScript(code);
-  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); } throw new Error('Timed out: ' + cond); };
+  // On a timeout, say what the page shows (2026-12-02: the first wait timed out with no clue why).
+  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); }
+    throw new Error('Timed out: ' + cond + ' ' + JSON.stringify(await js("({ edge: document.body.dataset.edge, readings: document.querySelectorAll('#notch-usage .n-reading').length, text: document.body.innerText.slice(0, 200) })"))); };
+  // A page that has really painted: visible, and two animation frames delivered. A capture with no frame behind it
+  // fails with UnknownVizError, and a fixed delay cannot tell a slow page from one that is not drawing at all.
+  const painted = async () => {
+    const state = await js(`Promise.race([new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done('painted')))),
+      new Promise(done => setTimeout(() => done('no animation frame in 5 s; the page is ' + document.visibilityState), 5000))])`);
+    assert.equal(state, 'painted', 'the page is not drawing, so it cannot be captured');
+  };
   const move = (x, y) => js(`document.dispatchEvent(new MouseEvent('mousemove',{clientX:${x},clientY:${y},bubbles:true}))`);
   const collapsedPage = async () => {
     assert.equal(await js("document.body.dataset.edge === 'top-centre' && !document.getElementById('notch-shell').classList.contains('expanded')"), true);
@@ -236,7 +272,7 @@ async function run() {
   };
 
   await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
-  await delay(600);  // capturing before the first frame has painted fails with UnknownVizError
+  await painted();
 
   // Phase-1 shell: collapsed and expanded geometry at renderer scale factors.
   for (const zoom of [1, 1.25, 1.5]) {
@@ -287,6 +323,45 @@ async function run() {
     await collapsedPage();
   }
   win.webContents.setZoomFactor(1);
+
+  // Two Claude accounts (usage pill, 2026-12-04): Personal is the default and Work is added. The collapsed notch has a ring
+  // for each, the expanded one a word for each, and each opens its own card; the other models follow.
+  {
+    twoClaude = true;
+    win.setContentSize(860, 640);
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
+    await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 3");
+    await painted();
+    await move(-1, -1); await delay(550);
+    assert.deepEqual(await js("[...document.querySelectorAll('#notch-usage .n-reading')].map(n => n.getAttribute('aria-label') || n.title)"),
+      ['Claude · Personal 24% used', 'Claude · Work 72% used', 'Codex 86% used'], 'a ring per account, the default first, each named');
+    assert.equal(await js("document.querySelector('#notch-usage .n-models')?.textContent"), '+3', 'the other models follow the rings');
+    await collapsedPage();
+    await delay(250); fs.writeFileSync(path.join(output, 'notch-accounts-collapsed.png'), (await win.webContents.capturePage()).toPNG());
+    await move(430, 15); await delay(450);
+    await waitFor("document.getElementById('notch-shell').getAnimations().length === 0");
+    assert.deepEqual(await js("[...document.querySelectorAll('#notch-readings .n-word')].slice(0, 3).map(n => n.title + ' ' + n.textContent)"),
+      ['Claude · Personal 5h 24%', 'Claude · Work 5h 72%', 'Codex 5h 86%'], 'a word per account');
+    assert.ok(await js("(s => [...document.querySelectorAll('#notch-readings .n-word')].every(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= s.left && r.right <= s.right; }))(document.getElementById('notch-shell').getBoundingClientRect())"), 'readings stay inside the notch');
+    const fedAt = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('#notch-readings .n-word[data-p^=\"claude:\"]').getBoundingClientRect())");
+    await move(fedAt[0], fedAt[1]);
+    await waitFor("document.getElementById('card').classList.contains('show') && /Claude · Work Usage/.test(document.getElementById('card').innerText)");
+    assert.match(await js("document.getElementById('card').innerText"), /72%/, "Work's card has its own windows");
+    await delay(250); fs.writeFileSync(path.join(output, 'notch-accounts-card-light.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.remove('notch-light')"); await delay(250);
+    fs.writeFileSync(path.join(output, 'notch-accounts-card-dark.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.add('notch-light')");
+    await move(430, 15); await delay(300);
+    fs.writeFileSync(path.join(output, 'notch-accounts-expanded-light.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.remove('notch-light')"); await delay(250);
+    fs.writeFileSync(path.join(output, 'notch-accounts-expanded-dark.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.add('notch-light')");
+    twoClaude = false;
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
+    await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
+    await painted();
+    await move(-1, -1); await delay(550);
+  }
 
   // Feed the real activity model through the stub snapshot, with no backend work.
   win.setContentSize(860, 640);
@@ -515,10 +590,15 @@ async function run() {
   assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Reply ready[\s\S]*Q4 summary/);
   assert.equal(await kipState(), 'success');
   assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  // Done shows for 6 s (notchShell.js DONE_MS), so the collapsed check comes first and the pictures after it (2026-12-02:
+  // three screenshots first took over 6 s on a loaded machine, and the collapsed Kip read 'idle').
+  await collapseNow();
+  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await shot('notch-done-collapsed.png');
+  await expandNow();
   await shot('notch-done-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-done-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
-  await move(-1, -1); await delay(450); await shot('notch-done-collapsed.png');
-  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await move(-1, -1); await delay(450);
   await delay(6000);
   assert.equal(await js("document.querySelector('#notch-takeover .n-panel')?.dataset.kind || ''"), '', 'Done leaves after 6 s');
   assert.equal(posts.length, 3, 'the notch sent exactly the three deliberate answers above');

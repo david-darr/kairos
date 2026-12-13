@@ -33,6 +33,8 @@ let ongoingCall = null;
 // Whether a call is on, and ending it: the account switcher asks before switching away from a call, then ends it
 // (accountSwitcher.js).
 export function callInProgress() { return !!ongoingCall?.isActive(); }
+// Who the live call is with (the hero Call says "Return to call with <name>").
+export const ongoingCallName = () => (ongoingCall?.isActive() ? ongoingCall.botName || '' : '');
 export function endOngoingCall() { ongoingCall?.hangup?.(); }
 
 export function agentCall(agent, controller) {
@@ -503,6 +505,8 @@ export function agentCall(agent, controller) {
   // Phone (Kairos Mobile v2): the call button is a round phone icon; the word stays for a desktop.
   const openIcon = el('span', { class: 'agent-call-open-icon', 'aria-hidden': 'true' });
   openIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>';
+  // A caller that draws its own Call icon (the Bots composer's waveform, 2026-11-30) hands it in; everyone else keeps the phone.
+  if (controller.openIcon) openIcon.replaceChildren(controller.openIcon());
   button.replaceChildren(openIcon, el('span', { class: 'agent-call-open-label', text: 'Call' }));
   const speakerOptions = {
     onContext: routeContext,   // the Kairos Voice plays on the chosen audio output (callOutput.js)
@@ -564,7 +568,7 @@ export function agentCall(agent, controller) {
       liveChoicesByMode = { realtime: asList(realtimeChoices) };
       fillLiveChoices();
       if (prefs) livePrefs = prefs;
-      // Call mode: the bot's own (its panel's Local or Realtime), else the Voice in Settings > Speech (GPT-Live there is a
+      // Call mode: the bot's own (its panel's Local or Realtime), else the Voice in Settings > Models and voice > Speech and voice (GPT-Live there is a
       // GPT-Live call). Realtime with no key falls back to Local, said in one line.
       const mode = pickCallMode(agent, liveChoicesByMode.realtime, !!room, voiceSetting?.choice || '');
       callMode.value = mode.mode; cloudSetup.hidden = mode.mode !== 'realtime';
@@ -576,7 +580,7 @@ export function agentCall(agent, controller) {
         if (mode.endpoint) { liveEndpoint.value = mode.endpoint; fillLiveVoices(); }
         else if (mine.endpoint_id && liveChoicesByMode.realtime.some(e => e.id === mine.endpoint_id)) { liveEndpoint.value = mine.endpoint_id; fillLiveVoices(); }
         if (mine.voice && [...liveVoiceChoice.options].some(o => o.value === mine.voice)) liveVoiceChoice.value = mine.voice;
-        // Choosing GPT-Live in Settings > Speech, beside its price, is the paid consent; a bot's own Realtime asks once.
+        // Choosing GPT-Live in Settings > Models and voice > Speech and voice, beside its price, is the paid consent; a bot's own Realtime asks once.
         paid.checked = mode.source === 'voice' || consented();
       }
       // Voice: the bot's saved voice, else Kokoro when it is ready, else the device voice (callDefaults.js pickVoice).
@@ -631,12 +635,12 @@ export function agentCall(agent, controller) {
     if(cloud){
       download.hidden=true;
       start.disabled=!liveEndpoint.value||!paid.checked||!conversation.value||needsVersion()&&!conversationModel.value.trim();
-      readiness.textContent=!liveEndpoint.value?'Add an API connection with a key for OpenAI, xAI or Google in Settings > Models (mark it for realtime voice if its address is custom). An OpenAI key offers both OpenAI Realtime and GPT-Live.':!conversation.value?'Choose a conversation model below for post-call summaries.':'Realtime voice uses its own recognition and voice. Your selected conversation model generates the summary.';return;
+      readiness.textContent=!liveEndpoint.value?'Add an API connection with a key for OpenAI, xAI or Google in Settings > Models and voice > Models and connections (mark it for realtime voice if its address is custom). An OpenAI key offers both OpenAI Realtime and GPT-Live.':!conversation.value?'Choose a conversation model below for post-call summaries.':'Realtime voice uses its own recognition and voice. Your selected conversation model generates the summary.';return;
     }
     if (!isCallRecordingSupported()) readiness.textContent = 'Calls need microphone access and AudioWorklet support. Use the Kairos desktop app or an up-to-date secure browser.';
     else if (!speech?.engine_available) readiness.textContent = 'Speech recognition is unavailable in this build. Install the latest Kairos runtime to enable calls.';
     else if (!chosen?.downloaded) readiness.textContent = 'This speech model is not on this device yet. Download it below, or press Call and it downloads once.';
-    else if (!conversation.value || needsVersion() && !conversationModel.value.trim()) readiness.textContent='Choose a conversation connection and its model version. Add connections in Settings > Models.';
+    else if (!conversation.value || needsVersion() && !conversationModel.value.trim()) readiness.textContent='Choose a conversation connection and its model version. Add connections in Settings > Models and voice > Models and connections.';
     else if (!neural.ready()) readiness.textContent='Connect a local voice server and choose an installed engine and profile.';
     else if (neural.selection().provider==='device' && (!isSpeechOutputSupported() || !voices.length)) readiness.textContent = 'No device voice is available. Add a voice in your operating system Speech settings, then reopen calls.';
     else { readiness.textContent = `${chosen.label} recognition selected. ${chosen.description || 'Ready on this device.'}`; start.disabled = false; }
@@ -899,7 +903,7 @@ export function agentCall(agent, controller) {
       }
       firstAudioPending = true; callStartedAt = performance.now(); endWhenQuiet = false;
       if (!room) { typedUndo?.(); typedUndo = registerTyped(controller.sessionId(), async text => { if (!active || !transport.record) return false; const sent = await api(`/api/agent-calls/${transport.record.id}/typed`, { method: 'POST', toast: false, body: JSON.stringify({ text }) }); return sent?.ok === true; }); }
-      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup }; listen();
+      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup, botName: agent.name }; listen();
       if (ringOpening && callMode.value === 'local') { ringOpening = null; workUpdates.push('ring-opening'); scheduleFlush(); }
       timer = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; drawRealtimeCost(seconds); if (Date.now() - lastActivity > livePrefs.idle_minutes * 60000 && !voiceBusy && !speechActive) hangup(); }, 1000);
     } catch (problem) {

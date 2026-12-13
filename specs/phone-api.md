@@ -20,12 +20,14 @@ share the prefix and nothing else.
 
 | Route | Who | What it does |
 |---|---|---|
-| `POST /api/phone/pair/start` | a signed-in browser session, never a phone token | Makes the account's pairing code: `{code, expires_at, address}`. Six digits, ten minutes, one use. A new code cancels the old one. `address` is the remote access address, or `null` while remote access is off. |
-| `POST /api/phone/pair/claim` | nobody signed in | Trades a code for `{token, device_id, account, server}`. Wrong or expired: `400`. Too many tries: `429` and the code is cancelled. |
-| `GET /api/phone/session` | any sign-in | `{account, device_id, server}`. `device_id` is `null` for a browser. |
+| `POST /api/phone/pair/start` | a signed-in browser session, never a phone token | Makes the account's pairing code: `{code, expires_at, address, addresses, identity}`. Six digits, ten minutes, one use. A new code cancels the old one. `address` is the Tailscale remote access address, or `null` while it is off (kept for older apps). `addresses` and `identity`: see "Address list". |
+| `POST /api/phone/pair/claim` | nobody signed in | Trades a code for `{token, device_id, device_kind, account, server, addresses, identity}`. Wrong or expired: `400`. Too many tries: `429`. `pairing_id` (optional, from `pair/start`) names the one pairing the code is for; a client that sends it is checked against that pairing alone. |
+| `GET /api/phone/session` | any sign-in | `{account, device_id, server, addresses, identity}`. `device_id` is `null` for a browser. Read on every connect. |
 | `GET /api/phone/devices` | any sign-in | The account's own paired phones; `current` marks the phone asking. |
 | `DELETE /api/phone/devices/{id}` | any sign-in, own phones only | `204`. The token dies at once, its streams and websockets close, its push registration goes. Another account's phone: `404`. |
 | `GET /api/phone/home` | any sign-in | `{usage, next_event, needs_you, running}` for the caller's account. |
+| `GET /api/phone/tabs` | any sign-in | Returns `[{slug, name, icon_svg, kind, has_view, style, routes}]` for this account's enabled tabs whose mounted version is still approved. `kind` is `user` or `prebuilt` and `style` is `shared` or `own`. Each route is `{path, method}` for one HTTP method and path template. |
+| `GET /api/phone/tabs/{slug}/page?look=night\|light` | any sign-in | Returns the app stylesheets and phone layout, then loads `/static/phone/phoneTabHost.js` to import the tab's view and call `render`. The page has no inline script or token. Unknown and inaccessible tabs return `404 This tab is not available in this account.`. For an accessible tab, off returns `409 This tab is off.`, pending approval returns `409 This tab needs your approval on the desktop.`, an approved version awaiting a restart returns `409` with the restart message, and a mounted tab without a view returns `404 This tab has no screen of its own.`. |
 | `POST /api/phone/push/register` | a paired phone, for itself | `204`. Stores the phone's Apple tokens and its notice level (`detail`, optional: `generic` or `hideTitles`; missing or unknown counts as `generic`). One registration per phone; sending again replaces it. |
 | `DELETE /api/phone/push/register` | a paired phone, for itself | `204`. Removes it (and asks the relay to forget the phone). |
 | `POST /api/phone/push/activity` | a paired phone, for itself | `204`. A Live Activity's push token for one of the caller's own chat runs. Someone else's run: `404`. |
@@ -34,6 +36,59 @@ share the prefix and nothing else.
 | `POST /api/auth/login` | (changed) | Wrong tries are now limited; see "Sign-in try limit". |
 
 Every other route takes the phone's token unchanged: `Authorization: Bearer kph_...` in place of the session cookie.
+
+### Custom tabs on the phone
+
+The list and page use the canonical mounted slug and verify the mounted fingerprint against current source and approval.
+Approving a replacement leaves it unavailable on the phone until Kairos mounts that exact version. `has_view` is true
+only when the approved source includes the tab's view file. Unknown tabs and tabs outside the caller's account use the same
+page response before off or approval status is disclosed.
+
+`/static/**` is public. `/tab-files/<slug>/view.js` and `view.css` require a sign-in and an approved, enabled tab.
+The legacy `/custom-views/<slug>.js` also requires an active mounted legacy tab and applies the same account gate as its
+routes. Legacy tabs belong to the first admin's account unless the mounted module declares `TAB_PER_ACCOUNT = True`.
+The phone page's Content Security Policy blocks frames, form submissions, base URLs and embedded objects.
+
+For each tab-owned request (D2), the iPhone scheme handler must match the normalized path and HTTP method against the
+selected tab's `routes` and set `X-Kairos-Phone-Tab` to that tab's slug itself when forwarding the phone token. It must
+discard page-supplied authorization and scope headers. A route descriptor applies only to its stated method. Treat path
+parameters as single segments unless the router declares a path converter that spans segments. Kairos omits method and
+template pairs that can overlap core or sibling routes and checks the actual first full router match on every scoped call.
+Requests for another owner, ambiguous matches and paths requiring slash normalization return `404` before any endpoint runs.
+
+Disable automatic redirect following. Before forwarding credentials again, check the redirect against the same origin,
+tab, normalized path and the method that will actually be sent, then attach the same scope header on the new request.
+Kairos checks redirect destinations and strips disallowed redirects by returning `404`. Scoped redirects accept
+root-relative or same-origin absolute destinations. `303` switches to GET except for HEAD, `307` and `308` preserve the
+method, and `301` and `302` are allowed for GET and HEAD only. Apply the scheme handler's separate allowlist to
+`/static/**`, the selected tab's assets and the chat-session routes. Keep redirect checks on those requests too.
+
+## Address list
+
+`addresses` (in `pair/start`, `pair/claim` and `session`; Cloudflare plan unit U8) lists every way to reach this Kairos
+that is up right now, best first. A client tries them in order, keeps the list for when it is offline, and replaces it
+with the newest one it reads.
+
+```json
+"addresses": [
+  {"kind": "cloudflare", "url": "https://example.kairos-agents.com"},
+  {"kind": "tailscale",  "url": "https://pc.example.ts.net:8422"}
+]
+```
+
+- `kind` is `home`, `cloudflare` or `tailscale`; `url` is an https origin with no path. A client ignores a kind it does
+  not know. `home` (unit U9, the same-network shortcut) is reserved: it goes first and will also carry `fingerprint`,
+  the SHA-256 of its own certificate in hex. Nothing announces it yet.
+- Only an address that is up is listed: `cloudflare` while the Kairos address is on, not revoked, and cloudflared is
+  connected; `tailscale` while its listener runs. `[]` means nothing reaches this Kairos from outside. The list is built
+  in `core/phone_addresses.py`; the routes keep their access class (`core/route_access.py`).
+- `identity` is `{install, public_key}`: the SHA-256 fingerprint (hex) and the base64url Ed25519 public key of this
+  install, the key `GET /api/phone/identity` signs with. A client keeps it from pairing; before it sends a token to an
+  address it has not used before it asks `GET /api/phone/identity?nonce=...` there and checks the signature against it.
+- What a client accepts: https only; a `cloudflare` entry only for `<name>.kairos-agents.com` on port 443; a `tailscale`
+  entry only if the client already holds that address or read the list through its own signed-in session (never from the
+  unauthenticated `pair/claim` answer, except for the address it claimed at).
+- The old `address` field stays for apps that do not know the list.
 
 ## How a token signs in
 
@@ -66,24 +121,39 @@ Each is the stricter of the choices that were open.
    dead token with a live cookie is `401`, not that cookie's account.
 5. **Accounts must be on.** With accounts off a token opens nothing and no code can be made.
 6. **Codes live in memory only**, one per account, six digits, ten minutes, single use. A restart cancels them.
-7. **Wrong codes, per address.** Five wrong codes from one address inside ten minutes: `429`, every waiting code is
-   cancelled, and that address is refused (even with the right code, even for a new code) until its ten minutes
-   pass. While locked its tries are not looked at, so they cannot wear down a new code. An IPv6 caller is counted by
-   its /64. The address is the connection's own; forwarded-address headers from other machines are not trusted.
-8. **Wrong codes, per code.** The phone sends only a code, no account name, so a wrong try cannot be pinned on one
-   code. It counts against every waiting code, and a code is cancelled after five, from any addresses at all. A code
-   therefore faces at most five guesses in a million, however many addresses the guesser has. The cost: someone who
-   can reach the desktop can cancel a waiting code by guessing. The person makes a new one.
+7. **Wrong codes, per address.** Five wrong codes from one address inside ten minutes: `429`, and that address is refused
+   (even with the right code, even for a new code) until its ten minutes are over. Other people's waiting codes are not
+   touched (security review M6, 2026-12-12). IPv6 is counted by /64.
+8. **Wrong codes, per pairing.** Every pairing is its own transaction with a high-entropy id (`pairing_id`). The phone of
+   build 32 sends only a code, so a wrong try cannot be pinned on one pairing: it counts against each waiting pairing, but
+   only for the network it came from (at most five per network). A pairing that has seen thirty wrong tries from all networks
+   together is cancelled, so it faces at most thirty guesses in a million. An outsider can no longer cancel a person's
+   pairing from one address; it takes thirty guesses spread over at least six networks. A QR code carrying `pairing_id`
+   and the code would need the phone's support and is not built.
 9. **A wrongly shaped code is a wrong try**, not a validation error that costs nothing. Spaces typed with the code
    are dropped first (the settings page shows it as "482 913").
 10. **Codes are compared in constant time**, against every waiting code, with no early exit.
 11. **Desktop-only routes.** A phone token never opens: `POST /api/phone/pair/start`, `/api/phone/push/relay`, all
     of `/api/auth/*` except `GET /api/auth/status`, all of `/api/remote/*`, `/api/system/backup/*`,
-    `/api/system/wipe` and `/api/system/wipe-kinds`. The reason for the first is that a stolen token must not be able
+    `/api/system/wipe` and `/api/system/wipe-kinds`, all of `/api/browse/passwords*` (the saved website passwords:
+    list, add, edit, import, unlock and the plain-text reveal) and all of `/api/forge/sessions/{id}/terminals*` (a
+    shell with the account's rights). The reason for the first is that a stolen token must not be able
     to pair a second phone that survives the first being removed. The rest mint or manage sign-ins (passwords,
-    two-step codes, users, the switcher), open or close the door itself, or export or erase the whole install. The
+    two-step codes, users, the switcher), open or close the door itself, export or erase the whole install, or
+    would hand a lost phone the computer rather than the account. One switch is judged in its own route:
+    `PUT /api/forge/terminal/settings` answers a phone `403` for `enabled: true` and still lets it turn the
+    terminal over Remote Access off. The
     list is `DESKTOP_ONLY` in `core/phone_devices.py`; `get_current_user()` enforces it too, so a route is refused
-    even where the middleware is not mounted.
+    even where the middleware is not mounted. On top of that list, a device opens only what a positive list names
+    (security review M2): the routes `core/route_access.py` classes public or remote-account, plus `DEVICE_ALSO`, the
+    machine-side screens the app shows (Forge, computer view, models, hooks and the like), method by method. An
+    desktop-only route that is not listed, an account-security route and an internal one answer `403`. A device of an admin account passes
+    `require_admin` only on `DEVICE_ADMIN`, not on every admin route.
+    A standing approval (`POST /api/permissions/{id}/answer` with an "always", "in this chat", saved-command or team
+    choice) from a device is sent twice: the first answer is `428` with `{detail, code: "confirm_required", confirm}`, the
+    same answer sent again with `confirm` goes through, and the audit records it as made from a device. "Allow once" and
+    "Deny" are answered at once as before. Tokens end after ninety days unused (using one keeps it alive) and
+    `POST /api/phone/token/rotate` swaps a token without ending the old one for a week.
 12. **What ends a token.** Unpairing it (from the phone or the desktop), a password change, an admin's password
     reset, a reset by emailed code, and deleting the account. The last four end every phone of the account. A
     password change is the moment to assume a sign-in was exposed, and browser sessions already end there.
@@ -219,6 +289,96 @@ builds each push in full to that contract, then keeps only the fields the relay 
 Relay answers: `200` sent; `401` forget the install and register again on the retry; `409`, `422` and other `4xx`
 dropped; `410` drops the phone's push registration (for an activity push, only that activity's token); `429`, `5xx`
 and no answer retry with backoff, at most five times.
+
+## Header changes typed in words (2026-11-30)
+
+`POST /api/chat/live` reads a plain message such as "switch to supervised", "use Opus" or "set permission mode to
+auto" before any model (`services/chat_text_controls.py`). The phone needs nothing new to see such a change:
+
+- the send answers `{turn_id, text_control}` (the phone's `ChatStartDTO` reads `turn_id` and ignores the rest);
+- the live stream carries the usual `started`, a `chunk` with the line ("Permission set to Supervised."), an
+  `update` with `textControl`, then an `update` with status `done`. The phone reads the chat again when a turn ends,
+  and `GET /api/sessions/{id}` then has the new `permission_mode`, `model_endpoint_id` and `model_override`, and the
+  line as a display-only assistant message (`kind: "text_control"`, with the change itself in `text_control`);
+- no push is sent for it.
+
+Security review rules (2026-11-30), which the phone must follow to use the rest:
+
+- **Raising never happens in words.** "set permission mode to auto" answers a line whose `text_control` has
+  `confirm: "auto"` and `changed: false`; the mode stays. Casual words ("set it to auto", "use auto", "go auto")
+  are ordinary messages. To raise, the person presses a button, which is the header's own route:
+  `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (admins only, as in the header). Lowering in words
+  applies at once.
+- **A typed answer names the card on screen.** While a turn runs and an approval waits, "yes" or "no" answers it only
+  when the send carries `approval_id`: the `id` of the approval the phone is showing (`run.request.id`, from the
+  live run's `permission`). The server answers that approval only while it is the one waiting.
+  - **The card is the one showing when the draft began, not when Send is pressed** (re-review R-H1). The server
+    cannot see typing, so this rule is the client's: see step 1 below.
+  - While a turn runs, a send with `approval_id` answers `200 {text_control: {kind: "approval", outcome, line}}` and
+    never starts a turn. `outcome` is `allow` or `deny` (answered, as Allow once or Reject), `not_an_answer` (not a
+    yes or no: keep the words in the box and show `line`), `stale` (the card shown is no longer the one waiting;
+    `line` names the one that is, and `waiting_id` is its id), `gone` (nothing waits any more) or `ambiguous` (two
+    wait at once).
+  - Once the turn has ended, a "yes" or "no" with `approval_id` is `gone` (it is never sent to the model as a new
+    prompt); any other words are an ordinary message and answer `{turn_id}` like any send (re-review R-L2). A header
+    command (permission or model) is applied as usual and answers `{turn_id, text_control: {kind: "permission" or
+    "model", ...}}`: it was applied, not refused (re-review 2 R2-L3).
+  - Without `approval_id`, "yes" or "no" gets `409` ("this app did not say which approval it was showing") and any
+    other message gets the usual `409` busy. Nothing is approved.
+  - Only the chat's owner can answer (`403` otherwise).
+- **`origin`** says how the words came: `"typed"` (the default), `"voice"` (dictated and sent without the person
+  reviewing it: it may lower the mode or change the model, never raise or answer an approval) or `"script"` (never
+  read as a command). While a chat's Open Mic is on, every message counts as voice.
+- A resent send (same `request_id` after a lost answer) is the turn it started, never a typed answer; the same
+  `request_id` with other words is `409`.
+
+**The iPhone app's change (kairos-ios, not built here):** today `ChatStore.send` queues text while `isBusy`, so it
+never answers in words. To answer in words:
+
+1. **Bind the draft when it begins** (re-review R-H1, the same rule as the desktop composer and the terminal). When
+   the composer goes from empty to non-empty, record the id of the approval card showing in this chat at that moment,
+   if it has been on screen for at least one second, else none. Keep that record until the composer is empty again;
+   a send that fails and leaves the text in the box keeps it.
+   - **The second counts from when the person can see the card** (re-review 2 R2-L1): the app is in the foreground
+     (`scenePhase == .active`) with this chat and its card on screen. A card that arrived while the app was in the
+     background, or while another screen covered the chat, starts its second again when the app comes back to the
+     foreground with the card showing.
+   - **Only typed text begins a bound draft** (re-review 2 R2-M1). Text the app put in the box itself (a queued
+     message brought back to edit, a restored draft, a recalled message, the app's own mic filling the box) begins
+     an unbound draft: it can never answer a card.
+   - **Replacing all of the text begins a fresh draft** (R2-L2): select all, then type or paste. It is bound by the
+     same rule as a draft begun in an empty box, so "type your answer again" works without clearing the box first.
+     It counts only if none of the old text is left in the box afterwards (re-review 3): an insert that keeps the old
+     words, such as a drop or a dictation reported over a stale selection, leaves the draft unbound.
+2. **Send or hold** (re-review R-H1). In `ChatStore.send`, while `run?.request` is an approval
+   (`kind == .approval`, channel `.permission`) and is showing:
+   - if the draft's recorded card is that same `run.request.id` and the text is plain (no staged files), send it now
+     instead of queueing: `POST /api/chat/live` with `session_id`, `message`, `approval_id` (the recorded id),
+     `origin: "typed"` and a fresh `request_id`;
+   - otherwise (the draft began with no card showing, or under a card that has since been replaced) send nothing and
+     queue nothing: keep the text in the composer and show one line, "A request is waiting. Answer it with the
+     buttons, or type your answer again." The person answers with the buttons, or clears the box or types over it
+     and answers again.
+   Never fill `approval_id` from whatever card shows when Send is pressed: a "continue" begun before a card appeared,
+   or a "yes" written for card A after card B replaced it, would then approve a card nobody read.
+3. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
+   (`ChatStartDTO` today requires `turn_id`). `allow` or `deny`: clear the composer; the card clears from the live
+   stream (`permission` becomes null). Any answer with a `turn_id` (the turn ended first) was sent: with no
+   `text_control` it went out as an ordinary message (R-L2); with a `text_control` of kind `permission` or `model`
+   the header command was applied, and its own line arrives on the live stream (R2-L3). Clear the composer and show
+   no error. Any other outcome: keep the text in the composer and show `line` as the notice. A `409` keeps the text
+   and shows its `detail`.
+4. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
+5. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
+   `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (re-review R-L1):
+   - only on a line that arrived on the live stream while the chat was open, never on one read back from
+     `GET /api/sessions/{id}` (a reload, a reopened chat, another device catching up);
+   - only for `text_control.confirm_seconds` (600, ten minutes) counted from when the line arrived on this phone,
+     not from any timestamp, so a wrong clock cannot stretch it;
+   - only while the chat's `permission_mode` is still the line's `previous`.
+   When the offer ends, replace the button with "Offer ended. Use the permission control."
+
+Tests: `scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
 
 ## Where the desktop differs from PHONE-API.md
 

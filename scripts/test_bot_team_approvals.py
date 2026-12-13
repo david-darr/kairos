@@ -46,6 +46,37 @@ class TeamCase(ApprovalCase):
         return bot_policy.authorize_operation(bot_id=bot, tool=tool, arguments=args or {}, **kw)
 
 
+class PersonFileReads(TeamCase):
+    def test_style_reference_asks_like_a_file_outside_the_bots_folders(self):
+        # Security review (2026-11-14): reading a video for a reference is a read of the person's file, judged by that
+        # file: an attachment or a path outside the bot's own folders asks at Edits, on the team or not.
+        import os
+        from core import video_tools  # noqa: F401  (registers style_reference)
+        from services.agent_service import agents_dir
+        bot = make_bot("Producer")
+        set_mode(bot, "edits")
+        self.roles[bot] = "producer"
+        self.team("Studio", [bot])
+        op = bot_policy.classify("style_reference", {"attachment": "0123456789ab"})
+        self.assertEqual((op.kind, op.scope), (bot_policy.EDIT, "file"))
+        self.assertTrue(op.path.endswith("0123456789ab"))
+        self.assertEqual(self.outcome(bot, "style_reference", {"attachment": "0123456789ab"}).action, "ask")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": "C:/Users/someone/Videos/clip.mp4"}).action, "ask")
+        self.assertEqual(self.outcome(bot, "style_reference", {}).action, "ask")
+        own = os.path.join(agents_dir(), bot, "clip.mp4")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": own}).action, "allow", "a file in the bot's own folder")
+        self.assertIsNotNone(bot_policy.internal_tool_problem("style_reference"))
+        # Second review (2026-11-14): the policy reads a path the way the tool does (one shared normaliser). A path with a
+        # leading space is no path to either, so it asks; a model-given cwd never moves the base.
+        spaced = " " + own
+        self.assertEqual(bot_policy.classify("style_reference", {"path": spaced}).path, "")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": spaced}).action, "ask")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": "clip.mp4", "cwd": os.path.dirname(own)}).action, "ask")
+        from core import style_reference
+        with self.assertRaises(style_reference.ReferenceError):
+            style_reference.resolve_source(path=spaced)
+
+
 class TeamInternal(TeamCase):
     async def test_content_team_record_keeping_goes_ahead_at_ask_and_is_logged(self):
         bot = make_bot("Researcher")
@@ -591,7 +622,8 @@ class FifthReview(TeamCase):
                                                                  "smtp_security": "ssl", "smtp_host": "h", "smtp_port": 465}), \
                 patch.object(email_module, "decrypt", return_value="pw"), \
                 patch.object(email_module.smtplib, "SMTP_SSL", return_value=smtp), \
-                patch.object(email_send, "accounts", return_value=[{"id": "acc", "via": "Email tab", "email": "me@example.com"}]):
+                patch.object(email_send, "accounts", return_value=[{"id": "acc", "via": "Email tab", "email": "me@example.com",
+                                                                    "can_send": True}]):   # the Send switch (3d423939)
             message = {"via": "Email tab", "account_id": "acc", "from": "me@example.com", "to": ["a@example.com"], "cc": [],
                        "subject": "Hello", "body": "Hi", "in_reply_to": None}
             with bot_policy.bot_call(bot):

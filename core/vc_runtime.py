@@ -6,14 +6,14 @@ copies, so dictation does not depend on this; checked in the 2.3.0-beta.2 runtim
 vcruntime140*.dll, so the rest come from the Microsoft Visual C++ 2015-2022
 Redistributable, which the Windows installer runs when a PC lacks it (electron/vcredist.nsh). If that was declined or
 failed, importing those engines dies inside Windows' DLL loader with a traceback nobody can act on. This checks the two
-DLLs up front, the same way Windows will look for them, so Settings > Speech can say the one thing that fixes it.
+DLLs up front, the same way Windows will look for them, so Settings > Models and voice > Speech and voice can say the one thing that fixes it.
 
 Not Windows: always fine (other platforms ship their C++ runtime with the system).
 """
 import functools
 import sys
 
-# What Settings > Speech shows, word for word.
+# What Settings > Models and voice > Speech and voice shows, word for word.
 MESSAGE = "Install the Microsoft Visual C++ runtime"
 # Microsoft's own permanent link to the current x64 package.
 DOWNLOAD_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"

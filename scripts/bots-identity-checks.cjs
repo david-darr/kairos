@@ -71,7 +71,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.botsLive = true;
     delete demoState.botsIdentity;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__prior = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason)));
       window.__nav = []; document.addEventListener('jarvis:navigate', e => { window.__nav.push(e.detail); e.stopImmediatePropagation(); }, true); return true; })()`);
@@ -204,7 +204,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('.confirm-panel')");
     await yes();
     await waitSaved(botId, r => r.agent.soul === 'Be brief and kind.', 'the restored soul');
-    assert.equal(await js(`document.querySelectorAll('${card('history')} .bots-history-row .bots-btn').length > 0`), true);
+    // The save redraws the panel and the history card reloads its rows (2026-12-02: read at once, it was mid-reload in
+    // one part 3 run). Wait for them, then assert the same.
+    const historyButtons = `document.querySelectorAll('${card('history')} .bots-history-row .bots-btn').length > 0`;
+    await waitFor(historyButtons).catch(() => {});
+    assert.equal(await js(historyButtons), true, 'the history rows keep their buttons after a restore');
 
     // ================= A change the bot made to itself, with a stale-safe Undo ==================================================
     const bot = () => demoState.botsCore.agents.find(a => a.id === botId);
@@ -308,7 +312,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // ================= Generate: the saved connection, and a late result that must not win =====================================
     await click(`${card('identity')} .bots-avatar-make summary`);
     assert.equal(await exists(`${card('identity')} input[type=password]`), false, 'the avatar editor has no key field');
-    assert.ok((await text(`${card('identity')} .bots-avatar-make`)).includes('Settings > Connections > Image generation.'), 'the shared connection is explained');
+    assert.ok((await text(`${card('identity')} .bots-avatar-make`)).includes('Settings > Models and voice > Image generation.'), 'the shared connection is explained');
     // The check's own navigation spy (installed at the start) records every jarvis:navigate in window.__nav.
     const navBefore = await js('window.__nav.length');
     await click(`${card('identity')} [data-action=image-settings]`);

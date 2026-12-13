@@ -810,7 +810,7 @@ class VaultBackup(unittest.TestCase):
         for account in ("abc123", "def456"):
             (data / "accounts" / account / "vault").mkdir(parents=True)
             (data / "accounts" / account / "vault" / "Note.md").write_text(f"{account} vault", encoding="utf-8")
-            (data / "accounts" / account / "notes.json").write_text(notes, encoding="utf-8")
+            (data / "accounts" / account / "notes.json").write_text(json.dumps(notes), encoding="utf-8")
         (data / "settings.json").write_text("{}", encoding="utf-8")
         return data
 
@@ -831,7 +831,7 @@ class VaultBackup(unittest.TestCase):
         source = self.folder("source", "from the backup")
         archive = self.base / "backup.zip"
         with patch.object(backup, "_data_dir", return_value=str(source)):
-            backup.make_backup(str(archive), include_keys=True)
+            backup.make_backup(str(archive))
         with zipfile.ZipFile(archive) as zipped:
             self.assertFalse([n for n in zipped.namelist() if "/vault/" in n], "no vault in the backup")
         live = self.folder("live", "current")
@@ -840,7 +840,7 @@ class VaultBackup(unittest.TestCase):
         shutil.copyfile(archive, live / ".restore" / backup.PENDING)
         result = backup.apply_pending_restore(str(live))
         self.assertTrue(result["ok"], result)
-        self.assertEqual((live / "accounts" / "abc123" / "notes.json").read_text(encoding="utf-8"), "from the backup")
+        self.assertEqual(json.loads((live / "accounts" / "abc123" / "notes.json").read_text(encoding="utf-8")), "from the backup")
         for account in ("abc123", "def456"):
             self.assertEqual((live / "accounts" / account / "vault" / "Note.md").read_text(encoding="utf-8"),
                              f"{account} vault")
@@ -848,7 +848,7 @@ class VaultBackup(unittest.TestCase):
                          "new since the backup", "the vault is as it was, not as the backup left it")
         safety = Path(result["safety_copy"])
         self.assertFalse((safety / "accounts" / "abc123" / "vault").exists(), "put back, not left in the safety copy")
-        self.assertEqual((safety / "accounts" / "abc123" / "notes.json").read_text(encoding="utf-8"), "current")
+        self.assertEqual(json.loads((safety / "accounts" / "abc123" / "notes.json").read_text(encoding="utf-8")), "current")
 
 
 class ChatsPerAccount(unittest.TestCase):
@@ -2135,6 +2135,7 @@ class BotKeysLoginsPerAccount(unittest.TestCase):
             self.assertEqual([r["username"] for r in bot_logins.list_logins()], ["david"])
             self.assertEqual(bot_onepassword._read_state()["token"], "ops_david")
 
+    @patch("services.skill_curator.tempfile.TemporaryDirectory", TemporaryDirectory)
     def test_aliases_the_skills_library_and_store_installs_are_per_account(self):
         from services import bot_connections, bot_skill_library, store_catalog
         with accounts.as_account(self.first):
@@ -2250,10 +2251,8 @@ class KeysPerAccount(unittest.TestCase):
         backup.make_backup(str(archive), include_keys=False)
         with zipfile.ZipFile(archive) as z:
             self.assertEqual([n for n in z.namelist() if n.endswith(".secret_key")], [])
-        backup.make_backup(str(archive), include_keys=True)
-        with zipfile.ZipFile(archive) as z:
-            names = [n for n in z.namelist() if n.endswith(".secret_key")]
-        self.assertIn(f"accounts/{self.second}/.secret_key", names)
+        with self.assertRaises(backup.BackupRefused):
+            backup.make_backup(str(archive), include_keys=True)
 
     def test_a_keyless_restore_keeps_each_accounts_current_key(self):
         with accounts.as_account(self.second):
@@ -2396,6 +2395,7 @@ class CliHomesPerAccount(unittest.TestCase):
             self.assertEqual(chat_service._build_brain(record, session_id=None).cli_account, self.second)
             # and the spawn: capture what the Claude client and the Codex process are given
             with patch.object(chat_summary, "ClaudeSDKClient", FakeClient), \
+                 patch.object(chat_summary.tempfile, "TemporaryDirectory", TemporaryDirectory), \
                  patch.object(chat_summary.shutil, "which", return_value="codex"), \
                  patch.object(chat_summary.asyncio, "create_subprocess_exec", fake_exec):
                 for kind in ("claude_cli", "codex_cli"):
@@ -2529,6 +2529,8 @@ class MachineAccess(unittest.TestCase):
             accounts.reset_current(token)
         with patch.object(auth, "auth_enabled", return_value=False), accounts.as_account(self.bea):
             self.assertTrue(accounts.has_machine_access(), "accounts off: the one local user owns the machine")
+        with patch.object(auth, "auth_enabled", return_value=False), accounts.as_account(accounts.local_account()):
+            self.assertTrue(accounts.is_admin_account())
 
     def test_admin_route_sets_the_grant(self):
         from routes import auth_routes
@@ -2546,8 +2548,12 @@ class MachineAccess(unittest.TestCase):
         self.assertEqual(client.put(url.format("bea"), json={"enabled": True}).status_code, 403)
         client.cookies.clear()
         client.cookies.set(SESSION_COOKIE_NAME, admin_token)
-        self.assertEqual(client.put(url.format("bea"), json={"enabled": True}).json()["machine_access"], True)
-        self.assertEqual(client.put(url.format("ghost"), json={"enabled": True}).status_code, 404)
+        def proof():
+            reply = client.post("/api/auth/reauth", json={"password": "password-one-1"})
+            return {"X-Kairos-Reauth": reply.json()["proof"]}
+        self.assertEqual(client.put(url.format("bea"), json={"enabled": True}).status_code, 403)
+        self.assertEqual(client.put(url.format("bea"), json={"enabled": True}, headers=proof()).json()["machine_access"], True)
+        self.assertEqual(client.put(url.format("ghost"), json={"enabled": True}, headers=proof()).status_code, 404)
         self.assertEqual(client.put(url.format("david-darr"), json={"enabled": False}).status_code, 400)
         rows = {row["username"]: row for row in client.get("/api/auth/users").json()}
         self.assertTrue(rows["bea"]["machine_access"])
@@ -2590,15 +2596,23 @@ class MachineAccess(unittest.TestCase):
         self.assertEqual(client.post(url.format("bea"), json={"new_password": "brand-new-pass"}).status_code, 403)
         member_token = auth_manager.create_session("bea")
         self._as(client, "david-darr")
-        self.assertEqual(client.post(url.format("bea"), json={"new_password": "short"}).status_code, 400)
-        self.assertEqual(client.post(url.format("ghost"), json={"new_password": "brand-new-pass"}).status_code, 404)
+        self.assertEqual(client.post(url.format("bea"), json={"new_password": "short"}).status_code, 403)
+
+        def reset(user, password):
+            reply = client.post("/api/auth/reauth", json={"password": "password-one-1"})
+            self.assertEqual(reply.status_code, 200)
+            return client.post(url.format(user), json={"new_password": password},
+                               headers={"X-Kairos-Reauth": reply.json()["proof"]})
+
+        self.assertEqual(reset("bea", "short").status_code, 400)
+        self.assertEqual(reset("ghost", "brand-new-pass").status_code, 404)
         self.assertEqual(client.post(url.format("david-darr"), json={"new_password": "brand-new-pass"}).status_code, 400,
                          "your own password is changed in Account settings")
         auth_manager.create_user("cy", "password-three-3", is_admin=True)
-        self.assertEqual(client.post(url.format("cy"), json={"new_password": "brand-new-pass"}).status_code, 400,
+        self.assertEqual(reset("cy", "brand-new-pass").status_code, 400,
                          "an admin's password is theirs to change")
         self.assertTrue(auth_manager.verify_password("cy", "password-three-3"))
-        self.assertEqual(client.post(url.format("bea"), json={"new_password": "brand-new-pass"}).json(), {"ok": True})
+        self.assertEqual(reset("bea", "brand-new-pass").json(), {"ok": True})
         self.assertTrue(auth_manager.verify_password("bea", "brand-new-pass"))
         self.assertFalse(auth_manager.verify_password("bea", "password-two-2"))
         self.assertIsNone(auth_manager.validate_session(member_token), "the member is signed out everywhere")

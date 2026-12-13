@@ -1,5 +1,6 @@
 """Scripted provider and bridge coverage for ask_user, with no real model."""
 import asyncio
+import contextlib
 import copy
 import json
 import os
@@ -160,13 +161,19 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tool_access.revoke, token)
         queue = permissions.open_channel('chat:route-test')
         self.addCleanup(permissions.close_channel, 'chat:route-test')
+        # Registered first, so a failed assertion below cannot leave this turn's question
+        # (and its task) behind for the tests after it.
+        self.addAsyncCleanup(codex_questions.clear, 'route-test')
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            started = asyncio.get_running_loop().time()
             task = asyncio.create_task(client.post('/api/tools/ask_user', json={'arguments': {'questions': QUESTIONS}}, headers={'X-JARVIS-Tool-Token': token}))
             try:
-                payload = await asyncio.wait_for(queue.get(), 3)
-                response = await asyncio.wait_for(task, .5)
-                self.assertLess(asyncio.get_running_loop().time() - started, .8)
+                payload = await asyncio.wait_for(queue.get(), 30)
+                # What this guards (42ba2939): Codex's ask_user returns while the card is still
+                # unanswered, never waiting for the person. Nothing answers it before the response,
+                # so a blocking ask could only return at its 30-minute timeout; 30 s is a hang guard,
+                # not a speed limit (a 0.8 s wall-clock limit here measured the machine's load).
+                response = await asyncio.wait_for(task, 30)
+                self.assertIsNotNone(permissions.pending_request(payload['id']), 'the response came while the question was still waiting')
                 self.assertIn("on screen", response.json()["result"])
                 self.assertIn("route-test", codex_questions._pending)
                 self.assertEqual(payload['questions'], permissions.normalize_questions(QUESTIONS))
@@ -231,9 +238,12 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
             prompt_file = Path(environment.name) / f'prompt-{number}.txt'
             events = [
                 {'type': 'thread.started', 'thread_id': 'same-thread'},
+                {'type': 'item.started', 'item': {'id': 'question', 'type': 'command_execution', 'command': 'ask_user'}},
                 {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Waiting.' if number == 1 else 'Resumed reply.'}},
                 {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 2}},
             ]
+            if number != 1:
+                events.pop(1)
             if action == 'failure' and number == 1:
                 events[-1] = {'type': 'turn.failed', 'error': {'message': 'fixture failure'}}
             code = ('import sys, pathlib\n'
@@ -265,7 +275,7 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         async def consume():
             async for item in brain.events('Build a dashboard'):
                 output.append(item)
-                if item.kind == runs.EventKind.TEXT and item.data['text'] == 'Waiting.':
+                if item.kind == runs.EventKind.TOOL_STARTED and item.data['id'] == 'question':
                     result = await registry.call('ask_user', {'questions': QUESTIONS},
                                                  registry.ToolContext(session_id=sid), registry.CODEX)
                     self.assertIn('on screen', result)
@@ -313,7 +323,8 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('The person answered your ask_user question:', prompt)
                         self.assertIn('Calendar, Tasks', prompt)
                         self.assertIn('Tabs', prompt)
-                    self.assertIn('Resumed reply.', ''.join(e.data['text'] for e in output if e.kind == runs.EventKind.TEXT))
+                    self.assertEqual([e for e in output if e.kind in (runs.EventKind.TEXT, runs.EventKind.INTERIM)],
+                                     [runs.text('Waiting.'), runs.interim(), runs.text('Resumed reply.')])
                     self.assertNotEqual(*first_tokens)
                     self.assertEqual(sum(e.kind == runs.EventKind.RESULT for e in output), 1)
                     self.assertEqual(sum(e.kind == runs.EventKind.USAGE for e in output), 2)
@@ -392,39 +403,33 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue.get_nowait(), {'permission_closed': payload['id']})
         self.assertFalse(permissions._pending)
 
-    async def test_codex_silence_wait(self):
-        brain = CodexBrain(session_id='silent')
-        class Output:
-            async def readline(self):
-                await asyncio.sleep(.005)
-                return b'line\n'
-        # Silent polls must keep waiting while the person answers.
-        proc = SimpleNamespace(stdout=Output())
-        with patch('core.codex_brain.CODEX_MESSAGE_TIMEOUT_SECONDS', .01), patch('core.codex_brain.CODEX_SILENT_HARD_LIMIT_SECONDS', .015), patch.object(brain, '_rollout_progress', return_value=None):
-            calls = 0
-            async def read():
-                nonlocal calls
-                calls += 1
-                if calls < 4:
-                    await asyncio.sleep(.1)
-                return b'line\n'
-            proc.stdout.readline = read
-            with patch.object(permissions, 'waiting', return_value=True) as waiting:
-                self.assertEqual(await brain._next_line(proc), b'line\n')
-                waiting.assert_called_with('chat:silent')
-            with patch.object(permissions, 'waiting', return_value=False):
-                proc.stdout.readline = AsyncMock(side_effect=asyncio.TimeoutError)
-                with self.assertRaisesRegex(RuntimeError, 'no output'):
-                    await brain._next_line(proc)
+    async def test_codex_silence_watchdog_pauses_for_an_approval(self):
+        brain = CodexBrain(session_id="silent")
+        stdout = asyncio.StreamReader()
+        proc = SimpleNamespace(stdout=stdout, returncode=None)
+        declined = asyncio.Event()
+        waiting_polls = 0
 
-            proc.stdout.readline = AsyncMock(side_effect=[asyncio.TimeoutError, asyncio.TimeoutError,
-                                                         asyncio.TimeoutError, b'after wait\n'])
-            # The hard deadline restarts when the question finishes; rollout
-            # growth then follows the original watchdog rules.
-            with patch.object(permissions, 'waiting', side_effect=[True, False, False]), patch.object(
-                    brain, '_rollout_progress', side_effect=[(0, 0), (1, 0), (2, 0), (3, 0)]), patch(
-                    'core.codex_brain.time', SimpleNamespace(monotonic=Mock(side_effect=[0, 100, 200, 200.005]))):
-                self.assertEqual(await brain._next_line(proc), b'after wait\n')
+        def waiting(surface):
+            nonlocal waiting_polls
+            self.assertEqual(surface, "chat:silent")
+            waiting_polls += 1
+            if waiting_polls > 4:
+                declined.set()
+                return False
+            return True
+
+        with patch("core.codex_brain.CODEX_WATCH_INTERVAL_SECONDS", 0.01), \
+             patch("core.codex_brain.CODEX_SILENT_HARD_LIMIT_SECONDS", 0.02), \
+             patch("core.codex_brain.CODEX_WAIT_NOTICE_SECONDS", 0), \
+             patch.object(permissions, "waiting", side_effect=waiting):
+            async with contextlib.aclosing(brain._process_output(proc, lambda: True)) as output:
+                notice = await asyncio.wait_for(anext(output), 0.5)
+                self.assertTrue(declined.is_set())
+                self.assertTrue(notice.data["waiting"])
+                stdout.feed_data(b"after wait\n")
+                self.assertFalse((await anext(output)).data["waiting"])
+                self.assertEqual(await anext(output), b"after wait\n")
 
 
 def tearDownModule():

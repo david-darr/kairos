@@ -80,6 +80,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([r["tone"] for r in rows[:3]], ["danger", "danger", "warn"])
         self.assertIn("Oct 12, 2026 · Morgan", rows[-1]["meta"])
         self.assertEqual((cards[1]["value"], cards[1]["detail"]), (6, "2 overdue"))
+        self.assertEqual(cards[1]["due_today"], 2)
 
     def test_home_cards_empty_and_review_source(self):
         from kairos_tabs.crm import hooks

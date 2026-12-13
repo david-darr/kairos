@@ -76,6 +76,8 @@ global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
   const slot = o => C.primarySlot(o);
   assert.deepEqual([slot({ canCall: true }).kind, slot({ canCall: true }).disabled], ['call', false]);
   assert.equal(slot({ canCall: false }).disabled, true, 'no call adapter: the slot is inert');
+  assert.deepEqual([slot({ canCall: true, callBeside: true }).kind, slot({ canCall: true, callBeside: true }).disabled], ['send', true], 'a Call beside it: the empty idle slot is a resting Send');
+  assert.equal(slot({ canCall: true, callBeside: true, content: true }).kind, 'send'); assert.equal(slot({ canCall: true, callBeside: true, busy: true }).kind, 'stop');
   assert.equal(slot({ content: true }).kind, 'send');
   assert.equal(slot({ content: true, busy: true }).kind, 'queue');
   assert.equal(slot({ content: true, busy: true }).label, 'Queue');
@@ -172,8 +174,12 @@ global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
     assert.equal(root.dataset.form, 'simple');
     assert.equal(primary.dataset.kind, 'send', 'a staged attachment counts as content');
     uploads.ids = [];
-    comp.paint(); assert.equal(primary.dataset.kind, 'call');
+    // 2026-11-30: on a desktop the Call has its own button beside Dictate, so an empty idle round button rests as a disabled Send;
+    // the phone form (no separate Call button) still calls from the round button.
+    comp.paint(); assert.equal(primary.dataset.kind, 'send'); assert.equal(primary.disabled, true, 'desktop: the empty round button is a resting Send, not a second Call');
+    form = 'phone'; comp.paint(); assert.equal(primary.dataset.kind, 'call', 'phone: the round button calls when empty and idle');
     primary.click(); assert.deepEqual(log.splice(0), ['call']);
+    form = 'simple'; comp.paint();
 
     type('hello there');
     assert.equal(primary.dataset.kind, 'send');

@@ -6,6 +6,7 @@
 // search, section and resize keyboard use, density, and the Preview badge matching appModes.
 // It creates its own bot, threads and folder through the fixture API and removes them in `finally`.
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, demoState, base }) => {
@@ -44,7 +45,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     demoState.botsLive = true;
     await js("Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-sidebar:')).forEach(k => localStorage.removeItem(k)); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Our own bot, three conversations (the first is the main one) and a folder; nothing seeded is touched.
     const name = `Nav Probe ${Date.now() % 100000}`;
@@ -73,7 +74,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
 
     // -- Preview badge follows appModes (it leaves with the phase's final pass) -----------------------------------------
     const badge = await js("import('/static/js/appModes.js').then(m => m.MODE_BADGES.bots || '')");
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots] small')?.textContent || ''"), badge, 'the switch shows exactly what appModes says');
+    // The tile shows a badge only when appModes has one (none since 2026-11-03), as its aria-label and its text say.
+    assert.equal(await js("(() => { const t = document.querySelector('#rd-primary .rd-bots-row'); return [...t.childNodes].filter(n => n.nodeType === 1 && n.tagName === 'SMALL').map(n => n.textContent).join('') + (t.getAttribute('aria-label').startsWith('Bots') ? '' : 'wrong label'); })()"), badge, 'the Bots row shows exactly what appModes says');
+    assert.equal(await js("document.querySelector('#rd-all-tabs .nav-item[data-tab=botsHome] span')?.textContent"), 'Bots' + badge, 'and so does its All tabs tile');
 
     // -- Legacy links, desktop ----------------------------------------------------------------------------------------------------
     await navigate('agents');
@@ -244,57 +247,69 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("document.querySelectorAll('.bots-rail-toggle, .bots-thread-row').length"), 0, 'Simple has no tree');
     await capture?.('desktop-bots-sidebar-simple');
 
-    // -- Width and density ---------------------------------------------------------------------------------------------------------------
-    assert.equal(await sidebarWidth(), 280, 'Simple is 280');
+    // -- Width and density ------------------------------------------------------------------------------------------------------------------
+    // 2026-11-20: a desktop's Bots keeps the Kairos sidebar at its own width and shows the rail in the Bots popup, so the
+    // rail never resizes the sidebar, has no resize handle, and keeps full-size rows whatever density is saved.
+    const kairosWidth = await sidebarWidth();
+    assert.equal(await js("!!document.querySelector('#rd-bots-popout .bots-rail') && !document.querySelector('#sidebar .bots-rail') && !document.querySelector('.bots-rail-resize')"), true, 'the rail is in the popup, with no resize handle');
+    assert.equal(await js("document.documentElement.style.getPropertyValue('--sidebar-width')"), '', 'the rail leaves the sidebar width alone');
     await js("document.querySelector('.bots-rail .bots-segmented button[data-value=advanced]').click()");
-    await waitFor("document.querySelector('.bots-rail-resize') && !document.querySelector('.bots-rail-resize').hidden");
-    assert.equal(await sidebarWidth(), 320, 'Advanced is 320');
-    assert.deepEqual(await js("(n => [n.getAttribute('role'), n.getAttribute('aria-orientation'), n.getAttribute('aria-valuemin'), n.getAttribute('aria-valuemax'), n.getAttribute('aria-valuenow'), n.tabIndex])(document.querySelector('.bots-rail-resize'))"),
-      ['separator', 'vertical', '240', '480', '320', 0]);
-    await js("document.querySelector('.bots-rail-resize').focus()");
-    await key('.bots-rail-resize', 'ArrowRight');
-    assert.equal(await sidebarWidth(), 336, 'an arrow steps 16 px');
-    await key('.bots-rail-resize', 'ArrowLeft', { shiftKey: true });
-    assert.equal(await sidebarWidth(), 288, 'Shift steps 48 px');
-    await key('.bots-rail-resize', 'Home');
-    assert.equal(await sidebarWidth(), 240);
-    await key('.bots-rail-resize', 'End');
-    assert.equal(await sidebarWidth(), 480);
-    assert.equal(await js("document.querySelector('.bots-rail-resize').getAttribute('aria-valuenow')"), '480');
-    await key('.bots-rail-resize', 'Home'); await key('.bots-rail-resize', 'ArrowRight');
-    await js(`(() => { const s = document.querySelector('.bots-rail-resize').getBoundingClientRect(); const fire = (type, x) => document.querySelector('.bots-rail-resize').dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: s.top + 20, button: 0, pointerId: 1 }));
-      fire('pointerdown', s.left + 4); fire('pointermove', s.left + 64); fire('pointerup', s.left + 64); })()`);
-    assert.equal(await sidebarWidth(), 316, 'dragging 60 px moves the width from 256 to 316');
-    // Saved: still that width after a reload.
-    const keptWidth = await sidebarWidth();
-    await quiet();
-    await win.loadURL(base);
-    await waitFor("!!document.querySelector('.bots-rail')");
-    await waitFor(`Math.round(document.getElementById('sidebar').getBoundingClientRect().width) === ${keptWidth}`);
-    // Density: compact 272, icons 80 in Advanced, back to the comfortable width.
-    await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'compact'");
-    assert.equal(await sidebarWidth(), 272);
-    assert.equal(await js("document.querySelector('.bots-rail-resize').hidden"), true, 'only the comfortable width can be dragged');
-    await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'icons'");
-    assert.equal(await sidebarWidth(), 80);
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-rail-name')).display"), 'none', 'icons show faces only');
-    await capture?.('desktop-bots-sidebar-icons');
-    await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'comfortable'");
-    assert.equal(await sidebarWidth(), keptWidth);
-    // Leaving Bots gives the sidebar its own width back.
-    await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
+    await delay(300);
+    assert.equal(await sidebarWidth(), kairosWidth, 'Advanced keeps the Kairos sidebar width');
+    assert.equal(await js("!!document.querySelector('.bots-rail-density')"), false, 'the rail has no density button');
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'compact' } })); true");
+    await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
+    assert.equal(await js("document.querySelector('#rd-bots-popout .bots-rail').dataset.density"), 'comfortable', 'the popup keeps full-size rows');
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'comfortable' } })); true");
+    await waitFor("document.documentElement.dataset.botsDensity === 'comfortable'");
+    // Leaving Bots closes the popup.
+    await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos'");
-    await waitFor("document.documentElement.style.getPropertyValue('--sidebar-width') === '' && !document.querySelector('.bots-rail')");
+    await waitFor("!document.querySelector('#rd-bots-popout') && !document.querySelector('.bots-rail')");
+
+    // -- The Bots popup, driven from the real Bots row (2026-11-24) ---------------------------------------------------------------
+    // Keep open is off here (the smoke's navigate() helper turns it on for the other checks).
+    const popupOpen = "!!document.querySelector('#rd-bots-popout.is-on')";
+    const clickBotsRow = () => js("document.querySelector('#rd-primary .rd-bots-row').click(); true");
+    await js("try { localStorage.setItem('kairos:bots-popout-keep-open', 'false'); } catch {} true");
+    await clickBotsRow();
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && " + popupOpen, 10000);
+    assert.equal(await js("document.querySelector('#rd-primary .rd-bots-row').getAttribute('aria-expanded')"), 'true', 'the Bots row says its popup is open');
+    await waitFor("document.getElementById('rd-bots-popout').contains(document.activeElement)", 3000);
+    // Escape closes it and puts focus back on the Bots row (a fresh row: opening Bots rebuilt the sidebar).
+    await docKey('Escape');
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    assert.equal(await js("document.activeElement === document.querySelector('#rd-primary .rd-bots-row')"), true, 'Escape returns focus to the Bots row');
+    assert.equal(await js("document.querySelector('#rd-primary .rd-bots-row').getAttribute('aria-expanded')"), 'false', 'the Bots row says its popup is closed');
+    // A second click on the row toggles it: open, then closed.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await clickBotsRow(); await waitFor("!document.querySelector('#rd-bots-popout')");
+    // Keep open off: opening a page closes it.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsHome' } })); true");
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    // Keep open on: it stays through a navigation, and the choice is remembered for the next opening.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await js("document.querySelector('#rd-bots-popout .rd-history-keep').click(); true");
+    assert.equal(await js("localStorage.getItem('kairos:bots-popout-keep-open')"), 'true', 'Keep open is saved on this device');
+    await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsHome' } })); true");
+    await delay(500);
+    assert.equal(await js(popupOpen), true, 'Keep open keeps the popup through a navigation');
+    await js("document.querySelector('#rd-bots-popout .rd-history-icon').click(); true");
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    await clickBotsRow(); await waitFor(popupOpen);
+    assert.equal(await js("document.querySelector('#rd-bots-popout .rd-history-keep').getAttribute('aria-pressed')"), 'true', 'Keep open is still on when the popup opens again');
+    await js("document.querySelector('#rd-bots-popout .rd-history-keep').click(); true");
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && !document.querySelector('#rd-bots-popout')");
 
     // -- Push and chat links ------------------------------------------------------------------------------------------------------------------
     const goto = async query => { await quiet(); await win.loadURL(base + '/' + query); await waitFor("!!document.querySelector('#sidebar')"); };
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await goto(`?agent=${botId}&chat=${alpha}`);
     await waitFor(`document.documentElement.dataset.botsAgent === ${JSON.stringify(botId)} && !!document.querySelector('.bots-shell')`, 15000);
-    await waitFor("location.pathname + location.search === '/'", 5000);
+    // The old link becomes the conversation's own address (routes plan, 2026-12-09).
+    await waitFor(`location.pathname + location.search === ${JSON.stringify(`/bots/${botId}/chats/${alpha}`)}`, 5000);
     assert.equal(await mode(), 'bots', 'a push link for a bot opens Bots');
     demoState.botsNavigation.sessions.abc123def456 = { agent_id: botId, title: 'Bot chat' };
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
@@ -337,7 +352,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await win.loadURL(base);
     await reset([390, 844]);
     await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'forge', 'bots', 'more'], 'the phone sidebar has no Agents');
+    // The Kip row (2026-12-04) shows once this account's Kip has been read, which can land after this point: it is left out here.
+    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'forge', 'bots', 'more'], 'the phone sidebar has no Agents');
     await navigate('agents', { agentId: botId });
     await waitFor(`document.documentElement.dataset.botsAgent === ${JSON.stringify(botId)} && document.documentElement.dataset.appMode === 'bots'`);
     assert.equal(await view(), 'botsShell', 'an old agent link opens the bot on a phone');

@@ -155,12 +155,13 @@ def _row(user, source_id, kind, source, agent, *, actions, open=True, sessions=N
     if kind == "review":
         body = next((c.get("text") for c in reversed(source.get("comments") or []) if c.get("kind") == "result"), body)
     revision = store.stable_id(source_id, source.get("status"), source.get("answer"), subject, body,
-                               source.get("expires_at"), actions, source.get("questions"))
+                               source.get("expires_at"), actions, source.get("questions"), source.get("run_count"))
     return {"id": source_id, "source_id": source_id, "kind": kind, "sender": {"id": agent["id"], "name": clean(agent.get("name"), 100)},
             "subject": subject, "snippet": clean(" ".join(str(body).split()), 240), "body": clean(body, 16000),
             "at": source.get("created_at") or source.get("updated_at") or 0, "status": "open" if open else "resolved",
             "target": target_for(agent["id"], user, source, sessions), "actions": actions if open else [], "revision": revision,
-            "answer": clean(source.get("answer"), 4000) or None, "questions": source.get("questions") or []}
+            "answer": clean(source.get("answer"), 4000) or None, "questions": source.get("questions") or [],
+            "runs": source.get("run_count") if (source.get("run_count") or 0) > 1 else None}
 
 
 def inbox(user):
@@ -193,6 +194,9 @@ def inbox(user):
             continue
         if card.get("status") not in ("review", "done") or (card.get("updated_at") or card.get("created_at") or 0) < cutoff:
             continue
+        from services.agent_handoff import delegated_by_bot
+        if delegated_by_bot(card):                # a teammate's result for another bot, not the person's to review
+            continue
         rows.append(_row(user, "review:" + card["id"], "review", card, agent,
                          actions=["approve", "reply", "open"], open=card.get("status") == "review", sessions=by_agent))
     for session in mine:
@@ -209,6 +213,9 @@ def inbox(user):
                        actions=["respond", "skip"] if kind == "question" else ["allow", "deny"], sessions=by_agent)
             row["questions"] = json.loads(clean(json.dumps(request.get("questions") or []), 32000))
             rows.append(row)
+    from services import front_desk_proactive
+    rows.extend(front_desk_proactive.project_inbox(user))
+    rows.extend(_background_rows(user))
     for row in rows:
         pref = preferences.get(row["id"], {})
         row.update(read=pref.get("read", False), done=pref.get("done", False))
@@ -221,7 +228,38 @@ def inbox(user):
     ordinary = [r for r in rows if id(r) not in live_ids]  # by identity: comparing whole rows was O(rows x live)
     rows = (live + ordinary)[:2000]
     counts = {key: sum(r["bucket"] == key for r in rows) for key in ("needs-you", "news", "done")}
-    return {"rows": rows, "counts": counts, "count": counts["needs-you"]}
+    # Reports are news, never needs-you; the unread ones are counted on their own.
+    unread = sum(r["kind"] == "report" and r["status"] == "open" and not r["read"] and not r["done"] for r in rows)
+    return {"rows": rows, "counts": counts, "count": counts["needs-you"], "unread_reports": unread}
+
+
+# Work nobody was watching (a plain scheduled task, a chat's background turn) asks here too (Chris items 8 and 41,
+# 2026-12-02). Kairos itself is the sender: these are not a bot's requests.
+KAIROS_SENDER = {"id": "kairos", "name": "Kairos"}
+
+
+def _background_rows(user):
+    from core import permissions
+    rows = []
+    for request in permissions.background_requests(user):
+        question = request.get("kind") == "question"
+        origin = request.get("origin") or "work running in the background"
+        waits = permissions._minutes(max(60, request.get("expires_at", 0) - request.get("created_at", 0)))
+        body = (f"From {origin}. It is paused until you answer, for up to {waits}; after that it carries on without "
+                "this and says so." if question else
+                f"{request.get('description') or ''}\n\nFrom {origin}. It is paused until you answer, for up to "
+                f"{waits}; unanswered, the step does not run.").strip()
+        source = {"title": f"A question from {origin}" if question else request.get("title"), "body": body,
+                  "created_at": request.get("created_at"), "expires_at": request.get("expires_at"),
+                  "questions": request.get("questions")}
+        row = _row(user, "permission:" + request["id"], "question" if question else "approval", source, KAIROS_SENDER,
+                   actions=["respond", "skip"] if question else ["allow", "deny"], sessions={})
+        surface = request.get("surface") or ""
+        row["target"] = {"tab": "chat", "sessionId": surface.removeprefix("chat:")} if surface.startswith("chat:") else None
+        row["questions"] = json.loads(clean(json.dumps(request.get("questions") or []), 32000))
+        row["background"] = True
+        rows.append(row)
+    return rows
 
 
 def inbox_row(user, ident):
@@ -229,6 +267,31 @@ def inbox_row(user, ident):
     if not row:
         raise HTTPException(404, "Inbox item not found")
     return row
+
+
+def file_done(user, ident, expected_revision=None, expected_runs=None):
+    """The person filed this row done. Done is a personal choice and never answers a question or approves a review.
+    A report has nothing to answer, so filing it also closes its source item: otherwise the source stays open for
+    ever and rebuild() republishes it to the feed (2026-11-17). The person's own Done mark stays either way.
+    expected_revision: what the person read. A report that changed since (its routine ran again) is not filed:
+    409, so the reader sees the newer text first. expected_runs does the same for the sidebar, which knows a report's
+    run count but not this revision. A report already closed is filed without the check: there is nothing newer to see."""
+    from services.agent_service import agent_service
+    with _RESPOND_LOCK:
+        row = inbox_row(user, ident)
+        if row["kind"] == "report" and row["status"] == "open":
+            changed = expected_revision is not None and row["revision"] != expected_revision
+            if expected_runs is not None and not changed:
+                source = agent_service.get_item(row["source_id"].split(":", 1)[1])
+                changed = bool(source) and int(source.get("run_count") or 1) != int(expected_runs)
+            if changed:
+                raise HTTPException(409, "That report changed while you were reading it. Reload to see the newer one.")
+        if row["kind"] == "report" and row["status"] == "open":
+            try:
+                agent_service.resolve(row["source_id"].split(":", 1)[1], "dismissed")
+            except (KeyError, ValueError):
+                pass    # resolved a moment ago somewhere else: it is closed either way
+        store.set_inbox(user, ident, read=True, done=True)
 
 
 def respond(user, ident, *, action, text="", expected_revision, answers=None, request=None):
@@ -243,9 +306,13 @@ def respond(user, ident, *, action, text="", expected_revision, answers=None, re
         try:
             if lane == "permission":
                 pending = permissions.pending_request(source_id)
-                if not pending or not pending.surface.startswith("chat:"):
+                if not pending or not (pending.background or pending.surface.startswith("chat:")):
                     raise ValueError("That request is no longer available.")
-                require_thread(pending.surface.removeprefix("chat:"), user)
+                if pending.background:
+                    if pending.owner != user:   # someone else's run: not found, never answered
+                        raise HTTPException(404, "Inbox item not found")
+                else:
+                    require_thread(pending.surface.removeprefix("chat:"), user)
                 if pending.tool == "creative_tools" and pending.arguments.get("account_owner") != user:
                     raise HTTPException(404, "Inbox item not found")
                 if row["kind"] == "question":
@@ -285,7 +352,7 @@ def rebuild(user):
     them (it was a connection a row, on every notifications read)."""
     items = []
     for row in inbox(user)["rows"]:
-        if row["status"] != "open":
+        if row["status"] != "open" or row.get("background"):   # Kairos's own asks are not a bot's notification
             continue
         kind = "approval" if row["kind"] == "review" else "done" if row["kind"] == "report" else row["kind"]
         source = row["source_id"]

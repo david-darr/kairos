@@ -30,7 +30,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState, li
   let restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, liveHoldIds: undefined });
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const botId = (await call('/api/agents', 'POST', { name: `Streamer ${Math.random().toString(36).slice(2, 7)}` })).body.id;
     const sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Main' })).body.id;
     store().root();
@@ -77,7 +77,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState, li
   restore = await isolateBotsCheck({ js, demoState }, { botsLive: false, sessionFields: { ...(demoState.sessionFields || {}), s1: { agent_id: null } }, liveHoldIds: ['s1'] });
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await navigate('chat');
     await js("import('/static/js/views/chat.js').then(m => m.openSessionById('s1'))");
     await waitFor("!!document.querySelector('#chat-input')");

@@ -83,6 +83,8 @@ def set_listener(callback):
 
 def _emit(sid):
     _pending.pop(sid, None)
+    if sid not in _sessions:          # forgotten (its chat was removed) while the timer was due: nothing to say, nothing to rewrite
+        return
     _notified[sid] = time.monotonic()
     if _listener:
         try:
@@ -416,7 +418,11 @@ def forget(sid):
     _sessions.pop(sid, None)
     handle = _pending.pop(sid, None)
     if handle:
-        handle.cancel()
+        loop = getattr(handle, '_loop', None)      # the timer belongs to the server's loop; a worker thread must not touch it
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(handle.cancel)
+        else:
+            handle.cancel()
     path = _path(sid)
     _files.pop(sid, None)
     if path and os.path.exists(path):

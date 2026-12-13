@@ -7,24 +7,19 @@
 //  - The model is plain functions with no DOM (scripts/test_bots_attention_model.cjs):
 //    buckets, filters, ages, navigation targets, question answers, event lines.
 //  - The host mounts the drawer (U4 calls mountAttentionHost once), polls the
-//    counts, and opens a panel. Widths follow OMB: Inbox 380, Notifications 300,
+//    counts, and opens a panel. Widths: Inbox 440 (2026-11-24, was OMB's 380), Notifications 300,
 //    Activity 400, Inspector min(460px,45vw); a phone gets an 85 dvh sheet.
 //
 // Everything comes from /api/bot-attention. The older /api/agents/inbox stays for
 // old callers; /api/notifications is device enrollment and is never used here.
 import { loadBotsCss } from './botsUi.js';
+import { motionMs } from './motionTokens.js';
 
 export const BASE = '/api/bot-attention';
 const CSS = '/static/css/bots-attention.css';
 const hasDom = typeof document !== 'undefined';
 
 // -- Model --------------------------------------------------------------------
-
-export const BUCKETS = [
-  { value: 'needs-you', label: 'Needs you' },
-  { value: 'news', label: 'News' },
-  { value: 'done', label: 'Done' },
-];
 
 export const KIND_LABELS = {
   question: 'Question', approval: 'Approval', review: 'Review', report: 'Report', done: 'Finished',
@@ -33,6 +28,16 @@ export const KIND_LABELS = {
   spend: 'Spend', brief: 'Brief', 'missed-call': 'Missed call', message: 'Message',
 };
 export const kindLabel = kind => KIND_LABELS[kind] || 'Update';
+
+// 2026-11-24: the Inbox popup's own filters and kind marks. It shows Needs you, All and Done (News, the reports, is
+// found under All or the Report kind). Each kind has one quiet icon (names from botsIcons.js).
+export const INBOX_SCOPES = [
+  { value: 'needs-you', label: 'Needs you' },
+  { value: 'all', label: 'All' },
+  { value: 'done', label: 'Done' },
+];
+export const KIND_ICONS = { question: 'message-square', approval: 'shield', review: 'eye', report: 'file-text', brief: 'sparkles' };
+export const kindIcon = kind => KIND_ICONS[kind] || 'info';
 
 // The feed's filters: which notification kinds each one shows.
 const PROBLEMS = ['turn-failed', 'routine-failed', 'routine-deferred', 'incident', 'sign-in', 'spend'];
@@ -53,14 +58,27 @@ export function bucketCounts(rows = []) {
   return counts;
 }
 
-// Rows for one bucket, narrowed by a search and a bot. Unread rows lead; the
+// Rows for one bucket ('all' keeps every bucket), narrowed by a search, a bot and a kind. Unread rows lead; the
 // server's order (newest first) holds within each group.
-export function rowsFor(rows = [], { bucket = 'needs-you', query = '', botId = '' } = {}) {
+export function rowsFor(rows = [], { bucket = 'needs-you', query = '', botId = '', kind = '' } = {}) {
   const needle = query.trim().toLowerCase();
-  const kept = rows.filter(row => row.bucket === bucket
+  const kept = rows.filter(row => (bucket === 'all' || row.bucket === bucket)
     && (!botId || row.sender?.id === botId)
+    && (!kind || row.kind === kind)
     && (!needle || [row.subject, row.snippet, row.sender?.name].some(part => text(part).toLowerCase().includes(needle))));
   return [...kept.filter(row => !row.read), ...kept.filter(row => row.read)];
+}
+
+// The Inbox list's three day groups: Today, Yesterday, Earlier (rows keep their order inside each).
+export function dayGroup(at, now = Date.now() / 1000) {
+  const day = value => { const date = new Date(value * 1000); date.setHours(0, 0, 0, 0); return date.getTime(); };
+  const gap = Math.round((day(now) - day(at || 0)) / 86400000);
+  return gap <= 0 ? 'Today' : gap === 1 ? 'Yesterday' : 'Earlier';
+}
+export function groupRows(rows = [], now = Date.now() / 1000) {
+  const groups = ['Today', 'Yesterday', 'Earlier'].map(label => ({ label, rows: [] }));
+  for (const row of rows) groups.find(group => group.label === dayGroup(row.at, now)).rows.push(row);
+  return groups.filter(group => group.rows.length);
 }
 
 export function filterNotifications(rows = [], filter = 'all', botId = '') {
@@ -121,6 +139,12 @@ export function openTarget(target) {
   if (!detail || !hasDom) return false;
   document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail }));
   return true;
+}
+
+// Where a clicked desktop notification goes. A report's notification opens that report: through jarvis:navigate (the
+// app's own path, which mounts this host if Bots mode was left), never through a drawer that may be disposed.
+export function clickNavigation(note) {
+  return note?.inboxId && note.agentId ? { tab: 'botsShell', agentId: note.agentId, attention: 'inbox', sourceId: note.inboxId } : null;
 }
 
 // Answers for a question card: {question text: answer}. Each question takes a
@@ -186,6 +210,9 @@ export const post = (path, body) => call(path, { method: 'POST', body: JSON.stri
 export const get = path => call(path);
 export const errorText = error => String(error?.message || error || 'Something went wrong.').replace(/^\d+: /, '');
 
+// How long the drawer takes to leave (--rd-dur-fade, as bots-attention.css reads it); it fades and moves 16px before it is hidden.
+const exitMs = () => motionMs('--rd-dur-fade', 200);
+const reducedMotion = () => hasDom && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let current = null;
 
@@ -203,7 +230,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     h('header', { class: 'bots-attn-head' }, [title, closeButton]), body]);
   title.id = 'bots-attn-title';
   parent.append(scrim, drawer);
-  const state = { name: '', view: null, opener: null, counts: { inbox: 0, notifications: 0 }, listeners: new Set(), timer: 0, token: 0, args: {} };
+  const state = { name: '', view: null, opener: null, counts: { inbox: 0, notifications: 0 }, listeners: new Set(), timer: 0, hideTimer: 0, token: 0, args: {} };
   loadBotsCss(CSS);
 
   const emit = () => state.listeners.forEach(fn => { try { fn({ ...state.counts }); } catch { /* a listener never breaks the host */ } });
@@ -240,7 +267,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
             face = await mascotPng(avatarSpec(agent || { id: note.agentId }), note.kind === 'needs_you' ? 'needs' : 'success', 64);
           } catch { /* A notification without its face is still a notification. */ }
           const shown = new Notification(note.title, { body: note.body, tag: `kairos-bot-${note.agentId}`, ...(face ? { icon: face } : {}) });
-          shown.onclick = () => { window.focus?.(); openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
+          shown.onclick = () => { window.focus?.(); const detail = clickNavigation(note); if (detail) document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail })); else openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
         },
       });
     }
@@ -251,14 +278,22 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     state.timer = setTimeout(async () => { if (current) { if (!document.hidden || notify) await refreshCounts(); schedule(); } }, pollMs);
   };
 
+  // 2026-11-17: the drawer used to vanish the moment it closed. It now plays its exit (fade and 16px, exitMs) and is
+  // hidden after; opening again during the exit cancels the hide. Under reduced motion it hides at once.
+  function hideDrawer() {
+    clearTimeout(state.hideTimer);
+    drawer.removeAttribute('data-closing'); scrim.removeAttribute('data-closing'); drawer.inert = false;
+    drawer.hidden = true; scrim.hidden = true;
+    drawer.removeAttribute('data-panel');
+    body.replaceChildren();
+  }
   function close({ restoreFocus = true } = {}) {
     if (!state.name) return;
     state.token += 1;
     try { state.view?.dispose?.(); } catch { /* the view is going anyway */ }
     state.view = null; state.name = '';
-    drawer.hidden = true; scrim.hidden = true;
-    drawer.removeAttribute('data-panel');
-    body.replaceChildren();
+    if (reducedMotion() || drawer.hidden) hideDrawer();
+    else { drawer.dataset.closing = ''; scrim.dataset.closing = ''; drawer.inert = true; clearTimeout(state.hideTimer); state.hideTimer = setTimeout(hideDrawer, exitMs()); }
     const opener = state.opener; state.opener = null;
     if (restoreFocus && opener?.isConnected) opener.focus();
     document.dispatchEvent(new CustomEvent('kairos:bots-attention', { detail: { open: false, panel: '' } }));
@@ -273,10 +308,12 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     const token = ++state.token;
     try { state.view?.dispose?.(); } catch { /* replaced below */ }
     state.view = null; state.name = name; state.args = args;
+    clearTimeout(state.hideTimer);
+    drawer.removeAttribute('data-closing'); scrim.removeAttribute('data-closing'); drawer.inert = false;
     drawer.dataset.panel = name;
     title.textContent = spec.title;
     drawer.hidden = false; scrim.hidden = false;
-    body.replaceChildren(h('p', { class: 'bots-attn-note', role: 'status', text: 'Loading...' }));
+    body.replaceChildren(h('p', { class: 'bots-attn-note', role: 'status', text: 'Loading…' }));
     document.dispatchEvent(new CustomEvent('kairos:bots-attention', { detail: { open: true, panel: name } }));
     let module;
     try { module = await spec.load(); }
@@ -320,7 +357,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     close();
   };
   document.addEventListener('keydown', onEscape);
-  const onNavigate = event => { if (event.detail?.attention && PANELS[event.detail.attention]) open(event.detail.attention, { agentId: event.detail.agentId, sessionId: event.detail.sessionId }); };
+  const onNavigate = event => { if (event.detail?.attention && PANELS[event.detail.attention]) open(event.detail.attention, { agentId: event.detail.agentId, sessionId: event.detail.sessionId, ...(event.detail.sourceId ? { sourceId: event.detail.sourceId } : {}) }); };
   document.addEventListener('jarvis:navigate', onNavigate);
   const onFocus = () => { if (!document.hidden) refreshCounts().catch(() => {}); };
   document.addEventListener('visibilitychange', onFocus);
@@ -333,7 +370,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     onCounts(fn) { state.listeners.add(fn); fn({ ...state.counts }); return () => state.listeners.delete(fn); },
     dispose() {
       close({ restoreFocus: false });
-      clearTimeout(state.timer);
+      clearTimeout(state.timer); clearTimeout(state.hideTimer);
       document.removeEventListener('jarvis:navigate', onNavigate);
       document.removeEventListener('keydown', onEscape);
       document.removeEventListener('visibilitychange', onFocus);

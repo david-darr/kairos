@@ -70,9 +70,10 @@ def _safe_file(root, relative):
     safe_path(relative)
     root = Path(root).absolute()
     path = root / relative
-    for part in (root, path, *path.parents):
-        if is_link(str(part)):
-            raise ValueError('Add-on paths cannot contain links')
+    # From the package folder down; links above it (macOS /var -> /private/var) are the system's.
+    from core.links import link_within
+    if link_within(root, path, lambda part: is_link(str(part))):
+        raise ValueError('Add-on paths cannot contain links')
     if root.resolve() not in path.resolve().parents:
         raise ValueError('Add-on path escaped its package')
     return path

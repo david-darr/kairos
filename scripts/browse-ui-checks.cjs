@@ -9,10 +9,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { BrowserWindow } = require('electron');
+const shell = require('./shell-support.cjs');
 
 module.exports = async function browseChecks({ js, base, output, fs }) {
   // The web client: no Browse.
-  assert.equal(await js("[...document.querySelectorAll('#forge-mode-switch [data-mode]')].some(b => b.dataset.mode === 'browse')"), false,
+  assert.equal((await js(shell.menuApps)).some(row => row.mode === 'browse'), false,
     'The web client offers no Browse mode');
 
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true,
@@ -23,8 +24,11 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
   const errors = [];
   win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message); });
   const run = async (code) => {
-    const value = await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
-    return value;
+    try {
+      return await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+    } catch (error) {
+      throw new Error(`Browse UI command failed: ${code}`, { cause: error });
+    }
   };
   const until = async (condition, timeout = 10000) => {
     const end = Date.now() + timeout;
@@ -36,25 +40,67 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
   const calls = (name) => run(`return window.__browseStub.calls().filter(c => c.name === ${JSON.stringify(name)});`);
   try {
     await win.loadURL(base);
-    // The desktop app: modes in the title bar, Browse set apart; no sidebar switch.
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    assert.deepEqual(await run("return [...document.querySelectorAll('#titlebar-modes [data-mode]')].map(b => b.dataset.mode);"), ['kairos', 'forge', 'bots', 'browse']);
-    assert.ok(await run("return !!document.querySelector('#titlebar-modes .titlebar-modes-divider + .titlebar-browse');"), 'Browse sits after a divider');
-    assert.equal(await run("return !!document.querySelector('#forge-mode-switch');"), false, 'no mode switch in the sidebar');
-    assert.equal(await run("return document.querySelectorAll('#titlebar-modes small').length;"), 0, 'no Preview badges in the title bar');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-tab')).display;"), 'none', 'no page name after the modes');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-modes')).webkitAppRegion;"), 'no-drag', 'the tabs are clickable, not a drag area');
-    await shot('titlebar');
+    // The desktop app (2026-11-17): the logo is the app switcher; its menu lists Kairos, Forge and Browse (Bots is a tile).
+    await until("document.querySelector('#app-switcher')");
+    assert.deepEqual((await run(`return ${shell.menuApps};`)).map(row => row.mode), ['kairos', 'forge', 'browse']);
+    assert.equal(await run("return !!document.querySelector('#forge-mode-switch, #titlebar-modes');"), false, 'no mode switch in the sidebar');
+    // 2026-11-24: the desktop app has no title bar; the page's name is not drawn at the top any more.
+    assert.equal(await run("return !document.getElementById('titlebar') && !document.getElementById('titlebar-tab') && !!document.getElementById('window-drag');"), true, 'no title bar, only the drag strip');
+    assert.equal(await run("return document.querySelectorAll('.rd-mrow small + small, #app-switcher small + small').length;"), 0, 'no Preview badges');
+    await shot('home-kairos');
 
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
+    await run(`return ${shell.pickApp('browse')};`);
     await until("document.querySelector('.browse-side') && document.querySelector('.browse-tab')");
 
-    // Layout: Browse's sidebar replaces the app's; one blank tab shows the new tab page.
+    // Layout (2026-11-24): Browse uses the normal Kairos sidebar, filling its body; one blank tab shows the new tab page.
     assert.equal(await run("return document.documentElement.dataset.appMode;"), 'browse');
-    assert.equal(await run("return document.querySelector('#titlebar-modes [data-mode=browse]').getAttribute('aria-pressed');"), 'true', 'the title bar stays and shows Browse');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display;"), 'none', 'the app sidebar steps aside');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display !== 'none' && Math.round(document.querySelector('#sidebar').getBoundingClientRect().width);"), 232, 'the normal sidebar, 232px wide, as in Kairos and Forge');  // rounded (2026-11-29): the page no longer waits for the sidebar rebuild, so its width spring can still be in its last fraction of a pixel
+    assert.equal(await run("return document.querySelector('#nav > .browse-side.is-docked') !== null && !document.querySelector('.browse > .browse-side') && !document.getElementById('titlebar-switcher');"), true, 'Browse is in the sidebar body, and the separate strip and the compact switcher are gone');
+    assert.equal(await run("return document.querySelector('#app-switcher .rd-brand-name').textContent;"), 'BROWSE', 'the sidebar header carries the logo and the app switcher, showing Browse');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#app-switcher')).webkitAppRegion;"), 'no-drag', 'the switcher is clickable, not a drag area');
+    assert.deepEqual(await run("return ['#sidebar .sidebar-header #brand', '#sidebar #rd-search-row #rd-search', '#sidebar #sidebar-toggle', '#sidebar-footer .sidebar-user-card', '#sidebar-footer .sidebar-settings-btn'].filter(s => !document.querySelector(s));"), [], 'the header, Search with the collapse button, the profile row and Settings are the app\'s');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).borderTopLeftRadius;"),
+      await run("return getComputedStyle(document.documentElement).getPropertyValue('--rd-r-panel').trim();"), 'the same glass panel as Kairos and Forge (the panel role, --rd-r-panel)');
+    await shot('sidebar');
+    // The menu drops over the page, so the native view steps aside while it is open (OVERLAYS in views/browse.js).
+    await run("document.querySelector('#app-switcher').click();");
+    await until("document.querySelector('.rd-modepop.is-on')");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
+    await new Promise(r => setTimeout(r, 900));   // the menu grows on the bouncy spring
+    await shot('menu-open');
+    await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));");
+    await until("!document.querySelector('.rd-modepop.is-on')");
     assert.equal((await calls('open'))[0].args[0], null, 'an empty Browse opens one blank tab');
     assert.equal(await run("return document.querySelectorAll('.browse-pin').length;"), 2, 'pinned sites grid');
+    assert.equal(await run("return getComputedStyle(document.querySelector('.browse-pins')).gridTemplateColumns.split(' ').length;"), 3);
+    assert.equal(await run("return document.querySelector('#browse-pin-tip-1 > span').textContent;"), 'github.com');
+    await run("document.querySelector('[aria-label=\"New window\"]').click();");
+    await until("window.__browseStub.calls().some(c => c.name === 'newWindow')");
+    await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));");
+    await until("window.__browseStub.calls().filter(c => c.name === 'newWindow').length === 2");
+    await run("document.querySelector('.browse-side').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("window.__browseStub.calls().some(c => c.name === 'contextMenu')");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['sidebar', null]);
+
+    await run("document.querySelector('.browse-new-folder').click();");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
+    await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('input').value = 'Work'; form.requestSubmit();");
+    await until("document.querySelector('.browse-folder-toggle')?.textContent.includes('Work')");
+    await run("window.__browseStub.selectMenu('organize'); document.querySelector('.browse-pin[aria-label=GitHub]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
+    assert.equal(await run("return document.querySelector('.browse-side .browse-pin-editor');"), null);
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['pin', 1]);
+    await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('select').value = '1'; form.requestSubmit();");
+    await until("document.querySelector('.browse-folder .browse-pin[aria-label=GitHub]')");
+    await run("document.querySelector('.browse-folder-toggle').click();");
+    assert.equal(await run("return document.querySelector('.browse-folder-contents').hidden;"), true);
+    await new Promise(r => setTimeout(r, 700)); // finish the view transition before capturing the folder
+    await shot('pinned-folder');
+    await run("window.__browseStub.selectMenu('edit'); document.querySelector('.browse-folder-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['folder', 1]);
+    await run("[...document.querySelectorAll('.browse-pin-editor button')].find(b => b.textContent === 'Delete folder').click();");
+    await until("!document.querySelector('.browse-folder') && document.querySelectorAll('.browse-pin').length === 2");
 
     // The home screen (Speed Dial, 2026-11-03): search, tiles, "+", Suggestions, customize.
     await until("document.querySelector('.browse-home .browse-dial-open')");
@@ -94,17 +140,19 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     // Google is the default search: the tab now holds a Google search address.
     await until("(document.querySelector('.browse-tab.active .browse-tab-main')?.title || '').startsWith('https://www.google.com/search?q=')");
 
-    // Right-click a tab: its actions and site info, inside the sidebar.
-    await run("document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));");
-    await until("document.querySelector('.browse-tab-menu .browse-site')");
-    assert.ok(await run("return document.querySelector('.browse-side').contains(document.querySelector('.browse-tab-menu'));"));
-    assert.deepEqual(await run("return [...document.querySelectorAll('.browse-tab-menu-actions .btn')].map(b => b.textContent);"), ['Pin tab', 'Mute', 'Duplicate', 'Close']);
-    await shot('tab-menu');
-    await run("[...document.querySelectorAll('.browse-tab-menu-actions .btn')].find(b => b.textContent === 'Duplicate').click();");
+    // Sidebar context actions are picked in the native popup. This stand-in returns the picked action.
+    await run("window.__browseStub.selectMenu('move'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("window.__browseStub.calls().some(c => c.name === 'moveToNewWindow')");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['tab', 1]);
+    assert.deepEqual((await calls('moveToNewWindow')).at(-1).args, [1]);
+    assert.equal(await run("return !!document.querySelector('.browse-tab-menu');"), false, 'a context menu never expands a tab row');
+    await run("window.__browseStub.selectMenu('duplicate'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
     await until("document.querySelectorAll('.browse-tab').length === 2");
-    assert.equal(await run("return !!document.querySelector('.browse-tab-menu');"), false, 'the menu closes after an action');
     await run("document.querySelectorAll('.browse-tab-close')[1].click();");
     await until("document.querySelectorAll('.browse-tab').length === 1");
+    await run("window.__browseStub.selectMenu('site'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-site')");
+    await run("document.querySelector('.browse-site-btn').click()");
 
     // Typing an address navigates the active tab; the native view is shown and placed.
     await run("const a = document.querySelector('.browse-address'); a.focus(); a.value = 'example.com'; a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));");
@@ -116,11 +164,37 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.ok(rect.width > 800 && rect.height > 700 && rect.x > 240, `the page box sits beside the sidebar: ${JSON.stringify(rect)}`);
     assert.equal(await run("return document.querySelector('.browse-address').value;"), 'example.com', 'the address shows the bare host');
     assert.equal(await run("return document.querySelector('.browse-blocked')?.textContent;"), '3', 'blocked count');
+    // The sheets reached from the sidebar's foot (the PIN sheet of an account switch) are modal dialogs: the native page steps
+    // aside for them too, and comes back (2026-11-24).
+    await run("const d = document.createElement('dialog'); d.className = 'acct-pin-dialog'; d.id = 'pin-probe'; document.body.append(d); d.showModal();");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
+    await run("const d = document.getElementById('pin-probe'); d.close(); d.remove();");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === true");
+    // The Updates flyout of the sidebar's "needs you" card opens beside the sidebar, over the page area: the native page steps aside.
+    await run("const f = document.querySelector('#rd-flyout'); if (!f) throw new Error('no Updates flyout'); f.hidden = false;");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
+    await run("document.querySelector('#rd-flyout').hidden = true;");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === true");
+    // Leaving Browse for another app never leaves Browse's content in that app's sidebar, not even for a frame.
+    await run("document.documentElement.dataset.appMode = 'kairos'; document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));");
+    assert.equal(await run("return !document.querySelector('#nav .browse-side');"), true, 'a rebuild outside Browse takes Browse out of the sidebar');
+    await run("document.documentElement.dataset.appMode = 'browse'; document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));");
+    await until("document.querySelector('#nav > .browse-side.is-docked')");
 
     // Suggestions open inside the sidebar, never over the page.
     await run("const a = document.querySelector('.browse-address'); a.focus(); a.value = 'git'; a.dispatchEvent(new Event('input'));");
     await until("document.querySelector('.browse-suggest li')");
     assert.ok(await run("return document.querySelector('.browse-side').contains(document.querySelector('.browse-suggest'));"));
+    // Render speed: moving through the suggestions with the arrow keys changes the suggestion list and nothing else in the sidebar.
+    const outside = await run(`const drop = document.querySelector('.browse-suggest').parentElement; let n = 0;
+      const watch = new MutationObserver(records => { for (const r of records) if (r.target !== drop && !drop.contains(r.target)) n++; });
+      watch.observe(document.querySelector('.browse-side'), { childList: true, subtree: true, attributes: true });
+      const a = document.querySelector('.browse-address');
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp']) a.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await new Promise(r => setTimeout(r, 100)); watch.disconnect();
+      return { outside: n, selected: document.querySelectorAll('.browse-suggest li.selected').length };`);
+    assert.equal(outside.outside, 0, `arrow keys in the suggestions changed ${outside.outside} other parts of the sidebar`);
+    assert.equal(outside.selected, 1, 'one suggestion is selected');
     await run("document.querySelector('.browse-address').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('.browse-address').blur();");
 
     // Site info: permissions and the ad-blocking switch write through the bridge.
@@ -356,17 +430,30 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     win.setContentSize(1440, 900);
     await until("innerWidth === 1440");
 
+    // Back at a desktop's width the content goes back into the sidebar (at phone width it was a panel beside the page).
+    await until("document.querySelector('#nav > .browse-side.is-docked') && !document.querySelector('.browse-top [aria-label=\"Collapse sidebar\"]')");
     // Icons, not text characters, on the sidebar's buttons (2026-11-04).
-    assert.ok(await run("return ['Collapse sidebar', 'Home', 'Back', 'Forward'].every(l => document.querySelector(`.browse-top [aria-label=\"${l}\"] svg`));"), 'line icons on the top buttons');
-    // Collapsed: a rail with every open tab's icon, which switches tabs.
-    await run("document.querySelector('.browse-top [aria-label=\"Collapse sidebar\"]').click();");
-    await until("!document.querySelector('.browse-rail').hidden");
+    assert.ok(await run("return ['Back', 'Forward', 'Home', 'New window'].every(l => document.querySelector(`.browse-top [aria-label=\"${l}\"] svg`));"), 'line icons on the top buttons');
+    assert.equal(await run("return !document.querySelector('.browse-top [aria-label=\"Collapse sidebar\"]');"), true, 'the collapse button is the app\'s, beside Search, not a second one in Browse');
+    // The bottom icon row's actions, where they went (2026-11-24): one small row of tools under the tabs.
+    assert.deepEqual(await run("return [...document.querySelectorAll('.browse-bottom .browse-icon-btn')].map(b => b.getAttribute('aria-label'));"),
+      ['History', 'Downloads', 'Ask Kairos', 'Customize the browser', 'Browser settings'], 'the tools row');
+    assert.equal(await run("return !document.querySelector('[aria-label=\"Back to Kairos\"], .browse-profile-dot');"), true, 'Back to Kairos is the logo\'s menu and the profile dot is the profile row now');
+    // Collapsed (the shared button): a 64px rail with every open tab's icon, which switches tabs; the page moves to fill the room.
+    const wideBounds = (await calls('setBounds')).at(-1).args[0];
+    await run("document.getElementById('sidebar-toggle').click();");
+    await until("!document.querySelector('.browse-rail').hidden && document.querySelector('.browse-top').parentElement.hidden");
     const railTabs = await run("return (await window.jarvis.browse.list()).tabs.length;");
     assert.equal(await run("return document.querySelectorAll('.browse-rail-tab').length;"), railTabs, 'one icon per open tab');
-    assert.ok(await run("return document.querySelector('.browse-side').getBoundingClientRect().width <= 60;"), 'the rail is narrow');
+    await until("document.querySelector('#sidebar').getBoundingClientRect().width <= 66");
+    assert.ok(await run("return document.documentElement.classList.contains('sidebar-collapsed');"), 'the same collapse as Kairos and Forge');
+    await until("window.__browseStub.calls().filter(c => c.name === 'setBounds').at(-1)?.args[0].x < " + (wideBounds.x - 100));
+    const railBounds = (await calls('setBounds')).at(-1).args[0];
+    assert.ok(railBounds.width > wideBounds.width + 100 && railBounds.x >= 64, `the native page fills the room the collapse gives it: ${JSON.stringify([wideBounds, railBounds])}`);
     await shot('rail');
-    await run("document.querySelector('.browse-rail [aria-label=\"Show sidebar\"]').click();");
+    await run("document.getElementById('sidebar-toggle').click();");
     await until("document.querySelector('.browse-rail').hidden && !document.querySelector('.browse-top').parentElement.hidden");
+    await until("document.querySelector('#sidebar').getBoundingClientRect().width >= 230");
 
     // Browse's own look: a colour laid over Kairos's appearance only while Browse shows.
     const kairosSidebar = await run("return getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();");
@@ -386,14 +473,14 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.ok(await run("return document.documentElement.hasAttribute('data-browse-chameleon');"));
     await shot('chameleon');
     // Leaving Browse gives Kairos its own appearance back; the look is kept for next time.
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
+    await until("document.querySelector('#app-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     await until("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() === " + JSON.stringify(kairosSidebar));
     assert.equal(await run("return document.documentElement.hasAttribute('data-browse-chameleon');"), false);
     assert.equal(await run("return JSON.parse(localStorage.getItem('kairos:browse-look:v1')).color;"), '#3c2943', 'the look is saved');
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
+    await until("document.querySelector('#app-switcher')");
+    await run(`return ${shell.pickApp('browse')};`);
     await until("document.querySelector('.browse-look-btn')");
     await run("document.querySelector('.browse-look-btn').click();");
     await until("document.querySelector('.browse-look')");
@@ -401,14 +488,14 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await until("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() === " + JSON.stringify(kairosSidebar));
 
     // Links (David, 2026-11-03): outside a Kairos chat a link opens a Browse tab and switches to Browse.
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
-    await until("document.documentElement.dataset.appMode === 'kairos'");
+    await until("document.querySelector('#app-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
+    await until("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");   // Kairos Home has landed, so the link's own switch is the last word
     await run("window.__browseStub.emit('openRequest', 'https://docs.example.com/guide');");
     await until("document.documentElement.dataset.appMode === 'browse'");
     assert.deepEqual((await calls('open')).at(-1).args[0], 'https://docs.example.com/guide');
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
+    await until("document.querySelector('#app-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     // In a Kairos chat it still opens the chat's side pane, not Browse.
     const opensBefore = (await calls('open')).length;
@@ -423,11 +510,11 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await run("import('/static/js/browserPane.js').then(m => m.openOutside('https://auth.example.com/authorize'));");
     await until("window.__browseStub.calls().some(c => c.name === 'pane.openExternal' && c.args[0] === 'https://auth.example.com/authorize')");
     // Back into Browse for the last step.
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
-    await until("document.querySelector('.browse-side') && document.querySelector('[aria-label=\"Back to Kairos\"]')");
-    // Back to Kairos.
-    await run("document.querySelector('[aria-label=\"Back to Kairos\"]').click();");
+    await until("document.querySelector('#app-switcher')");
+    await run(`return ${shell.pickApp('browse')};`);
+    await until("document.querySelector('.browse-side.is-docked') && document.querySelector('.browse-tab')");
+    // Back to Kairos: the logo's menu (there is no separate button any more).
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
 

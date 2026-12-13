@@ -1,3 +1,4 @@
+import { isOnHost } from './hostCheck.js';
 import { mountSheetSurface } from './mobileSheet.js';
 import { api, el, toast, openPanelDialog } from './api.js';
 import { repeatControls } from './calendarRepeat.js';
@@ -29,6 +30,46 @@ export function itemsOnDay(items, day) {
   });
 }
 
+// The same answer as itemsOnDay for `count` consecutive days from `first`, worked out once: each event is read once and
+// goes only into the days it covers (a month grid used to filter every event 42 times, parsing its dates each time).
+// Events keep their order within a day.
+export function itemsByDay(items, first, count) {
+  const keys = [], starts = [];
+  for (let i = 0; i <= count; i++) {
+    const day = new Date(first); day.setDate(day.getDate() + i);
+    starts.push(day.getTime());
+    if (i < count) keys.push(dateOnly(day));
+  }
+  // The first index whose value is at least `target` (above it, with `above`).
+  const search = (list, target, above = false) => {
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < target || (above && list[mid] === target)) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const byDay = Array.from({ length: count }, () => []);
+  for (const item of items) {
+    if (item.all_day && !item.start.includes('T')) {
+      // Google all-day ends are exclusive; feed/local date semantics stay intact.
+      if (item.source === 'google' || item.end_exclusive) {
+        for (let i = search(keys, item.start); i < count && keys[i] < item.end; i++) byDay[i].push(item);
+      } else {
+        const i = search(keys, item.start);
+        if (i < count && keys[i] === item.start) byDay[i].push(item);
+      }
+      continue;
+    }
+    const start = new Date(item.start).getTime(), end = item.end ? new Date(item.end).getTime() : start + 1;
+    if (Number.isNaN(start) || Number.isNaN(end)) continue;
+    // Day i, [starts[i], starts[i + 1]), holds it when it starts before the day ends and ends after the day starts (or is
+    // one moment inside the day): the days from the one it starts in to the last that begins before it ends.
+    const last = Math.max(end, start + 1);
+    for (let i = Math.max(0, search(starts, start, true) - 1); i < count && starts[i] < last; i++) {
+      if (start < starts[i + 1] && (end > starts[i] || (start === end && start >= starts[i]))) byDay[i].push(item);
+    }
+  }
+  return byDay;
+}
+
 const phoneCalendar = () => window.matchMedia('(max-width: 768px)').matches;
 const defaultCalendar = calendars => calendars.find(c => c.primary && ['owner', 'writer'].includes(c.access_role));
 
@@ -46,8 +87,7 @@ export async function googleCalendars(host, onChange) {
   }
   if (!status.calendar_connected) {
     const reconnect = el('button', { class: 'btn', text: 'Reconnect to add Calendar' });
-    const onHost = Boolean(window.jarvis?.openGoogleSignIn) || ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
-    reconnect.disabled = !onHost;
+    reconnect.disabled = !isOnHost();
     reconnect.onclick = async () => {
       try {
         // Reconnect the account Calendar already uses, so it is refreshed in place rather than added again.
@@ -353,10 +393,11 @@ export function weekGrid(grid, start, items, selectDay, edit, dayCount = 7) {
   if (dayCount !== 7) {
     header.style.gridTemplateColumns = timeline.style.gridTemplateColumns = `52px repeat(${dayCount}, minmax(0, 1fr))`;
   }
+  const dayIndex = itemsByDay(items, start, dayCount);
   for (let day = 0; day < dayCount; day++) {
     const date = new Date(start); date.setDate(date.getDate() + day);
     const next = new Date(date); next.setDate(next.getDate() + 1);
-    const dayItems = itemsOnDay(items, date);
+    const dayItems = dayIndex[day];
     const isToday = date.toDateString() === today.toDateString();
     const dateButton = el('button', { type: 'button', class: 'btn quiet', 'aria-label': date.toDateString(),
       onclick: () => selectDay(date, dayItems) });

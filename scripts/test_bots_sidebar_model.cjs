@@ -5,7 +5,7 @@
 //   - six ordinary recent threads, plus pinned, current, attention and unread ones; snoozed ones hide
 //   - archived and routine-run threads never show; unknown folders fall back to the unfiled group
 //   - preferences keep only valid values; widths clamp to 240..480 and to the viewport minus 320
-//   - density widths (280/320, compact 272, icons 92/80), separator keys, search from two characters
+//   - search from two characters
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -148,37 +148,6 @@ const ids = rows => rows.map(r => r.id);
     assert.equal(M.clampSidebarWidth(500, 700), 380, 'viewport 700 leaves 380');
     assert.equal(M.clampSidebarWidth(500, 400), 240, 'never below the minimum');
     assert.equal(M.clampSidebarWidth('abc'), 280);
-    assert.deepEqual(M.widthBounds(1440), { min: 240, max: 480 });
-    assert.deepEqual(M.widthBounds(600), { min: 240, max: 280 });
-  });
-
-  check('density sets the width: 280 / 320, compact 272, icons 92 / 80', () => {
-    const widths = { simple: 300, advanced: 360 };
-    assert.equal(M.railWidth('comfortable', false, {}), 280);
-    assert.equal(M.railWidth('comfortable', true, {}), 320);
-    assert.equal(M.railWidth('comfortable', false, widths), 300);
-    assert.equal(M.railWidth('comfortable', true, widths), 360);
-    assert.equal(M.railWidth('compact', false, widths), 272);
-    assert.equal(M.railWidth('compact', true, widths), 272);
-    assert.equal(M.railWidth('icons', false, widths), 92);
-    assert.equal(M.railWidth('icons', true, widths), 80);
-    assert.equal(M.railWidth('comfortable', true, { advanced: 470 }, 700), 380, 'a saved width clamps to a small window');
-    assert.deepEqual(['comfortable', 'compact', 'icons', 'comfortable'].map((d, i, all) => M.nextDensity(d)), ['compact', 'icons', 'comfortable', 'compact']);
-    assert.equal(M.nextDensity('nonsense'), 'comfortable');
-  });
-
-  check('the separator keys: arrows step 16, Shift steps 48, Home and End go to the ends, others are ignored', () => {
-    assert.equal(M.widthAfterKey(300, 'ArrowRight'), 316);
-    assert.equal(M.widthAfterKey(300, 'ArrowLeft'), 284);
-    assert.equal(M.widthAfterKey(300, 'ArrowRight', true), 348);
-    assert.equal(M.widthAfterKey(300, 'ArrowLeft', true), 252);
-    assert.equal(M.widthAfterKey(244, 'ArrowLeft'), 240, 'stops at the minimum');
-    assert.equal(M.widthAfterKey(470, 'ArrowRight'), 480, 'stops at the maximum');
-    assert.equal(M.widthAfterKey(300, 'Home'), 240);
-    assert.equal(M.widthAfterKey(300, 'End'), 480);
-    assert.equal(M.widthAfterKey(300, 'End', false, 700), 380, 'End respects a small window');
-    assert.equal(M.widthAfterKey(300, 'ArrowUp'), null);
-    assert.equal(M.widthAfterKey(300, 'a'), null);
   });
 
   check('reorder moves one id by an offset and never leaves the list', () => {

@@ -13,7 +13,7 @@ if (!base || !sid) throw Error('Set KAIROS_BG_URL and KAIROS_BG_SESSION from the
 const target = new URL(base);
 assert(['127.0.0.1', 'localhost'].includes(target.hostname), 'Use the isolated local harness');
 assert(!['8420', '8430'].includes(target.port), 'Never use the app or dev port');
-const output = path.resolve(__dirname, '../data/review/bg-tasks');
+const output = require('./run-isolation.cjs').perRunDir(path.resolve(__dirname, '../data/review/bg-tasks'));  // per run (2026-12-10): data/review/bg-tasks-<pid>
 fs.mkdirSync(output, { recursive: true });
 // The harness owns this system-temp tree through TestDataDirectory.
 const dataDir = process.env.KAIROS_BG_DATA_DIR || argument('bg-data-dir');
@@ -122,7 +122,7 @@ app.whenReady().then(async () => {
     }
     // The model connection itself may take time to initialize; the three
     // stream tasks must be visible within 3 seconds of its first response.
-    await wait("document.querySelector('#chat-messages')?.textContent.includes('Starting two background jobs.')");
+    await wait("document.querySelector('#chat-messages')?.textContent.includes('The repo survey and slow test suite are running in the background.')");
     await wait("Number(document.querySelector('.bg-tasks-caption').textContent.match(/^[0-9]+/)[0]) >= 3", 3000);
     await capture('desktop-pill'); await click(pill);
     await wait(`document.querySelector(${JSON.stringify(survey)}) && document.querySelector(${JSON.stringify(command)}) && document.querySelector(${JSON.stringify(agent)})`);
@@ -168,7 +168,7 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await wait("document.querySelector('.bg-tasks-caption')?.textContent.includes('finished in background')", 45000);
     // With nothing running and the list closed, the pill goes away a few seconds after the last task ends.
-    await js("document.querySelector('.chat-background-pane .chat-pane-icon[aria-label=\"Close background tasks\"]')?.click(), true");
+    await js("document.querySelector('.chat-background-pane [aria-label=\"Close background tasks\"]')?.click(), true");
     await wait("document.querySelector('.bg-tasks').hidden", 15000);
     await wait("document.querySelector('#chat-messages').textContent.includes('The slow suite passed.') && document.querySelector('#chat-messages').textContent.includes('The repo survey finished: 14 TODOs.')");
     assert(await js("document.querySelectorAll('#chat-messages .bg-followup-caption').length >= 2", 'Follow-up captions'), 'Both follow-ups have After background work captions');

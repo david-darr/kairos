@@ -83,7 +83,8 @@ const vm = require('node:vm');
 
   const library = fs.readFileSync(path.join(root, 'static/js/views/library.js'), 'utf8');
   assert.match(library, /import \{ registerLeaveGuard \} from ['"]\.\.\/leaveGuard\.js['"]/);
-  assert.match(library, /export async function render\([^\n]+\) \{\s*const unguard = registerLeaveGuard\(async \(\) => \{/);
+  assert.match(library, /export async function render\([^\n]+\) \{\s*const unguard = registerLeaveGuard\((?:async \(\) => \{|canLeave\);)/);
+  assert.match(library, /async function canLeave\(\) \{/, 'Library\'s guard asks every page that would lose something');
   assert.match(library, /if \(activeVaultView\?\.canLeave && !await activeVaultView\.canLeave\(\)\) return false;/);
   assert.match(library, /if \(docGuard && !await docGuard\(\)\) return false;/);
   assert.match(library, /return \(\) => \{ unguard\(\); docGuard = null; [^\n]*\};/, 'Library cleanup unregisters its guard first');

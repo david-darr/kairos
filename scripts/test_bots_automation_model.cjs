@@ -144,6 +144,14 @@ const row = (raw, kind = 'routine') => ({ kind, id: raw.id, bot_id: raw.agent_id
     assert.deepEqual([edited.bot_id, edited.expected_revision, edited.timeout_minutes], [undefined, '6', 20]);
   });
 
+  check('work-in-steps is on for a new routine and keeps whatever a saved routine had', () => {
+    assert.equal(M.bodyFromDraft({ ...M.emptyDraft('a1', NOW), name: 'N', prompt: 'P', repeat: 'daily', time: '09:00', timeZone: 'UTC' }).multi_step, true);
+    const saved = M.normalizeRoutine({ id: 'x', agent_id: 'a1', name: 'N', prompt: 'p', revision: 3, schedule: { kind: 'daily', time: '09:00', time_zone: 'UTC' } });
+    assert.equal(saved.multiStep, false, 'a routine saved without the setting reads as off');
+    assert.equal(M.bodyFromDraft({ ...M.draftFromRoutine(saved, NOW), time: '09:00' }).multi_step, false, 'editing it does not turn the setting on');
+    assert.equal(M.normalizeRoutine({ id: 'y', agent_id: 'a1', name: 'N', prompt: 'p', multi_step: true, schedule: { kind: 'daily', time: '09:00', time_zone: 'UTC' } }).multiStep, true);
+  });
+
   check('validation names the field and ignores nothing it should catch', () => {
     const ok = { ...M.emptyDraft('a1', NOW), name: 'N', prompt: 'P', repeat: 'daily', time: '09:00', timeZone: 'UTC' };
     assert.deepEqual(M.validateDraft(ok, NOW), {});

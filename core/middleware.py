@@ -16,16 +16,27 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from core import auth as auth_module
 from core import phone_devices
+from core.app_pages import is_app_page_path
 from core.auth import auth_manager, auth_enabled, SESSION_COOKIE_NAME, SINGLE_USER, UI_COOKIE_NAME
 from core.constants import APP_PORT
 
 
 _NO_CACHE_SUFFIXES = (".js", ".mjs", ".css", ".html")
 # The only responses whose own Content-Security-Policy survives (see dispatch): a Design board's render,
-# a bundled look's preview (script-free) and a bot's sandboxed app page.
+# a bundled look's preview (script-free), a bot's sandboxed app page and a chat's app (a make, routes/make_routes.py,
+# sandboxed in its header: Makes unit B, 2026-11-29).
 _OWN_POLICY_PATHS = (re.compile(r"/api/designs/[^/]+/boards/[^/]+/render"),
                      re.compile(r"/api/design-looks/[a-z0-9-]+/preview"),
-                     re.compile(r"/api/bot-widgets/[^/]+/apps/[^/]+/frame"))
+                     re.compile(r"/api/bot-widgets/[^/]+/apps/[^/]+/frame"),
+                     re.compile(r"/api/makes/[a-f0-9]{12}/frame"),
+                     # A share's viewer page, make frame and board (routes/share_routes.py): each carries its own strict policy.
+                     re.compile(r"/s/[A-Za-z0-9_-]{32,64}(/frame|/board/[a-z0-9-]{1,48})?"),
+                     # A copy someone shared with this account (routes/shared_with_me_routes.py): sandboxed in its header, no network.
+                     re.compile(r"/api/shared-with-me/[0-9a-f]{16}/(frame|board/[a-z0-9-]{1,48})"),
+                     # Their pictures and fonts keep "default-src 'none'; sandbox" too (security review 2026-12-13: under the
+                     # app's own policy a picture opened in its own tab could show a form on this origin).
+                     re.compile(r"/api/shared-with-me/[0-9a-f]{16}/(asset/[^/]+|font/[^/]+/[^/]+)"),
+                     re.compile(r"/s/[A-Za-z0-9_-]{1,64}/(asset/[^/]+|font/[^/]+/[^/]+)"))
 
 # The port this process's local listener actually serves on, from the first
 # request that arrives over plain http on 127.0.0.1 (the desktop window and a
@@ -47,7 +58,8 @@ def _app_page_script_hashes() -> str:
     from core import three_vendor
     from core.constants import STATIC_DIR
     try:
-        page = open(f"{STATIC_DIR}/index.html", encoding="utf-8").read()
+        with open(f"{STATIC_DIR}/index.html", encoding="utf-8") as handle:
+            page = handle.read()
     except OSError:
         return ""
     return " " + three_vendor.csp_hash() if three_vendor.IMPORT_MAP_TAG in page else ""
@@ -57,10 +69,14 @@ APP_PAGE_SCRIPT_HASHES = _app_page_script_hashes()
 
 
 def content_security_policy(path: str) -> str:
-    """The app's own policy. The app page ("/") adds the hash of its import map; every other response has none."""
-    hashes = APP_PAGE_SCRIPT_HASHES if path == "/" else ""
+    """The app's own policy. The app page (at "/" and every page address, core/app_pages.py) adds the hash of its
+    import map, so Studio's 3D preview works on a deep address too; every other response has none."""
+    hashes = APP_PAGE_SCRIPT_HASHES if is_app_page_path(path) else ""
+    frames = "frame-src 'self' https: http://127.0.0.1:* http://localhost:*"
+    if re.fullmatch(r"/api/phone/tabs/[A-Za-z][A-Za-z0-9_]*/page", path):
+        frames = "frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
     return ("default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" + hashes + "; "
-            "frame-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; "
+            + frames + "; img-src 'self' data: blob:; "
             # Your own animation for the Animated background plays from a local object URL.
             "media-src 'self' blob:; "
             # Desktop notifications show the bot's face, a data: SVG; Chromium
@@ -100,7 +116,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         # No inline <script> in index.html runs except the three.js import map,
-        # allowed by its hash on "/" only — script-src 'self' covers same-origin
+        # allowed by its hash on the app page's addresses only — script-src 'self' covers same-origin
         # external modules and dynamic import(), so 'unsafe-inline' is dropped.
         # style-src keeps it since style.css still uses some inline style
         # attributes from JS-built elements (views/*.js).
@@ -118,7 +134,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # and X-Frame-Options/frame-ancestors below still stop JARVIS itself
         # from being framed by anyone else. Plain HTTP is limited to the two
         # App Preview hosts; the renderer chooses its session's allowed port.
-        # The app page ("/") also allows its one inline import map by hash (see content_security_policy).
+        # The app page ("/" and every page address) also allows its one inline import map by hash (see content_security_policy).
         response.headers["Content-Security-Policy"] = content_security_policy(request.url.path)
         # Odysseus applies this same no-cache rule to .js/.css/.html source
         # files specifically (see specs/frontend.md) — without it, Electron's
@@ -136,6 +152,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
             response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'self'; sandbox"
             response.headers["Cache-Control"] = "no-store"
+        elif re.fullmatch(r"/api/sessions/[^/]+/workspace/preview-image", path):
+            # SVG is safe as an image. Keep it sandboxed if opened directly as a document.
+            response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
         elif re.fullmatch(r"/api/google/drive/files/[A-Za-z0-9_-]+/(preview|thumbnail|download)", path):
             # Google content must keep its sandbox even after the app headers.
             response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
@@ -145,7 +164,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
             if not path.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
                 response.headers["Content-Disposition"] = "attachment"
-        if path == "/" or path.endswith(_NO_CACHE_SUFFIXES):
+        # The app page is served at every page address (app.py's fallback), and each must be as fresh as "/".
+        if is_app_page_path(path) or path.endswith(_NO_CACHE_SUFFIXES):
             response.headers["Cache-Control"] = "no-store"
         if board_policy:
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
@@ -170,6 +190,10 @@ def local_access_open(request: Request) -> bool:
     return cli_access.request_allowed(request)
 
 
+def _method_of(scope) -> str:
+    return "WS" if scope.get("type") == "websocket" else (scope.get("method") or "GET")
+
+
 def get_current_user(request: Request) -> Optional[str]:
     """Returns the authenticated username, or None if unauthenticated.
     Does not raise — routes that require auth should use require_user()/require_admin()."""
@@ -183,7 +207,7 @@ def get_current_user(request: Request) -> Optional[str]:
     phone_token = phone_devices.presented_token(request)
     if phone_token is not None:
         device = phone_devices.resolve(phone_token)
-        if device is None or not phone_devices.route_allowed(request.scope.get("path") or ""):
+        if device is None or not phone_devices.device_may_open(request.scope.get("path") or "", _method_of(request.scope)):
             return None
         return device["username"]
 
@@ -327,6 +351,7 @@ class AccountContextMiddleware:
         from starlette.requests import HTTPConnection
         from core import accounts
         session = still_valid = None
+        phone_token = None
         refusal = None
         try:
             connection = HTTPConnection(scope)
@@ -360,7 +385,12 @@ class AccountContextMiddleware:
         guard = _SessionGuard(scope, receive, send, session, still_valid) if session else None
         try:
             if guard:
-                await self.app(scope, guard.receive, guard.send)
+                receive, send = guard.receive, guard.send
+            slugs = connection.headers.getlist("x-kairos-phone-tab") if scope["type"] == "http" else []
+            if slugs:
+                from core.phone_tab_routing import serve_scoped
+                await serve_scoped(self.app, scope, receive, send, slugs[0] if len(slugs) == 1 else "",
+                                   authenticated=phone_token is not None and guard is not None)
             else:
                 await self.app(scope, receive, send)
         finally:
@@ -376,10 +406,11 @@ class AccountContextMiddleware:
         path = scope.get("path") or ""
         if scope["type"] != "http" or not path.startswith("/api/") or path == phone_devices.CLAIM_PATH:
             return None
-        if phone_devices.resolve(phone_token) is None:
+        device = phone_devices.resolve(phone_token)
+        if device is None:
             return 401, "authentication required"
-        if not phone_devices.route_allowed(path):
-            return 403, phone_devices.DESKTOP_ONLY_MESSAGE
+        if not phone_devices.device_may_open(path, scope.get("method") or "GET"):
+            return 403, phone_devices.refusal_message(device["kind"])
         return None
 
     @staticmethod
@@ -402,4 +433,50 @@ def require_admin(request: Request) -> str:
     user = require_user(request)
     if not auth_manager.is_admin(user):
         raise HTTPException(status_code=403, detail="admin privileges required")
+    if auth_enabled() and phone_devices.presented_token(request) is not None \
+            and not phone_devices.device_may_admin(request.scope.get("path") or "", _method_of(request.scope)):
+        # A paired device holds the account's rights, not its administration (security review M2): only the admin
+        # screens the apps use are open to it (core/phone_devices.py DEVICE_ADMIN).
+        raise HTTPException(status_code=403, detail=phone_devices.refusal_message("phone"))
     return user
+
+
+def require_forge_unlock_here(request: Request) -> None:
+    """Driving a Forge session over the public address (a turn, an approval) needs the Forge unlock too, the same as
+    /api/forge itself (core/remote_tunnel.py FORGE_LOCKED; security re-check 2026-12-13). Off the public address,
+    nothing. Callers decide that what they drive is Forge's."""
+    from core import remote_tunnel
+    if not remote_tunnel.is_tunnel(request.scope):
+        return
+    if not auth_manager.remote_forge_unlocked(request.cookies.get(SESSION_COOKIE_NAME) or "", extend=True):
+        raise HTTPException(status_code=403, detail=remote_tunnel.FORGE_LOCKED, headers={"x-kairos-locked": "forge"})
+
+
+def require_recent_auth(request: Request, user: str) -> float:
+    """Consume proof from this browser session and return its monotonic expiry."""
+    session = request.cookies.get(SESSION_COOKIE_NAME) or ""
+    proof = request.headers.get("X-Kairos-Reauth") or ""
+    expires = auth_manager.consume_recent_auth(user, session, proof) if user is not SINGLE_USER else None
+    if expires is None:
+        raise HTTPException(status_code=403, detail="Confirm your password and authenticator code, if enabled, to continue.")
+    return expires
+
+
+def require_recent_auth_if_accounts(request: Request, user: str) -> None:
+    """Recent-auth proof for a change that also exists with accounts off, where there is no password to ask for:
+    with accounts on it is require_recent_auth; with them off the caller is the desktop's own single user."""
+    if user is not SINGLE_USER:
+        require_recent_auth(request, user)
+
+
+def require_local_backup(request: Request, user: str) -> None:
+    from core import remote_tunnel, try_limits
+    if remote_tunnel.is_tunnel(request.scope) or not try_limits.is_loopback(request.client.host if request.client else None):
+        raise HTTPException(status_code=403, detail="Open Kairos on the computer it runs on to manage backups.")
+    if user is SINGLE_USER:
+        # With accounts off there is no password. Require the app's per-launch cookie even in dev mode.
+        cookie = request.cookies.get(UI_COOKIE_NAME) or ""
+        if not auth_module.UI_SECRET or not secrets.compare_digest(cookie, auth_module.UI_SECRET):
+            raise HTTPException(status_code=403, detail="Open the Kairos desktop app to manage backups with sign-in off.")
+    else:
+        require_recent_auth(request, user)

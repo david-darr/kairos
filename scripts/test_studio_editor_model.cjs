@@ -108,7 +108,7 @@ const { pathToFileURL } = require('node:url');
   assert.equal(M.musicLevel(2.16, spans, .8) < .8, true, 'Opens early');
 
   // The scene lists are the server's (scripts/test_studio_tab.py compares them with core).
-  assert.equal(M.SETTINGS.length, 6); assert.equal(M.ACTIONS.length, 8);
+  assert.equal(M.SETTINGS.length, 7); assert.equal(M.ACTIONS.length, 8);   // paper joined the settings in 9c45821e
   // Tracks and clips (step 3): split, trim both edges, ripple delete, room on a track, new clips and the keys.
   const q = { bpm: 120, beats: [{ id: 'a', kind: 'title', bars: 2 }], tracks: [{ id: 't1', kind: 'overlay', name: 'Titles', clips: [
     { id: 'k1', kind: 'text', start: 1, in: 0, out: 2, fade_in: .5, fade_out: .5, text: 'Hi' }, { id: 'k2', kind: 'text', start: 4, in: 0, out: 1, fade_in: 0, fade_out: 0, text: 'Yo' }] }] };

@@ -26,14 +26,21 @@ Rook hangs off a cliff and calls for help; Fenn comes, and a sepia flashback sho
 Fenn crying; Fenn says one cold line, waves and leaves; Juno comes, and a flashback shows Rook pushing her birthday cake
 into her face; she leaves too; Rook's hand slips and, falling, he asks for a like and a subscribe. Cartoon slapstick: no
 one is hurt on screen, and no line names an animal or a child in danger (the Evaluator's distress-hook rule).
+
+A 2.5D world pack gets a short vertical sample (9:16, punch captions) in its own sets: up to three of its flat characters
+walk from a field to a market, the camera always moving and their actions and sound effects on the narration's words.
+The story is general and harmless (people swapped what they had spare, and a meeting place grew into a market); it makes
+no dated claim.
 """
 from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import shutil
 
 from core import character_sheet, character_store, style_pack_store, video_render, video_store
+from core.video_narration import KOKORO_PACE      # words a second Kokoro speaks at speed 1, measured
 
 ASPECT = "16:9"
 TITLE = "Why summer is warm"
@@ -48,6 +55,44 @@ LINES = {
     "winter": "Six months later, your half leans away. That is winter.",
 }
 _running: dict[tuple, asyncio.Task] = {}
+
+
+# -- how close the sample came to its reference video (Reference Video Styles unit 4) -----------------------------------
+
+def _script_pace(project) -> float | None:
+    """Words a second of the sample's narration, from its measured lines (when the speech engine cannot hear it)."""
+    words = seconds = 0
+    for beat in project.get("beats", []):
+        spoken = beat.get("spoken") or {}
+        if beat.get("say") and spoken.get("seconds"):
+            words += len(str(beat["say"]).split())
+            seconds += float(spoken["seconds"])
+    return round(words / seconds, 2) if seconds > .5 else None
+
+
+def compare_with_reference(record, mp4, project) -> dict:
+    """The scorecard of a rendered sample against the reference report it was made from (blocking). Never raises: a
+    failure is recorded on the card instead, so the sample still goes to the person."""
+    from core import style_reference
+    try:
+        reference = style_reference.get(record["id"])
+        measured, _, _ = style_reference.analyse_locked(mp4, True)
+        card = style_reference.scorecard(reference, measured, _script_pace(project))
+        return {"reference": record["id"], "match": record.get("match", "inspired"), "rows": card,
+                "close": sum(1 for row in card if row["close"]), "of": len(card)}
+    except Exception as error:      # the comparison is a report on the sample, not a gate
+        return {"reference": record.get("id"), "error": str(error)[:300]}
+
+
+def scorecard_line(sample) -> str:
+    """The scorecard as reply text ("" when the sample has none)."""
+    from core import style_reference
+    card = (sample or {}).get("scorecard")
+    if not card:
+        return ""
+    if card.get("error"):
+        return f"\nThe sample could not be compared with its reference video: {card['error']}"
+    return f"\n{card['close']} of {card['of']} measures came close to the reference ({card['match']}).\n" + style_reference.scorecard_text(card["rows"])
 
 
 def _pick(wanted, allowed, fallback=None):
@@ -161,6 +206,70 @@ def beats_voxel(data) -> list[dict]:
     ]
 
 
+TITLE_WORLD = "Where markets came from"
+ASPECT_WORLD = "9:16"
+LINES_WORLD = {
+    "field": "Long ago, people grew more food than they could eat.",
+    "swap": "So they swapped the extra with their neighbours.",
+    "market": "Soon everyone met in one busy place to trade.",
+    "town": "And that meeting place slowly grew into a market town.",
+}
+
+
+def beats_world(data) -> list[dict]:
+    """A 2.5D world pack's sample: four world beats in up to three of its sets, cast from its characters (up to three),
+    each beat's camera always moving, actions with sound effects on the words."""
+    scenes = data["scenes"]
+    cut = lambda *wanted: _pick(wanted, scenes["transitions"])       # noqa: E731
+    place = lambda *wanted: _pick(wanted, scenes["settings"])         # noqa: E731
+    shot = lambda *wanted: _pick(wanted, scenes["shots"])             # noqa: E731
+    move = lambda *wanted: _pick(wanted, scenes["cameras"])           # noqa: E731
+    when = lambda *wanted: _pick(wanted, scenes.get("times") or ["day"])   # noqa: E731
+    props = scenes["props"]
+    prop = lambda kind, **more: [{"kind": kind, **more}] if kind in props else []   # noqa: E731
+    ids = [e["character"] for e in data["characters"]][:3]
+    spots = [(-.5, .25), (.1, .45), (.55, .2)]
+
+    def cast(facing=None, **more):
+        out = [{"character": c, "x": x, "y": y, "facing": "camera"} for c, (x, y) in zip(ids, spots)]
+        if facing is not None and len(out) > 1:
+            out[1]["facing"] = 0
+        for i, extra in more.items():
+            out[int(i[1:])].update(extra)
+        return out
+
+    def key(word, shot_, move_, on="all"):
+        out = {"shot": shot_, "move": move_, "on": on}
+        if word is not None:
+            out["at"] = {"word": word}
+        return out
+
+    def act(word, on, action=None, expression=None, sfx=None):
+        out = {"at": {"word": word}, "on": min(on, len(ids) - 1)}
+        out.update({k: v for k, v in (("action", action), ("expression", expression), ("sfx", sfx)) if v})
+        return out
+    one = 0 if len(ids) < 2 else 1
+    first, second = place("countryside", "street"), place("market", "street")
+    return [
+        {"id": "field", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["field"],
+         "world": {"set": first, "time": when("day"), "seed": 7, "extras": 3, "props": prop("box", x=-.2, y=.95),
+                   "cast": cast(), "camera": [key(None, shot("wide"), move("dolly", "push")), key(5, shot("medium"), move("push", "orbit"), on=0)],
+                   "actions": [act(1, 0, "wave", "happy", "pop"), act(6, 0, "point", sfx="whoosh")]}},
+        {"id": "swap", "kind": "world", "transition": cut("whip", "cut"), "say": LINES_WORLD["swap"],
+         "world": {"set": first, "time": when("day"), "seed": 7, "extras": 3, "props": prop("box", x=-.2, y=.95),
+                   "cast": cast(facing=0), "camera": [key(None, shot("medium"), move("orbit", "push"), on=one), key(4, shot("close"), move("push"), on=one)],
+                   "actions": [act(2, one, "shrug", "happy", "pop"), act(5, 0, "nod", "happy", "steps")]}},
+        {"id": "market", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["market"],
+         "world": {"set": second, "time": when("day"), "seed": 3, "extras": 6, "props": prop("coins", x=.55, y=.12),
+                   "cast": cast(), "camera": [key(None, shot("wide"), move("crane", "pull")), key(5, shot("medium"), move("dolly", "push"))],
+                   "actions": [act(1, 0, "jump", "surprised", "impact"), act(6, 2, "wave", "happy", "pop")]}},
+        {"id": "town", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["town"],
+         "world": {"set": second, "time": when("dusk", "day"), "seed": 3, "extras": 6, "props": prop("coins", x=.55, y=.12),
+                   "cast": cast(), "camera": [key(None, shot("medium"), move("pull", "orbit")), key(6, shot("wide"), move("crane", "pull"))],
+                   "actions": [act(3, 0, "point", "happy", "sting"), act(8, one, "jump", "happy", "pop")]}},
+    ]
+
+
 TITLE_STORY = "Rook Hangs On"
 ASPECT_STORY = "9:16"
 
@@ -251,6 +360,8 @@ def beats(data) -> list[dict]:
         return beats_3d(data)
     if data["base"] == "voxel-3d" and data["characters"]:
         return beats_voxel(data)
+    if data["base"] == "world-25d" and data["characters"]:
+        return beats_world(data)
     cam = lambda *wanted: _pick(wanted, scenes["cameras"])         # noqa: E731
     cut = lambda *wanted: _pick(wanted, scenes["transitions"])     # noqa: E731
     if data["base"] == "motion-type" or not data["characters"]:
@@ -298,21 +409,91 @@ def beats(data) -> list[dict]:
                    "props": _props(["moon", "star", "cloud"], props, [{"x": .78, "y": .18, "size": .11}])}},
         {"id": "end", "kind": "end", "text": "Seasons come from a tilt", "sub": "An original Kairos sample", "bars": 1.5},
     ]
-    return out
+    return out if fits(out, data) else paced(out, data)
+
+
+# -- the pack's pacing (Reference Video Styles): the sample's shots follow the pack's shot lengths and speech pace ------
+
+def narrator_speed(data) -> float:
+    """The narrator's speed for a pack's sample: the pack's own voice speed (a reference sets it from its measured pace),
+    else Kokoro's own pace (1), as every sample before voice speeds."""
+    low, high = character_store.VOICE_SPEED
+    return round(max(low, min(high, data["voice"].get("speed") or 1.)), 3)
+
+
+def _shot(words, speed) -> float:
+    """A narrated beat's expected length: its words at the narrator's pace, plus the lead and tail around a line."""
+    return words / (KOKORO_PACE * speed) + video_store.LEAD + video_store.TAIL
+
+
+def fits(out, data) -> bool:
+    """Whether every spoken beat of a sample lands inside the pack's shot lengths (as the render notes judge them)."""
+    low, high = data["pacing"]["shot_seconds"]
+    speed = narrator_speed(data)
+    return all(low - .5 <= _shot(len(b["say"].split()), speed) <= high + .5 for b in out if b.get("say") and b["kind"] != "end")
+
+
+def paced(out, data) -> list[dict]:
+    """The sample's script cut into shots of the pack's length: the same words, each chunk its own scene (the scenes cycle),
+    breaking at punctuation where it can. Used when the fixed beats would run outside the pack's shot lengths."""
+    low, high = data["pacing"]["shot_seconds"]
+    speed = narrator_speed(data)
+    target = max(.4, (low + high) / 2 - video_store.LEAD - video_store.TAIL)
+    size = max(2, round(target * KOKORO_PACE * speed))
+    scenes = [b for b in out if b["kind"] != "end" and b.get("say")]
+    # Shots are cut only between sentences or clauses, so no caption breaks mid-sentence: clauses are grouped until a
+    # shot holds about `size` words, and a clause longer than that is a longer shot of its own.
+    clauses = [c for b in scenes for c in video_store.clauses(b["say"]) for c in re.split(r"(?<=[,;:])\s+", c) if c.strip()]
+    chunks, current = [], []
+    for clause in clauses:
+        words = clause.split()
+        if current and len(current) + len(words) > size + 2:
+            chunks.append(current)
+            current = []
+        current += words
+        if len(current) >= size:
+            chunks.append(current)
+            current = []
+    if current:
+        if len(current) < 2 and chunks:
+            chunks[-1] += current
+        else:
+            chunks.append(current)
+    beats, n = [], 0
+    for i, chunk in enumerate(chunks):
+        # Each shot its own place where the pack has more than one: the next scene whose setting differs from the last.
+        for _ in range(len(scenes)):
+            pick = scenes[n % len(scenes)]
+            n += 1
+            if not beats or pick["scene"]["setting"] != beats[-1]["scene"]["setting"]:
+                break
+        beat = copy.deepcopy(pick)
+        beat.update(id=f"s{i + 1}", say=" ".join(chunk))
+        beats.append(beat)
+    return beats + [b for b in out if b["kind"] == "end"]
 
 
 def project_options(data, pack_id, version) -> dict:
     options = style_pack_store.video_defaults(data)
+    if data["base"] != "block-classic":
+        # Story Shorts speak in their characters' own voices; every other sample's narrator speaks at the pack's pace.
+        speed = narrator_speed(data)
+        options["narration"] = {k: v for k, v in options["narration"].items() if k != "speed"}
+        if speed != 1:
+            options["narration"]["speed"] = speed
     if data["base"] == "flat-2d" and data["characters"]:
         options["palette"] = data["look"]["palette"] if isinstance(data["look"]["palette"], str) else "dawn"
-    elif data["base"] not in ("glossy-3d", "voxel-3d", "block-classic") or not data["characters"]:
+    elif data["base"] not in ("glossy-3d", "voxel-3d", "block-classic", "world-25d") or not data["characters"]:
         options.pop("cast", None)
     options.update(aspects=[aspect_of(data)], style_pack={"id": pack_id, "version": version})
     return options
 
 
 def aspect_of(data) -> str:
-    """A classic block pack's sample is a Story Short (9:16); every other pack's is 16:9."""
+    """A classic block pack's sample is a Story Short (9:16) and a 2.5D world pack's a vertical short; every other pack's
+    is 16:9."""
+    if data["base"] == "world-25d" and data["characters"]:
+        return ASPECT_WORLD
     return ASPECT_STORY if data["base"] == "block-classic" and data["characters"] else ASPECT
 
 
@@ -358,7 +539,7 @@ async def make(pack_id, version, owner: str, by: str = "") -> dict:
         return {**meta, "step": "sheets"}
     style_pack_store.set_sample_status(pack_id, version, "rendering")
     try:
-        title = {"glossy-3d": TITLE_3D, "voxel-3d": TITLE_VOXEL, "block-classic": TITLE_STORY}.get(data["base"], TITLE) if data["characters"] else TITLE
+        title = {"glossy-3d": TITLE_3D, "voxel-3d": TITLE_VOXEL, "block-classic": TITLE_STORY, "world-25d": TITLE_WORLD}.get(data["base"], TITLE) if data["characters"] else TITLE
         project = video_store.create(title, owner=owner, beats=copy.deepcopy(beats(data)), **project_options(data, pack_id, version))
         aspect = aspect_of(data)
         job = await video_render.render(project["id"], aspect, sample_of=(pack_id, version))
@@ -371,9 +552,13 @@ async def make(pack_id, version, owner: str, by: str = "") -> dict:
     except Exception as error:
         style_pack_store.set_sample_status(pack_id, version, "failed: " + str(error)[:500])
         raise
-    meta = style_pack_store.submit(pack_id, version, {"video_id": project["id"], "seconds": job.get("seconds"),
-                                                      "notes": job.get("notes") or [], "loudness": job.get("loudness"),
-                                                      "by": str(by or "")[:80]})
+    sample = {"video_id": project["id"], "seconds": job.get("seconds"), "notes": job.get("notes") or [],
+              "loudness": job.get("loudness"), "by": str(by or "")[:80]}
+    record = style_pack_store.reference_of(style_pack_store.get(pack_id), version)
+    if record:
+        sample["scorecard"] = await asyncio.to_thread(compare_with_reference, record, style_pack_store.sample_path(pack_id, version, "mp4"),
+                                                      video_store.get(project["id"]))
+    meta = style_pack_store.submit(pack_id, version, sample)
     meta["notified"] = notify(meta, version)
     return {**meta, "step": "sample"}
 

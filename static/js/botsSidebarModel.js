@@ -59,24 +59,9 @@ export function orderedPins(bots, conversations, preference) {
 }
 
 // -- Layout rules ---------------------------------------------------------------
-// Comfortable widths are 280 (Simple) and 320 (Advanced); compact is 272; icons are
-// 92 (Simple) and 80 (Advanced). Only comfortable can be resized, 240 to 480.
+// Density is comfortable or compact on a phone's list (a desktop's popup keeps full-size rows); a saved 'icons' from
+// before 2026-11-24 is still read and does nothing. The old resize and density widths are gone.
 export const DENSITIES = ['comfortable', 'compact', 'icons'];
-export function railWidth(density, advanced, widths = {}, viewport = 1440) {
-  if (density === 'icons') return advanced ? 80 : 92;
-  if (density === 'compact') return 272;
-  return clampSidebarWidth(advanced ? widths.advanced || 320 : widths.simple || 280, viewport);
-}
-export const nextDensity = density => DENSITIES[(DENSITIES.indexOf(density) + 1) % DENSITIES.length] || 'comfortable';
-// A key on the resize separator: arrows step 16 px (48 with Shift), Home and End go to the ends.
-export function widthAfterKey(width, key, shift = false, viewport = 1440) {
-  const step = shift ? 48 : 16;
-  const next = key === 'ArrowLeft' ? width - step : key === 'ArrowRight' ? width + step
-    : key === 'Home' ? 0 : key === 'End' ? Infinity : null;
-  if (next === null) return null;
-  return clampSidebarWidth(next === Infinity ? 480 : next === 0 ? 240 : next, viewport);
-}
-export const widthBounds = (viewport = 1440) => ({ min: 240, max: Math.max(240, Math.min(480, number(viewport) - 320)) });
 
 // -- Search ----------------------------------------------------------------------
 // The sidebar's search starts at two characters. It matches bot names and jobs and

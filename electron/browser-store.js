@@ -39,6 +39,9 @@ function openStore(file) {
     CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT, visited_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS history_time ON history (visited_at);
     CREATE INDEX IF NOT EXISTS history_url ON history (url);
+    CREATE TABLE IF NOT EXISTS favicons (origin TEXT PRIMARY KEY, icon TEXT NOT NULL, saved_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS favicons_saved_at ON favicons(saved_at);
+    CREATE TABLE IF NOT EXISTS pinned_folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pinned (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT, position INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS site_settings (origin TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (origin, key));
     CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, url TEXT, path TEXT, filename TEXT, state TEXT,
@@ -47,7 +50,9 @@ function openStore(file) {
   // Speed Dial pictures (home screen): a small JPEG of the site, taken
   // locally when it was last visited. Added after the first release of the
   // table, so older files gain the column here.
-  if (!db.prepare("PRAGMA table_info(pinned)").all().some((c) => c.name === "thumb")) db.exec("ALTER TABLE pinned ADD COLUMN thumb TEXT");
+  const pinColumns = new Set(db.prepare("PRAGMA table_info(pinned)").all().map(({ name }) => name));
+  if (!pinColumns.has("thumb")) db.exec("ALTER TABLE pinned ADD COLUMN thumb TEXT");
+  if (!pinColumns.has("folder_id")) db.exec("ALTER TABLE pinned ADD COLUMN folder_id INTEGER REFERENCES pinned_folders(id) ON DELETE SET NULL");
 
   const q = {
     visit: db.prepare("INSERT INTO history (url, title, visited_at) VALUES (?, ?, ?)"),
@@ -58,7 +63,16 @@ function openStore(file) {
       WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' GROUP BY url ORDER BY visits DESC, last DESC LIMIT ?`),
     deleteOne: db.prepare("DELETE FROM history WHERE id = ?"),
     deleteRange: db.prepare("DELETE FROM history WHERE visited_at >= ? AND visited_at < ?"),
-    pinned: db.prepare("SELECT id, url, title, position, thumb FROM pinned ORDER BY position"),
+    pinned: db.prepare("SELECT id, url, title, position, thumb, folder_id AS folderId FROM pinned ORDER BY position"),
+    folders: db.prepare("SELECT id, name FROM pinned_folders ORDER BY id"),
+    folderExists: db.prepare("SELECT 1 FROM pinned_folders WHERE id = ?"),
+    addFolder: db.prepare("INSERT INTO pinned_folders (name) VALUES (?)"),
+    editFolder: db.prepare("UPDATE pinned_folders SET name = ? WHERE id = ?"),
+    deleteFolder: db.prepare("DELETE FROM pinned_folders WHERE id = ?"),
+    putInFolder: db.prepare("UPDATE pinned SET folder_id = ? WHERE id = ?"),
+    favicon: db.prepare("SELECT icon FROM favicons WHERE origin = ?"),
+    saveFavicon: db.prepare("INSERT INTO favicons VALUES (?, ?, ?) ON CONFLICT(origin) DO UPDATE SET icon = excluded.icon, saved_at = excluded.saved_at WHERE icon != excluded.icon"),
+    trimFavicons: db.prepare("DELETE FROM favicons WHERE origin IN (SELECT origin FROM favicons ORDER BY saved_at DESC, rowid DESC LIMIT -1 OFFSET 512)"),
     editPin: db.prepare("UPDATE pinned SET url = ?, title = ?, thumb = CASE WHEN url = ? THEN thumb ELSE NULL END WHERE id = ?"),
     thumb: db.prepare("UPDATE pinned SET thumb = ? WHERE id = ?"),
     visits: db.prepare("SELECT url, title FROM history ORDER BY visited_at DESC LIMIT 3000"),
@@ -111,6 +125,26 @@ function openStore(file) {
     },
 
     pinned: () => q.pinned.all(),
+    folders: () => q.folders.all(),
+    editFolder(id, label) {
+      const name = clip(label, 64).trim();
+      if (!name) return null;
+      if (id === null) return Number(q.addFolder.run(name).lastInsertRowid);
+      return q.editFolder.run(name, id).changes ? id : null;
+    },
+    deleteFolder: (id) => q.deleteFolder.run(id).changes > 0,
+    putInFolder(id, folderId) {
+      if (folderId !== null && !q.folderExists.get(folderId)) return false;
+      return q.putInFolder.run(folderId, id).changes > 0;
+    },
+    favicon(url) { return q.favicon.get(originOf(url))?.icon || null; },
+    saveFavicon(url, icon) {
+      const origin = originOf(webUrl(url));
+      if (!origin || typeof icon !== "string" || icon.length > 88 * 1024) return false;
+      const changed = q.saveFavicon.run(origin, icon, Date.now()).changes > 0;
+      if (changed) q.trimFavicons.run();
+      return changed;
+    },
     pin(url, title) {
       const clean = webUrl(url);
       if (!clean) return false;

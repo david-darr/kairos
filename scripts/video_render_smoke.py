@@ -37,11 +37,29 @@ renders and checks their classic block sheets through the worker, test-approves 
 pack's sample, a 9:16 Story Short (pure dialogue in each character's own voice, word captions, two sepia flashbacks), with
 core/style_pack_sample.make, three.js. --preview works for it too.
 
+Reference Video Styles (2026-11-14): --reference makes a small reference clip here (scripts/style_reference_fixture.py: our own
+flat shapes, known cuts and colours, a caption, a voice), reads it with core/style_reference.analyse, proposes an exact-match
+pack from it with a flat cast using the new shape fields (core/style_pack_brief.propose, as style_propose does), renders and
+checks the cast's sheets through the worker, test-approves them, makes the pack's sample with core/style_pack_sample.make
+and reports the scorecard against the reference. --speech-models points the speech engine at a whisper model folder (read
+only) so the reference's and the sample's words are heard; without it the sample's pace comes from its script.
+
 Content Studio Editor steps 5 to 7: --motion puts keyframed overlays (a title that slides in, a badge that pops and
 turns, an arrow that blinks), a video clip from a file "uploaded" through the store (a sky gradient FFmpeg makes here,
 standing in for the person's own file) and word captions (the box style; word times aligned from the narration with
 whisper.cpp) on the video. --fps60 renders at 60 frames a second. --exports then makes the WebM, MOV and GIF from the
 MP4 (and a ProRes MOV, measured only), keeping the WebM and GIF with --keep.
+
+Sound designed to picture (Studio Film and Video Upgrade, S4): --sound renders the cloud sample (--sample) with the
+cinematic score, ambience beds, sounds on the cuts and a fade to black, and --keep also keeps its soundtrack WAV.
+
+The look-and-fix loop (S6): --lookfix runs core/video_lookfix on the video (use it with --film or --world) instead of a
+plain render: a shot-by-shot workprint, a look by a model that can see pictures, edits, re-renders of only the changed
+shots, up to three passes and a closing look, then the master of the final version (made here for viewing; the loop
+itself never makes one). --vision-claude adds a Claude Code connection to the temporary account, so the machine's own
+signed-in Claude CLI looks (real model calls, counted against that sign-in); without it no connection can see pictures
+and the loop runs only the mechanical checks. --keep keeps the pass-by-pass findings (Markdown and JSON), the first and
+the last workprint's contact sheets and join pictures (before and after), every workprint and the final master.
 """
 import argparse
 import asyncio
@@ -79,6 +97,30 @@ SAMPLE = {
          "say": "That's rain. So look up: that's tonnes of water, floating."},
     ],
 }
+CRAYON_SAMPLE = {
+    "title": "Why do movie tickets cost more at night?",
+    "look": "nordic", "style_preset": "crayon-explainers", "fps": 30, "aspects": ["16:9"],
+    "music": {"mood": "calm", "volume": .13}, "narration": {"voice": "af_heart"},
+    "beats": [
+        {"id": "hook", "kind": "scene", "say": "Same film. Same seat. So why did your evening ticket cost more?",
+         "scene": {"setting": "city", "shot": "medium", "cast": [{"character": "lead", "x": .26, "action": "shrug"}],
+                   "props": [{"icon": "coin", "x": .71, "y": .40, "size": .28}]}},
+        {"id": "receipts", "kind": "scene", "say": "Imagine a theater selling two shows with exactly the same number of seats.",
+         "scene": {"setting": "paper", "props": [{"icon": "document", "x": x, "y": .45, "size": .32}
+                                                for x in (.36, .64)]}},
+        {"id": "evening", "kind": "scene", "say": "When more people can go after work, those evening seats are easier to fill.",
+         "scene": {"setting": "room", "shot": "close", "cast": [{"character": "support", "x": .36, "action": "point"}],
+                   "props": [{"icon": "clock", "x": .72, "y": .31, "size": .22}]}},
+        {"id": "matinee", "kind": "scene", "say": "A cheaper matinee gives a second crowd a reason to show up earlier.",
+         "scene": {"setting": "paper", "props": [{"icon": "clock", "x": .34, "y": .46, "size": .25},
+                                                {"icon": "arrow", "x": .50, "y": .46, "size": .15},
+                                                {"icon": "coin", "x": .66, "y": .46, "size": .25}]}},
+        {"id": "payoff", "kind": "scene", "say": "The seat stayed the same. The price changed because the audience did.",
+         "scene": {"setting": "city", "shot": "medium", "cast": [{"character": "lead", "x": .45, "action": "nod"}],
+                   "props": [{"icon": "coin", "x": .71, "y": .40, "size": .26}]}},
+    ],
+}
+
 SMOKE = {
     "title": "Narration smoke", "look": "sport", "aspects": ["16:9"], "characters": ["round"], "palette": "mint",
     "beats": [{"id": "one", "kind": "title", "text": "One short line", "say": "One short line. And a second one, after a comma."},
@@ -129,6 +171,23 @@ PACK_A = {
 # (science.nasa.gov/moon/tides/: a bulge on the near and the far side, most shores two high and two low tides a day), lunar
 # laser ranging (en.wikipedia.org/wiki/Lunar_Laser_Ranging_experiments: Apollo retroreflectors still in use, 3.8 cm a year).
 # Light there and back: 2 x 384,400 km / 299,792 km/s = 2.56 s, worked from the NASA distance.
+# Sound designed to picture (core/video_sound.py): --sound renders the cloud sample with the cinematic score, an ambience
+# bed on every shot that crossfades across the cuts, a hit inside one shot, the score's build marked on the rain shot and
+# a sub hit as the last shot fades to black.
+SOUND_BEDS = {"hook": {"ambience": "wind", "level": .5}, "weight": {"ambience": "wind", "level": .7},
+              "question": {"ambience": "room", "level": .4}, "droplet": {"ambience": "water", "level": .5},
+              "reasons": {"ambience": "wind", "level": .6, "transition": "dissolve"},
+              "rain": {"ambience": "rain", "level": .7, "mark": True, "events": [{"t": .4, "kind": "shimmer", "level": .5}]},
+              "end": {"ambience": "river", "level": .5, "transition": "fade"}}
+
+
+def add_sound(beats, options):
+    options["music"] = {"mood": "cinematic", "volume": .7}
+    for beat in beats:
+        if beat["id"] in SOUND_BEDS:
+            beat["sound"] = json.loads(json.dumps(SOUND_BEDS[beat["id"]]))
+
+
 def _scene(setting, shot, cast, props=(), camera="still", transition="cut"):
     return {"camera": camera, "transition": transition,
             "scene": {"setting": setting, "shot": shot, "cast": [dict(c) for c in cast], "props": [dict(p) for p in props]}}
@@ -389,13 +448,15 @@ def overlay_frame(path, t, box, keep=None):
 
 
 def tone_voice():
-    """A stand-in for Kokoro when its model is not on this machine: a soft tone as long as the words."""
+    """A stand-in for Kokoro when its model is not on this machine: a soft tone as long as the words take Kokoro to say
+    (core/video_narration.KOKORO_PACE, measured), so sample lengths match the real voice."""
+    from core.video_narration import KOKORO_PACE
     import numpy as np
 
     class Fake:
         @staticmethod
-        def synthesize(text, voice):
-            seconds = max(.4, len(text.split()) / 2.6)
+        def synthesize(text, voice, speed=1.):
+            seconds = max(.4, len(text.split()) / (KOKORO_PACE * speed))
             t = np.arange(int(seconds * 24000)) / 24000
             wave = np.sin(2 * np.pi * 180 * t) * np.minimum(1, t / .05) * np.minimum(1, (seconds - t) / .05) * .3
             return (wave * 32767).astype("<i2").tobytes()
@@ -416,6 +477,9 @@ async def main(args):
     from routes import character_routes, design_routes, video_routes
 
     real_voice = bool(args.models)
+    if args.speech_models:
+        from core import video_align
+        video_align.MODEL_DIR = args.speech_models      # read only: the reference's and the sample's words are heard
     if real_voice:
         speech_optional.OPTIONAL_DIR = args.models
         # Word captions use the whisper.cpp model next to Kokoro's folder (speech_models), read only.
@@ -439,15 +503,27 @@ async def main(args):
             await asyncio.sleep(.1)
         else:
             raise RuntimeError("Electron's render worker did not connect.")
-        spec = PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
+        spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample or args.sound else SMOKE
+        if args.film:
+            # The Cinematic film pack's acceptance film (core/film_sample.py): shots only, no narration and no characters.
+            from core import film_sample
+            spec = {"title": film_sample.TITLE, "characters": [], "beats": film_sample.beats(), **film_sample.options()}
+        if args.world:
+            # The 2.5D World pack's acceptance sample (scripts/world_sample.py): four role figures in three 3D sets.
+            import world_sample
+            spec = {"title": world_sample.TITLE, "characters": world_sample.characters(), "beats": world_sample.beats(),
+                    **world_sample.project_options()}
         pack3d = args.pack_b or args.pack_c or args.story
+        reference_pack = await reference_setup(result) if args.reference else None
+        if reference_pack:
+            args.style_pack = True
         if args.style_pack or args.long_form or pack3d:
             spec = {"aspects": [style_pack_sample.ASPECT_STORY if args.story else style_pack_sample.ASPECT], "characters": [], "beats": []}
         starter_id = style_pack_store.STARTER_CLASSIC_ID if args.story else style_pack_store.STARTER_VOXEL_ID if args.pack_c else style_pack_store.STARTER_3D_ID
         title_3d = style_pack_sample.TITLE_STORY if args.story else style_pack_sample.TITLE_VOXEL if args.pack_c else style_pack_sample.TITLE_3D
         # Characters: made from the starting family, sheet rendered by the worker and checked, then approved here.
         cast, sheets = [], []
-        pack = None
+        pack = reference_pack
         if pack3d:
             pack = style_pack_store.install_starter(starter_id, by="smoke")
             if args.renderer == "blender" and args.pack_b:
@@ -475,25 +551,34 @@ async def main(args):
             return
         if args.style_pack or args.long_form or pack3d:
             if not pack3d:
-                pack = style_pack_store.install_starter(by="smoke")
+                pack = reference_pack or style_pack_store.install_starter(by="smoke")
             for entry in style_pack_store.spec(pack["id"], pack_version)["characters"]:
                 meta = await character_sheet.submit(entry["character"], entry["version"])
                 sheets.append({"id": meta["id"], "name": meta["name"], "metrics": character_store.version_of(meta, entry["version"])["metrics"]})
                 character_store.decide(meta["id"], entry["version"], True, "render smoke (test approval in a temporary store)")
         for family in spec.get("characters", []):
-            meta = character_store.create(character_store.starter(family), by="smoke")
+            meta = character_store.create(family if isinstance(family, dict) else character_store.starter(family), by="smoke")
             meta = await character_sheet.submit(meta["id"], 1)
             sheets.append({"id": meta["id"], "name": meta["name"], "metrics": meta["versions"][0]["metrics"]})
             character_store.decide(meta["id"], 1, True, "render smoke (test approval in a temporary store)")
             cast.append(meta["id"])
         beats = json.loads(json.dumps(spec["beats"]))
-        for beat in beats:
-            for member in beat.get("scene", {}).get("cast", []):
-                member["character"] = cast[member["character"]]
+        if cast:
+            for beat in beats:
+                for member in beat.get("scene", beat.get("world", {})).get("cast", []):
+                    member["character"] = cast[member["character"]]
         options = {k: v for k, v in spec.items() if k not in ("title", "characters", "beats")}
         if cast:
             options["cast"] = [{"character": c, "version": 1} for c in cast]
+        if args.sound:
+            add_sound(beats, options)
         project = None if args.style_pack or args.long_form or pack3d else video_store.create(spec["title"], owner="smoke", beats=beats, **options)
+        if args.world and args.preview:
+            keep = args.keep or tempfile.mkdtemp(prefix="world-preview-")
+            looked = await world_sample.preview(project, keep)
+            result.update(ok=True, job={"status": "ready", "seconds": video_store.duration(video_store.get(project["id"])), "narration": {"lines": 1},
+                                        "notes": looked["notes"]}, kept=str(keep), preview=True, sheets=sheets)
+            return
         if args.tracks:
             project = await add_tracks(project)
         if args.fps60 and not args.motion:
@@ -523,6 +608,11 @@ async def main(args):
             notes = real_notes(project_, layouts, frames, times)
             if frames and len(frames) >= 12:
                 by_time = {round(x.get("time", -1), 6): x.get("elements", []) for x in layouts}
+                if args.crayon:
+                    checked["frames_with_illustrations"] = sum(
+                        any(box.get("kind") == "illustration" for box in boxes) for boxes in by_time.values()
+                    )
+                    return notes
                 checked["frames_with_characters"] = sum(any(b.get("kind") == "character" for b in by_time.get(round(t, 6), [])) for t in times)
                 from core import character_checks
                 cast_now = character_store.resolve(project_.get("cast", []))
@@ -535,6 +625,10 @@ async def main(args):
                 checked["wrong_palette_notes"] = len(tampered)
             return notes
         video_render.character_notes = watched
+        if args.shot:
+            # One shot's own video (Studio's shot list, S7): the second shot through the real worker and encoder.
+            result.update(await shot_run(project, args), ok=True)
+            return
         began = time.time()
 
         async def progress():
@@ -560,9 +654,29 @@ async def main(args):
                 result["pack"] = {"id": pack["id"], "name": meta["name"], "step": meta["step"], "version": pack_version,
                                   "renderer": style_pack_store.spec(pack["id"], pack_version)["renderer"],
                                   "status": style_pack_store.version_of(meta, pack_version)["status"]}
+                if reference_pack:
+                    sample = style_pack_store.version_of(meta, pack_version)["sample"]
+                    result["reference"]["scorecard"] = sample.get("scorecard")
+                    result["reference"]["scorecard_text"] = style_pack_sample.scorecard_line(sample)
+                    result["reference"]["origin"] = style_pack_store.version_of(meta, pack_version).get("reference")
+                    result["reference"]["grant"] = style_pack_store.version_of(meta, pack_version).get("exact_grant")
+            elif args.lookfix:
+                job = await lookfix_run(project, spec["aspects"][0], result, args)
             elif args.long_form:
-                job = await long_form_run(project, result)
+                if args.workprint and args.cpu:
+                    os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"
+                job = await long_form_run(project, result, args.workprint)
             else:
+                if args.workprint:
+                    # Workprint then master (Studio Film and Video Upgrade, S2): the fast half-size baseline first, timed.
+                    if args.cpu:
+                        os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"     # the route a computer without an NVIDIA card takes
+                    started = time.time()
+                    first = await video_render.render(project["id"], spec["aspects"][0], mode="workprint")
+                    result["workprint"] = {**{k: v for k, v in first.items() if k != "path"}, "render_seconds": round(time.time() - started, 1)}
+                    if first["status"] != "ready":
+                        raise RuntimeError("workprint: " + first["status"])
+                    began = time.time()
                 job = await video_render.render(project["id"], spec["aspects"][0])
         finally:
             ticker.cancel()
@@ -571,6 +685,9 @@ async def main(args):
             raise RuntimeError(job["status"])
         project = video_store.get(project["id"])
         folder = video_store._folder(project["id"]) / "renders"
+        if args.world:
+            from core import video_world
+            result["world"] = {"rule": video_world.rule_check(project), "deterministic": await world_sample.deterministic(project)}
         result.update(ok=True, project=project, files=sorted(p.name for p in folder.iterdir()), sheet_match=checked)
         if args.tracks:
             # The overlay is in the encoded video: the title card's colour is the look's background, where the beat shows
@@ -621,6 +738,15 @@ async def main(args):
             slug = spec["aspects"][0].replace(":", "-")
             stem = args.name or "narrated-sample"
             shutil.copy2(job["path"], keep / f"{stem}.mp4")
+            if args.workprint:
+                # Both files with their delivery reports, contact sheets and join stills.
+                for name, label in ((result["workprint"]["file"], "workprint"), (job["file"], "master")):
+                    if label == "workprint":
+                        shutil.copy2(folder / name, keep / f"{stem}-workprint.mp4")
+                    shutil.copy2(folder / (name + ".delivery.json"), keep / f"{stem}-{label}-delivery.json")
+                    shutil.copytree(folder / (name + ".delivery"), keep / f"{stem}-{label}-delivery", dirs_exist_ok=True)
+            if args.sound:
+                shutil.copy2(folder / "soundtrack.wav", keep / f"{stem}.wav")
             if args.exports:
                 for fmt in ("webm", "gif"):
                     shutil.copy2(Path(job["path"]).with_suffix("." + fmt), keep / f"{stem}.{fmt}")
@@ -648,10 +774,150 @@ async def main(args):
         os._exit(0 if result["ok"] else 1)
 
 
-async def long_form_run(project, result):
+async def shot_run(project, args):
+    """Regenerate one shot as Studio does (core/video_shots.start_segment) and check the file: its length is the shot's,
+    its picture is workprint size, and its sound is that stretch of the whole soundtrack (found by matching the decoded
+    sound against the full mix, not assumed)."""
+    import subprocess
+    import numpy as np
+    from core import ffmpeg_tools, video_audio, video_render, video_shots, video_store
+    aspect = project["aspects"][0]
+    span = video_shots.spans(project)[1]
+    began = time.time()
+    job = video_shots.start_segment(project["id"], aspect, span["id"])
+    while True:
+        state = video_render.status(job["id"])
+        if state["status"] == "ready" or state["status"].startswith("failed"):
+            break
+        await asyncio.sleep(.5)
+    if state["status"] != "ready":
+        raise RuntimeError("shot: " + state["status"])
+    made = video_shots.segments(project["id"], aspect)[span["id"]]
+    path = video_shots.segment_file(project["id"], made["file"])
+    probe = ffmpeg_tools.probe(path)
+    fps, rate = video_store.fps(project), video_audio.SR
+    raw = subprocess.run([ffmpeg_tools.find(), "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    heard = np.frombuffer(raw, "<f4")
+    full = video_audio.synthesize(video_store.get(project["id"])).mean(axis=1)
+    block = rate // 100     # 10 ms envelopes
+    env = lambda x: np.abs(x[:len(x) // block * block]).reshape(-1, block).mean(axis=1)   # noqa: E731
+    a, b = env(heard), env(full)
+    a = (a - a.mean()) / (a.std() or 1)
+    scores = []
+    for k in range(0, len(b) - len(a) + 1):
+        w = b[k:k + len(a)]
+        scores.append(float(np.dot(a, (w - w.mean()) / (w.std() or 1)) / len(a)))
+    best = int(np.argmax(scores))
+    expected = round(span["first"] / fps * 100)
+    result = {"shot": {"beat": span["id"], "kind": span["kind"], "index": span["index"], "file": made["file"], "seconds_spent": round(time.time() - began, 1),
+                       "shot_seconds": round(span["count"] / fps, 3), "frames": span["count"], "probe": probe, "encoder": made.get("encoder_label"),
+                       "renderer": made.get("renderer"), "sound_rms": float(np.sqrt(np.mean(heard ** 2))) if len(heard) else 0.,
+                       "slice_expected_at": expected / 100, "slice_found_at": best / 100, "match_at_expected": round(scores[expected], 3) if expected < len(scores) else None,
+                       "best_match": round(scores[best], 3), "job": {k: v for k, v in state.items() if k != "path"}}}
+    if args.keep:
+        keep = Path(args.keep)
+        keep.mkdir(parents=True, exist_ok=True)
+        stem = args.name or "shot"
+        shutil.copy2(path, keep / f"{stem}.mp4")
+        subprocess.run([ffmpeg_tools.find(), "-v", "error", "-y", "-ss", str(span["count"] / fps / 2), "-i", str(path), "-frames:v", "1", str(keep / f"{stem}-frame.png")], check=True)
+        result["kept"] = str(keep)
+    return result
+
+
+REFERENCE_CAST = [
+    {"name": "Nell", "kind": "person", "build": "slim",
+     "outfit": {"skin": "#f2cfb1", "hair": "#2b1d16", "hair_style": "bob", "top": "#ef8a3c", "top_style": "tee", "detail": "#ffffff",
+                "pants": "#34406b", "shoes": "#4a9fd8", "eyes": "#1d1d1d"},
+     "shape": {"head_shape": "round", "head_size": 1.2, "eye_style": "oval", "nose_style": "none", "limb_thickness": .8}},
+    {"name": "Cog", "kind": "robot", "outfit": {"shell": "#e9edf2", "belly": "#7fc4e8", "screen": "#1f2a3d", "glow": "#7ff0d2",
+                                               "joints": "#5d6b80", "feet": "#f2a03d"},
+     "shape": {"head_shape": "dome", "eye_style": "bar", "mouth_style": "grille", "antenna": "twin", "hand_style": "claw"}}]
+
+
+async def lookfix_run(project, aspect, result, args):
+    """--lookfix: the loop as Studio's button runs it, then the master of the version it ended on."""
+    from core import model_endpoints, video_lookfix, video_render, video_store
+    endpoint_id = None
+    if args.vision_claude:
+        endpoint_id = model_endpoints.create_endpoint("Claude Code", kind="claude_cli")["id"]
+    started = time.time()
+    job = video_lookfix.start(project["id"], aspect, endpoint_id)
+    await video_render._tasks[job["id"]]
+    job = video_render.status(job["id"])
+    if job["status"] != "ready":
+        raise RuntimeError("look and fix: " + job["status"])
+    run = video_lookfix.load(project["id"])["runs"][-1]
+    result["lookfix"] = {"seconds": round(time.time() - started, 1), "estimate": job.get("estimate"), "route": job.get("route"),
+                         "stopped": run.get("stopped"), "summary": run.get("summary"),
+                         "passes": [{k: p.get(k) for k in ("n", "closing", "reviewed_version", "version_after", "workprint", "rendered", "reused",
+                                                           "delivered", "looked", "error")} | {"findings": len(p.get("findings") or [])}
+                                    for p in run["passes"]]}
+    # The person's choices: every one the run started with is still there at the end, and their version is kept.
+    start = next(h for h in video_store.history(project["id"]) if h["version"] == run["start_version"])
+    held = video_lookfix.facts(start)
+    result["lookfix"]["choices"] = {"held": len(held), "changed": video_lookfix.protected_changes(held, video_store.get(project["id"])),
+                                    "kept_versions": sorted(video_store.kept(project["id"])), "person": run.get("person"),
+                                    "conflicts": [video_lookfix._line(f) for p in run["passes"] for f in p.get("findings") or [] if f.get("conflict")]}
+    if result["lookfix"]["choices"]["changed"]:
+        raise RuntimeError("look and fix changed the person's choices: " + "; ".join(result["lookfix"]["choices"]["changed"]))
+    folder = video_store._folder(project["id"]) / "renders"
+    if args.keep:
+        keep = Path(args.keep)
+        keep.mkdir(parents=True, exist_ok=True)
+        stem = args.name or "lookfix"
+        title = video_store.get(project["id"])["title"]
+        (keep / f"{stem}-findings.md").write_bytes(video_lookfix.markdown(run, title).encode("utf-8"))
+        (keep / f"{stem}-run.json").write_bytes(json.dumps(run, indent=2, ensure_ascii=False).encode("utf-8"))
+        first, last = run["passes"][0]["workprint"], run["passes"][-1]["workprint"]
+        for label, name in (("before", first), ("after", last)):
+            report = video_delivery_load(folder / name)
+            for sheet in report.get("sheets") or []:
+                shutil.copy2(sheet["path"], keep / f"{stem}-{label}-{sheet['name']}")
+            shown, _ = video_lookfix.pictures(report)
+            for n, picture in enumerate(shown, 1):
+                if picture["kind"] != "sheet":
+                    (keep / f"{stem}-{label}-{picture['kind']}-{n}.jpg").write_bytes(picture["jpeg"])
+        for p in run["passes"]:
+            shutil.copy2(folder / p["workprint"], keep / f"{stem}-pass{p['n']}-{p['workprint']}")
+    # The master of the final version, for viewing (the loop never makes one itself).
+    master = await video_render.render(project["id"], aspect)
+    return master
+
+
+def video_delivery_load(path):
+    from core import video_delivery
+    return video_delivery.load(path) or {}
+
+
+async def reference_setup(result):
+    """--reference: the fixture clip read into a report and an exact-match pack proposed from it, as style_propose does."""
+    from core import style_pack_brief, style_pack_store, style_reference
+    from scripts import style_reference_fixture as fixture
+    clip = Path(tempfile.mkdtemp(prefix="reference-clip-")) / "reference.mp4"
+    made = fixture.make(clip)
+    began = time.time()
+    report, images, sheet = await asyncio.to_thread(style_reference.analyse_locked, clip, True)
+    report = style_reference.save(report, images, sheet, by="render smoke")
+    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Role figures explain clouds, matched to a reference."},
+                                           "Match this clip exactly: the same look and pacing, characters as close as you can.",
+                                           REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact",
+                                           exact_requested=True)
+    # The person's choice in the app, made here as a test choice in the temporary store (in the app only the person makes it).
+    meta = style_pack_store.decide_exact(meta["id"], 1, "exact", "render smoke", "desktop")
+    result["reference"] = {"id": report["id"], "voice": made["voice"], "analyse_seconds": round(time.time() - began, 1),
+                           "cuts": report["shots"]["cuts"], "camera": report["camera"]["per_shot"], "captions": report["captions"]["placement"],
+                           "words_per_second": (report["audio"].get("speech") or {}).get("words_per_second"),
+                           "palette": [c["hex"] for c in report["palette"]["colours"]], "cannot_match": found}
+    return meta
+
+
+async def long_form_run(project, result, workprint=False):
     """The long render through the app's own path, with one deliberate stop and resume: the plan is sent and test-approved
     (only the person approves in the app), the render starts, is cancelled halfway into its second chapter, and is
-    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report."""
+    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report. With
+    `workprint`, the half-size workprint of the whole chaptered video is made first (after the plan is approved, as the
+    master), so both delivery reports are real: the workprint's one pass and the master's join of its chapter parts."""
     from core import video_longform, video_narration, video_plan, video_render
     began = time.time()
     project = await asyncio.to_thread(video_narration.prepare, project["id"])
@@ -663,6 +929,12 @@ async def long_form_run(project, result):
         refused = str(error)
     video_plan.submit(project["id"], by="render smoke")
     video_plan.decide(project["id"], True, "render smoke (test approval in a temporary store)")
+    if workprint:
+        began_workprint = time.time()
+        made = await video_render.render(project["id"], "16:9", mode="workprint")
+        result["workprint"] = {**{k: v for k, v in made.items() if k != "path"}, "render_seconds": round(time.time() - began_workprint, 1)}
+        if made["status"] != "ready":
+            raise RuntimeError("workprint: " + made["status"])
     first = video_render.start(project["id"], "16:9")
     started = time.time()
     while True:
@@ -703,17 +975,28 @@ if __name__ == "__main__":
     parser.add_argument("--name")
     parser.add_argument("--sample", action="store_true")
     parser.add_argument("--pack-a", action="store_true", dest="pack_a")
+    parser.add_argument("--crayon", action="store_true")
     parser.add_argument("--style-pack", action="store_true", dest="style_pack")
     parser.add_argument("--long-form", action="store_true", dest="long_form")
     parser.add_argument("--pack-b", action="store_true", dest="pack_b")
     parser.add_argument("--pack-c", action="store_true", dest="pack_c")
     parser.add_argument("--story", action="store_true")
+    parser.add_argument("--film", action="store_true")
     parser.add_argument("--renderer", choices=("threejs", "blender"), default="threejs")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--tracks", action="store_true")
     parser.add_argument("--motion", action="store_true")
     parser.add_argument("--fps60", action="store_true")
     parser.add_argument("--exports", action="store_true")
+    parser.add_argument("--sound", action="store_true")
+    parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--world", action="store_true")
+    parser.add_argument("--shot", action="store_true")
+    parser.add_argument("--workprint", action="store_true")
+    parser.add_argument("--cpu", action="store_true")
+    parser.add_argument("--speech-models", dest="speech_models")
+    parser.add_argument("--lookfix", action="store_true")
+    parser.add_argument("--vision-claude", action="store_true", dest="vision_claude")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")
     os.environ["JARVIS_DATA_DIR"] = data

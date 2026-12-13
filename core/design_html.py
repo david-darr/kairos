@@ -601,6 +601,34 @@ def _apply_one(source: str, op: dict, board: str) -> tuple[str, list[str], list[
 _COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)")
 
 
+# A shadow, glow, gradient stop or SVG paint is craft, not a palette choice (2026-12-04): a soft shadow needs a
+# see-through black and a scrim needs a gradient, and no look has a token for either. Only a flat text, ground or
+# border colour written raw is a colour "not from the design system".
+_EFFECT_PROPS = ("box-shadow", "text-shadow", "filter", "backdrop-filter", "-webkit-backdrop-filter", "fill", "stroke",
+                 "stop-color", "flood-color", "mask", "mask-image", "-webkit-mask", "-webkit-mask-image",
+                 "-webkit-text-stroke", "outline")
+_EFFECT_RULES = re.compile(r"(?:%s)\s*:[^;}]*" % "|".join(re.escape(p) for p in _EFFECT_PROPS))
+
+
+def _flat_colours(prop: str, value: str) -> list[str]:
+    if prop in _EFFECT_PROPS:
+        return []
+    out, depth, start, text = [], 0, None, value
+    # Drop every ...-gradient( ... ) with its nested brackets.
+    for match in list(re.finditer(r"[a-z-]*gradient\(", value)):
+        if start is not None and match.start() < start:
+            continue
+        depth, i = 1, match.end()
+        while i < len(value) and depth:
+            depth += {"(": 1, ")": -1}.get(value[i], 0)
+            i += 1
+        out.append((match.start(), i))
+        start = i
+    for begin, end in reversed(out):
+        text = text[:begin] + text[end:]
+    return _COLOR.findall(text)
+
+
 def _hex(value: str) -> Optional[tuple[float, float, float]]:
     value = value.strip()
     match = re.fullmatch(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?", value)
@@ -646,10 +674,10 @@ def lint(root: Element, tokens: dict[str, str], *, accent_var: str = "--ds-accen
     for node in root.elements():
         style = dict(_style_items(node.get("style") or ""))
         for prop, value in style.items():
-            for found in _COLOR.findall(value):
+            for found in _flat_colours(prop, value):
                 raw.append(f"{found} on {node.kd or node.tag}")
         if node.tag == "style":
-            for found in _COLOR.findall(node.text(10**6))[:3]:
+            for found in _flat_colours("", _EFFECT_RULES.sub("", node.text(10**6)))[:3]:
                 raw.append(f"{found} in a <style>")
         if node.tag == "img" and not (node.get("alt") or "").strip():
             notes.append(f"Image {node.kd} has no alt text; set_attr alt to describe it.")

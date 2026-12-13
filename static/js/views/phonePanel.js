@@ -1,7 +1,7 @@
 import { api, el, toast } from '../api.js';
 import { group, row, field, note, pill, toggle } from '../settingsKit.js';
 
-// Settings > Personal > Phone (build spec step 8): talk to a bot on the phone, and let a bot call or text you, through
+// Settings > Connections > Phone lines (build spec step 8): talk to a bot on the phone, and let a bot call or text you, through
 // YOUR OWN Twilio or Telnyx number. Kairos never buys a number or opens a provider account; the person does that with
 // the provider, then enters it here. Everything is saved for this account only and the keys are sealed.
 

@@ -30,13 +30,13 @@ module.exports = ({ state, now }) => {
       const done = !!pref.done;
       return { id: item.id, source_id: item.id, kind: item.kind, sender: sender(item.bot), subject: clean(item.subject), snippet: clean(item.body).slice(0, 240),
         body: clean(item.body), at: item.at, status: open ? 'open' : 'resolved', target: target(item), actions: open ? item.actions : [], revision: revisionOf(item),
-        answer: item.answer ? clean(item.answer) : null, questions: item.questions || [], read: !!pref.read, done,
+        answer: item.answer ? clean(item.answer) : null, questions: item.questions || [], read: !!pref.read, done, runs: item.runs || null,
         bucket: done || !open ? 'done' : item.kind === 'report' ? 'news' : 'needs-you' };
     });
     out.sort((a, b) => b.at - a.at);
     const counts = { 'needs-you': 0, news: 0, done: 0 };
     out.forEach(r => { counts[r.bucket] += 1; });
-    return { rows: out, counts, count: counts['needs-you'] };
+    return { rows: out, counts, count: counts['needs-you'], unread_reports: out.filter(r => r.kind === 'report' && r.status === 'open' && !r.read && !r.done).length };
   }
   const find = id => (store().items || []).find(item => item.id === id);
   const withPref = (id, change) => { const prefs = store().prefs || (store().prefs = {}); prefs[id] = { ...(prefs[id] || {}), ...change }; };
@@ -75,7 +75,8 @@ module.exports = ({ state, now }) => {
         const id = decodeURIComponent(m[1]), item = find(id);
         if (!item) return refuse(404, 'Inbox item not found');
         if (m[2] === 'read') { withPref(id, { read: true }); return { ok: true }; }
-        if (m[2] === 'done') { withPref(id, { read: true, done: true }); return { ok: true }; }
+        // A report has nothing to answer: filing it closes its source item too (services/bot_attention.file_done).
+        if (m[2] === 'done') { if (item.kind === 'report' && item.status === 'open') { item.status = 'resolved'; state.agentInboxGone = [...(state.agentInboxGone || []), id.replace(/^item:/, '')]; } withPref(id, { read: true, done: true }); return { ok: true }; }
         if (m[2] === 'reopen') { withPref(id, { done: false }); return { ok: true }; }
         const s = store();
         const row = rows().rows.find(r => r.id === id);

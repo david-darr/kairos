@@ -21,7 +21,7 @@ async function chatModule(fetch) {
     constructor(url) { assert.equal(url, '/api/chat/live/events'); sources.push(this); }
     emit(packet) { this.onmessage({ data: JSON.stringify(packet) }); }
   }
-  const context = vm.createContext({ fetch, crypto, EventSource, console, CustomEvent: class { constructor(type, data) { this.type = type; Object.assign(this, data); } },
+  const context = vm.createContext({ fetch, crypto, EventSource, console, Event: class { constructor(type) { this.type = type; } }, CustomEvent: class { constructor(type, data) { this.type = type; Object.assign(this, data); } },
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; },
     document: { visibilityState: 'visible', addEventListener(type, fn) { listeners[type] = fn; }, dispatchEvent(event) { events.push(event); } },
     window: { addEventListener(type, fn) { listeners[type] = fn; } },
@@ -130,6 +130,16 @@ async function runChecks() {
   await click('/?chat=abcdef123456');
   assert.equal(messages[0].type, 'kairos:open-chat');
   assert.equal(opened.length, 2, 'an existing Kairos window is reused');
+  // A window on a page address (/calendar) is reused too, read against the one reserved list; the usage overlay and a
+  // popped-out chat window are not.
+  const reservedJson = fs.readFileSync(path.join(root, 'static/reserved-paths.json'), 'utf8');
+  worker.fetch = async url => { assert.equal(url, '/static/reserved-paths.json'); return { json: async () => JSON.parse(reservedJson) }; };
+  const focusedAt = [];
+  worker.self.clients.matchAll = async () => ['https://kairos.example/usage-overlay', 'https://kairos.example/chats/abcdef123456?window=chat', 'https://kairos.example/calendar']
+    .map(url => ({ url, postMessage: data => messages.push({ ...data, at: url }), focus: async () => focusedAt.push(url) }));
+  await click('/?chat=abcdef123456');
+  assert.deepEqual(focusedAt, ['https://kairos.example/calendar'], 'the app window on /calendar takes the notification');
+  assert.equal(opened.length, 2);
 
   const order = [];
   const context = vm.createContext({ Uint8Array, atob, location: { protocol: 'https:' },

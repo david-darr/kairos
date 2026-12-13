@@ -13,13 +13,14 @@ fs.mkdirSync(output, { recursive: true });
 async function main() {
   let source = fs.readFileSync(path.join(__dirname, 'ui-smoke.cjs'), 'utf8');
   source = source.slice(0, source.indexOf('app.commandLine.appendSwitch'))
-    .replace('const { app, BrowserWindow, session } = require("electron");', '')
+    // Whatever ui-smoke takes from electron (it gained nativeTheme, 9bb5d5c6): this runs under plain Node, so drop the line.
+    .replace(/^const \{[^}]*\} = require\(["']electron["']\);.*$/m, '')
     .replace("const { exitAfterFlush } = require('./electron-exit.cjs');", '');
   const harness = new Module(path.join(__dirname, 'phone-header-fixtures.cjs'), module);
   harness.filename = path.join(__dirname, 'phone-header-fixtures.cjs');
   harness.paths = Module._nodeModulePaths(__dirname);
-  harness._compile(source + '\nmodule.exports = { server, errors };', harness.filename);
-  const { server, errors } = harness.exports;
+  harness._compile(source + '\nmodule.exports = { server, errors, makesApps };', harness.filename);
+  const { server, errors, makesApps } = harness.exports;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   const chromePath = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -56,7 +57,7 @@ async function main() {
     await cdp('Network.enable');
     await cdp('Network.setBlockedURLs', { urls: ['https://*', 'http://localhost:*'] });
     await cdp('Page.navigate', { url: base });
-    await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
     const checks = fs.readFileSync(path.join(__dirname, 'mobile-tabs-checks.cjs'), 'utf8');
     const start = checks.indexOf('  const titleRow =');
@@ -70,17 +71,22 @@ async function main() {
     for (const [width, height, safeTop] of [[393, 852, 59], [390, 844, 47]]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: height - safeTop, deviceScaleFactor: 1, mobile: false });
       await js(`document.documentElement.style.cssText += ';--ms-page-height:${height}px;--native-safe-top:${safeTop}px;--native-safe-bottom:34px;--ms-ios-nudge:12px'`);
-      for (const tab of ['home', 'notes', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'agents', 'forgeHome']) {
+      // The same tabs as mobile-tabs-checks.cjs (2026-12-02): Home is the launch page on a phone, with no page title
+      // (chat-header-checks.cjs checks its header), and Bots is its own mode with its own header checks.
+      for (const tab of ['notes', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
         await navigate(tab);
-        await titleRow(`${width}×${height}: ${tab}`, safeTop + 12 + (['home', 'agents'].includes(tab) ? 6 : 18));
+        await titleRow(`${width}×${height}: ${tab}`, safeTop + 12 + 18);
       }
       for (const section of ['all', 'vault', 'documents', 'google', 'designs']) {
         await navigate('library', { section });
         await titleRow(`${width}×${height}: Library ${section}`, safeTop + 30);
       }
       await js("document.querySelector('.design-card').click()");
-      await waitFor("!!document.querySelector('.design-page-identity h2')"); await delay(550);
-      await titleRow(`${width}×${height}: Library design view`, safeTop + 30);
+      // 2026-12-07: a design covers a phone's screen under floating pills (makesPane.js createMakesPhoneBar) instead of a title row.
+      await waitFor("!!document.querySelector('.design-page .makes-phone-bar .makes-phone-close')?.getClientRects().length"); await delay(550);
+      const pills = await js(`(() => { const bar = document.querySelector('.design-page .makes-phone-bar'); const close = bar?.querySelector('.makes-phone-close')?.getBoundingClientRect(); const menu = document.querySelector('.ms-menu-btn'); return close ? { top: Math.round(close.top), w: Math.round(close.width), h: Math.round(close.height), fits: [...bar.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= innerWidth + 1), menu: !menu || menu.hidden || !menu.getClientRects().length } : null; })()`);
+      assertions++;
+      assert.ok(pills && pills.w >= 44 && pills.h >= 44 && pills.fits && pills.menu && pills.top >= safeTop, `${width}×${height}: Library design view: Close leads its pills below the status bar, with no menu button: ${JSON.stringify(pills)}`);
       for (const [name, section] of [['design', null], ['designs', 'designs']]) {
         if (section) await navigate('library', { section });
         const shot = await cdp('Page.captureScreenshot');
@@ -93,6 +99,9 @@ async function main() {
     socket?.close();
     chrome?.kill(); // Only the child process owned by this test, by PID.
     server.closeAllConnections(); server.close();
+    // The fixture server starts makes_frame_server.py the first time a page asks for a chat's makes. ui-smoke's Electron
+    // exit ends it; this plain Node process waited on it forever (2026-12-02: the run passed, then timed out at 7 min).
+    makesApps.stopBackend();
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

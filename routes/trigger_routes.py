@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from core import tunnel_guard
 from core.middleware import require_user
 from services.trigger_service import trigger_service
 
@@ -118,9 +119,9 @@ async def answer_pending(pending_id: str, body: AnswerBody, user: str = Depends(
 async def receive(trigger_id: str, request: Request) -> JSONResponse:
     """Public: called by the outside service. Nothing is read or acted on
     before the signature checks out (trigger_service.receive)."""
-    if int(request.headers.get("content-length") or 0) > 2 * 1_000_000:
+    body = await tunnel_guard.read_limited(request, 2 * 1_000_000)   # bounded as it streams in, never read whole first
+    if body is None:
         return JSONResponse({"error": "too large"}, status_code=413)
-    body = await request.body()
     from services.trigger_service import owning_account
     with owning_account(trigger_id):  # the trigger's own account; a run started here keeps it
         return _receive(trigger_id, request, body)

@@ -7,7 +7,7 @@
 // The card: title, an origin line, Info, Reload, a version stepper (10 kept), Point, Save as file and Full screen.
 import { h, IconButton, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
-import { SANDBOX, frameUrl, resolveTheme, createBridge, httpLink } from './botsAppBridge.js';
+import { SANDBOX, frameUrl, resolveTheme, watchTheme, createBridge, httpLink } from './botsAppBridge.js';
 import { addPointed } from './botsPoint.js';
 
 const CSS = '/static/css/bots-widgets.css';
@@ -175,8 +175,7 @@ export function renderAppRow(message, ctx = {}) {
     // The page comes from the server with its own policy header: the platform's policy forbids inline scripts, and a
     // srcdoc frame would inherit it. The frame is sandboxed without same-origin, so its address gives it no rights.
     frame.src = frameUrl(ctx.sessionId, message.id, doc.rev, channel);
-    state.observer = new MutationObserver(() => state.bridge?.post('ui/theme', resolveTheme()));
-    state.observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+    state.observer = watchTheme(theme => state.bridge?.post('ui/theme', theme), ['class', 'data-theme', 'style']);
     setTimeout(() => { if (state.phase === 'loading') { teardownFrame(); setPhase('unavailable', 'This app did not start.'); } }, 15_000);
   }
   const phone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches;

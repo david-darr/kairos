@@ -154,7 +154,7 @@ def gate(store, post_id, now=None, spend=None, require_hands_off=True, publishin
     """Why this post may not go out now, or None. The one gate every bot-made post passes, from the scheduler or from
     the Publisher's own tool, and again just before the irreversible call (review finding, 2026-11-11): the team is
     running (and hands-off on, for an automatic post), the post is approved for an automatic platform, its channel is
-    live, unpaused and has no open warning, the spend cap is not reached, its schedule has come, and the channel has
+    live, unpaused and has no open warning, its video file passed its delivery checks, the spend cap is not reached, its schedule has come, and the channel has
     a slot left today (the niche's slots, about one a day)."""
     now = time.time() if now is None else now
     s = store.settings()
@@ -175,6 +175,12 @@ def gate(store, post_id, now=None, spend=None, require_hands_off=True, publishin
         return "That channel is archived or paused."
     if any(w["channel_id"] == channel["id"] for w in store.open_warnings()):
         return "That channel has an open platform warning."
+    # The delivery checks on its video file (core/video_delivery.py): delivered with problems, or never checked, it
+    # waits for the person. A note never holds it. The publishers refuse it again before their upload.
+    from . import prepare
+    check = prepare.render_check(post)
+    if check and check["state"] != "ok":
+        return check["text"]
     problem = spend_problem(spend)
     if problem:
         return problem
@@ -296,7 +302,7 @@ def collect(store, now=None, spend=None) -> list:
     if unknown and unknown.startswith("The spend could not"):
         found.append({"key": f"spend_unknown:{time.strftime('%Y-%m-%d', time.gmtime(now))}", "kind": "spend_unknown",
                       "text": "Kairos could not check the team's spend, so nothing is approved or posted until it can. "
-                              "Open Settings > Usage to check the cap."})
+                              "Open Settings > Bots > Usage and spend to check the cap."})
     taps = tiktok_taps(store)
     if taps:
         ids = ",".join(str(p["id"]) for p in taps)
@@ -361,6 +367,10 @@ async def tick_all_due(store_for=None):
     done = {}
     for account_id in accounts.all_accounts():
         with accounts.as_account(account_id):
+            from core import safety_controls
+            if safety_controls.halted():   # the kill switch holds hands-off posting too (Chris item 41)
+                done[account_id] = "held: the kill switch is on"
+                continue
             store = store_for() if store_for else studio
             try:
                 done[account_id] = await tick(store)

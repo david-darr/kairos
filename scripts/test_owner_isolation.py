@@ -125,6 +125,31 @@ class OwnerIsolation(unittest.TestCase):
                 self.refused("bob " + path, getattr(self.bob, method)(path))
                 self.refused("anon " + path, getattr(self.anon, method)(path))
 
+    def test_project_folders_are_admin_only_and_account_scoped(self):
+        from core import accounts, projects
+
+        project = self.boss.post("/api/projects", json={"name": "Boss project"}).json()["id"]
+        path = f"/api/projects/{project}/folder"
+        alice_storage = accounts.account_dir(auth_manager.account_id("alice"))
+        self.assertEqual(self.boss.put(path, json={"path": alice_storage}).status_code, 400)
+        self.assertEqual(self.boss.put(path, json={"path": str(self.work)}).status_code, 200)
+        alice_project = self.alice.post("/api/projects", json={"name": "Alice project"}).json()["id"]
+        alice_path = f"/api/projects/{alice_project}/folder"
+        with self.as_owner("alice"):
+            projects.set_folder(alice_project, str(self.work))  # A folder saved before Alice lost admin privileges.
+        self.assertEqual(self.alice.get(alice_path).status_code, 403)
+        self.assertEqual(self.alice.put(alice_path, json={"path": None}).status_code, 403)
+        self.assertEqual(self.boss.get(alice_path).status_code, 404)
+        self.assertEqual(self.boss.put(alice_path, json={"path": None}).status_code, 404)
+        self.assertEqual(self.anon.get(path).status_code, 401)
+        for account, foreign in ((self.boss, alice_project), (self.alice, project)):
+            self.assertEqual(account.post("/api/sessions", json={"project_id": foreign}).status_code, 404)
+        for route in ("/api/projects", f"/api/projects/{alice_project}"):
+            self.assertNotIn("workspace_dir", self.alice.get(route).text)
+        made = self.alice.post("/api/sessions", json={"project_id": alice_project}).json()
+        self.assertEqual((made["project_id"], made["workspace_dir"]), (alice_project, None))
+        self.assertIsNotNone(self.boss.get(path).json()["workspace_dir"])
+
     # -- files ---------------------------------------------------------------
 
     def test_a_chats_files_are_readable_only_by_its_owner(self):

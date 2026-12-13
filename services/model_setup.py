@@ -376,7 +376,9 @@ def _mac_launcher(args, extra_env=None):
     return str(path)
 
 
-def open_sign_in(kind):
+def open_sign_in(kind, sign_in=None):
+    """Open the CLI's own sign-in in a console window. `sign_in` names one of the profile's added sign-ins
+    (core/cli_sign_ins.py): the window then signs in to that sign-in's own folder, and no other."""
     if kind == 'claude':
         path, _ = _claude_path()
         args = [path] if path else []
@@ -390,7 +392,8 @@ def open_sign_in(kind):
     system = platform.system()
     # The account's own Claude and Codex folders, so the console signs in to THIS account's login (the first
     # admin's is the machine default and adds nothing). child_env strips them, so they are added back here.
-    homes = cli_env.homes()
+    from core import cli_sign_ins
+    homes = cli_env.homes(cli_sign_ins.who(kind, sign_in) if sign_in else None)
     kwargs = {'shell': False, 'env': {**child_env(0), **homes}}
     if system == 'Windows':
         kwargs['creationflags'] = subprocess.CREATE_NEW_CONSOLE
@@ -408,13 +411,19 @@ def open_sign_in(kind):
     return {'ok': True, 'message': 'Finish signing in in the window that opened.'}
 
 
-async def wait_signed_in(kind, timeout=120):
+async def wait_signed_in(kind, timeout=120, sign_in=None):
     if kind not in ('claude', 'codex'):
         raise ValueError('Choose Claude or Codex.')
     deadline = time.monotonic() + max(0, min(timeout, 300))
     while True:
-        current = await asyncio.to_thread(status)
-        if current[kind]['signed_in']:
+        if sign_in:
+            from core import cli_sign_ins
+            if (await asyncio.to_thread(cli_sign_ins.details, kind, sign_in))['signed_in']:
+                return {'signed_in': True}
+            current = None
+        else:
+            current = await asyncio.to_thread(status)
+        if current and current[kind]['signed_in']:
             return {'signed_in': True, 'account': current[kind].get('account')}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -452,7 +461,9 @@ async def create_connection(kind, **fields):
         if not current[kind]['signed_in'] or not current[kind].get('available', current[kind].get('installed')):
             raise ValueError(antigravity_cli.SIGN_IN if kind == 'antigravity' else 'Finish signing in before connecting.')
         endpoint_kind = kind + '_cli'
-        existing = current['connections'].get(endpoint_kind) or []
+        # The first sign-in's own connection; one pinned to an added sign-in is that sign-in's (cli_sign_ins.py).
+        pinned = {e['id'] for e in model_endpoints.list_endpoints() if e.get('cli_sign_in')}
+        existing = [e for e in current['connections'].get(endpoint_kind) or [] if e['id'] not in pinned]
         endpoint = existing[0] if existing else model_endpoints.create_endpoint(
             name={'claude': 'Claude Code', 'codex': 'ChatGPT with Codex', 'antigravity': 'Antigravity (Gemini)'}[kind], kind=endpoint_kind)
     elif kind == 'api':

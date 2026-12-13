@@ -1,5 +1,5 @@
 /* Team surfaces use only the Bots tokens and stay inside Bots mode. */
-[data-app-mode="bots"] .bots-team-map { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans); background: var(--bots-app); }
+[data-app-mode="bots"] .bots-team-map { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans); }
 [data-app-mode="bots"] .bots-team-map-head { display: flex; gap: 10px; align-items: center; padding: 16px 20px; flex-wrap: wrap; }
 [data-app-mode="bots"] .bots-team-map-head h1 { flex: 1; margin: 0; font-size: 18px; }
 [data-app-mode="bots"] .bots-team-canvas-host { position: relative; flex: 1; min-height: 250px; overflow: hidden; }
@@ -13,7 +13,7 @@
 [data-app-mode="bots"] .bots-team-bot { width: 236px; height: 126px; box-sizing: border-box; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--bots-hairline-dense); border-radius: var(--bots-radius-card); background: var(--bots-card); }
 [data-app-mode="bots"] :is(.bots-team-bot, .bots-team-tile).selected { outline: 2px solid var(--bots-accent); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-team-bot.partner { border-color: var(--bots-accent-border); }
-[data-app-mode="bots"] .bots-team-bot.sent { animation: bots-team-sent 1.4s var(--bots-ease); }
+[data-app-mode="bots"] .bots-team-bot.sent { animation: bots-team-sent 1.4s var(--rd-ease); }
 [data-app-mode="bots"] .bots-team-bot.moving, [data-app-mode="bots"] .bots-team-tile-head.moving { opacity: .35; }
 [data-app-mode="bots"] .bots-team-bot-main { display: flex; gap: 8px; min-width: 0; align-items: center; }
 [data-app-mode="bots"] .bots-team-bot-copy { min-width: 0; flex: 1; }

@@ -6,6 +6,7 @@
 // sheet's Routines section share this panel.
 import { openAgentItemSheet } from './agentItemSheet.js';
 import { api, el, customSelect, toast, confirmDialog } from './api.js';
+import { runNow, runGoing } from './taskRunNow.js';
 
 export function cadence(routine) {
   if (routine.schedule_kind === 'daily') return `Every day at ${routine.run_time}`;
@@ -44,7 +45,7 @@ function routineRow(routine, refresh, agent) {
   ]);
   row.append(view, editor, el('div', { class: 'agent-row-actions' }, [
     el('button', { type: 'button', class: 'btn quiet', text: 'Check now', onclick: async () => {
-      try { await api(`/api/tasks/${routine.id}/run`, { method: 'POST' }); toast('Checked', 'success'); }
+      try { toast(runGoing(await runNow(routine.id)) ? 'Started' : 'Checked', 'success'); }
       catch (problem) { toast(problem.message, 'error'); }
       refresh();
     } }),

@@ -48,6 +48,7 @@ class ChannelEditBody(Body):
     notes: Optional[str] = Field(None, max_length=1000)
     voice: Optional[str] = Field(None, max_length=40)
     style_pack: Optional[str] = Field(None, max_length=40)
+    illustrated_mascot: Optional[str] = Field(None, max_length=17)
     long_per_week: Optional[int] = Field(None, ge=0, le=7)
     renderer: Optional[str] = Field(None, max_length=10)
     fps: Optional[int] = Field(None, ge=0, le=60)
@@ -755,6 +756,15 @@ def publishing_view(user: str = Depends(require_user)):
 def prepare_post(post_id: int, body: PrepareBody = PrepareBody(), user: str = Depends(require_user)):
     """Assembles an approved post for its platform: file, text, hashtags, AI label, cover, schedule and checklist."""
     return _run(prepare.prepare, studio, post_id, user, body.schedule_at)
+
+
+@router.post("/posts/{post_id}/check-render")
+async def check_render(post_id: int, user: str = Depends(require_user)):
+    """Check this file: runs the delivery checks on a post's video files that have none, so it can be posted (or says why not)."""
+    try:
+        return await asyncio.to_thread(prepare.check_render, studio, post_id)
+    except StudioError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
 
 @router.get("/preparations/{prep_id}")

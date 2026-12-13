@@ -11,7 +11,7 @@
 (function () {
   // Device sign-in, model setup/install progress and public submissions are
   // synthetic in-memory fixtures. Vendor apps never launch in the demo.
-  const state = { empty: false, githubSignedIn: false, githubConfigured: true };
+  const state = { empty: false, githubSignedIn: false, githubConfigured: true, modelAccounts: true, modelAccountName: "Work" };
   const { fixture, data, mutate, media } = window.kairosFixtures({ state, demo: true });
   const store = { sessions: {}, nextId: 1 };  // chats started in the demo
   const realFetch = window.fetch.bind(window);
@@ -115,7 +115,7 @@
       if (sessionMatch && state.handoffSessions?.[sessionMatch[1]]) return json(fixture(url));
       if (sessionMatch && store.sessions[sessionMatch[1]]) return json(store.sessions[sessionMatch[1]]);
       if (path.match(/^\/api\/sessions\/([^/]+)\/context$/) && store.sessions[path.split("/")[3]]) return json({ available: false });
-      try { return json(fixture(url)); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
+      try { const answer = fixture(url); return answer?._status ? json(answer, answer._status) : json(answer); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
     }
     let body = {};
     try { if (typeof rawBody === "string") body = JSON.parse(rawBody); } catch (_) { /* not JSON */ }
@@ -135,6 +135,7 @@
       return json({ stopping: active });
     }
     if (path === "/api/settings/computer-use") { state.computerUse = body; return json({ ok: true }); }
+    if (path === "/api/settings/reply-style") { state.chatReplyStyle = body.style === "detailed" ? "detailed" : "direct"; return json({ ok: true, chat_reply_style: state.chatReplyStyle }); }
     const workspaceMatch = path.match(/^\/api\/sessions\/([^/]+)\/workspace$/);
     if (workspaceMatch) {
       if (store.sessions[workspaceMatch[1]]) store.sessions[workspaceMatch[1]].workspace_dir = body.path;
@@ -315,5 +316,11 @@
     badge.className = "demo-badge";
     badge.textContent = "Demo · sample data · nothing leaves your browser";
     document.body.append(badge);
+    // A way back to the website (the demo sits at /demo/, the site's root is one level up).
+    const back = document.createElement("a");
+    back.className = "demo-back"; back.href = "../";
+    back.setAttribute("aria-label", "Back to kairos-agents.com");
+    back.innerHTML = '<span class="long">\u2190 Back to kairos-agents.com</span><span class="short">\u2190 kairos-agents.com</span>';
+    document.body.append(back);
   });
 })();

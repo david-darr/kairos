@@ -22,7 +22,7 @@ stop the rest, because they all share a single nightly run.
 import logging
 from typing import Awaitable, Callable, Optional
 
-from core import integrations
+from core import dav_client, integrations
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ async def sync_integration(item_id: str) -> int:
     Sync button run the exact same code — a nightly path that drifts from the
     interactive one is a bug generator.
     """
-    from core import contacts_store, dav_client
+    from core import contacts_store
     from services.calendar_service import calendar_service
 
     item = integrations.get_integration(item_id)
@@ -98,7 +98,8 @@ async def sync_all() -> list[dict]:
             results.append({"name": item["name"], "ok": True, "detail": f"{count} items"})
         except Exception as e:
             logger.warning("sync_all: integration %r failed: %s", item["name"], e)
-            results.append({"name": item["name"], "ok": False, "detail": str(e)[:200]})
+            # Fixed words only: a network error can name internal addresses (security review H8).
+            results.append({"name": item["name"], "ok": False, "detail": dav_client.public_error(e)})
 
     for name, fn in sorted(_providers.items()):
         try:
@@ -116,7 +117,7 @@ async def sync_all() -> list[dict]:
             results.append({"name": name, "ok": True, "detail": detail})
         except Exception as e:
             logger.warning("sync_all: provider %r failed: %s", name, e)
-            results.append({"name": name, "ok": False, "detail": str(e)[:200]})
+            results.append({"name": name, "ok": False, "detail": dav_client.public_error(e)})
 
     return results
 

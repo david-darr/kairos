@@ -19,8 +19,9 @@ function confirmDialog(options) {
 
 // Browse what Kairos can use. Skill content and live MCP tool schemas stay
 // behind their own read/describe calls; this view only loads catalog metadata.
-export async function render(container) {
+export async function render(container, _tabId, options = {}) {
   container.innerHTML = "";
+  const lifetime = new AbortController();
   const state = { query: "", kind: "all", installed: false, skills: [], servers: [], addons: [], integrations: [], skillsError: "", catalogError: "", tabs: [], tabsError: "", admin: false, community: [], communityError: "" };
   const search = el("input", { type: "search", class: "tool-store-search", placeholder: "Search skills, tools and tabs", "aria-label": "Search skills, tools and tabs" });
   const filters = el("div", { class: "segmented-tabs tool-store-filters", role: "group", "aria-label": "Store category" });
@@ -88,6 +89,8 @@ export async function render(container) {
   // Phone redesign: rows, bottom sheet and the "+" menu wrap the same cards and buttons.
   const mobile = initToolStoreMobile({ view, results, toolbar: view.querySelector(".tool-store-toolbar"), filters, installed,
     menu: view.querySelector(".tool-store-manage"), header: view.querySelector(".view-header") });
+  // Leaving the store lets go of everything it registered outside its own page (the shell hands this over before any wait).
+  options.registerCleanup?.(() => { lifetime.abort(); mobile.dispose(); });
   results.append(el("div", { class: "tool-store-empty", role: "status", text: "Loading skills and tools…" }));
 
   search.addEventListener("input", () => { state.query = search.value.trim().toLowerCase(); draw(); });
@@ -118,10 +121,9 @@ export async function render(container) {
   refreshCommunity.hidden = !state.admin;
   if (loaded[6]?.status === "fulfilled") state.addons = loaded[6].value;
   draw();
-  if (state.admin) githubStrip(githubHost);
-  // Redraw when the redesign switch flips (the update banner is redesign-only).
-  const onAppearance = () => { if (view.isConnected) draw(); else document.removeEventListener("kairos:appearance", onAppearance); };
-  document.addEventListener("kairos:appearance", onAppearance);
+  if (state.admin) githubStrip(githubHost, { signal: lifetime.signal });
+  // (No redraw on appearance changes: nothing the catalog draws depends on the look any more, and a slider sends the event many
+  // times a second. The look reaches it through CSS.)
 
   async function showSkillManager(focusSlug = null, opener = manageSkills) {
     const managerHost = el("div", { class: "tool-store-manager" });

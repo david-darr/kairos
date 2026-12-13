@@ -10,6 +10,12 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
   const saved = await js("import('/static/js/appearance.js').then(m => { const a=m.getAppearance(); return {mode:a.mode,color:a.color}; })");
   const restore = await isolateBotsCheck({ js, demoState });
   const check = async (surface, text, dark) => {
+    // Measure settled colours (2026-12-02): right after the look changes, the text and surface are still on their colour
+    // transition, and a read mid-way gave the rail's names 1.20:1 once in a test_changed run.
+    const settling = `document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1
+      && [document.querySelector(${q(surface)}), document.querySelector(${q(text)})].some(n => n && (n.contains(a.effect.target) || a.effect.target.contains(n))))`;
+    await waitFor(`${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], `${text} is measured once its colours have settled`);
     const result = await js(`(() => {
       const parse = value => { const n = (value.match(/[\\d.]+/g) || []).map(Number); return { c: n.slice(0, 3).map(v => value.startsWith('color(srgb') ? v : v / 255), a: n.length > 3 ? n[3] : 1 }; };
       // Composite translucent surfaces over what sits behind them.
@@ -39,7 +45,7 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     bot = await js(`fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${q(JSON.stringify({ name: `Look Probe ${Date.now() % 100000}`, role: 'Checks the light' }))} }).then(r => r.json())`);
@@ -67,8 +73,8 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
       await js("document.querySelector('#bots-panel .bots-panel-close').click()");
       await waitFor("!document.querySelector('#bots-panel')");
       await navigate('botsHome');
-      await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-      await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+      await waitFor("!!document.querySelector('.bots-new-card')");
+      await js("document.querySelector('.bots-new-card').click()");
       await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
       await check('.bots-create-dialog', '.bots-create-dialog .modal-header', dark);
       await capture(`bots-${name}-create`);
@@ -84,8 +90,8 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
     assert.deepEqual(await js(moving('#bots-panel')), [], 'the panel has no reduced-motion animation');
     await js("document.querySelector('#bots-panel .bots-panel-close').click()");
     await navigate('botsHome');
-    await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-    await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+    await waitFor("!!document.querySelector('.bots-new-card')");
+    await js("document.querySelector('.bots-new-card').click()");
     await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
     await delay(300);
     assert.deepEqual(await js(moving('.bots-create-dialog')), [], 'the creation dialog has no reduced-motion animation');

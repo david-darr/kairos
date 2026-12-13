@@ -137,7 +137,7 @@ async def generate(prompt, size="square", count=1, *, transport=None) -> list[by
         state = _usage_state()
         limit = state["daily_limit"]
         if limit and state["used_today"] + _reserved + count > limit:
-            raise ImageUnavailable(f"Kairos's daily image limit ({limit}) is reached; it resets tomorrow, or raise it in Settings > Connections > Image generation.")
+            raise ImageUnavailable(f"Kairos's daily image limit ({limit}) is reached; it resets tomorrow, or raise it in Settings > Models and voice > Image generation.")
         _reserved += count
     try:
         body = {"model": config["model"], "prompt": prompt.strip(), "n": count, "size": SIZES[size]}

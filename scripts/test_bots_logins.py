@@ -254,26 +254,17 @@ class BackupExclusion(unittest.TestCase):
     def setUp(self):
         wipe()
         self.login = bot_logins.create("example.com", "dana", PASSWORD, totp=SEED)
-        self.zips = []
 
-    def make(self, include_keys):
-        target = os.path.join(_DATA.name, f"backup-{include_keys}.zip")
-        backup.make_backup(target, include_keys=include_keys)
-        self.zips.append(target)
+    def test_neither_the_logins_nor_their_key_are_in_a_backup(self):
+        target = os.path.join(_DATA.name, "keyless.zip")
+        backup.make_backup(target)
         with zipfile.ZipFile(target) as archive:
-            return archive, target
-
-    def test_neither_the_logins_nor_their_key_are_in_a_backup_even_with_keys(self):
-        for include_keys in (False, True):
-            target = os.path.join(_DATA.name, f"b{include_keys}.zip")
-            backup.make_backup(target, include_keys=include_keys)
-            with zipfile.ZipFile(target) as archive:
-                names = archive.namelist()
-                blob = b"".join(archive.read(n) for n in names)
-            self.assertFalse([n for n in names if SECRET_FOLDER in n or n.endswith(("login.key", "logins.enc"))], names)
-            self.assertNotIn(PASSWORD.encode(), blob)
-            self.assertNotIn((Path(_DATA.name) / SECRET_FOLDER / "login.key").read_bytes().strip(), blob)
-            self.assertNotIn((Path(_DATA.name) / SECRET_FOLDER / "logins.enc").read_bytes(), blob)
+            names = archive.namelist()
+            blob = b"".join(archive.read(n) for n in names)
+        self.assertFalse([n for n in names if SECRET_FOLDER in n or n.endswith(("login.key", "logins.enc"))], names)
+        self.assertNotIn(PASSWORD.encode(), blob)
+        self.assertNotIn((Path(_DATA.name) / SECRET_FOLDER / "login.key").read_bytes().strip(), blob)
+        self.assertNotIn((Path(_DATA.name) / SECRET_FOLDER / "logins.enc").read_bytes(), blob)
 
     def test_a_backup_that_carries_logins_is_refused(self):
         target = os.path.join(_DATA.name, "forged.zip")
@@ -288,7 +279,7 @@ class BackupExclusion(unittest.TestCase):
 
     def test_a_restore_keeps_this_installs_logins_and_key(self):
         target = os.path.join(_DATA.name, "clean.zip")
-        backup.make_backup(target, include_keys=True)
+        backup.make_backup(target)
         before = {n: (Path(_DATA.name) / SECRET_FOLDER / n).read_bytes() for n in ("login.key", "logins.enc")}
         backup.stage_restore(target)
         result = backup.apply_pending_restore(_DATA.name)

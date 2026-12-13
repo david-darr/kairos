@@ -130,7 +130,8 @@ class ChatReferenceTests(unittest.TestCase):
 class MoreReferenceTests(unittest.TestCase):
     def setUp(self):
         ChatReferenceTests.setUp(self)
-        from core import integrations, model_endpoints, settings
+        from types import SimpleNamespace
+        from core import integrations, model_endpoints, settings, tool_registry
         from core.channels import registry
         self.sessions.sessions["current"]["model_endpoint_id"] = "model"
         self.skill = {"slug": "review-brief", "description": "Review a brief", "body": "List decisions and next steps."}
@@ -154,6 +155,10 @@ class MoreReferenceTests(unittest.TestCase):
             patch.object(chat_references.task_service, "list_runs", return_value=[self.run]),
             patch.object(model_endpoints, "get_endpoint", return_value={"id": "model", "name": "Selected model", "kind": "claude_cli"}),
             patch.object(settings, "get_setting", return_value=[]),
+            # A fixed built-in tool list: these checks are about the picker's kinds, labels and caps, not about how many
+            # of the app's real tools happen to mention "brief" (four do since the style tools, 2026-12; that filled the
+            # tool cap and hid the connector tool this test looks for).
+            patch.object(tool_registry, "specs", return_value=[SimpleNamespace(name="web_search", description="Search the web for a brief answer")]),
             patch.object(integrations, "_load", return_value={"server1": self.integration}),
             patch.object(registry, "list_channels", return_value=[{"id": "discord", "label": "Discord"}]),
             patch.object(chat_references.chat_files, "list_library", return_value=[]),
@@ -170,11 +175,25 @@ class MoreReferenceTests(unittest.TestCase):
         for kind, label in [("skill", "review-brief"), ("automation", "Morning brief"), ("document", "Research brief")]:
             self.assertEqual(by_kind[kind]["label"], label)
         self.assertEqual(by_kind["tool"]["label"], "mcp__Library__find")
+        self.assertEqual([r["label"] for r in results if r["kind"] == "tool"], ["web_search", "mcp__Library__find"], "Built-in tools, then connector tools")
         self.assertEqual({r["kind"] for r in chat_references.search("", "current", user="david", kind="skill")}, {"skill"})
         many = [{**self.skill, "slug": f"skill-{i}"} for i in range(20)]
         with patch.object(chat_references.skills_service, "list_skills", return_value=many):
             results = chat_references.search("", "current", user="david")
         self.assertEqual(sum(r["kind"] == "skill" for r in results), 4)
+
+    def test_connected_tool_keeps_a_slot_when_builtins_fill_the_cap(self):
+        # David 2026-12-08: built-ins must not push every connected tool out of the four tool slots.
+        from types import SimpleNamespace
+        from core import tool_registry
+        builtins = [SimpleNamespace(name=f"brief_tool_{i}", description="Make a brief") for i in range(6)]
+        with patch.object(tool_registry, "specs", return_value=builtins):
+            tools = [r["label"] for r in chat_references.search("brief", "current", user="david") if r["kind"] == "tool"]
+            self.assertEqual(tools, ["brief_tool_0", "brief_tool_1", "brief_tool_2", "mcp__Library__find"])
+            self.assertEqual([r["label"] for r in chat_references.search("brief", "current", user="david", kind="tool")], tools)
+        with patch.object(tool_registry, "specs", return_value=builtins[:2]):
+            tools = [r["label"] for r in chat_references.search("brief", "current", user="david") if r["kind"] == "tool"]
+            self.assertEqual(tools, ["brief_tool_0", "brief_tool_1", "mcp__Library__find"], "No reordering when there is room")
 
     def test_resolve_new_kinds_framing_canonical_metadata_and_no_secrets(self):
         refs = [{"kind": kind, "id": ref_id, "label": "FORGED"} for kind, ref_id in [

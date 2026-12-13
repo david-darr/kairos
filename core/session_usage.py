@@ -50,13 +50,24 @@ def ttft_seconds(run: dict) -> Optional[float]:
 
 def totals(rows: list[dict]) -> dict:
     """The token sums and counts for a group of runs. Each sum None when no run reported it."""
+    verified = [row for row in rows if row.get("usage_status") != "unverified"]
+    fresh = []
+    for row in verified:
+        value = row.get("fresh_input_tokens")
+        if value is None and all(isinstance(row.get(key), int) for key in ("input_tokens", "cache_read_tokens", "cache_write_tokens")):
+            value = row["input_tokens"] - row["cache_read_tokens"] - row["cache_write_tokens"]
+        if isinstance(value, int) and value >= 0:
+            fresh.append(value)
     return {
         "runs": len(rows),
-        "reported_runs": _reported(rows),
-        **{key: _sum(rows, key) for key in TOKEN_FIELDS},
-        "total_tokens": _sum(rows, "total_tokens"),
+        "reported_runs": _reported(verified),
+        "unverified_runs": len(rows) - len(verified),
+        "partial_runs": sum(1 for row in verified if row.get("usage_complete") == 0 and _reported([row])),
+        "fresh_input_tokens": sum(fresh) if fresh else None,
+        **{key: _sum(verified, key) for key in TOKEN_FIELDS},
+        "total_tokens": _sum(verified, "total_tokens"),
         "tool_calls": _sum(rows, "tool_calls") or 0,
-        "cache_hit_percent": cache_hit_percent(rows),
+        "cache_hit_percent": cache_hit_percent(verified),
         "cost": run_cost.summarize(rows),
         "failed": sum(1 for r in rows if r.get("outcome") == "failed"),
         "stopped": sum(1 for r in rows if r.get("outcome") == "stopped"),
@@ -85,7 +96,7 @@ def last_reply(rows: list[dict]) -> Optional[dict]:
     run = turns[-1]
     return {"run_id": run["id"], "model": run.get("model"), "endpoint_id": run.get("endpoint_id"),
             "ttft_seconds": ttft_seconds(run), "tokens_per_second": runs.tokens_per_second(run),
-            "output_tokens": run.get("output_tokens"), "ended_at": run.get("ended_at")}
+            **totals([run]), "ended_at": run.get("ended_at")}
 
 
 def compaction_records(rows: list[dict]) -> list[dict]:
@@ -122,7 +133,7 @@ def summarize(session: dict, rows: list[dict]) -> dict:
         "source": SOURCE,
         "turns": len(groups["turns"]),
         **{k: whole[k] for k in (*TOKEN_FIELDS, "total_tokens", "tool_calls", "cache_hit_percent",
-                                  "reported_runs", "failed", "stopped", "cost")},
+                                  "reported_runs", "unverified_runs", "partial_runs", "fresh_input_tokens", "failed", "stopped", "cost")},
         "runs": whole["runs"],
         # Summaries the chat keeps, plus prunes that made no model call (unit 6) and Claude Code's own
         # compactions, each recorded on a run.
@@ -139,6 +150,39 @@ def summarize(session: dict, rows: list[dict]) -> dict:
         "first_run_at": min((r["started_at"] for r in rows if r.get("started_at")), default=None),
         "last_run_at": max((r.get("ended_at") or r.get("started_at") or 0 for r in rows), default=None) or None,
     }
+
+
+def compaction_point(kind: Optional[str], state: Optional[dict], *, auto_compact: bool = True) -> dict:
+    """When this chat compacts itself (the Session Rail's Context section, chat workspace R2, 2026-12-05): the
+    context size it compacts at, the room kept back for that (`reserved_tokens`, Claude Code's "autocompact
+    buffer") and how many tokens are left until then. Each is None when it is not known, never 0 for unknown:
+    no reading, no known window, a provider with no rule here, or a local or API chat with automatic compaction
+    off (it then compacts only when asked).
+
+    - Claude Code compacts its own context near the end of its window, keeping CLAUDE_RESERVE free.
+    - Codex compacts at its threshold (core/compaction_limits.py codex_threshold); the chat's reading may already
+      be measured against that threshold (routes/session_routes.py _display_context).
+    - Local and API chats compact at external_threshold when automatic compaction is on, and not while the
+      reading is only an estimate (services/chat_service.py _auto_due).
+    """
+    from core import compaction_limits
+    unknown = {"compact_at_tokens": None, "reserved_tokens": None, "until_compact_tokens": None}
+    if not isinstance(state, dict):
+        return unknown
+    used, capacity = state.get("used_tokens"), state.get("capacity_tokens")
+    if not isinstance(used, (int, float)) or isinstance(used, bool) or not isinstance(capacity, (int, float)) or capacity <= 0:
+        return unknown
+    at = None
+    if kind == "claude_cli":
+        at = capacity - compaction_limits.CLAUDE_RESERVE if capacity > compaction_limits.CLAUDE_RESERVE else None
+    elif kind == "codex_cli":
+        at = capacity if state.get("capacity_source") == "codex_compact_limit" else compaction_limits.codex_threshold(state.get("model"), capacity)
+    elif kind in ("local", "api") and auto_compact and not state.get("estimated_occupancy"):
+        at = compaction_limits.external_threshold(state.get("model"), capacity)
+    if not isinstance(at, (int, float)) or at <= 0:
+        return unknown
+    at = int(min(at, capacity))
+    return {"compact_at_tokens": at, "reserved_tokens": int(capacity - at), "until_compact_tokens": int(max(0, at - used))}
 
 
 def for_session(session_id: str, session: dict) -> dict:

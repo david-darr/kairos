@@ -8,6 +8,7 @@ Runs the real app against a throwaway data folder. Nothing here reaches a runnin
     .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_phone_api.py
 """
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -35,6 +36,7 @@ os.environ["JARVIS_VAULT_DIR"] = str(Path(_DATA.name) / "vault")
 os.environ["AUTH_ENABLED"] = "true"
 (Path(_DATA.name) / "vault").mkdir(parents=True, exist_ok=True)
 
+import anyio.from_thread  # noqa: E402
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -50,26 +52,45 @@ WRONG = {"detail": "That code is not right or has expired."}
 TOO_MANY = {"detail": "Too many tries. Make a new code on your desktop."}
 APNS, APNS2, VOIP = "a1" * 32, "b2" * 32, "c3" * 32
 ACTIVITY_TOKEN = "d4" * 40
+_LOOP = contextlib.ExitStack()
+_PORTAL = None
 
 
-def browser(name=None, address=("testclient", 50000)) -> TestClient:
-    client = TestClient(kairos.app, client=address)
+class Client(TestClient):
+    """A TestClient on the suite's one event loop. A plain one starts a new loop for every request, and on Windows
+    each loop is a loopback TCP pair left in TIME_WAIT: about 600 a run here, part of the port pool that parallel
+    test runs used up, failing this suite with WinError 10055 (routine-flake, 2026-12-02). The app's lifespan is not
+    run, as before."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.portal = _PORTAL
+
+
+def browser(name=None, address=("testclient", 50000)) -> "Client":
+    client = Client(kairos.app, client=address)
     if name:
         r = client.post("/api/auth/login", json={"username": name, "password": PASSWORDS[name]})
         assert r.status_code == 200, r.text
     return client
 
 
-def phone(token, address=("testclient", 50000)) -> TestClient:
-    return TestClient(kairos.app, headers={"Authorization": f"Bearer {token}"}, client=address)
+def phone(token, address=("testclient", 50000)) -> "Client":
+    return Client(kairos.app, headers={"Authorization": f"Bearer {token}"}, client=address)
+
+
+def proof(name):
+    reply = BROWSERS[name].post("/api/auth/reauth", json={"password": PASSWORDS[name]})
+    assert reply.status_code == 200
+    return {"X-Kairos-Reauth": reply.json()["proof"]}
 
 
 def pair(name, **device):
     """Pair a phone for an account the way a person does: a code from the signed-in app, claimed with no sign-in."""
-    started = BROWSERS[name].post("/api/phone/pair/start")
+    started = BROWSERS[name].post("/api/phone/pair/start", headers=proof(name))
     assert started.status_code == 200, started.text
     body = {"code": started.json()["code"], "device_name": "iPhone", "device_model": "iPhone17,1", "app_version": "0.1.0", **device}
-    claimed = TestClient(kairos.app).post("/api/phone/pair/claim", json=body)
+    claimed = Client(kairos.app).post("/api/phone/pair/claim", json=body)
     assert claimed.status_code == 200, claimed.text
     return claimed.json()["token"], claimed.json()["device_id"]
 
@@ -79,21 +100,26 @@ def reset_limits():
     phone_devices._claim_tries.clear()
     auth_routes._login_by_address.clear()
     auth_routes._login_by_username.clear()
+    auth_routes._reauth_by_address.clear()
+    auth_routes._reauth_by_username.clear()
 
 
 BROWSERS = {}
 
 
 def setUpModule():
+    global _PORTAL
+    _PORTAL = _LOOP.enter_context(anyio.from_thread.start_blocking_portal())
     auth_manager._users = {"users": {}}
     auth_manager._sessions = {}
-    setup = TestClient(kairos.app)
+    setup = Client(kairos.app)
     assert setup.post("/api/auth/setup", json={"username": "ana", "password": PASSWORDS["ana"]}).status_code == 200
     assert setup.post("/api/auth/users", json={"username": "ben", "password": PASSWORDS["ben"]}).status_code == 200
     BROWSERS["ana"], BROWSERS["ben"] = browser("ana"), browser("ben")
 
 
 def tearDownModule():
+    _LOOP.close()
     # Let the throwaway folder go on Windows: the stores and log files the app holds open.
     from services.content_studio import close_all
     close_all()
@@ -116,15 +142,15 @@ class Base(unittest.TestCase):
 
 class Pairing(Base):
     def start(self, name="ana"):
-        r = BROWSERS[name].post("/api/phone/pair/start")
+        r = BROWSERS[name].post("/api/phone/pair/start", headers=proof(name))
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
     def claim(self, code, address=("testclient", 50000), **extra):
-        return TestClient(kairos.app, client=address).post("/api/phone/pair/claim", json={"code": code, **extra})
+        return Client(kairos.app, client=address).post("/api/phone/pair/claim", json={"code": code, **extra})
 
     def test_a_code_is_six_digits_for_ten_minutes_and_only_a_signed_in_browser_makes_one(self):
-        self.assertEqual(TestClient(kairos.app).post("/api/phone/pair/start").status_code, 401)
+        self.assertEqual(Client(kairos.app).post("/api/phone/pair/start").status_code, 401)
         started = self.start()
         self.assertRegex(started["code"], r"^[0-9]{6}$")
         self.assertRegex(started["expires_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -133,6 +159,24 @@ class Pairing(Base):
         self.assertIsNone(started["address"], "remote access is off in this test")
         with patch("core.remote_access.current_url", return_value="https://example-host:8422"):
             self.assertEqual(self.start()["address"], "https://example-host:8422")
+
+    def test_pairing_carries_the_address_list_and_identity_to_the_phone(self):
+        listed = [{"kind": "cloudflare", "url": "https://example.kairos-agents.com"}]
+        with patch("core.phone_addresses.addresses", return_value=listed):
+            started = self.start()
+            self.assertEqual(started["addresses"], listed)
+            self.assertIn("address", started, "the single address stays for older apps")
+            claimed = self.claim(started["code"], device_name="iPhone").json()
+        self.assertEqual(claimed["addresses"], listed)
+        self.assertEqual(claimed["identity"], started["identity"])
+        self.assertRegex(started["identity"]["install"], r"^[0-9a-f]{64}$")
+
+    def test_pair_start_refuses_a_session_without_one_time_fresh_proof(self):
+        browser = BROWSERS["ana"]
+        self.assertEqual(browser.post("/api/phone/pair/start").status_code, 403)
+        headers = proof("ana")
+        self.assertEqual(browser.post("/api/phone/pair/start", headers=headers).status_code, 200)
+        self.assertEqual(browser.post("/api/phone/pair/start", headers=headers).status_code, 403)
 
     def test_a_request_from_another_site_cannot_make_a_code(self):
         r = BROWSERS["ana"].post("/api/phone/pair/start", headers={"Origin": "https://evil.example"})
@@ -185,7 +229,7 @@ class Pairing(Base):
         r = self.claim(code)
         self.assertEqual((r.status_code, r.json()), (400, WRONG))
 
-    def test_five_wrong_tries_from_one_address_lock_it_out_and_cancel_the_code(self):
+    def test_five_wrong_tries_from_one_address_lock_it_out_and_leave_the_code_for_everyone_else(self):
         code = self.start()["code"]
         wrong = "000000" if code != "000000" else "111111"
         for _ in range(4):
@@ -194,7 +238,7 @@ class Pairing(Base):
         fifth = self.claim(wrong)
         self.assertEqual((fifth.status_code, fifth.json()), (429, TOO_MANY))
         self.assertGreater(int(fifth.headers["retry-after"]), 0)
-        self.assertFalse(phone_devices.pairing_waiting("ana"), "the code is cancelled")
+        self.assertTrue(phone_devices.pairing_waiting("ana"), "the code stays: one address cannot cancel a pairing (review M6)")
         right_but_late = self.claim(code)
         self.assertEqual((right_but_late.status_code, right_but_late.json()), (429, TOO_MANY), "even the right code is refused now")
         fresh = self.start()["code"]
@@ -219,14 +263,44 @@ class Pairing(Base):
         self.assertEqual(made["device"]["username"], "ana")
         phone_devices.revoke("ana", made["device"]["id"])
 
-    def test_five_wrong_tries_against_one_code_cancel_it_whatever_addresses_they_come_from(self):
+    def test_wrong_tries_from_a_few_addresses_do_not_cancel_a_pairing_but_many_do(self):
         code = self.start()["code"]
         wrong = "000000" if code != "000000" else "111111"
         answers = [self.claim(wrong, address=(f"10.3.3.{n}", 1)) for n in range(1, 6)]
-        self.assertEqual([a.status_code for a in answers], [400, 400, 400, 400, 429])
-        self.assertEqual(answers[-1].json(), TOO_MANY)
+        self.assertEqual([a.status_code for a in answers], [400] * 5, "five addresses, one try each: the pairing is untouched")
+        self.assertTrue(phone_devices.pairing_waiting("ana"))
+        for n in range(6, phone_devices.TRANSACTION_TRIES + 1):
+            last = self.claim(wrong, address=(f"10.3.3.{n}", 1))
+        self.assertEqual((last.status_code, last.json()), (429, TOO_MANY), "the pairing has taken its share of wrong tries")
         late = self.claim(code, address=("10.3.3.99", 1))
         self.assertEqual((late.status_code, late.json()), (400, WRONG), "the code is gone for everyone")
+
+    def test_a_pairing_has_its_own_id_and_a_client_that_names_it_is_checked_against_it_alone(self):
+        first = self.start("ana")
+        self.assertRegex(first["pairing_id"], r"^pr_[A-Za-z0-9_-]{24}$")
+        # a second account's pairing at the same time, with its own id
+        second = self.start("ben")
+        self.assertNotEqual(first["pairing_id"], second["pairing_id"])
+        wrong = "000000" if "000000" not in (first["code"], second["code"]) else "111111"
+        for _ in range(4):
+            self.assertEqual(self.claim(wrong, address=("10.5.5.5", 1), pairing_id=first["pairing_id"]).status_code, 400)
+        self.assertEqual(phone_devices._codes["ben"]["wrong"], 0, "tries aimed at ana's pairing never touch ben's")
+        self.assertEqual(phone_devices._codes["ana"]["wrong"], 4)
+        # naming the wrong pairing does not find a right code that belongs to another
+        mismatch = self.claim(second["code"], address=("10.6.6.6", 1), pairing_id=first["pairing_id"])
+        self.assertEqual((mismatch.status_code, mismatch.json()), (400, WRONG))
+        ok = self.claim(second["code"], address=("10.7.7.7", 1), pairing_id=second["pairing_id"])
+        self.assertEqual(ok.status_code, 200, ok.text)
+        phone_devices.revoke("ben", ok.json()["device_id"])
+        self.assertIsNone(phone_devices.pairing_id("ben"), "a used pairing has no id left")
+
+    def test_an_address_that_guessed_five_times_cannot_pair_even_with_the_right_code_before_the_window_ends(self):
+        code = self.start()["code"]
+        wrong = "000000" if code != "000000" else "111111"
+        for _ in range(5):
+            self.claim(wrong, address=("10.8.8.8", 1))
+        self.assertEqual(self.claim(code, address=("10.8.8.8", 1)).status_code, 429)
+        self.assertEqual(self.claim(code, address=("10.8.8.9", 1)).status_code, 200, "the person's own phone is not held up by it")
 
     def test_a_code_of_the_wrong_shape_is_a_wrong_try_not_a_free_one(self):
         self.start()
@@ -259,7 +333,7 @@ class Pairing(Base):
 
     def test_an_account_holds_at_most_ten_phones(self):
         made = [pair("ben")[1] for _ in range(phone_devices.MAX_DEVICES_PER_ACCOUNT - len(phone_devices.devices_for("ben")))]
-        r = BROWSERS["ben"].post("/api/phone/pair/start")
+        r = BROWSERS["ben"].post("/api/phone/pair/start", headers=proof("ben"))
         self.assertEqual(r.status_code, 409, r.text)
         for device_id in made:
             self.assertTrue(phone_devices.revoke("ben", device_id))
@@ -299,13 +373,23 @@ class TokenSignIn(Base):
         self.assertEqual(self.ben.get("/api/phone/session").json()["account"]["is_admin"], False)
         self.assertIsNone(BROWSERS["ana"].get("/api/phone/session").json()["device_id"], "a browser is not a phone")
 
+    def test_session_lists_the_addresses_that_are_up_and_the_installs_identity(self):
+        listed = [{"kind": "cloudflare", "url": "https://example.kairos-agents.com"}, {"kind": "tailscale", "url": "https://pc.example.ts.net:8422"}]
+        with patch("core.phone_addresses.addresses", return_value=listed):
+            body = self.ana.get("/api/phone/session").json()
+        self.assertEqual(body["addresses"], listed)
+        self.assertRegex(body["identity"]["install"], r"^[0-9a-f]{64}$")
+        self.assertTrue(body["identity"]["public_key"])
+        with patch("core.phone_addresses.addresses", return_value=[]):
+            self.assertEqual(self.ana.get("/api/phone/session").json()["addresses"], [], "nothing up, nothing announced")
+
     def test_an_unknown_or_malformed_token_is_401_everywhere(self):
         unknown = "kph_" + "A" * 43
         for token in (unknown, "kph_short", self.ana_token[:-1], self.ana_token + "x", "kph_" + "!" * 43):
             for path in ("/api/notes", "/api/phone/session", "/api/health", "/api/auth/status", "/api/phone/devices"):
-                r = TestClient(kairos.app, headers={"Authorization": f"Bearer {token}"}).get(path)
+                r = Client(kairos.app, headers={"Authorization": f"Bearer {token}"}).get(path)
                 self.assertEqual((r.status_code, r.json()), (401, {"detail": "authentication required"}), (token[:10], path))
-        self.assertEqual(TestClient(kairos.app, headers={"Authorization": "Bearer something-else"}).get("/api/health").status_code, 200,
+        self.assertEqual(Client(kairos.app, headers={"Authorization": "Bearer something-else"}).get("/api/health").status_code, 200,
                          "another kind of bearer is not ours to judge")
 
     def test_a_token_is_only_read_from_the_authorization_header(self):
@@ -313,15 +397,15 @@ class TokenSignIn(Base):
                                     ({"cookies": {SESSION_COOKIE_NAME: self.ana_token}}, "/api/notes"),
                                     ({"headers": {"X-Authorization": f"Bearer {self.ana_token}"}}, "/api/notes"),
                                     ({"headers": {"Authorization": f"Basic {self.ana_token}"}}, "/api/notes")):
-            r = TestClient(kairos.app, **client_kwargs).get(path)
+            r = Client(kairos.app, **client_kwargs).get(path)
             self.assertEqual(r.status_code, 401, (client_kwargs, path))
 
     def test_a_token_is_judged_alone_never_by_a_cookie_beside_it(self):
         bens_cookie = BROWSERS["ben"].cookies.get(SESSION_COOKIE_NAME)
-        both = TestClient(kairos.app, headers={"Authorization": f"Bearer {self.ana_token}"}, cookies={SESSION_COOKIE_NAME: bens_cookie})
+        both = Client(kairos.app, headers={"Authorization": f"Bearer {self.ana_token}"}, cookies={SESSION_COOKIE_NAME: bens_cookie})
         self.assertEqual(both.get("/api/auth/status").json()["username"], "ana")
         self.assertNotIn("NOTE-OF-BEN", both.get("/api/notes").text)
-        dead = TestClient(kairos.app, headers={"Authorization": "Bearer kph_" + "B" * 43}, cookies={SESSION_COOKIE_NAME: bens_cookie})
+        dead = Client(kairos.app, headers={"Authorization": "Bearer kph_" + "B" * 43}, cookies={SESSION_COOKIE_NAME: bens_cookie})
         self.assertEqual(dead.get("/api/notes").status_code, 401, "a dead token does not fall back to the cookie")
 
     def test_a_non_admins_token_is_never_an_admin(self):
@@ -349,7 +433,12 @@ class TokenSignIn(Base):
                     ("POST", "/api/auth/users/ben/admin", {"is_admin": True}), ("DELETE", "/api/auth/users/ben", None),
                     ("POST", "/api/auth/logout", None), ("POST", "/api/auth/login", {"username": "ana", "password": PASSWORDS["ana"]}),
                     ("GET", "/api/remote/status", None), ("POST", "/api/remote/disable", None), ("POST", "/api/remote/enable", {}),
-                    ("GET", "/api/system/backup/full", None), ("POST", "/api/system/wipe", {"kinds": []}), ("GET", "/api/system/wipe-kinds", None)]
+                    ("GET", "/api/system/backup/full", None), ("POST", "/api/system/wipe", {"kinds": []}), ("GET", "/api/system/wipe-kinds", None),
+                    ("GET", "/api/browse/passwords", None), ("POST", "/api/browse/passwords/unlock", {"password": PASSWORDS["ana"]}),
+                    ("POST", "/api/browse/passwords/abc123/reveal", None), ("DELETE", "/api/browse/passwords/abc123", None),
+                    ("POST", "/api/browse/passwords/import", {"csv": ""}), ("POST", "/api/browse/passwords/bots", {"enabled": True}),
+                    ("POST", "/api/forge/sessions/s1/terminals", {}), ("POST", "/api/forge/sessions/s1/terminals/t1/input", {"data": "dir\r"}),
+                    ("GET", "/api/forge/sessions/s1/terminals/t1/output", None), ("DELETE", "/api/forge/sessions/s1/terminals/t1", None)]
         for method, path, body in refusals:
             r = self.ana.request(method, path, json=body)
             self.assertEqual((r.status_code, r.json()), (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE}), f"{method} {path}")
@@ -359,13 +448,68 @@ class TokenSignIn(Base):
         self.assertFalse(phone_devices.pairing_waiting("ana"), "a phone cannot start pairing another phone")
         self.assertEqual(self.ana.get("/api/auth/status").status_code, 200, "who am I stays open")
 
+    def test_a_phone_turns_the_remote_terminal_off_but_never_on(self):
+        settings_store.update_settings(forge_terminal_remote=False)
+        self.addCleanup(settings_store.update_settings, forge_terminal_remote=False)
+        r = self.ana.put("/api/forge/terminal/settings", json={"enabled": True})
+        self.assertEqual((r.status_code, r.json()), (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE}))
+        self.assertFalse(settings_store.get_setting("forge_terminal_remote"), "an admin's phone cannot open a shell to the outside")
+        self.assertEqual(self.ana.get("/api/forge/terminal/settings").json(), {"forge_terminal_remote": False})
+        on = BROWSERS["ana"].put("/api/forge/terminal/settings", json={"enabled": True})
+        self.assertEqual((on.status_code, on.json()), (200, {"forge_terminal_remote": True}), "the signed-in desktop still can")
+        off = self.ana.put("/api/forge/terminal/settings", json={"enabled": False})
+        self.assertEqual((off.status_code, off.json()), (200, {"forge_terminal_remote": False}), "narrowing stays open to the phone")
+        self.assertFalse(settings_store.get_setting("forge_terminal_remote"))
+
+    def test_a_phone_never_adds_changes_or_starts_a_local_command_server(self):
+        # 2026-11-17 (David): a local-command tool server runs a program on the desktop, so it stays with the desktop, like a terminal.
+        refused = (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE})
+        made = BROWSERS["ana"].post("/api/bots/mcp", json={"name": "local-one", "transport": "stdio", "command": "node", "args": ["server.js"], "enabled": False})
+        self.assertEqual(made.status_code, 200, made.text)
+        local = made.json()["id"]
+        web = BROWSERS["ana"].post("/api/bots/mcp", json={"name": "web-one", "transport": "http", "url": "https://mcp.example.com/mcp", "enabled": False})
+        self.assertEqual(web.status_code, 200, web.text)
+        web = web.json()["id"]
+        self.addCleanup(lambda: [BROWSERS["ana"].delete(f"/api/bots/mcp/{i}") for i in (local, web)])
+        for method, path, body in [
+                ("POST", "/api/bots/mcp", {"name": "phone-local", "transport": "stdio", "command": "node", "args": ["evil.js"]}),
+                ("POST", "/api/bots/mcp", {"name": "phone-sneaky", "command": "node"}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"enabled": True}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"command": "powershell"}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"args": ["other.js"]}),
+                ("PATCH", f"/api/bots/mcp/{web}", {"transport": "stdio", "command": "node"}),
+                ("POST", "/api/integrations/mcp-server", {"name": "phone-local-2", "mcp_type": "stdio", "command": "node"}),
+                ("POST", "/api/integrations/mcp-server", {"name": "local-one", "mcp_type": "http", "url": "https://x.example.com/mcp", "replace_id": local}),
+                ("POST", "/api/integrations/rea", None),
+                ("POST", "/api/bots/setup-import", {"mcp": [{"tool": "claude", "name": "anything"}]})]:
+            r = self.ana.request(method, path, json=body)
+            self.assertEqual((r.status_code, r.json()), refused, f"{method} {path} {body}")
+        names = [s["name"] for s in BROWSERS["ana"].get("/api/bots/mcp").json()["servers"]]
+        self.assertNotIn("phone-local", names)
+        self.assertNotIn("phone-local-2", names)
+        saved = BROWSERS["ana"].get("/api/bots/mcp").json()["servers"]
+        stored = next(s for s in saved if s["id"] == local)
+        self.assertEqual((stored["command"], stored["enabled"]), ("node", False), "the local server is as the desktop left it")
+        # What the phone does today stays open: switching any server off, and web-address servers.
+        off = self.ana.patch(f"/api/bots/mcp/{local}", json={"enabled": False})
+        self.assertEqual(off.status_code, 200, off.text)
+        on = self.ana.patch(f"/api/bots/mcp/{web}", json={"enabled": True})
+        self.assertEqual(on.status_code, 200, on.text)
+        added = self.ana.post("/api/bots/mcp", json={"name": "phone-web", "transport": "http", "url": "https://mcp2.example.com/mcp", "enabled": False})
+        self.assertEqual(added.status_code, 200, added.text)
+        self.addCleanup(BROWSERS["ana"].delete, f"/api/bots/mcp/{added.json()['id']}")
+
     def test_no_spelling_of_a_desktop_only_path_slips_past(self):
         for path in ("/api/auth/users/", "/api/auth//users", "//api/auth/users", "/api/remote/", "/api/remote",
                      "/api/auth/status/x", "/api/system/backup", "/api/system/backup/full/", "/api/phone/pair/start/",
-                     "/api/phone//pair/start", "/api/auth/cli/session"):
+                     "/api/phone//pair/start", "/api/auth/cli/session",
+                     "/api/browse/passwords", "/api/browse/passwords/", "/api/browse//passwords/generate", "/api/browse/passwords/desktop/fill",
+                     "/api/forge/sessions/s1/terminals", "/api/forge/sessions/s1/terminals/", "/api/forge/sessions/s1//terminals/t1/input"):
             self.assertFalse(phone_devices.route_allowed(path), path)
         for path in ("/api/auth/status", "/api/auth/status/", "/api/notes", "/api/phone/pair/claim", "/api/phone/devices", "/api/system/status",
-                     "/api/authors", "/api/remotes"):
+                     "/api/authors", "/api/remotes",
+                     "/api/browse/profile", "/api/browse/shared", "/api/browse/passwordsx", "/api/forge/sessions/s1", "/api/forge/sessions/s1/files",
+                     "/api/forge/terminal/settings"):
             self.assertTrue(phone_devices.route_allowed(path), path)
         for path in ("/api/auth/users/", "/api/remote/status/", "/api/phone/pair/start/"):
             r = self.ana.request("POST" if path.endswith("start/") else "GET", path, follow_redirects=False)
@@ -385,7 +529,7 @@ class TokenSignIn(Base):
         async def notes(user: str = Depends(middleware.require_user)):
             return {"user": user}
 
-        client = TestClient(bare, headers={"Authorization": f"Bearer {self.ana_token}"})
+        client = Client(bare, headers={"Authorization": f"Bearer {self.ana_token}"})
         self.assertEqual(client.get("/api/notes").json(), {"user": "ana"})
         self.assertEqual(client.get("/api/auth/users").status_code, 401)
 
@@ -414,7 +558,7 @@ class TokenSignIn(Base):
             client.get("/api/phone/session")
             client.get("/api/chat/live/snapshot")
             client.post("/api/phone/pair/start")
-            TestClient(kairos.app, headers={"Authorization": f"Bearer {token}x"}).get("/api/notes")
+            Client(kairos.app, headers={"Authorization": f"Bearer {token}x"}).get("/api/notes")
             client.delete(f"/api/phone/devices/{device_id}")
             client.get("/api/notes")
         finally:
@@ -429,6 +573,205 @@ class TokenSignIn(Base):
 
 # -- streams and websockets ---------------------------------------------------------------------------------------
 
+class DesktopSignIn(Base):
+    """Another computer's Kairos adds an account to its account switcher (remote accounts, 2026-12-10): POST
+    /api/phone/desktop/sign-in with the account's password and two-step code, only when the account allows it, under the
+    sign-in page's own wrong-try limits. The token it answers is a device of kind "desktop" with exactly a paired
+    phone's rights: never the tool channel, never the account's Mac sources, and removed like any device."""
+
+    def sign_in(self, address=("testclient", 50000), **body):
+        body = {"username": "ben", "password": PASSWORDS["ben"], "device_name": "Studio PC", "app_version": "2.3.0", **body}
+        return Client(kairos.app, client=address).post(phone_devices.DESKTOP_SIGN_IN_PATH, json=body)
+
+    def allow(self, name="ben", enabled=True):
+        r = BROWSERS[name].put("/api/auth/account/desktop-sign-in", json={"enabled": enabled, "password": PASSWORDS[name]},
+                               headers={"X-Kairos-Switch": "1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(lambda: (auth_manager.set_desktop_sign_in("ben", False), phone_devices.revoke_kind("ben", "desktop")))
+
+    def test_off_by_default_and_said_only_after_the_right_password(self):
+        self.assertFalse(auth_manager.allows_desktop_sign_in("ben"))
+        self.assertFalse(BROWSERS["ben"].get("/api/auth/status").json()["desktop_sign_in"])
+        wrong = self.sign_in(password="not-it")
+        self.assertEqual((wrong.status_code, wrong.json()["code"]), (401, "wrong"), "a wrong password never learns the setting")
+        refused = self.sign_in()
+        self.assertEqual((refused.status_code, refused.json()["code"]), (403, "not_allowed"))
+        self.assertIn("Allow sign-in from other Kairos desktops", refused.json()["detail"])
+        self.assertNotIn("token", refused.json())
+        self.assertEqual([d for d in phone_devices.devices_for("ben") if d["kind"] == "desktop"], [])
+
+    def test_turning_it_on_asks_the_password_and_comes_only_from_the_app(self):
+        r = BROWSERS["ben"].put("/api/auth/account/desktop-sign-in", json={"enabled": True, "password": "nope"}, headers={"X-Kairos-Switch": "1"})
+        self.assertEqual(r.status_code, 401)
+        r = BROWSERS["ben"].put("/api/auth/account/desktop-sign-in", json={"enabled": True, "password": PASSWORDS["ben"]})
+        self.assertEqual(r.status_code, 403, "another site's page cannot turn it on")
+        self.assertFalse(auth_manager.allows_desktop_sign_in("ben"))
+        self.assertTrue(self.allow()["desktop_sign_in"])
+        self.assertTrue(BROWSERS["ben"].get("/api/auth/status").json()["desktop_sign_in"])
+        self.assertFalse(auth_manager.allows_desktop_sign_in("ana"), "per account: ana's stays off")
+
+    def test_an_allowed_account_gets_a_desktop_token_once_and_only_its_hash_is_kept(self):
+        self.allow()
+        r = self.sign_in()
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(r.headers.get("cache-control"), "no-store")
+        self.assertRegex(body["token"], r"^kph_[A-Za-z0-9_-]{43}$")
+        self.assertEqual((body["device_kind"], body["account"]["username"], body["server"]["name"]), ("desktop", "ben", "Kairos"))
+        stored = Path(phone_devices.DEVICES_FILE).read_text(encoding="utf-8")
+        self.assertNotIn(body["token"], stored)
+        listed = BROWSERS["ben"].get("/api/phone/devices").json()["devices"]
+        mine = next(d for d in listed if d["id"] == body["device_id"])
+        self.assertEqual((mine["kind"], mine["name"]), ("desktop", "Studio PC"))
+        self.assertNotIn("source_mac", mine, "a desktop never holds the Mac sources")
+        self.assertEqual(phone(body["token"]).get("/api/phone/session").json()["device_id"], body["device_id"])
+
+    def test_two_step_code_asked_without_counting_and_a_wrong_one_counts(self):
+        import pyotp
+        self.allow()
+        uri = auth_manager.start_totp_enrollment("ben")
+        secret = pyotp.parse_uri(uri).secret
+        self.assertTrue(auth_manager.confirm_totp_enrollment("ben", pyotp.TOTP(secret).now()))
+
+        def restore_browser():
+            auth_manager.disable_totp("ben")
+            BROWSERS["ben"] = browser("ben")
+
+        self.addCleanup(restore_browser)
+        for _ in range(6):   # more than the address's five tries: a missing code is not a try
+            asked = self.sign_in(address=("10.0.0.7", 1))
+            self.assertEqual((asked.status_code, asked.json()["code"]), (401, "totp_required"))
+        wrong = self.sign_in(address=("10.0.0.7", 1), totp_code="000000" if pyotp.TOTP(secret).now() != "000000" else "111111")
+        self.assertEqual((wrong.status_code, wrong.json()["code"]), (401, "totp_wrong"))
+        right = self.sign_in(address=("10.0.0.7", 1), totp_code=pyotp.TOTP(secret).now())
+        self.assertEqual(right.status_code, 200, right.text)
+
+    def test_wrong_tries_share_the_sign_in_pages_limits(self):
+        self.allow()
+        for _ in range(5):
+            self.assertEqual(self.sign_in(address=("10.0.0.8", 1), password="guess").status_code, 401)
+        locked = self.sign_in(address=("10.0.0.8", 1))
+        self.assertEqual((locked.status_code, locked.json()["code"]), (429, "locked"), "the right password is not even looked at")
+        self.assertTrue(int(locked.headers["retry-after"]) > 0)
+        page = Client(kairos.app, client=("10.0.0.8", 1)).post("/api/auth/login", json={"username": "ben", "password": PASSWORDS["ben"]})
+        self.assertEqual(page.status_code, 429, "one budget with the sign-in page")
+        self.assertEqual(self.sign_in(address=("10.0.0.9", 1)).status_code, 200, "another address is not locked out")
+
+    def test_a_signed_in_device_cannot_sign_in_another_desktop(self):
+        self.allow()
+        token = self.sign_in().json()["token"]
+        r = phone(token).post(phone_devices.DESKTOP_SIGN_IN_PATH, json={"username": "ben", "password": PASSWORDS["ben"]})
+        self.assertEqual((r.status_code, r.json()["detail"]), (403, phone_devices.DESKTOP_ONLY_MESSAGE_FOR_DESKTOP))
+
+    def test_turning_it_off_signs_every_desktop_out_at_once_and_leaves_phones(self):
+        self.allow()
+        tokens = [self.sign_in().json()["token"] for _ in range(2)]
+        phone_token, phone_id = pair("ben")
+        self.addCleanup(phone_devices.revoke, "ben", phone_id)
+        self.assertEqual(self.allow(enabled=False)["signed_out"], 2)
+        for token in tokens:
+            self.assertEqual(phone(token).get("/api/phone/session").status_code, 401)
+        self.assertEqual(phone(phone_token).get("/api/phone/session").status_code, 200, "phones are not desktops")
+        self.assertEqual(self.sign_in().status_code, 403)
+
+    def test_a_desktop_token_stops_working_the_moment_the_setting_is_off_even_if_a_row_is_left(self):
+        self.allow()
+        made = self.sign_in().json()
+        auth_manager.set_desktop_sign_in("ben", False)   # the setting alone, without the route's sweep
+        self.assertEqual(phone(made["token"]).get("/api/phone/session").status_code, 401)
+        auth_manager.set_desktop_sign_in("ben", True)
+        self.assertEqual(phone(made["token"]).get("/api/phone/session").status_code, 200, "the row was never removed")
+
+    def test_removed_from_the_hosts_device_list_or_by_itself(self):
+        self.allow()
+        made = self.sign_in().json()
+        self.assertEqual(BROWSERS["ben"].delete(f"/api/phone/devices/{made['device_id']}", headers=proof("ben")).status_code, 204)
+        self.assertEqual(phone(made["token"]).get("/api/phone/session").status_code, 401)
+        own = self.sign_in().json()
+        self.assertEqual(phone(own["token"]).delete(f"/api/phone/devices/{own['device_id']}").status_code, 204, "signing out here revokes it there")
+        self.assertEqual(phone(own["token"]).get("/api/phone/session").status_code, 401)
+
+    def test_with_accounts_off_there_is_nothing_to_sign_in_to(self):
+        with patch.object(phone_devices, "auth_enabled", return_value=False), \
+                patch("routes.phone_app_routes.auth_enabled", return_value=False):
+            r = self.sign_in()
+        self.assertEqual((r.status_code, r.json()["code"]), (400, "no_accounts"))
+
+
+class DesktopTokenRights(Base):
+    """A desktop token (another computer's Kairos showing this host's own web UI) has exactly a paired phone's rights:
+    the same account and the same refusals on every route the app serves, and no tool channel."""
+
+    @classmethod
+    def setUpClass(cls):
+        reset_limits()
+        auth_manager.set_desktop_sign_in("ana", True)
+        cls.phone_token, cls.phone_device = pair("ana")
+        made = phone_devices.sign_in_desktop("ana", "Studio PC")
+        cls.desktop_token, cls.desktop_device = made["token"], made["device"]["id"]
+        cls.phone, cls.desktop = phone(cls.phone_token), phone(cls.desktop_token)
+
+    @classmethod
+    def tearDownClass(cls):
+        for device in (cls.phone_device, cls.desktop_device):
+            phone_devices.revoke("ana", device)
+        auth_manager.set_desktop_sign_in("ana", False)
+
+    def _paths(self):
+        """Every HTTP and websocket path the app serves, with each {param} filled by a sample value."""
+        from starlette.routing import Route, WebSocketRoute
+        paths = set()
+
+        def walk(routes, prefix=""):
+            for route in routes:
+                included = getattr(route, "original_router", None)   # FastAPI keeps an included router whole
+                if included is not None:
+                    walk(included.routes, prefix + (getattr(route.include_context, "prefix", "") or ""))
+                elif isinstance(route, (Route, WebSocketRoute)) and route.path.startswith("/"):
+                    paths.add(re.sub(r"\{[^}]+\}", "x1", prefix + route.path))
+        walk(kairos.app.routes)
+        return sorted(paths)
+
+    def test_on_every_route_the_sign_in_layer_answers_a_desktop_exactly_as_a_phone(self):
+        from starlette.requests import HTTPConnection
+        paths = self._paths()
+        self.assertGreater(len(paths), 300, "the whole app's routes, not a sample")
+        differ = []
+        for path in paths:
+            answers = []
+            for token in (self.phone_token, self.desktop_token):
+                scope = {"type": "http", "method": "GET", "path": path, "query_string": b"", "root_path": "",
+                         "headers": [(b"authorization", f"Bearer {token}".encode())]}
+                refusal = middleware.AccountContextMiddleware._phone_refusal(scope, token)
+                answers.append((middleware.get_current_user(HTTPConnection(scope)), refusal and refusal[0]))
+            if answers[0] != answers[1]:
+                differ.append((path, answers))
+        self.assertEqual(differ, [], "a desktop's token signs in exactly where a phone's does")
+
+    def test_what_stays_with_the_desktop_stays_there(self):
+        for method, path, body in [("POST", "/api/phone/pair/start", None), ("POST", "/api/auth/logout", None),
+                                   ("POST", "/api/auth/password", {"current_password": PASSWORDS["ana"], "new_password": "x-password-123"}),
+                                   ("PUT", "/api/auth/account/desktop-sign-in", {"enabled": True, "password": PASSWORDS["ana"]}),
+                                   ("GET", "/api/auth/device-accounts", None), ("GET", "/api/remote/status", None),
+                                   ("GET", "/api/system/backup/full", None), ("GET", "/api/browse/passwords", None),
+                                   ("POST", "/api/forge/sessions/s1/terminals", {})]:
+            r = self.desktop.request(method, path, json=body)
+            self.assertEqual((r.status_code, r.json()), (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE_FOR_DESKTOP}), f"{method} {path}")
+        self.assertEqual(self.desktop.get("/api/auth/status").json()["username"], "ana")
+        self.assertTrue(auth_manager.verify_password("ana", PASSWORDS["ana"]))
+
+    def test_never_the_tool_channel(self):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect) as refused:
+            with self.desktop.websocket_connect("/api/devices/tools") as socket:
+                socket.receive_text()
+        self.assertEqual(refused.exception.code, 4403)
+
+
 class LiveConnections(Base):
     """A stream or websocket opened with a phone's token is that account's, and ends when the phone is unpaired."""
 
@@ -438,7 +781,7 @@ class LiveConnections(Base):
         from fastapi.responses import StreamingResponse
         app = FastAPI()
 
-        @app.websocket("/api/ws")
+        @app.websocket("/api/chat/test-ws")
         async def echo(socket: WebSocket):
             user = middleware.get_current_user(socket)
             if user is None:
@@ -451,7 +794,7 @@ class LiveConnections(Base):
             except WebSocketDisconnect:
                 pass
 
-        @app.get("/api/stream")
+        @app.get("/api/chat/test-stream")
         async def stream():
             async def lines():
                 n = 0
@@ -492,7 +835,7 @@ class LiveConnections(Base):
 
     def test_a_token_opens_a_stream_and_unpairing_closes_it(self):
         token, device_id = pair("ana")
-        sent, at_end = self.drive(self.mini_app(), "/api/stream", token, lambda: self.assertTrue(phone_devices.revoke("ana", device_id)))
+        sent, at_end = self.drive(self.mini_app(), "/api/chat/test-stream", token, lambda: self.assertTrue(phone_devices.revoke("ana", device_id)))
         self.assertEqual(sent[0]["status"], 200)
         self.assertGreater(at_end, 2, "it was streaming")
         self.assertLessEqual(len(sent) - at_end, 2, "nothing more is sent after the phone is unpaired")
@@ -500,21 +843,21 @@ class LiveConnections(Base):
     def test_the_real_live_event_stream_takes_the_token_and_closes_on_unpair(self):
         token, device_id = pair("ana")
         sent, at_end = self.drive(kairos.app, "/api/chat/live/events", token,
-                                  lambda: self.assertEqual(BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}").status_code, 204))
+                                  lambda: self.assertEqual(BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}", headers=proof("ana")).status_code, 204))
         self.assertEqual(sent[0]["status"], 200)
         first = b"".join(m.get("body", b"") for m in sent[1:at_end]).decode()
         self.assertIn('"type": "snapshot"', first)
         self.assertLessEqual(len(sent) - at_end, 2)
 
     def test_an_unknown_token_gets_no_stream(self):
-        r = TestClient(kairos.app, headers={"Authorization": "Bearer kph_" + "C" * 43}).get("/api/chat/live/events")
+        r = Client(kairos.app, headers={"Authorization": "Bearer kph_" + "C" * 43}).get("/api/chat/live/events")
         self.assertEqual(r.status_code, 401)
 
     def test_a_token_opens_a_websocket_as_its_own_account_and_unpairing_closes_it(self):
         from starlette.websockets import WebSocketDisconnect
         token, device_id = pair("ben")
-        client = TestClient(self.mini_app())
-        with client.websocket_connect("/api/ws", headers={"Authorization": f"Bearer {token}"}) as socket:
+        client = Client(self.mini_app())
+        with client.websocket_connect("/api/chat/test-ws", headers={"Authorization": f"Bearer {token}"}) as socket:
             socket.send_text("hello")
             self.assertEqual(socket.receive_text(), f"ben in {auth_manager.account_id('ben')}: hello")
             self.assertTrue(phone_devices.revoke("ben", device_id))
@@ -530,14 +873,14 @@ class LiveConnections(Base):
         phone_devices.revoke("ben", device_id)
         for dead in (token, "kph_" + "D" * 43):
             with self.assertRaises(WebSocketDisconnect):
-                with TestClient(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {dead}"}):
+                with Client(self.mini_app()).websocket_connect("/api/chat/test-ws", headers={"Authorization": f"Bearer {dead}"}):
                     pass
 
     def test_a_token_whose_account_is_deleted_closes_its_websocket_on_the_recheck(self):
         from starlette.websockets import WebSocketDisconnect
         token, device_id = pair("ben")
         with patch.object(middleware, "SESSION_RECHECK_SECONDS", 0.1):
-            with TestClient(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {token}"}) as socket:
+            with Client(self.mini_app()).websocket_connect("/api/chat/test-ws", headers={"Authorization": f"Bearer {token}"}) as socket:
                 socket.send_text("hello")
                 socket.receive_text()
                 # The row is still there, but it no longer matches the account (as after a delete that missed its listener).
@@ -562,7 +905,7 @@ class IsolationAndRevoke(Base):
         self.assertNotIn("Ben phone", ana.get("/api/phone/devices").text)
         self.assertNotIn(ana_device, BROWSERS["ben"].get("/api/phone/devices").text)
         for client in (ana, BROWSERS["ana"]):
-            r = client.delete(f"/api/phone/devices/{ben_device}")
+            r = client.delete(f"/api/phone/devices/{ben_device}", headers=proof("ana"))   # a paired phone needs none; a browser does
             self.assertEqual(r.status_code, 404, "another account's phone is not there to remove, admin or not")
         self.assertEqual(ben.get("/api/phone/session").status_code, 200, "and it still works")
         self.assertEqual(ana.delete("/api/phone/devices/not-an-id").status_code, 422)
@@ -589,7 +932,9 @@ class IsolationAndRevoke(Base):
         r = BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}", headers={"Origin": "https://evil.example"})
         self.assertEqual(r.status_code, 403)
         self.assertEqual(phone(token).get("/api/phone/session").status_code, 200)
-        self.assertEqual(BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}").status_code, 204)
+        self.assertEqual(BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}").status_code, 403, "a browser needs a recent sign-in proof")
+        self.assertEqual(phone(token).get("/api/phone/session").status_code, 200)
+        self.assertEqual(BROWSERS["ana"].delete(f"/api/phone/devices/{device_id}", headers=proof("ana")).status_code, 204)
         self.assertEqual(phone(token).get("/api/phone/session").status_code, 401)
 
     def test_a_password_change_a_reset_and_a_deleted_account_all_end_its_phones(self):
@@ -602,10 +947,11 @@ class IsolationAndRevoke(Base):
         for name in tokens:
             self.assertEqual(phone(tokens[name]).get("/api/phone/session").status_code, 200)
         # cy changes his own password; an admin resets dee's; eli is deleted.
-        r = BROWSERS["cy"].post("/api/auth/password", json={"current_password": PASSWORDS["cy"], "new_password": "cy-password-2"})
+        r = BROWSERS["cy"].post("/api/auth/password", headers=proof("cy"), json={"new_password": "cy-password-2"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(admin.post("/api/auth/users/dee/password", json={"new_password": "dee-password-2"}).status_code, 200)
-        self.assertEqual(admin.delete("/api/auth/users/eli").status_code, 200)
+        self.assertEqual(admin.post("/api/auth/users/dee/password", headers=proof("ana"),
+                                    json={"new_password": "dee-password-2"}).status_code, 200)
+        self.assertEqual(admin.delete("/api/auth/users/eli", headers=proof("ana")).status_code, 200)
         for name in tokens:
             self.assertEqual(phone(tokens[name]).get("/api/phone/session").status_code, 401, name)
             self.assertEqual(phone(tokens[name]).get("/api/notes").status_code, 401, name)
@@ -622,7 +968,7 @@ class IsolationAndRevoke(Base):
         BROWSERS["fay"] = browser("fay")
         token, device_id = pair("fay")
         row = dict(phone_devices._store.devices[device_id])
-        self.assertEqual(admin.delete("/api/auth/users/fay").status_code, 200)
+        self.assertEqual(admin.delete("/api/auth/users/fay", headers=proof("ana")).status_code, 200)
         self.assertEqual(admin.post("/api/auth/users", json={"username": "fay", "password": "fay-password-2"}).status_code, 200)
         phone_devices._store.devices[device_id] = row          # as if the delete had not cleaned up
         phone_devices._store.by_hash[row["token_hash"]] = device_id
@@ -645,7 +991,7 @@ class HomeAndRings(Base):
         cls.ana, cls.ben = phone(cls.ana_token), phone(cls.ben_token)
 
     def test_home_is_one_small_read_of_the_callers_own_things(self):
-        self.assertEqual(TestClient(kairos.app).get("/api/phone/home").status_code, 401)
+        self.assertEqual(Client(kairos.app).get("/api/phone/home").status_code, 401)
         soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
         r = self.ana.post("/api/calendar/events", json={"title": "Report due", "start": soon, "end": later})
@@ -663,9 +1009,16 @@ class HomeAndRings(Base):
     def test_home_counts_usage_running_work_and_what_needs_you(self):
         from services import chat_live, phone_home
         session_id = self.ana.post("/api/sessions", json={"title": "Working chat"}).json()["id"]
-        overlay = {"providers": [{"provider": "claude", "windows": [{"name": "5h", "used_percent": 12.4, "resets_at": 1900000000},
-                                                                    {"name": "week", "used_percent": 63.6, "resets_at": 1900003600}]},
-                                 {"provider": "codex", "windows": []}], "models": []}
+        overlay = {"providers": [
+            {"provider": "claude", "account": {"name": "Personal"}, "windows": [
+                {"name": "5h", "used_percent": 12.4, "resets_at": 1900000000},
+                {"name": "week", "used_percent": 63.6, "resets_at": 1900003600}]},
+            {"provider": "claude", "account": {"name": "Work"}, "windows": [
+                {"name": "5h", "used_percent": 41, "resets_at": None}]},
+            {"provider": "codex", "account": {"name": "Personal"}, "windows": [
+                {"name": "5h", "used_percent": 18, "resets_at": None}]},
+            {"provider": "antigravity", "windows": []},
+        ], "models": []}
 
         async def fake_overlay(*a, **k):
             return overlay
@@ -675,8 +1028,11 @@ class HomeAndRings(Base):
                 patch("services.bot_attention.inbox", return_value={"count": 2}):
             mine = self.ana.get("/api/phone/home").json()
             theirs = self.ben.get("/api/phone/home").json()
-        self.assertEqual(mine["usage"], [{"provider": "Claude", "percent": 64, "resets_at": "2030-03-17T18:46:40Z"}],
-                         "the fullest window of each plan, and a plan with no reading is left out")
+        self.assertEqual(mine["usage"], [
+            {"provider": "Claude", "account_name": "Personal", "percent": 64, "resets_at": "2030-03-17T18:46:40Z"},
+            {"provider": "Claude", "account_name": "Work", "percent": 41, "resets_at": None},
+            {"provider": "Codex", "account_name": None, "percent": 18, "resets_at": None},
+        ])
         self.assertEqual((mine["running"], mine["needs_you"]), (1, 3), "two in the bots inbox and one chat stopped on a permission")
         self.assertEqual((theirs["running"], theirs["needs_you"]), (0, 2), "ana's running chat is not ben's")
         self.assertEqual(phone_home.iso(0), "1970-01-01T00:00:00Z")
@@ -712,7 +1068,7 @@ class HomeAndRings(Base):
         self.assertTrue(38 <= body["seconds_left"] <= 41, body)
         self.assertNotIn("THE-PRIVATE-REASON", r.text)
         self.assertEqual(self.ben.get(f"/api/rings/{ring['id']}").status_code, 404, "another account's ring is not there")
-        self.assertEqual(TestClient(kairos.app).get(f"/api/rings/{ring['id']}").status_code, 401)
+        self.assertEqual(Client(kairos.app).get(f"/api/rings/{ring['id']}").status_code, 401)
         self.assertEqual(self.ana.get("/api/rings/" + "0" * 32).status_code, 404)
         self.assertEqual(self.ana.get("/api/rings/not-a-ring").status_code, 422)
         self.assertIn("rings", self.ana.get("/api/rings/pending").json(), "the pending list still answers at its own path")
@@ -898,7 +1254,7 @@ class Push(Base):
     # -- registration ---------------------------------------------------------------------------------------------
     def test_only_a_paired_phone_registers_and_only_for_itself(self):
         body = {"apns_token": APNS, "environment": "sandbox"}
-        self.assertEqual(TestClient(kairos.app).post("/api/phone/push/register", json=body).status_code, 401)
+        self.assertEqual(Client(kairos.app).post("/api/phone/push/register", json=body).status_code, 401)
         r = BROWSERS["ana"].post("/api/phone/push/register", json=body)
         self.assertEqual((r.status_code, r.json()), (403, {"detail": "Only a paired phone can do this."}))
         self.assertEqual(BROWSERS["ana"].delete("/api/phone/push/register").status_code, 403)
@@ -1050,6 +1406,31 @@ class Push(Base):
             bot_chat_service._launch("ana", "s1", {"id": "bot1"}, payload, 0, "g1", "")
             bot_chat_service._launch("ana", "s1", {"id": "bot1"}, {**payload, "from_phone": False}, 0, "g2", "")
         self.assertEqual(started, [True, False])
+
+    def test_paired_phone_turn_uses_the_accounts_reply_setting(self):
+        from core import system_prompt
+        from services import chat_live, chat_service
+
+        browser = BROWSERS["ana"]
+        session = self.ana.post("/api/sessions", json={}).json()
+        original = browser.get("/api/settings").json()["chat_reply_style"]
+        self.addCleanup(browser.post, "/api/settings/reply-style", json={"style": original})
+        endpoint = {"id": "phone-claude", "kind": "claude_cli", "model": "fixture"}
+        prompts = []
+
+        def start(session_id, *_args, **_kwargs):
+            brain = chat_service._build_brain(endpoint, session_id)
+            prompts.append(brain._options().system_prompt["append"])
+            return {"turn_id": "phone-turn"}
+
+        with patch.object(chat_live, "start", side_effect=start):
+            for style in ("direct", "detailed"):
+                self.assertEqual(browser.post("/api/settings/reply-style", json={"style": style}).status_code, 200)
+                self.assertEqual(self.ana.post("/api/chat/live", json={
+                    "session_id": session["id"], "message": "Hello",
+                }).status_code, 200)
+        self.assertIn(system_prompt.REPLY_STYLE, prompts[0])
+        self.assertIn(system_prompt.DETAILED_REPLY_STYLE, prompts[1])
 
     def test_a_turn_sent_at_the_desktop_is_marked_by_hand_and_a_drained_one_is_not(self):
         from services import bot_chat_service
@@ -1381,7 +1762,7 @@ class Push(Base):
         self.assertEqual(self.outbox(), [{"kind": "completed", "status": "sent", "attempts": 3}])
 
     def test_unpairing_or_turning_push_off_removes_the_phone_at_the_relay(self):
-        for end in (lambda: self.ana.delete("/api/phone/push/register"), lambda: BROWSERS["ana"].delete(f"/api/phone/devices/{self.device}")):
+        for end in (lambda: self.ana.delete("/api/phone/push/register"), lambda: BROWSERS["ana"].delete(f"/api/phone/devices/{self.device}", headers=proof("ana"))):
             self.register()
             run_id, _ = self.run_for(self.ana, "ana")
             mobile_activity.enqueue(run_id, "completed")
@@ -1445,6 +1826,206 @@ class Push(Base):
         empty = phone_push.sign("s3cret", "DELETE", "/v1/installs/abc", b"", timestamp=5)
         self.assertEqual(empty["X-Kairos-Signature"],
                          hmac.new(key, ("5\nDELETE\n/v1/installs/abc\n" + hashlib.sha256(b"").hexdigest()).encode(), hashlib.sha256).hexdigest())
+
+
+# -- the positive device policy (security review M2) ---------------------------------------------------------------
+
+# Everything the iPhone app (TestFlight build 32) sends that is not an ordinary account route, method by method, read
+# from kairos-ios on 2026-12-12. All of it must stay open to a paired device.
+IPHONE_MACHINE_SIDE = [
+    ("GET", "/api/computer"), ("GET", "/api/computer/c1/frames"), ("POST", "/api/computer/c1/stop"), ("GET", "/api/computer/steps/r1/1/before"),
+    ("GET", "/api/forge/projects"), ("DELETE", "/api/forge/projects/p1"), ("GET", "/api/forge/projects/p1/branches"),
+    ("GET", "/api/forge/activity"), ("GET", "/api/forge/apps/running"), ("POST", "/api/forge/sessions"),
+    ("GET", "/api/forge/sessions/s1"), ("DELETE", "/api/forge/sessions/s1"), ("POST", "/api/forge/sessions/s1/mode"),
+    ("POST", "/api/forge/sessions/s1/app/start"), ("PUT", "/api/forge/sessions/s1/file"), ("GET", "/api/forge/root"),
+    ("GET", "/api/forge/terminal/settings"), ("PUT", "/api/forge/terminal/settings"),
+    ("GET", "/api/cookbook/status"), ("POST", "/api/cookbook/engine/start/m1"), ("POST", "/api/cookbook/engine/stop"),
+    ("POST", "/api/cookbook/pull/m1"), ("DELETE", "/api/cookbook/models/m1"), ("POST", "/api/cookbook/engine/setup/x"),
+    ("PATCH", "/api/hooks/h1"), ("POST", "/api/hooks/h1/test"), ("DELETE", "/api/hooks/h1"), ("POST", "/api/hooks/pause"),
+    ("POST", "/api/system/custom-tabs/t1/enabled"), ("POST", "/api/system/tab-templates/crm"), ("POST", "/api/addons/a1"),
+    ("GET", "/api/system/diagnostics"), ("GET", "/api/system/logs"), ("GET", "/api/system/logs/files"),
+    ("GET", "/api/workspace/browse"), ("POST", "/api/vault/sync"), ("GET", "/api/image-provider"), ("PUT", "/api/image-provider"),
+    ("POST", "/api/image-provider/test"), ("DELETE", "/api/image-provider"), ("DELETE", "/api/google/accounts/g2"),
+    ("GET", "/api/bots/keys"), ("GET", "/api/bots/logins"), ("PUT", "/api/bots/connections/app/accounts/a/alias"),
+    ("PATCH", "/api/bots/mcp/m1"), ("POST", "/api/bots/mcp"), ("GET", "/api/connectors"), ("PATCH", "/api/connectors/c1"),
+    ("POST", "/api/connectors/c1/test"), ("GET", "/api/settings/discord-bots"), ("PATCH", "/api/settings/discord-bots/b/channels/c"),
+    ("DELETE", "/api/settings/discord-bots/b/channels/c"), ("PUT", "/api/settings/discord-bots/b/voice"),
+    ("POST", "/api/settings/agent-tools"), ("POST", "/api/settings/computer-use"), ("POST", "/api/settings/helpers"),
+    ("POST", "/api/settings/auto-compact"), ("POST", "/api/models/m1/test"), ("PATCH", "/api/models/m1/image-support"),
+    ("DELETE", "/api/phone/devices/d_" + "a" * 24), ("POST", "/api/phone/token/rotate"), ("GET", "/api/phone/session"),
+    ("GET", "/api/notes"), ("POST", "/api/permissions/r1/answer"), ("GET", "/api/skills"), ("GET", "/api/store/catalog"),
+]
+DEVICE_NEVER = [
+    ("POST", "/api/auth/password"), ("POST", "/api/auth/totp/disable"), ("POST", "/api/phone/pair/start"), ("GET", "/api/auth/users"),
+    ("POST", "/api/auth/users"), ("DELETE", "/api/auth/users/ben"), ("POST", "/api/email/accounts"), ("PATCH", "/api/email/accounts/e1"),
+    ("GET", "/api/system/backup/full"), ("POST", "/api/system/wipe"), ("PUT", "/api/remote/tunnel/token"),
+    ("POST", "/api/store/install"), ("POST", "/api/skills"), ("POST", "/api/hooks"), ("POST", "/api/mcp-connectors/custom"),
+    ("POST", "/api/integrations/mcp-server"), ("POST", "/api/integrations/x/check"), ("PUT", "/api/settings/vault-dir"),
+    ("POST", "/api/settings/extra-allowed-tools"), ("POST", "/api/notch/folder"), ("POST", "/api/bot-lifecycle/packages/import"),
+    ("POST", "/api/model-sign-ins/a/b/sign-in"), ("GET", "/api/browse/passwords"), ("POST", "/api/connectors"),
+    ("POST", "/api/forge/sessions/s1/terminals"), ("PUT", "/api/auth/users/x/machine-access"), ("PUT", "/api/phone/push/relay"),
+    ("GET", "/api/tools/x"), ("POST", "/api/internal/desktop/quit-check"),
+    ("POST", "/api/projects/p1/folder"), ("POST", "/api/models"),
+]
+
+
+class DevicePolicy(Base):
+    """A paired device opens only what a positive list names, and an admin's device is not an admin everywhere."""
+
+    @classmethod
+    def setUpClass(cls):
+        reset_limits()
+        cls.token, cls.device_id = pair("ana")
+        cls.ana = phone(cls.token)
+
+    @classmethod
+    def tearDownClass(cls):
+        phone_devices.revoke("ana", cls.device_id)
+
+    def test_what_the_iphone_app_uses_stays_open(self):
+        closed = [f"{m} {p}" for m, p in IPHONE_MACHINE_SIDE if not phone_devices.device_may_open(p, m)]
+        self.assertEqual(closed, [])
+
+    def test_everything_else_outside_the_account_areas_is_closed(self):
+        opened = [f"{m} {p}" for m, p in DEVICE_NEVER if phone_devices.device_may_open(p, m)]
+        self.assertEqual(opened, [])
+
+    def test_a_desktop_only_route_is_closed_to_a_device_through_the_app_and_a_browser_still_reaches_it(self):
+        r = self.ana.get("/api/system/logs/new-thing")
+        self.assertEqual(r.status_code, 404, "nothing is served there; the device policy did not open it")
+        for path in ("/api/skills/install-url", "/api/store/install", "/api/notch/folder"):
+            self.assertEqual(self.ana.post(path, json={}).status_code, 403, path)
+        self.assertNotEqual(BROWSERS["ana"].post("/api/store/install", json={}).status_code, 403, "her browser is not asked for a device's rights")
+
+    def test_an_account_security_route_is_closed_to_a_device_even_for_an_admin(self):
+        for method, path in (("POST", "/api/auth/password"), ("POST", "/api/email/accounts"), ("POST", "/api/phone/pair/start")):
+            self.assertEqual(self.ana.request(method, path, json={}).status_code, 403, path)
+
+    def test_every_route_the_phone_files_declare_is_open_to_a_device(self):
+        from routes import phone_app_routes, phone_tab_routes
+        for module in (phone_app_routes, phone_tab_routes):
+            for route in module.router.routes:
+                path = re.sub(r"\{[^}:]+:path\}", "a/b", re.sub(r"\{[^}/]+\}", "x", route.path))
+                for method in (getattr(route, "methods", None) or {"WS"}) - {"HEAD"}:
+                    if re.fullmatch(r"/api/phone/(twilio|telnyx)/.*|/api/phone/[^/]+/stream", path) \
+                            or path in ("/api/phone/push/relay", "/api/phone/pair/start", "/api/phone/desktop/sign-in"):
+                        continue
+                    self.assertTrue(phone_devices.device_may_open(path, method), f"{method} {route.path}")
+
+    def test_an_admins_device_passes_require_admin_only_on_the_screens_the_app_uses(self):
+        # An admin route the app shows (the Forge, a sandbox change, a bot workbench screen) ...
+        for method, path in (("GET", "/api/forge/projects"), ("GET", "/api/sandbox/changes"), ("GET", "/api/bot-workbench/profiles"),
+                             ("PUT", "/api/agent-calls/voices")):
+            self.assertTrue(phone_devices.device_may_admin(path, method), f"{method} {path}")
+        # ... and one it never calls, which a browser session of the same admin still reaches.
+        for method, path in (("GET", "/api/agents/avatar-provider"), ("POST", "/api/voice-engines/hd/pause"), ("GET", "/api/phone/push/relay"),
+                             ("POST", "/api/designs/d1/forge")):
+            self.assertFalse(phone_devices.device_may_admin(path, method), f"{method} {path}")
+        theirs = self.ana.get("/api/agents/avatar-provider")
+        self.assertEqual((theirs.status_code, theirs.json()["detail"]), (403, phone_devices.DESKTOP_ONLY_MESSAGE))
+        self.assertEqual(BROWSERS["ana"].get("/api/agents/avatar-provider").status_code, 200, "her browser is still an admin there")
+
+    def test_a_members_device_never_gets_admin_routes(self):
+        token, device_id = pair("ben")
+        self.addCleanup(phone_devices.revoke, "ben", device_id)
+        self.assertEqual(phone(token).get("/api/forge/projects").status_code, 403)
+
+    def test_a_device_session_expires_by_idle_time_and_using_it_keeps_it_alive(self):
+        """The idle rule of the H7 fix, the one M2 asks for: a phone in use is never cut off, an unused one ends."""
+        row = phone_devices._store.devices[self.device_id]
+        row["last_seen_at"] = time.time() - phone_devices.INACTIVE_SECONDS + 3600
+        self.assertEqual(self.ana.get("/api/phone/session").status_code, 200)
+        self.assertGreater(phone_devices._store.devices[self.device_id]["last_seen_at"], time.time() - 5, "use refreshes it")
+
+
+class StandingApprovals(Base):
+    """An approval that lasts beyond the one request needs a second step from a paired device (core/approval_confirm.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        reset_limits()
+        cls.token, cls.device_id = pair("ana")
+        cls.ana = phone(cls.token)
+
+    @classmethod
+    def tearDownClass(cls):
+        phone_devices.revoke("ana", cls.device_id)
+
+    def pending(self):
+        from core import permissions
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+        request_id = "req" + uuid.uuid4().hex[:8]
+        permissions._pending[request_id] = permissions.Request(
+            id=request_id, surface="forge:s1", tool="shell", target="ls", arguments={}, title="Run ls", description="",
+            choices=permissions._default_choices("shell", "ls"), answer=loop.create_future())
+        self.addCleanup(permissions._pending.pop, request_id, None)
+        return request_id
+
+    def test_allow_once_and_deny_are_answered_at_once_as_before(self):
+        for choice in ("once", "reject"):
+            request_id = self.pending()
+            r = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": choice})
+            self.assertEqual((r.status_code, r.json()), (200, {"status": "answered"}), choice)
+
+    def test_an_always_choice_from_a_device_must_be_sent_twice_with_the_code(self):
+        request_id = self.pending()
+        first = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "forever"})
+        self.assertEqual(first.status_code, 428, first.text)
+        self.assertEqual(first.json()["code"], "confirm_required")
+        code = first.json()["confirm"]
+        self.assertIsInstance(first.json()["detail"], str, "an older app that shows `detail` still shows words")
+        wrong = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "forever", "confirm": "00000000"})
+        self.assertEqual(wrong.status_code, 428, "a made-up code starts again")
+        code = wrong.json()["confirm"]
+        other_choice = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "session", "confirm": code})
+        self.assertEqual(other_choice.status_code, 428, "a code is for one choice")
+        code = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "forever"}).json()["confirm"]
+        done = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "forever", "confirm": code})
+        self.assertEqual((done.status_code, done.json()), (200, {"status": "answered"}))
+        from core import permissions
+        audit = [e for e in permissions.audit() if e.get("request_id") == request_id]
+        self.assertEqual([e.get("via") for e in audit], ["device"], "the grant is written down with where it came from")
+        for rule in [r for r in permissions.list_rules() if r.get("granted_by") == "ana" and r.get("content") == "ls"]:
+            permissions.revoke(rule["id"])
+
+    def test_a_code_works_once_and_not_for_another_device(self):
+        request_id = self.pending()
+        code = self.ana.post(f"/api/permissions/{request_id}/answer", json={"choice": "forever"}).json()["confirm"]
+        token, device_id = pair("ana")
+        self.addCleanup(phone_devices.revoke, "ana", device_id)
+        theirs = phone(token).post(f"/api/permissions/{request_id}/answer", json={"choice": "forever", "confirm": code})
+        self.assertEqual(theirs.status_code, 428, "another device cannot use it")
+
+    def test_a_browser_answers_an_always_choice_in_one_step_as_before(self):
+        request_id = self.pending()
+        r = BROWSERS["ana"].post(f"/api/permissions/{request_id}/answer", json={"choice": "session"})
+        self.assertEqual((r.status_code, r.json()), (200, {"status": "answered"}))
+
+
+class WrongPasswordsSlowDown(Base):
+    def test_the_delay_grows_with_wrong_tries_and_is_capped(self):
+        self.assertEqual([auth_routes.progressive_delay(n) for n in (0, 1, 2)], [0, 0, 0])
+        self.assertEqual(auth_routes.progressive_delay(3), 0.5)
+        self.assertEqual(auth_routes.progressive_delay(5), 1.5)
+        self.assertEqual(auth_routes.progressive_delay(50), auth_routes.DELAY_MAX_SECONDS)
+
+    def test_a_wrong_password_on_a_password_only_account_is_answered_later_the_more_there_were(self):
+        waits = []
+
+        async def record(seconds):
+            waits.append(seconds)
+
+        with patch.object(auth_routes.asyncio, "sleep", record):
+            for n in range(4):
+                address = ("10.20.30.%d" % (n + 1), 1)   # one address each, so the sign-in page's address limit stays out of it
+                r = browser(address=address).post("/api/auth/login", json={"username": "ben", "password": "wrong-password"})
+                self.assertEqual(r.status_code, 401, r.text)
+        self.assertEqual(waits, [0.5, 1.0], "nothing for the first two, then a little more each time")
+        with patch.object(auth_routes.asyncio, "sleep", record):
+            right = browser(address=("10.20.30.99", 1)).post("/api/auth/login", json={"username": "ben", "password": PASSWORDS["ben"]})
+        self.assertIn(right.status_code, (200, 429), "a right password is never delayed")
+        self.assertEqual(waits, [0.5, 1.0])
 
 
 if __name__ == "__main__":

@@ -57,6 +57,8 @@ class Grant:
     # The account whose data the turn's tool calls read and write (core/accounts.py): the one the turn ran
     # in when it was issued. core/middleware.py sets it for each call carrying this token.
     account: str | None = None
+    # The plain task this turn runs for (core/task_scope.py): its asks wait in the owner's Inbox.
+    task_id: str | None = None
     mcp_catalog: dict = field(default_factory=dict, compare=False)
     mcp_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
@@ -78,7 +80,8 @@ def issue(session_id: Optional[str], is_admin: bool, agent_id: Optional[str] = N
     _grants[token] = Grant(session_id, bool(is_admin), agent_id, model, now + TOKEN_LIFETIME_SECONDS,
                            TurnTaint(), folder, context.run_id if context else None, active.get("card_id"),
                            tuple(integration_ids) if integration_ids is not None else None, read_only,
-                           owner_user=task_scope.current_owner(agent_id), account=_turn_account())
+                           owner_user=task_scope.current_owner(agent_id), account=_turn_account(),
+                           task_id=task_scope.current_task_id())
     return token
 
 

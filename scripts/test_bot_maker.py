@@ -357,5 +357,136 @@ class WhereItRuns(Base):
         self.assertTrue(text.startswith("Not run: watch runs"), text)
 
 
+def routine(n, **extra):
+    return {"name": f"Check {n}", "instructions": f"Look at thing {n}.", **extra}
+
+
+def tasks_of(name):
+    agent = next(a for a in agent_service.list_agents() if a["name"] == name)
+    return sorted((t for t in task_service.list_tasks() if t.get("agent_id") == agent["id"]), key=lambda t: t["name"])
+
+
+class Routines(Base):
+    """Chris's list item 11 (2026-12-02): more than three routines and weekday schedules, as the engine allows."""
+
+    def test_the_limit_is_the_engines_and_creations_own(self):
+        from services import bot_routines
+        self.assertEqual(maker.MAX_ROUTINES, min(bot_routines.MAX_ROUTINES_PER_BOT, bot_record.MAX_ROUTINE_TEMPLATES))
+        self.assertGreater(maker.MAX_ROUTINES, 3)
+        self.assertEqual(maker.CREATE_SCHEMA["properties"]["routines"]["maxItems"], maker.MAX_ROUTINES)
+        description = tool_registry._REGISTRY["create_bot"].description
+        self.assertIn(f"up to {maker.MAX_ROUTINES}", description)
+        self.assertIn("weekdays", description)
+
+    async def test_more_than_three_routines_up_to_the_limit_are_made_paused(self):
+        sid = chat(asked="Make me an inbox bot with a routine for each of these.")
+        many = [routine(n, schedule="daily", time=f"{6 + n:02d}:00") for n in range(maker.MAX_ROUTINES)]
+        text = await call("create_bot", {"name": "Inbox", "role": "Watches my inbox", "routines": many}, ctx(sid))
+        self.assertTrue(text.startswith("Made the bot Inbox"), text)
+        tasks = tasks_of("Inbox")
+        self.assertEqual(len(tasks), maker.MAX_ROUTINES)
+        self.assertTrue(all(t.get("enabled") is False for t in tasks), tasks)
+
+    async def test_one_over_the_limit_is_refused_and_nothing_is_made(self):
+        sid = chat()
+        too_many = [routine(n) for n in range(maker.MAX_ROUTINES + 1)]
+        text = await call("create_bot", {"name": "Inbox", "role": "x", "routines": too_many}, ctx(sid))
+        self.assertTrue(text.startswith(f"Not made: routines is a list of at most {maker.MAX_ROUTINES}"), text)
+        self.assertFalse(any(a["name"] == "Inbox" for a in agent_service.list_agents()))
+
+    async def test_a_weekday_schedule_in_a_time_zone(self):
+        sid = chat(asked="Make a bot that checks sales at 7:05 on Monday, Wednesday and Friday, Chicago time.")
+        text = await call("create_bot", {"name": "Scout", "role": "Sales", "routines": [
+            routine(1, schedule="daily", time="7:05", weekdays=[4, 0, 2, 0], time_zone="America/Chicago"),
+            routine(2, schedule="daily", time="18:00", weekdays=[]),
+            routine(3, schedule="interval", every_hours=4, time_zone="Europe/London")]}, ctx(sid))
+        self.assertTrue(text.startswith("Made"), text)
+        one, two, three = tasks_of("Scout")
+        self.assertEqual((one["schedule_kind"], one["run_time"], one.get("weekdays"), one.get("time_zone")),
+                         ("daily", "07:05", [0, 2, 4], "America/Chicago"))
+        self.assertFalse(two.get("weekdays"), "no weekdays is every day")
+        self.assertEqual((three["schedule_kind"], three.get("time_zone")), ("interval", "Europe/London"))
+
+    async def test_bad_weekday_and_schedule_input_is_refused_and_nothing_is_made(self):
+        sid = chat()
+        cases = (({"weekdays": [7]}, "Monday=0 to Sunday=6"), ({"weekdays": [-1]}, "Monday=0 to Sunday=6"),
+                 ({"weekdays": ["mon"]}, "Monday=0 to Sunday=6"), ({"weekdays": [True]}, "Monday=0 to Sunday=6"),
+                 ({"weekdays": "0,1"}, "Monday=0 to Sunday=6"), ({"weekdays": [1.0]}, "Monday=0 to Sunday=6"),
+                 ({"schedule": "interval", "every_hours": 2, "weekdays": [0]}, "weekdays is for a daily routine"),
+                 ({"time_zone": "Mars/Olympus"}, "not a time zone name"), ({"time_zone": 5}, "time_zone is a name"),
+                 ({"time": "25:00"}, "routine 'Check 1'"), ({"days": ["mon"]}, "a routine has no days"))
+        for extra, words in cases:
+            text = await call("create_bot", {"name": "Scout", "role": "x", "routines": [routine(1, **extra)]}, ctx(sid))
+            self.assertTrue(text.startswith("Not made:") and words in text, (extra, text))
+        self.assertFalse(any(a["name"].startswith("Scout") for a in agent_service.list_agents()))
+
+
+class Models(Base):
+    """Chris's list item 12: each bot picks its own model, and the bot maker can set it when the person asks."""
+
+    def setUp(self):
+        super().setUp()
+        from core import model_endpoints
+        self.endpoints = model_endpoints
+        names = {e["name"] for e in model_endpoints.list_endpoints()}
+        if "Claude Code" not in names:
+            model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+        if "Local Llama" not in names:
+            model_endpoints.create_endpoint("Local Llama", base_url="http://127.0.0.1:11434/v1", model="llama", kind="local")
+        self.cli = next(e for e in model_endpoints.list_endpoints() if e["name"] == "Claude Code")
+        self.local = next(e for e in model_endpoints.list_endpoints() if e["name"] == "Local Llama")
+
+    async def test_an_auditor_on_a_different_model(self):
+        sid = chat(asked="Make me an Auditor bot on Opus that checks my other bots.")
+        text = await call("create_bot", {"name": "Nova Auditor", "role": "Audits", "model": "claude code",
+                                         "model_version": "claude-opus-4-1"}, ctx(sid))
+        self.assertIn("runs on the model the person asked for", text)
+        agent = next(a for a in agent_service.list_agents() if a["name"] == "Nova Auditor")
+        self.assertEqual((agent["endpoint_id"], agent.get("model_override")), (self.cli["id"], "claude-opus-4-1"))
+        self.assertEqual(agent["approval_mode"], "ask")
+        sid2 = chat(asked="And a plain bot.")
+        await call("create_bot", {"name": "Nova Plain", "role": "x", "model": self.local["id"]}, ctx(sid2))
+        self.assertEqual(next(a for a in agent_service.list_agents() if a["name"] == "Nova Plain")["endpoint_id"], self.local["id"])
+
+    async def test_bad_model_input_is_refused_and_nothing_is_made(self):
+        sid = chat()
+        for args, words in (({"model": "GPT-9"}, "no model connection called 'GPT-9'"),
+                            ({"model_version": "claude-opus-4-1"}, "model_version goes with model"),
+                            ({"model": ""}, "model is the name"),
+                            ({"model": "Local Llama", "model_version": "x"}, "Model versions are available only")):
+            text = await call("create_bot", {"name": "Nova", "role": "x", **args}, ctx(sid))
+            self.assertTrue(text.startswith("Not made:") and words in text, (args, text))
+        self.assertIn("Claude Code (id ", (await call("create_bot", {"name": "Nova", "role": "x", "model": "nope"}, ctx(sid))))
+        self.assertFalse(any(a["name"] == "Nova" for a in agent_service.list_agents()))
+        self.assertEqual(maker.made_in_last_hour(), 0, "a refused model gives the hour's slot back")
+
+    async def test_another_accounts_connection_cannot_be_named(self):
+        with accounts.as_account(A2):
+            theirs = self.endpoints.create_endpoint("Their Key", base_url="https://api.example.test/v1", model="m")
+        with accounts.as_account(A1):
+            sid = chat()
+            for name in ("Their Key", theirs["id"]):
+                text = await call("create_bot", {"name": "Nova", "role": "x", "model": name}, ctx(sid))
+                self.assertTrue(text.startswith("Not made: no model connection"), text)
+                self.assertNotIn("Their Key", text.split("connections:")[-1])
+
+    async def test_update_bot_moves_a_bot_it_made_to_another_model(self):
+        sid = chat()
+        await call("create_bot", {"name": "Nova", "role": "Audits"}, ctx(sid))
+        nova = next(a for a in agent_service.list_agents() if a["name"] == "Nova")
+        say(sid, "Put Nova on the Claude Code connection, Opus please.")
+        text = await call("update_bot", {"bot_id": nova["id"], "model": "Claude Code", "model_version": "claude-opus-4-1"}, ctx(sid))
+        self.assertEqual(text, "Changed Nova: model. Its card shows the new details.")
+        nova = agent_service.get(nova["id"])
+        self.assertEqual((nova["endpoint_id"], nova.get("model_override")), (self.cli["id"], "claude-opus-4-1"))
+        say(sid, "Actually move Nova to Local Llama.")
+        text = await call("update_bot", {"bot_id": nova["id"], "model": "Local Llama"}, ctx(sid))
+        self.assertTrue(text.startswith("Changed Nova"), text)
+        nova = agent_service.get(nova["id"])
+        self.assertEqual((nova["endpoint_id"], nova.get("model_override")), (self.local["id"], None))
+        bad = await call("update_bot", {"bot_id": nova["id"], "model": "GPT-9"}, ctx(sid))
+        self.assertTrue(bad.startswith("Not changed: no model connection"), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

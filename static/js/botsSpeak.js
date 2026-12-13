@@ -1,6 +1,7 @@
 // Stable speech breaths. Only confirmed blocks play; at most three renders are in flight.
 import { api } from './api.js';
 import { createSpeaker, _forSpeech } from './voiceOutput.js';
+import { STREAM_ACCEPT, eventLines } from './callTransport.js';
 
 export function createBlockQueue({ prepare, play, stop = () => {}, onError = () => {} }) {
   let blocks = [], confirmed = 0, played = 0, generation = 0, playing = false, dead = false;
@@ -55,7 +56,7 @@ export function createBlockQueue({ prepare, play, stop = () => {}, onError = () 
   };
 }
 
-// Reading a bot's replies aloud follows the Voice in Settings > Speech: the bot's own voice when it has one, else the
+// Reading a bot's replies aloud follows the Voice in Settings > Models and voice > Speech and voice: the bot's own voice when it has one, else the
 // Voice's engine (Kokoro for Kairos Voice, ElevenLabs, Voicebox) when it is ready, else the device voice. A block the
 // engine cannot speak (no engine yet) is read by the device voice instead of failing.
 export function createReadAloud({ voiceId = '', onError = () => {}, request: ask = api } = {}) {
@@ -73,10 +74,11 @@ export function createReadAloud({ voiceId = '', onError = () => {}, request: ask
       const spoken = _forSpeech(text);
       if (!spoken) return null;
       const response = await fetch('/api/bot-voice/speak/block', { method: 'POST', credentials: 'same-origin', signal,
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: spoken, voice_id: voiceId || null }) });
+        headers: { 'Content-Type': 'application/json', Accept: STREAM_ACCEPT }, body: JSON.stringify({ text: spoken, voice_id: voiceId || null }) });
       if (response.status === 409 && !voiceId) { engine = Promise.resolve(false); return text; }
       if (!response.ok) throw new Error('Speech could not load. Check the local voice engine.');
-      return response.body;
+      // The kind of stream travels with the body: lines, or an event stream through a Cloudflare address (callTransport.js).
+      return { body: response.body, type: response.headers.get('content-type') || '' };
     },
     async play(value, signal) {
       if (value === null) return;
@@ -84,13 +86,14 @@ export function createReadAloud({ voiceId = '', onError = () => {}, request: ask
         // Same PCM16 protocol as the call speaker, with a three-response queue.
         // Playback starts at the first audio packet, while later breaths prefetch.
         context ||= new AudioContext(); await context.resume();
-        const reader = value.getReader(), decoder = new TextDecoder();
+        const reader = value.body.getReader(), decoder = new TextDecoder();
         let text = '', rate = 0, carry = null, next = context.currentTime, total = 0, last = null;
         const cancel = () => { reader.cancel().catch(() => {}); };
+        const lines = eventLines(value.type, item => packet(item));
         signal.addEventListener('abort', cancel, { once: true });
-        const packet = line => {
-          if (!line.trim() || signal.aborted) return;
-          const item = JSON.parse(line); if (item.error) throw new Error(item.error);
+        const packet = item => {
+          if (signal.aborted) return;
+          if (item.error) throw new Error(item.error);
           if (item.sample_rate) {
             if (!Number.isInteger(item.sample_rate) || item.sample_rate < 8000 || item.sample_rate > 96000 || rate && rate !== item.sample_rate) throw new Error('Voice audio format is unavailable.');
             rate = item.sample_rate;
@@ -113,8 +116,8 @@ export function createReadAloud({ voiceId = '', onError = () => {}, request: ask
           while (!signal.aborted) {
             const chunk = await reader.read(); text += decoder.decode(chunk.value, { stream: !chunk.done });
             let index;
-            while ((index = text.indexOf('\n')) >= 0) { packet(text.slice(0, index)); text = text.slice(index + 1); }
-            if (chunk.done) { if (text) packet(text); break; }
+            while ((index = text.indexOf('\n')) >= 0) { lines.line(text.slice(0, index)); text = text.slice(index + 1); }
+            if (chunk.done) { lines.end(text); break; }
           }
           if (signal.aborted) return;
           if (carry !== null || !last) throw new Error('Voice audio is incomplete.');

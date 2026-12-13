@@ -2,7 +2,7 @@
 
 Built on step 8 (services/phone_calls.py, services/phone_bridge.py) and the person's own Twilio or Telnyx number.
 What keeps it safe:
-- Off until the person turns on "Calls to other people" in Settings > Phone and gives the name calls are made for.
+- Off until the person turns on "Calls to other people" in Settings > Connections > Phone lines and gives the name calls are made for.
 - Every call is approved by the person before it is dialled, at every approval level, Full included: the tool
   (dial_someone in services/phone_tools.py) is an explicit-review tool, so core/permissions.py asks each time and offers
   only "Allow once" or "Deny". The card shows the number, who it is, the topic and the brief.
@@ -192,9 +192,9 @@ async def voice_problem(account: str, record: dict, bot: dict) -> str:
     from core import speech
     from services import bot_voice
     if not (record.get("conversation_endpoint_id") and record.get("conversation_model")):
-        return "Calls need a conversation model chosen in Settings > Phone."
+        return "Calls need a conversation model chosen in Settings > Connections > Phone lines."
     if not speech.engine_available() or not speech.installed_model():
-        return "Calls need speech recognition set up in Settings > Speech."
+        return "Calls need speech recognition set up in Settings > Models and voice > Speech and voice."
     with accounts.as_account(account):
         try:
             await bot_voice.selection(bot.get("voice_id"))
@@ -238,12 +238,12 @@ async def place(account: str, bot_id: str, to, who, topic, goal, invocation_id: 
     if not record or not record.get("enabled"):
         raise CallRefused("No Phone connection is set up for this account.")
     if not record.get("others_enabled"):
-        raise CallRefused("Calls to other people are off. The person can turn them on in Settings > Phone.")
+        raise CallRefused("Calls to other people are off. The person can turn them on in Settings > Connections > Phone lines.")
     if not connection.calls_ready(record):
-        raise CallRefused("Calls need the public address in Settings > Phone.")
+        raise CallRefused("Calls need the public address in Settings > Connections > Phone lines.")
     caller_name = " ".join(str(record.get("caller_name") or "").split())
     if not caller_name:
-        raise CallRefused("Calls to other people need the person's name in Settings > Phone, so the call can say who it is for.")
+        raise CallRefused("Calls to other people need the person's name in Settings > Connections > Phone lines, so the call can say who it is for.")
     number = check_number(to, record)
     who, topic, goal = _clean(who, "who"), _clean(topic, "topic"), _clean(goal, "goal")
     now = _now()
@@ -252,7 +252,7 @@ async def place(account: str, bot_id: str, to, who, topic, goal, invocation_id: 
     sweep(account)
     data = _load(account)
     if number in data["blocked"]:
-        raise CallRefused("That number is on the do-not-call list in Settings > Phone.")
+        raise CallRefused("That number is on the do-not-call list in Settings > Connections > Phone lines.")
     if any(c["status"] in (DIALING, LIVE) for c in data["calls"]):
         raise CallRefused("Another call is in progress. Wait for it to end.")
     if now - _last_call.get(account, 0) < COOLDOWN_SECONDS:
@@ -825,7 +825,7 @@ async def summarize(account: str, call_id: str, conversation=None, record: Optio
             with contextlib.suppress(Exception):
                 await conversation.close()
     if not notes:
-        notes = "The summary could not be written. The full transcript is in Settings > Phone."
+        notes = "The summary could not be written. The full transcript is in Settings > Connections > Phone lines."
     answers = [f"- {q['text']}: {q['answer'] if q['status'] == 'answered' else 'not answered'}" for q in call.get("questions") or []]
     if answers:
         notes += "\n\nYour answers during the call\n" + "\n".join(answers)

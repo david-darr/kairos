@@ -504,7 +504,7 @@ def dev_profile():
 
 
 def detect_models_dir():
-    for candidate in (os.environ.get("KAIROS_BENCH_MODELS"), r"C:\Users\David\ai-servers\whisper.cpp\models", str(dev_profile() / "speech_models")):
+    for candidate in (os.environ.get("KAIROS_BENCH_MODELS"), str(Path.home() / "ai-servers" / "whisper.cpp" / "models"), str(dev_profile() / "speech_models")):
         if candidate and (Path(candidate) / "ggml-small.en.bin").is_file():
             return candidate
     return None
@@ -526,7 +526,7 @@ def detect_runtime():
         registered = json.loads((dev_profile() / "speech_runtime.json").read_text(encoding="utf-8")).get("folder")
     except (OSError, ValueError, AttributeError):
         pass
-    for candidate in (os.environ.get("KAIROS_BENCH_WHISPER_RUNTIME"), registered, r"C:\Users\David\ai-servers\whisper.cpp\Release"):
+    for candidate in (os.environ.get("KAIROS_BENCH_WHISPER_RUNTIME"), registered, str(Path.home() / "ai-servers" / "whisper.cpp" / "Release")):
         if candidate and (Path(candidate) / "whisper-server.exe").is_file() and (Path(candidate) / "ggml-cuda.dll").is_file():
             return candidate
     return None

@@ -333,7 +333,10 @@ class AccountIsolation(unittest.TestCase):
         paths = kairos.app.openapi()["paths"]
         phones, device_ids = {}, {}
         for name, account in self.accounts.items():
-            started = call(account.client, "POST", "/api/phone/pair/start")[0]
+            reauth = call(account.client, "POST", "/api/auth/reauth", json={"password": {"david": "first-password-1", "bea": "second-password-2"}[name]})[0]
+            self.assertEqual(reauth.status_code, 200, reauth.text)
+            started = call(account.client, "POST", "/api/phone/pair/start",
+                           headers={"X-Kairos-Reauth": reauth.json()["proof"]})[0]
             self.assertEqual(started.status_code, 200, started.text)
             claimed = call(TestClient(kairos.app), "POST", "/api/phone/pair/claim",
                            json={"code": started.json()["code"], "device_name": f"{account.mark} phone"})[0]
@@ -362,7 +365,10 @@ class AccountIsolation(unittest.TestCase):
                 self.assertEqual(call(me.client, method, path)[0].status_code, 403, f"{me.name}'s phone on {method} {path}")
         # Unpaired, the token is nobody.
         for name, account in self.accounts.items():
-            self.assertEqual(call(account.client, "DELETE", f"/api/phone/devices/{device_ids[name]}")[0].status_code, 204)
+            again = call(account.client, "POST", "/api/auth/reauth", json={"password": {"david": "first-password-1", "bea": "second-password-2"}[name]})[0]
+            self.assertEqual(again.status_code, 200, again.text)
+            self.assertEqual(call(account.client, "DELETE", f"/api/phone/devices/{device_ids[name]}",
+                                  headers={"X-Kairos-Reauth": again.json()["proof"]})[0].status_code, 204)
             self.assertEqual(call(phones[name].client, "GET", "/api/notes")[0].status_code, 401)
 
     def test_a_non_admin_makes_and_sees_only_her_own_bots_hooks_triggers_and_connections(self):

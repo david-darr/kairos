@@ -81,6 +81,32 @@ test('speed dial: edit a tile, pictures follow the address, top sites skip pinne
   store.close();
 });
 
+test('pinned folders migrate old bookmarks, persist and delete without removing their sites', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const oldFile = path.join(dir, 'old-pins.db');
+  const old = new DatabaseSync(oldFile);
+  old.exec(`CREATE TABLE pinned (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT, position INTEGER NOT NULL);
+    INSERT INTO pinned VALUES (1, 'https://example.com/', 'Example', 0)`);
+  old.close();
+  let db = openStore(oldFile);
+  assert.equal(db.pinned()[0].folderId, null);
+  const group = db.editFolder(null, 'Work');
+  assert.equal(db.putInFolder(1, group + 1), false);
+  assert.equal(db.putInFolder(1, group), true);
+  assert.equal(db.saveFavicon('https://example.com/a', 'data:image/png;base64,AAAA'), true);
+  assert.equal(db.saveFavicon('https://example.com/b', 'data:image/png;base64,AAAA'), false);
+  db.close();
+  db = openStore(oldFile);
+  assert.equal(db.pinned()[0].folderId, group);
+  assert.equal(db.favicon('https://example.com/elsewhere'), 'data:image/png;base64,AAAA');
+  assert.equal(db.editFolder(group, 'Reading'), group);
+  assert.equal(db.folders()[0].name, 'Reading');
+  assert.equal(db.deleteFolder(group), true);
+  assert.equal(db.pinned()[0].folderId, null);
+  assert.equal(db.pinned()[0].url, 'https://example.com/');
+  db.close();
+});
+
 test('suggestions put pinned sites first, then most visited', () => {
   store.addVisit('https://github.com/pulls', 'Pull requests', 4000);
   store.addVisit('https://github.com/pulls', 'Pull requests', 5000);

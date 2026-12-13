@@ -10,7 +10,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   const click = selector => js(`document.querySelector(${q(selector)}).click()`);
   let botId, sid, otherBot, otherSid, preferences = {};
   try {
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     botId = (await call('/api/agents', 'POST', { name: `Voice ${Date.now()} ${Math.random()}` })).body.id;
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Voice checks' })).body.id;
     assert.ok(botId && sid);
@@ -47,6 +47,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     assert.equal(shape.dot, true, 'and no unread dot yet');
     assert.equal(shape.small, 0, 'every pill control is 44 px');
     const clear = sel => `(()=>{const a=${pill}.getBoundingClientRect(),c=document.querySelector(${q(sel)})?.getBoundingClientRect();return !c||a.bottom<=c.top||a.top>=c.bottom||a.right<=c.left||a.left>=c.right})()`;
+    await delay(450);  // the call pill re-places itself when the page's motion ends
     assert.ok(await js(clear('.bots-shell .bots-composer')), 'the pill never covers the composer');
     await capture?.('call-pill-desktop');
     // Mute from the pill (and its shortcut), with the call screen agreeing.
@@ -102,11 +103,28 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await navigate('botsShell', { agentId: otherBot, sessionId: otherSid });
     await waitFor(`!${pill}.hidden && document.querySelector('.agent-call-open')?.textContent==='Return to call'`);
     // A phone: the pill docks at the bottom, full width, above the composer.
-    await win.setContentSize(390, 844); await delay(250);
+    // The Bots page settles into its phone layout over about 250 ms (2026-11-20); measure once it has.
+    await win.setContentSize(390, 844); await delay(450);
     const phonePill = await js(`(()=>{const r=${pill}.getBoundingClientRect(),c=document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect();return {left:Math.round(r.left),width:Math.round(r.width),bottom:r.bottom,inner:innerHeight,clear:!c||r.bottom<=c.top+1,corner:${pill}.dataset.corner}})()`);
     assert.equal(phonePill.corner, 'bottom', 'on a phone the pill docks at the bottom');
     assert.ok(phonePill.left === 12 && phonePill.width === 390 - 24, `edge to edge inside a 12 px gutter (${JSON.stringify(phonePill)})`);
-    assert.ok(phonePill.clear && phonePill.bottom <= phonePill.inner - 12, 'above the composer and the bottom edge');
+    assert.ok(phonePill.clear && phonePill.bottom <= phonePill.inner - 12, `above the composer and the bottom edge (${JSON.stringify(phonePill)} ${await js("JSON.stringify(document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect())")})`);
+    // A composer that grows or is pushed up with no resize and no animation ending (a second line, a reply bar, its
+    // container changing) moves the pill within two frames, not on the next 1 s tick (2026-12-01: the closing Bots popup
+    // left the page 240 ms after the resize, the composer snapped into view with no event, and the pill sat over it).
+    const pillAfterFrames = change => js(`(async()=>{const c=document.querySelector('.bots-shell .bots-composer'),host=c.parentElement;
+      for(const n of [c,host])n.style.transition='none';${change};
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const p=${pill}.getBoundingClientRect(),b=c.getBoundingClientRect();return {pillTop:p.top,pillBottom:p.bottom,top:b.top,bottom:b.bottom,height:b.height}})()`);
+    // Once the page's own finite motion is over, so no animation or transition ending can be what moves the pill.
+    await waitFor("document.getAnimations().every(a=>a.effect?.getComputedTiming().iterations===Infinity)");
+    const resting = await pillAfterFrames('');
+    const grown = await pillAfterFrames("c.style.paddingTop='120px'");
+    assert.ok(grown.top < resting.top - 100 && Math.abs(grown.pillBottom - (grown.top - 8)) <= 1, `a composer that grows without motion pushes the pill up within two frames (${JSON.stringify({ resting, grown })})`);
+    const pushed = await pillAfterFrames("c.style.paddingTop='';host.style.paddingBottom='90px'");
+    assert.ok(Math.abs(pushed.height - resting.height) < 1 && pushed.top < resting.top - 80 && Math.abs(pushed.pillBottom - (pushed.top - 8)) <= 1, `a composer its container pushes up moves the pill within two frames (${JSON.stringify({ resting, pushed })})`);
+    const back = await pillAfterFrames("host.style.paddingBottom='';c.style.transition='';host.style.transition=''");
+    assert.ok(Math.abs(back.top - resting.top) < 1 && Math.abs(back.pillTop - resting.pillTop) <= 1 && Math.abs(back.pillBottom - (back.top - 8)) <= 1, `and the pill comes back down with it (${JSON.stringify({ resting, back })})`);
     await capture?.('phone-call-pill');
     await win.setContentSize(...originalSize); await delay(150);
     await js("document.querySelector('.call-pill .call-pill-back').click()");
@@ -145,7 +163,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await waitFor(`!!${speakRow}`);
     await js(`${speakRow}.click()`);
     await waitFor(`fetch('/api/agents/${botId}').then(r=>r.json()).then(d=>d.agent.speak_replies===true)`);
-    await win.setContentSize(390, 844);
+    await win.setContentSize(390, 844); await delay(450);  // the Bots page settles into its phone layout after the resize
     assert.deepEqual(await js(`[...document.querySelector(${q(voiceCard)}).querySelectorAll('.bots-switch-row,button:not(.bots-switch),select')].filter(n=>n.getBoundingClientRect().width).filter(n=>n.getBoundingClientRect().height<44).map(n=>n.className+' '+n.textContent.slice(0,30)+' '+n.getBoundingClientRect().height)`), [], 'voice tap targets are 44px on a phone (a switch row is tapped as a whole)');
     await capture?.('phone-bots-voice');
   } finally {

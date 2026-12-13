@@ -135,12 +135,13 @@ class ProfileAndSoulTests(AgentTestCase):
         before = read_json(module.agents_file(), {})
         self.addCleanup(write_json_atomic, module.agents_file(), before)
         stored = dict(before)
+        # Real bot ids (10 hex, bot_memory_store.BOT_ID since e3a1bf0c), so loading them does not log a failed memory migration.
         face = {'form': 'heart', 'color': '#4778FF', 'finish': 'matte', 'face': 'wink', 'accessory': 'bow'}
-        stored['old1'] = {'id': 'old1', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
-        stored['old2'] = {'id': 'old2', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
+        stored['01d0000001'] = {'id': '01d0000001', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
+        stored['01d0000002'] = {'id': '01d0000002', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
         write_json_atomic(module.agents_file(), stored)
         upgraded = module.AgentService()
-        first, second = upgraded.get('old1'), upgraded.get('old2')
+        first, second = upgraded.get('01d0000001'), upgraded.get('01d0000002')
         self.assertEqual(first['avatar']['color'], '#B9D2E3', 'the dot face colour maps to the nearest pastel')
         self.assertEqual(first['avatar_legacy'], face, 'the old face is kept, unused')
         self.assertEqual(first['color'], '#b9d2e3', "the bot's colour follows its face")
@@ -148,7 +149,7 @@ class ProfileAndSoulTests(AgentTestCase):
         self.assertNotIn('avatar_legacy', second)
         self.assertTrue(all(module.is_ajar(agent['avatar']) for agent in read_json(module.agents_file(), {}).values()))
         again = module.AgentService()
-        self.assertEqual(again.get('old1')['avatar'], first['avatar'], 'the migration runs once and is stable')
+        self.assertEqual(again.get('01d0000001')['avatar'], first['avatar'], 'the migration runs once and is stable')
 
     def soul_path(self):
         from services.agent_service import agents_dir
@@ -847,7 +848,8 @@ class RunTests(AgentTestCase):
         prompt = FakeBrain.prompts[0]
         for part in ("You are Scout", "Watches job postings", "Be brief.", "remote roles only", "do Find postings"):
             self.assertIn(part, prompt)
-        self.assertIn("<agent_notes>", prompt, "notes are fenced as data")
+        self.assertIn("your own notebook", prompt, "notes are fenced as data")
+        self.assertNotIn("<agent_notes>", prompt, "the notes are read once, as the notebook, not twice")
 
     def test_a_turned_off_agent_neither_runs_cards_nor_goals(self):
         card = self.card()
@@ -878,8 +880,10 @@ class RunTests(AgentTestCase):
         self.assertEqual(agent_service.inbox(self.agent["id"]), [], "silence: no inbox item")
         self.run_goal(goal)
         self.run_goal(goal)
-        reports = [i["body"] for i in agent_service.inbox(self.agent["id"])]
-        self.assertEqual(len(reports), 2, "a real report, and a reply only quoting the marker")
+        # 2026-11-17: the same routine's second report updates its unopened one instead of adding a row.
+        items = agent_service.inbox(self.agent["id"])
+        self.assertEqual([(i["body"], i["run_count"]) for i in items], [("I found nothing; I would normally say [SILENT] here.", 2)],
+                         "a real report, then a reply only quoting the marker, as one report that ran twice")
         self.assertEqual(len(task_service.list_runs(goal["id"])), 3, "every check is in the history")
         self.assertIn("reply with exactly [SILENT]", FakeBrain.prompts[0])
 
@@ -1303,8 +1307,9 @@ class TopicAndRecallTests(AgentTestCase):
                 self.assertIn("hiring: Hiring process", prompt)
                 self.assertIn("other thread statement", prompt)
             else:
-                self.assertNotIn("hiring: Hiring process", prompt, kind)
                 self.assertNotIn("other thread statement", prompt, kind)
+                # An unattended run reads the topic list as part of its notebook, as a chat does (kind "background").
+                self.assertEqual("hiring: Hiring process" in prompt, kind in ("scheduled", "webhook"), kind)
 
     def test_linked_teammate_can_open_a_named_topic_without_automatic_recall(self):
         from core.swarm.tools import ToolService

@@ -16,7 +16,7 @@ from typing import Optional
 
 from core.atomic_io import read_json, write_json_atomic
 from services import bot_connection_catalog as catalog
-from services.bot_app_adapters import AdapterError, EmailAdapter, GoogleAdapter, McpAdapter
+from services.bot_app_adapters import AdapterError, EmailAdapter, GoogleAdapter, McpAdapter, MicrosoftAdapter
 
 MAX_ALIAS = 64
 ALIAS_FILE = "aliases.json"
@@ -103,13 +103,15 @@ def _agents() -> list[dict]:
     return [a for a in agent_service.list_agents() if not a.get("hidden")]
 
 
-def _users(app_id: str, integration_default: bool, agents: list[dict]) -> list[dict]:
-    """Bots that can reach an app: an explicit scope, or (for an MCP server) the server list they select."""
+def _users(app_id: str, integration_default: bool, agents: list[dict], chosen_only: bool = False) -> list[dict]:
+    """Bots that can reach an app: an explicit scope, or (for an MCP server) the server list they select. A chosen-only
+    server (an added account not yet on everywhere) is not in "every server"."""
     found = []
     for agent in agents:
         scope = (agent.get("connector_scopes") or {}).get(app_id)
         selected = agent.get("integration_ids")
-        uses = scope in ("read", "write") or (integration_default and scope != "off" and (selected is None or app_id in selected))
+        uses = scope in ("read", "write") or (integration_default and scope != "off"
+                                              and ((selected is None and not chosen_only) or (selected is not None and app_id in selected)))
         if uses:
             found.append({"id": agent["id"], "name": agent.get("name") or agent["id"], "scope": scope or "write",
                           "color": agent.get("color")})
@@ -150,9 +152,18 @@ def _catalog_match(item: dict) -> Optional[dict]:
     if not url:
         return None
     try:
-        return next((s for s in integrations.mcp_catalog() if (s.get("url") or "").rstrip("/") == url), None)
+        return next((s for s in integrations.mcp_catalog(include_hidden=True)
+                     if (s.get("url") or "").rstrip("/") == url), None)
     except (OSError, ValueError):
         return None
+
+
+def _catalog_mark(server: dict) -> dict:
+    """What the app list's mark needs for a connector not added yet: the same mark and colour it will have once added
+    (core/connector_accounts.describe: the catalog id), so its Simple Icons logo shows before it is connected."""
+    from core import connector_products
+    return {"product": server["name"], "product_id": server["id"], "mark": server["id"],
+            "color": connector_products.COLORS.get(server["id"], "")}
 
 
 def _mcp_apps(agents: list[dict], mcp: McpAdapter) -> list[dict]:
@@ -165,12 +176,13 @@ def _mcp_apps(agents: list[dict], mcp: McpAdapter) -> list[dict]:
         state, reason = _mcp_state(item)
         accounts = _apply_aliases(item["id"], mcp.accounts(item["id"]))
         tools = (item.get("status") or {}).get("tools")
-        apps.append({"id": item["id"], "kind": "mcp", "label": item["name"], "category": catalog.category_for(
+        connector = item.get("connector") or {}   # one account of a connector (core/connector_accounts.py)
+        apps.append({"id": item["id"], "kind": "mcp", "label": connector.get("display") or item["name"], "category": catalog.category_for(
             (matched or {}).get("id", ""), item["name"]), "description": (matched or {}).get("description") or "An MCP tool server.",
             "state": state, "reason": reason, "enabled": item.get("enabled", True), "auth": item.get("auth"),
             "multi_account": False, "accounts": accounts, "tools": tools, "held_tools": len(item.get("held_tools") or []),
-            "used_by": _users(item["id"], True, agents), "limited_for": _limited(item["id"], agents),
-            "catalog_id": (matched or {}).get("id")})
+            "used_by": _users(item["id"], True, agents, bool(item.get("opt_in"))), "limited_for": _limited(item["id"], agents),
+            "catalog_id": (matched or {}).get("id"), "connector": connector})
     return apps
 
 
@@ -184,7 +196,12 @@ def _native_apps(owner: str, agents: list[dict], google: GoogleAdapter, email: E
                 accounts = google.accounts(owner)
                 app["accounts"] = _apply_aliases("google", accounts)
                 if not google.configured():
-                    app["state"], app["reason"] = "unavailable", "Add your Google OAuth client ID in Settings > Integrations first."
+                    app["state"], app["reason"] = "unavailable", "Add your Google OAuth client ID in Settings > Connectors first."
+            elif spec["id"] == "microsoft":
+                microsoft = MicrosoftAdapter()
+                app["accounts"] = _apply_aliases("microsoft", microsoft.accounts(owner))
+                if not microsoft.configured():
+                    app["state"], app["reason"] = "unavailable", "Add your Microsoft app's Application (client) ID in Settings > Connectors first."
             elif spec["id"] == "email":
                 app["accounts"] = _apply_aliases("email", email.accounts(owner))
         except Exception as error:  # a broken upstream shows as unavailable, never as an empty list that hides it
@@ -221,7 +238,7 @@ def _available_catalog(added_urls: set) -> list[dict]:
         out.append({"id": "catalog:" + server["id"], "kind": "mcp", "label": server["name"], "category": catalog.category_for(server["id"], server["name"]),
                     "description": server.get("description", ""), "state": "available", "reason": "", "auth": server.get("auth"),
                     "multi_account": False, "accounts": [], "used_by": [], "limited_for": [], "tools": None, "catalog_id": server["id"],
-                    "docs": server.get("docs")})
+                    "docs": server.get("docs"), "connector": _catalog_mark(server)})
     return out
 
 
@@ -275,6 +292,8 @@ async def authorize(service: str, owner: str, redirect_base: str, alias: Optiona
             elif not cleaned and len(google.accounts(owner)) >= 1 and account is None:
                 raise ConnectionError_("Give the new Google account an alias so a bot can tell the accounts apart.")
             return google.authorize(owner, redirect_base, cleaned, account)
+        if service == "microsoft":   # Microsoft 365 (2026-12-03): each account is named by its address
+            return MicrosoftAdapter().authorize(owner, redirect_base, cleaned, account)
         from core import integrations
         item_id = service
         if service.startswith("catalog:"):
@@ -296,6 +315,8 @@ def disconnect(service: str, account: str, owner: str, *, google: Optional[Googl
     try:
         if service == "google":
             (google or GoogleAdapter()).disconnect(owner, account)
+        elif service == "microsoft":
+            MicrosoftAdapter().disconnect(owner, account)
         elif service == "email":
             EmailAdapter().disconnect(owner, account)
         else:
@@ -322,7 +343,7 @@ def catalogue_entries(owner: str = "") -> list[dict]:
                   "held": name in held}
                  for name in sorted(raw.get("discovered_tools") or {})]
         state, _ = _mcp_state({**item, "signed_in": item.get("signed_in")})
-        entries.append({"app_id": item["id"], "kind": "mcp", "label": item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
+        entries.append({"app_id": item["id"], "kind": "mcp", "label": (item.get("connector") or {}).get("display") or item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
                         "tools": tools})
     return entries
 

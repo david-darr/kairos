@@ -69,7 +69,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__botsCreatePriorMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       localStorage.removeItem('kairos:bots-last-section');
       window.__botsErrs = []; window.addEventListener('error', e => window.__botsErrs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__botsErrs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason))); window.__nav = []; document.addEventListener('jarvis:navigate', e => { window.__nav.push(e.detail); e.stopImmediatePropagation(); }, true);
@@ -92,8 +92,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("document.querySelector('.bots-create-dialog .modal-header').textContent.includes('New bot')"), true);
     assert.ok(await js("document.querySelector('.bots-create-dialog.simple input[aria-label=Name]').value.length > 0"), 'the name starts as a free suggestion');
     assert.equal(await js("document.activeElement === document.querySelector('.bots-create-dialog.simple input[aria-label=Name]')"), true, 'the name has focus');
-    assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .bots-swatch').length"), 6, 'six Kip colours');
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"), '14px', 'the dialog takes the Bots corner radius');
+    assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .blp-swatch').length"), 6, 'six Kip colours');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"),
+      await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-r-card').trim()"), 'the dialog takes the Bots corner radius (the shared card radius; 2026-12-10 from the corner scale)');
     assert.ok((await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).fontFamily")).includes('Geist'), 'and the Bots font');
     assert.equal(await js("document.querySelector('.bots-create-dialog.simple .bots-btn.primary').disabled"), false, 'a suggested name is enough to create');
     await fill('.bots-create-dialog.simple input[aria-label=Name]', '');
@@ -103,8 +104,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.match(await text('.bots-create-dialog.simple .bots-validity'), /already exists/, 'a taken name (any case) is refused before sending');
     await fill('.bots-create-dialog.simple input[aria-label=Name]', 'Fennel Test');
     await fill('.bots-create-dialog.simple input[aria-label=Job]', 'Keeps the reading list');
-    await click('.bots-create-dialog.simple .bots-swatch[data-color="b5c7a5"]');
-    assert.equal(await js("document.querySelector('.bots-create-dialog.simple .bots-swatch[aria-checked=true]').dataset.color"), 'b5c7a5');
+    await click('.bots-create-dialog.simple .blp-swatch[data-color="b5c7a5"]');
+    assert.equal(await js("document.querySelector('.bots-create-dialog.simple .blp-swatch[aria-checked=true]').dataset.color"), 'b5c7a5');
     await capture('bots-create-simple');
     await click('.bots-create-dialog.simple .bots-btn.primary');
     const made = await waitWrite(start, '/api/agents/configured', 'POST');
@@ -399,7 +400,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     const heroPatch = await waitWrite(start, '/api/agents/a1', 'PATCH');
     assert.deepEqual(JSON.parse(heroPatch.body), { role: 'Watches postings and replies' });
     await click('#bots-u4-host .bots-hero-edit');
-    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .agent-avatar-picker')");
+    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .blp-root')");
     await key('Escape', '#bots-u4-host .bots-popover button');
     await waitFor("!document.querySelector('#bots-u4-host .bots-popover')");
 

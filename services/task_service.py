@@ -198,6 +198,7 @@ class TaskService:
         origin_session_id: Optional[str] = None,
         owner_user: Optional[str] = None,
         routine: Optional[dict] = None,
+        as_person: bool = False,
     ) -> dict:
         if routine is not None:
             # A routine's schedule is already validated and normalized by
@@ -267,7 +268,7 @@ class TaskService:
             # the registered action/prompt-builder instead of the static
             # `prompt` field above, which is just a human-readable label here.
             "builtin_action": builtin_action,
-            # Settings > Channels delivery target (David's ask 2026-08-31) —
+            # Settings > Connections > Channels and connectors delivery target (David's ask 2026-08-31) —
             # None means "Tasks tab only," matching existing behavior exactly.
             "deliver_to_channel": deliver_to_channel,
             # The model endpoint this runs on (core/model_endpoints.py); None
@@ -301,6 +302,11 @@ class TaskService:
             task["origin_session_id"] = origin_session_id
         if owner_user is not None:
             task["owner_user"] = owner_user
+        # Who wrote the work: "person" only from a path the person used themselves (the tasks API, the bot's
+        # Goals and Cards tabs, the routine form). Anything else, and every record made before this field, is not
+        # the person's own words (services/bot_turn_context.py background_done reads it).
+        if as_person:
+            task["authored_by"] = "person"
         if routine is not None:
             task["routine"] = {k: v for k, v in routine.items() if k != "next_run_at"}
         self._tasks[task_id] = task
@@ -322,10 +328,15 @@ class TaskService:
         task["owner_user"] = user
         self._save_tasks()
 
-    def update_task(self, task_id: str, **fields) -> dict:
+    def update_task(self, task_id: str, *, as_person: bool = False, **fields) -> dict:
+        """Change a task's editable fields. A change to the prompt is written by whoever called, so it drops the
+        task's "authored_by" to "bot" unless the caller is a person's own route and passes as_person=True
+        (routes/task_routes.py). That flag is a keyword of its own, never read from **fields, so no tool argument
+        can set it; "authored_by" in fields is not an editable field and is ignored."""
         task = self._tasks.get(task_id)
         if task is None:
             raise KeyError(f"no such task: {task_id}")
+        old_prompt = task.get("prompt")
         if "depends_on" in fields:
             if task["schedule_kind"] != "card":
                 raise ValueError("depends_on is for cards")
@@ -353,9 +364,27 @@ class TaskService:
                 task["next_run_at"] = _next_daily(task["run_time"], candidate.get("time_zone"), candidate.get("weekdays"))
             elif kind == "interval":
                 task["next_run_at"] = _iso_in(task["interval_seconds"])
+        if "allowed_connectors" in fields:
+            # Which Claude connectors an unattended run may load (core/brain.py). Only the person's own edit sets it:
+            # a tool or a model can never widen what its own runs reach (Chris item 41, 2026-12-02).
+            if not as_person:
+                raise ValueError("only the task's owner chooses its connectors")
+            if task.get("agent_id") or task["schedule_kind"] == "card":
+                raise ValueError("connectors are chosen per bot in its Access, not per task")
+            names = fields["allowed_connectors"] or []
+            if not isinstance(names, list) or len(names) > 20 or not all(
+                    isinstance(n, str) and 0 < len(n.strip()) <= 80 for n in names):
+                raise ValueError("allowed_connectors is a list of up to 20 connector names")
+            cleaned = list(dict.fromkeys(n.strip() for n in names))
+            if cleaned:
+                task["allowed_connectors"] = cleaned
+            else:
+                task.pop("allowed_connectors", None)
         for key in ("name", "prompt", "enabled", "deliver_to_channel", "endpoint_id", "depends_on", "report_when"):
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]
+        if "prompt" in fields and fields["prompt"] != old_prompt:
+            task["authored_by"] = "person" if as_person else "bot"
         if schedule_changed:
             for key in ("time_zone", "weekdays"):
                 if key in fields:
@@ -467,6 +496,10 @@ class TaskService:
             return None
         card["status"] = "running"
         card["attempts"] += 1
+        if card.pop("revision_pending", None):
+            # Marks this one run's record as a revision: it takes no daily run slot (agent_service._runs_today).
+            # A retry, Blocked -> Ready or a re-run after an answer is an ordinary run again.
+            card["run_extra"] = {**(card.get("run_extra") or {}), "revision": card.get("revision") or 1}
         card["claimed_until"] = now + CARD_LEASE_SECONDS
         card["run_started_at"] = now
         if source is not None:
@@ -479,13 +512,16 @@ class TaskService:
     def next_card(self, card_id: Optional[str] = None, eligible=None) -> Optional[dict]:
         """Find work without claiming it: admission must hold a slot before
         a card spends an attempt (Agents 2.0, 2026-10-13)."""
+        ready = self.ready_cards(card_id=card_id, eligible=eligible)
+        return ready[0] if ready else None
+
+    def ready_cards(self, card_id: Optional[str] = None, eligible=None) -> list[dict]:
+        """Every card that could start now, oldest first."""
         allowed = ("ready", "backlog") if card_id else ("ready",)
         ready = [c for c in self._tasks.values()
                  if c["schedule_kind"] == "card" and c["status"] in allowed and not self.waiting_on(c)
                  and (card_id is None or c["id"] == card_id) and (eligible is None or eligible(c))]
-        if not ready:
-            return None
-        return min(ready, key=lambda c: c["created_at"])
+        return sorted(ready, key=lambda c: c["created_at"])
 
     def finish_card(self, card_id: str, output: str) -> dict:
         card = self._tasks[card_id]
@@ -528,21 +564,34 @@ class TaskService:
         return [self.fail_card(c["id"], "The run did not finish (Kairos may have closed while it ran).", lost=True)
                 for c in stale]
 
+    def card_has_dependency_result(self, card: dict) -> bool:
+        """Whether card_prompt puts another card's result into this card's prompt."""
+        return any(self._latest(self._tasks.get(dep) or {}, "result") for dep in card.get("depends_on") or [])
+
     def card_prompt(self, card: dict) -> str:
         """What the model is asked: the card itself, the results of the
         cards it waited on, and, on a re-run, its last result with the
         feedback on it."""
         parts = [card["prompt"]]
+        if card.get("done_when") and (card.get("requester") or {}).get("kind") == "bot":
+            # The delegating bot's words: fenced like the brief, and never the person's instruction.
+            from core.untrusted import wrap_untrusted
+            parts.append("Before you report this done, check your result against \"Done when\" and say plainly which "
+                         "parts are met and which are not.\nDone when:\n"
+                         + wrap_untrusted("done criteria from the delegating bot", card["done_when"]))
         if card.get("context"):
             parts.append(card["context"])
         for dep in card.get("depends_on") or []:
             result = self._latest(self._tasks.get(dep) or {}, "result")
             if result:
                 parts.append(f"[Result of the card this one depends on, \"{self._tasks[dep]['name']}\":]\n{result['text']}")
-        feedback = self._latest(card, "feedback")
-        previous = self._latest(card, "result")
-        if feedback and previous and previous["at"] < feedback["at"]:
-            parts.append(f"[Your previous result:]\n{previous['text']}\n\n[Feedback on it, to address now:]\n{feedback['text']}")
+        # Comments are appended in order, even when the wall clock ties or moves backwards.
+        comments = reversed(card.get("comments") or [])
+        latest = next((c for c in comments if c["kind"] in ("feedback", "result")), None)
+        if latest and latest["kind"] == "feedback":
+            previous = next((c for c in comments if c["kind"] == "result"), None)
+            if previous:
+                parts.append(f"[Your previous result:]\n{previous['text']}\n\n[Feedback on it, to address now:]\n{latest['text']}")
         # Without this, a model with tools filed the work elsewhere (a note)
         # and returned "the note has been created" as the card's result
         # (seen live on qwen2.5-coder, 2026-09-23).
@@ -969,7 +1018,7 @@ class TaskService:
 # survive the record's finish (services/bot_routines.py, core/bot_routine_runner.py).
 _ROUTINE_RUN_KEYS = ("trigger_type", "event_ref", "retry_cause", "retry_count", "execution_thread_id", "destination",
                      "attention", "seen", "report_state", "wait_seconds", "model_ran", "waiting", "routine_id",
-                     "check_note", "deferred_seconds", "summary")
+                     "check_note", "deferred_seconds", "summary", "steps")
 AUTOMATION_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "missed")
 
 

@@ -7,18 +7,18 @@
 .chat-activity[data-state='sending'] .chat-activity-marker,
 .chat-activity[data-state='waiting'] .chat-activity-marker,
 .chat-activity[data-state='responding'] .chat-activity-marker { border: 1.5px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: activity-spin 1.3s linear infinite; }
-.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete 280ms ease-out; }
+.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete var(--rd-dur-push) var(--rd-ease); }
 .chat-activity[data-state='failed'] .chat-activity-marker,
 .chat-activity[data-state='disconnected'] .chat-activity-marker { color: var(--danger); }
 .chat-activity-detail { color: var(--text-dim); }
 .chat-activity-detail::before { content: '\00b7'; margin-right: 9px; }
-.chat-activity-chevron { margin-left: 8px; transition: transform 180ms ease; }
+.chat-activity-chevron { margin-left: 8px; transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .chat-activity[open] .chat-activity-chevron { transform: rotate(180deg); }
 .chat-activity-steps { list-style: none; padding: 10px 0 0 0; margin: 0; }
 /* Closed details skip rendering their contents. Starting an entrance there
    leaves Chromium's animation completion pending until the details opens. */
-.chat-activity[open] .chat-activity-steps { animation: activity-reveal 220ms ease-out; }
-.chat-activity-steps li { display: flex; align-items: center; position: relative; gap: 10px; min-height: 29px; opacity: .55; transition: opacity 250ms, color 250ms; }
+.chat-activity[open] .chat-activity-steps { animation: activity-reveal var(--rd-dur-fade) var(--rd-ease); }
+.chat-activity-steps li { display: flex; align-items: center; position: relative; gap: 10px; min-height: 29px; opacity: .55; transition: opacity var(--rd-dur-tab) var(--rd-ease), color var(--rd-dur-tab) var(--rd-ease); }
 .chat-activity-steps li:not(:last-child)::after { content: ''; position: absolute; top: 22px; bottom: -7px; left: 7px; width: 1px; background: var(--border-strong); }
 .chat-step-marker { display: grid; place-items: center; width: 15px; height: 15px; font-size: 10px; border-radius: 50%; border: 1px solid var(--border-strong); }
 .chat-activity-steps li[data-state='done'] { opacity: 1; color: var(--text-dim); }
@@ -50,6 +50,14 @@
 .chat-code-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--text-faint); font: 11px/1.5 var(--font-mono, monospace); }
 .chat-code-header button { background: none; color: var(--text-dim); padding: 3px 5px; border: 0; cursor: pointer; font: inherit; }
 .chat-code-header button:hover { color: var(--text); }
+/* Mermaid diagrams in replies (chatMermaid.js): the diagram replaces the code until Code is chosen. */
+.chat-mermaid .chat-mermaid-toggle { margin-left: auto; }
+.chat-mermaid.is-diagram pre { display: none; }
+.chat-mermaid:not(.is-diagram) .chat-mermaid-view:not(:has(.chat-mermaid-note)) { display: none; }
+.chat-mermaid-view { padding: 16px; overflow-x: auto; text-align: center; }
+.chat-mermaid-image { display: inline-block; max-width: 100%; height: auto; }
+.chat-mermaid-note { color: var(--text-faint); font-size: 12px; text-align: left; padding: 0; }
+.chat-mermaid:not(.is-diagram) .chat-mermaid-view:has(.chat-mermaid-note) { padding: 0 16px 12px; }
 .chat-prose pre { margin: 0; padding: 16px; overflow-x: auto; white-space: pre; line-height: 1.65; }
 .chat-prose pre code { background: none; }
 .chat-table-wrap { max-width: 100%; overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; }
@@ -92,20 +100,12 @@
   padding: 6px 9px; border: 1px solid var(--border-strong); border-radius: 7px;
   background: var(--bg-panel-solid); box-shadow: var(--shadow-elevated); color: var(--text); font-size: 11px; }
 .chat-timeline-point:hover .chat-timeline-preview, .chat-timeline-point:focus-visible .chat-timeline-preview { display: block; }
-.chat-summary-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center;
-  padding: 20px; background: rgba(var(--shade-rgb), .6); }
-.chat-summary-dialog { display: flex; flex-direction: column; width: min(580px, 100%); max-height: min(690px, 86vh);
-  padding: 22px; border: 1px solid var(--border-strong); border-radius: 16px;
-  background: var(--bg-panel-solid); box-shadow: var(--shadow-elevated); color: var(--text); }
-.chat-summary-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.chat-summary-eyebrow { color: var(--accent); font-size: 10px; font-weight: 650; letter-spacing: .11em; }
-.chat-summary-header h2 { margin: 5px 0 0; font-size: 20px; font-weight: 600; }
 .chat-summary-meta { margin: 15px 0; color: var(--text-faint); font-size: 12px; line-height: 1.5; }
 .chat-summary-body { min-height: 100px; overflow: auto; white-space: pre-wrap; font-size: 13px; line-height: 1.7; }
-.chat-summary-footer { display: flex; justify-content: flex-end; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
-#chat-main:has(.chat-find:not([hidden])) .chat-summary-trigger { display: none; }
+/* Classes set by the script, not :has() (2026-12-11): a :has() whose argument holds :not() is checked again on every change
+   inside its element, and each check made the browser work out the whole chat again while it was being built. */
+#chat-main.is-finding .chat-summary-trigger { display: none; }
 @media (max-width: 1100px) { .chat-timeline { display: none; } }
-@media (max-width: 680px) { .chat-summary-dialog { padding: 18px; max-height: 85vh; } }
 .chat-input-right { min-width: 0; gap: 4px; }
 /* Mode: a pill matching the model control. */
 .chat-permission-control { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; height: 32px; padding: 0 4px 0 12px;
@@ -124,8 +124,9 @@
 
 .chat-composer-dock .attach-strip { width: 100%; max-width: none; padding: 0 0 10px; }
 .chat-composer-dock .attach-strip:empty { display: none; }
-.chat-input-top:has(.chat-reference-chips) { flex-wrap: wrap; }
-.chat-input-top:has(.chat-reference-chips) #chat-input { flex-basis: 100%; }
+/* .has-references: chatReferences.js mountChatReferences, which puts the chips row in (was :has(), 2026-12-11). */
+.chat-input-top.has-references { flex-wrap: wrap; }
+.chat-input-top.has-references #chat-input { flex-basis: 100%; }
 .chat-reference-picker {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 14px); z-index: 60;
   max-height: min(350px, 42vh); overflow-y: auto;
@@ -247,38 +248,19 @@
 .model-custom-details { border-top: 1px solid var(--border); }
 .model-custom-details summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; list-style: none; }
 .model-custom-details summary::-webkit-details-marker { display: none; }
-.model-custom-details summary::before { content: "\203A"; width: 10px; font-size: 15px; line-height: 1; transition: transform .15s ease; }
+.model-custom-details summary::before { content: "\203A"; width: 10px; font-size: 15px; line-height: 1; transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .model-custom-details[open] summary::before { transform: rotate(90deg); }
 .model-custom-details summary:hover { color: var(--text); }
 
-/* -- context meter ------------------------------------------------------ */
-/* Deliberately quiet: this reports state, it is not a control. It stays
-   hidden entirely until a turn reports a real measurement. */
-/* Context: a small ring, the share of the window this chat now fills. */
-.context-pill { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 999px; font-size: 11px; color: var(--text-faint); cursor: default; }
-.context-pill[hidden] { display: none; }
 #overflow-menu .overflow-menu-item[hidden] { display: none; }
-.context-ring { width: 16px; height: 16px; flex-shrink: 0; }
-.context-ring-track { fill: none; stroke: var(--border-strong); stroke-width: 2.2; }
-.context-ring-fill { fill: none; stroke: var(--text-dim); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dasharray 240ms ease-out; }
-.context-text { font-variant-numeric: tabular-nums; }
-.context-pill[data-level='warn'] .context-ring-fill { stroke: var(--warn); }
-.context-pill[data-level='warn'] .context-text { color: var(--warn); }
-.context-pill[data-level='high'] .context-ring-fill { stroke: var(--danger); }
-.context-pill[data-level='high'] .context-text { color: var(--danger); }
-@media (prefers-reduced-motion: reduce) { .context-ring-fill { transition: none; } }
-/* Chat details: the context pill's popover (Session Usage and Model Tracking), after Hermes mobile's
+/* Chat details: the Model usage popover's details view (Session Usage and Model Tracking), after Hermes mobile's
    Session Details in Kairos's own tokens. Context, Model and Usage cards; a full sheet on a phone.
    Figures are read-only; n/a is dimmed, never shown as zero. */
-.usage-meter-popover { width: 340px; padding: 0; z-index: 70; overflow-y: auto; color: var(--rd-ink, var(--text));
-  background: var(--rd-surface-solid, var(--bg)); border: 1px solid var(--rd-line-strong, var(--border-strong));
-  box-shadow: var(--rd-shadow, var(--shadow-elevated)); border-radius: var(--rd-radius-card, 12px); }
+.usage-meter-popover { width: 340px; z-index: 70; overflow-y: auto; }
+.usage-meter-popover.rd-menu { padding: 0; }
 .usage-meter-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 14px; background: inherit; border-bottom: 1px solid var(--rd-line, var(--border)); }
+  padding: 10px 14px; background: var(--rd-surface-solid, var(--bg-panel-solid)); border-bottom: 1px solid var(--rd-line, var(--border)); }
 .usage-meter-header h2 { margin: 0; font: 600 14px/1.2 var(--rd-font-title, inherit); }
-.usage-meter-close { min-height: 28px; padding: 2px 10px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--rd-radius-pill, 999px);
-  background: transparent; color: var(--rd-ink-dim, var(--text-dim)); font: inherit; font-size: 12px; cursor: pointer; }
-.usage-meter-close:hover { color: var(--rd-ink, var(--text)); border-color: var(--rd-line-strong, var(--border-strong)); }
 .usage-meter-body { display: grid; gap: 12px; padding: 12px 14px 14px; }
 .usage-card { display: grid; gap: 6px; }
 .usage-card-title { margin: 0; font-size: var(--rd-label-size, 11px); letter-spacing: var(--rd-label-tracking, .06em); font-weight: 600;
@@ -324,14 +306,14 @@
   width: 100%; max-width: none; max-height: 88dvh; transform: none;
   border-radius: var(--rd-radius-card, 16px) var(--rd-radius-card, 16px) 0 0; padding-bottom: env(safe-area-inset-bottom, 0); }
 .usage-meter-popover.is-sheet .usage-meter-row, .usage-meter-popover.is-sheet .usage-context-part { font-size: 14px; padding: 8px 0; }
-.artifact-card { display: flex; align-items: center; gap: 14px; width: min(100%, 430px); margin: 12px 0; padding: 16px; text-align: left; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--bg-panel); cursor: pointer; transition: border-color 180ms, background 180ms; font: inherit; }
+.artifact-card { display: flex; align-items: center; gap: 14px; width: min(100%, 430px); margin: 12px 0; padding: 16px; text-align: left; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--bg-panel); cursor: pointer; transition: border-color var(--rd-dur-menu) var(--rd-ease), background var(--rd-dur-menu) var(--rd-ease); font: inherit; }
 .artifact-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
 .artifact-icon { display: grid; place-items: center; flex: 0 0 44px; height: 48px; border: 1px solid var(--border-strong); border-radius: 7px; font: 10px monospace; color: var(--text-dim); }
 .artifact-info { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .artifact-info strong { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-info > span { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-arrow { margin-left: auto; color: var(--text-faint); }
-.artifact-panel { flex: 0 0 clamp(330px, 38vw, 660px); min-width: 0; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); animation: artifact-enter 220ms var(--ease-out, ease-out); }
+.artifact-panel { flex: 0 0 clamp(330px, 38vw, 660px); min-width: 0; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); animation: artifact-enter var(--rd-dur-fade) var(--rd-ease); }
 .artifact-viewer, .chat-files-panel { animation: none; } /* The shared pane mount animates retained documents too. */
 .chat-pane-resizer { display: none; }
 .chat-pane-toolbar, .chat-new-window, .chat-window-menu-item { display: none; }
@@ -346,7 +328,7 @@
   .chat-layout.has-pane #chat-main {
     flex: 0 0 auto; width: clamp(380px, var(--chat-pane-width), 70%); /* matches MAX_SHARE in chatPaneLayout.js */
     --chat-column: min(860px, 100%);
-    transition: width 180ms var(--ease-out, ease-out);
+    transition: width var(--rd-dur-menu) var(--rd-ease);
   }
   .chat-layout.has-pane > .artifact-panel { flex: 1 1 0; }
   .chat-layout.has-pane > .chat-pane-resizer {
@@ -366,26 +348,12 @@
   .chat-layout.has-pane.pane-maximized > .side-chat,
   .chat-layout.pane-maximized > .chat-pane-resizer { display: none; }
 }
-.artifact-pane-top { flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.artifact-tabs { display: flex; overflow-x: auto; min-width: 0; }
-.artifact-tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 120px; border-right: 1px solid var(--border); }
-.artifact-tab.active { background: var(--surface-2); box-shadow: inset 0 -2px var(--accent); }
-.artifact-tab-label, .artifact-tab-close {
-  font: inherit; font-size: 12px; color: var(--text-dim); background: transparent;
-  border: 0; cursor: pointer; min-height: 38px;
-}
-.artifact-tab-label { flex: 1; min-width: 0; padding: 10px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.artifact-tab-close { flex: 0 0 34px; padding: 6px; }
-.artifact-tab.active .artifact-tab-label { color: var(--accent); }
-.artifact-tab-label:hover, .artifact-tab-close:hover { background: var(--surface-2); color: var(--text); }
-.artifact-tab-label:focus-visible, .artifact-tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .artifact-tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .artifact-tab-panel[hidden] { display: none; }
 .artifact-origin { display: block; padding: 2px 0; font-size: 11px; color: var(--text-dim); text-align: left; }
 .artifact-origin[hidden], .artifact-foreign-bar [hidden] { display: none; }
-.artifact-tab-add { flex: 0 0 auto; min-width: 36px; }
 .artifact-open-menu { width: min(360px, calc(100vw - 24px)) !important; }
-.artifact-open-menu .documents-menu-search { width: 100%; position: sticky; top: 0; background: var(--bg-panel-solid); }
+.artifact-open-menu .documents-menu-search { position: sticky; top: 0; z-index: 1; }
 .artifact-empty > p { padding: 16px; }
 .artifact-foreign-bar { flex: 0 0 auto; max-height: 40%; overflow: auto; padding: 12px 16px; border-top: 1px solid var(--border-strong); background: var(--bg-panel-solid); font-size: 12px; }
 .artifact-foreign-bar[hidden] { display: none; }
@@ -398,21 +366,19 @@
 .chat-files-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .chat-documents-toggle { flex-shrink: 0; font-size: 11px; }
 @media (max-width: 680px) {
-  .artifact-tab-add, .artifact-origin, .artifact-foreign-bar button { min-width: 44px; min-height: 44px; }
+  .artifact-origin, .artifact-foreign-bar button { min-width: 44px; min-height: 44px; }
   .artifact-foreign-bar { padding: 8px; }
 }
-.artifact-header-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-/* Matched on both classes deliberately: interface.css loads after this file
-   and carries a base `.btn { display: inline-flex }`, which beats a
-   single-class rule here on source order alone and brought this button back
-   at 900px (caught by scripts/artifact-pane-checks.cjs). */
-@media (max-width: 1100px) { .artifact-maximize.btn { display: none; } }
+/* Maximize makes no sense below the split's width, where the pane is an overlay already (the control is .rd-icon-btn: redesign-parts.css). */
 @media (max-width: 680px) {
-  .artifact-tab-label, .artifact-tab-close { min-height: 44px; }
-  .artifact-tab-close { flex-basis: 44px; }
   .artifact-panel .btn, .artifact-panel .office-tab { min-height: 44px; min-width: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .chat-layout.has-pane #chat-main { transition: none !important; } }
+/* Reduced motion: the chat column and what follows its width never transition, with a pane or without one. style.css's reduced-motion
+   rule gives every property a .01ms transition; when the last pane closed (has-pane gone, so the rule here used to stop applying),
+   #chat-main's flex-grow ran 0 -> 1 from 0 while its basis jumped to 0%, and for that first frame the column was 0px wide and the
+   composer crushed to 26px (2026-12-01, the "no sideways scroll" failure in ui-smoke part 2). The dock and the messages follow the
+   column's width, so they snap with it rather than showing a frame at the old width. */
+@media (prefers-reduced-motion: reduce) { .chat-layout #chat-main, .chat-layout .chat-composer-dock, .chat-layout #chat-messages > .msg { transition: none !important; } }
 .artifact-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border); }
 .artifact-header > div { min-width: 0; }
 .artifact-header h2 { font-size: 14px; font-weight: 550; overflow-wrap: anywhere; margin: 0 0 5px; }
@@ -433,7 +399,6 @@
 .chat-files-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px 24px; }
 .chat-files-heading { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
 .chat-file-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; margin-bottom: 5px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.chat-file-row:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
 .chat-file-row:disabled { opacity: .55; cursor: default; }
 .chat-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 /* -- Office previews (David's ask 2026-09-15) ---------------------------- */
@@ -481,7 +446,6 @@
   animation: none;
 }
 .browser-toolbar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-.browser-toolbar .btn { padding: 5px 9px; font-size: 12px; flex-shrink: 0; }
 .browser-address-form { flex: 1; min-width: 0; display: flex; }
 .browser-address {
   width: 100%; min-width: 0; font-size: 12px; padding: 6px 10px;
@@ -515,8 +479,9 @@
 .computer-recording-indicator::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px;
   border-radius: 50%; background: var(--danger); }
 .computer-panel.is-recording .computer-stage { border-color: var(--danger); }
-.recording-review { width: 720px; max-height: 90dvh; gap: 12px; background: var(--bg-panel-solid); }
-.recording-review h4, .recording-review p { margin: 0; }
+.recording-review { width: 720px; max-width: calc(100vw - 24px); }
+.recording-review p { margin: 0; }
+.recording-review-wrap { display: flex; flex-direction: column; gap: 12px; }
 .recording-review-body { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
 .recording-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .recording-field input, .recording-field textarea { width: 100%; box-sizing: border-box; }
@@ -527,7 +492,6 @@
 .recording-step-row .btn { flex-shrink: 0; }
 .recording-check { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 5px; }
 .recording-scan pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-@media (max-width: 680px) { .recording-review { padding: 16px; max-width: calc(100vw - 24px); } }
 .agent-computer-section { margin-bottom: 12px; }
 .agent-computer-section > .title { margin-bottom: 10px; }
 .chat-computer-toggle svg { width: 16px; height: 16px; }
@@ -546,9 +510,8 @@
 @media (max-width: 680px) { .artifact-panel { width: 100%; inset: 0; } .chat-prose { font-size: 14px; } .chat-input-bar .model-picker-btn { max-width: 105px; font-size: 10px; padding-inline: 4px; } .chat-input-right { gap: 4px; } .artifact-header { padding: 16px; } .msg-actions { opacity: 1; } }
 /* Files and Computer share an opaque phone drawer and the chat header's menu clearance. */
 @media (max-width: 768px) {
-  .artifact-panel { position: fixed; inset: var(--titlebar-h) 0 0; width: 100%; background: var(--bg-panel-solid); }
+  .artifact-panel { position: fixed; inset: var(--window-controls-h) 0 0; width: 100%; background: var(--bg-panel-solid); }
   .artifact-panel > .artifact-header { min-height: 62px; padding: 12px 16px 12px 62px; }
-  .artifact-viewer > .artifact-pane-top { padding: 9px 0 9px 62px; }
   .artifact-tab-panel > .artifact-header { padding: 12px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .artifact-panel { animation: none; } .artifact-card { transition: none; } }
@@ -559,8 +522,17 @@
    dots grow from nothing until they merge, while a solid edge sweeps down
    from the top, like a print developing (chatContent.js formBlocks). A mask
    reads only alpha, so its colour is just currentColor. */
-.msg-enter { animation: msg-enter 260ms cubic-bezier(.22, 1, .36, 1) both; }
-@keyframes msg-enter { from { opacity: 0; transform: translateY(8px); } }
+/* 2026-11-17: a live message grows in from 0.85 at its own corner (yours bottom-right, the
+   reply's bottom-left) on the bouncy spring, as the iPhone's bubbles do; it used to rise 8px.
+   History still appears at once (views/chat.js entering() is only called for live turns). */
+.msg-enter { animation: msg-enter var(--rd-dur-spring-bouncy, 260ms) var(--rd-spring-bouncy, cubic-bezier(.22, 1, .36, 1)) both; transform-origin: 50% 100%; }
+.msg.user.msg-enter { transform-origin: 100% 100%; }
+.msg.assistant.msg-enter { transform-origin: 0 100%; }
+@keyframes msg-enter { from { opacity: 0; transform: scale(.85); } }
+/* The terminal style is plain full-width lines, so it keeps the small rise. */
+:root[data-chat-style='terminal'] .msg-enter { animation: msg-rise var(--rd-dur-tab) var(--rd-ease) both; transform-origin: 50% 50%; }
+@keyframes msg-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes msg-fade { from { opacity: 0; } }
 @property --form-dot { syntax: '<length>'; inherits: false; initial-value: 3px; }
 @property --form-edge { syntax: '<percentage>'; inherits: false; initial-value: 130%; }
 .is-forming {
@@ -578,7 +550,11 @@
   65% { --form-dot: 1.5px; --form-edge: 45%; transform: none; }
   100% { --form-dot: 3px; --form-edge: 130%; transform: none; }
 }
-@media (prefers-reduced-motion: reduce) { .msg-enter, .is-forming { animation: none; -webkit-mask-image: none; mask-image: none; } }
+/* Reduced motion: a live message only fades; the halftone forming is skipped. */
+@media (prefers-reduced-motion: reduce) {
+  .msg-enter, :root[data-chat-style='terminal'] .msg-enter { animation: msg-fade var(--rd-dur-fade, 200ms) var(--rd-ease) both; }
+  .is-forming { animation: none; -webkit-mask-image: none; mask-image: none; }
+}
 
 /* -- stopped turn (David's ask 2026-09-15, voice work's foundation) ------ */
 /* Deliberately not styled like a failure: stopping is a normal outcome, and
@@ -593,10 +569,11 @@
 /* The ring tracks real mic level, so a muted or dead device is visibly
    different from one that is actually hearing you. */
 .chat-mic-btn.recording::after {
-  content: ''; position: absolute; inset: -2px; border-radius: 8px;
+  content: ''; position: absolute; inset: -2px; border-radius: inherit;
   border: 1.5px solid var(--danger);
   opacity: calc(.35 + var(--mic-level, 0) * .65);
   transform: scale(calc(1 + var(--mic-level, 0) * .12));
+  /* 2026-11-23 motion exception: the ring tracks the live mic level, so it keeps its own 90ms linear. */
   transition: opacity 90ms linear, transform 90ms linear;
   pointer-events: none;
 }
@@ -697,6 +674,7 @@
 .side-chat-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .side-chat-actions .btn { font-size: 11.5px; padding: 4px 9px; }
 .side-chat-close { font-size: 18px; line-height: 1; }
+.side-messages-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .side-messages { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 16px; display: flex; flex-direction: column; gap: 18px; }
 .side-messages > .msg { width: 100%; font-size: 14px; }
 .side-chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 10px; border-radius: 14px; flex-shrink: 0; }
@@ -721,13 +699,14 @@
 .session-attachment { border: 1px solid var(--border); padding: 5px 8px; font-size: 11px; max-width: 100%; }
 .session-attachment span { overflow-wrap: anywhere; }
 .session-attachment img { width: 54px; height: 54px; object-fit: contain; }
+.session-attachment video, .session-attachment audio { max-width: min(100%, 320px); }
 .session-attachment-history { margin-top: 8px; }
 .side-chat-send[data-mode='stop'] { color: var(--danger); }
 .side-chat-drop-hint {
   position: absolute; top: 12px; right: 12px; bottom: 12px; width: calc(50% - 18px); z-index: 5; pointer-events: none;
   display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px;
   background: rgba(var(--accent-rgb), .08); color: var(--accent); font-size: 13px;
-  opacity: 0; transition: opacity .12s;
+  opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease);
 }
 .side-chat-drop-hint.active { opacity: 1; }
 @media (max-width: 999px) { .chat-layout.has-side-chat .side-chat { display: none; } }
@@ -827,8 +806,7 @@
 .artifact-skeleton span:nth-child(2n) { width: 62%; }
 @keyframes artifact-shimmer { to { background-position: -250% 0; } }
 @media (prefers-reduced-motion: reduce) { .artifact-skeleton span { animation: none; } }
-.artifact-version-picker { max-width: 64px; flex-shrink: 0; padding: 3px; font-size: 11px; }
-.artifact-toolbar [hidden], .artifact-version-picker[hidden] { display: none; }
+.artifact-toolbar [hidden] { display: none; }
 .office-grid-wrap { max-height: 65vh; overflow: auto; }
 .office-grid thead th { z-index: 2; }
 .office-grid tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-panel-solid); }
@@ -869,6 +847,8 @@
 .artifact-lines { white-space: pre; overflow: auto; font-size: 12px; }
 .artifact-line { display: flex; min-height: 1.7em; }
 .artifact-line code { display: block; white-space: pre; }
+/* A long source skips layout and paint for the lines off screen; every line is 1.7em tall (no wrapping), so the scroll length is the same. */
+.artifact-lines.is-long .artifact-line { content-visibility: auto; contain-intrinsic-size: auto 1.7em; }
 .artifact-line-number { display: inline-block; flex: 0 0 4.5em; padding-right: 1em; text-align: right; color: var(--text-faint); user-select: none; border-right: 1px solid var(--border); margin-right: 1em; }
 .artifact-html-viewport { height: 100%; width: 100%; overflow: auto; background: var(--surface-2); }
 .artifact-html-stage { position: relative; margin: auto; overflow: hidden; }
@@ -879,7 +859,6 @@
   .artifact-thumbnail-rail { flex-direction: row; max-height: 140px; }
   .artifact-thumbnail { width: 100px; }
 }
-@media (max-width: 680px) { .artifact-version-picker { min-height: 44px; } }
 /* Hidden images keep their loading bars visible until decoding completes. */
 .artifact-image-viewport img[hidden] { display: none; }
 .office-grid tbody th { top: auto; }
@@ -888,7 +867,7 @@
    320px without shrinking the model label or the touch targets. */
 @media (max-width: 768px) {
   .input-icon-btn, .sidebar-settings-btn, .sidebar-user-card,
-  .chat-summary-trigger, .artifact-header-controls .btn, .side-chat-send {
+  .chat-summary-trigger, .side-chat-send {
     min-width: 44px; min-height: 44px;
   }
   #chat-send, .forge-composer-send { width: 44px; height: 44px; }
@@ -986,3 +965,84 @@
 .bot-made-actions[hidden] { display: none; }
 .bot-made-card[data-state="removed"] { opacity: .7; }
 .bot-made-card[data-state="removed"] .bot-made-face { filter: grayscale(1); }
+
+/* -- usage ring under the prompt (chat workspace unit U1, 2026-12-03; static/js/chatUsageRing.js) --------------------
+   The two-ring model meter (outer weekly, inner 5-hour, as Home's Model usage card) and its popover. The prompt bar is
+   untouched: the button sits in the foot line under the prompt, or in the phone header. */
+.usage-ring-root { position: relative; display: inline-flex; flex: none; min-width: 0; margin-inline-start: auto; }
+.usage-ring-root:not(:has(.usage-ring:not([hidden]), .usage-ring-ctx-chip:not([hidden]))) { display: none; }
+/* From 70% a chat says it is getting full beside the ring (R2): amber, red from 90%. It opens the Session rail's Context. */
+.usage-ring-ctx-chip { align-self: center; display: inline-flex; align-items: center; gap: 4px; height: 26px; margin-inline-end: 6px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 999px; background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); font: 500 12px var(--rd-font-ui, inherit); white-space: nowrap; cursor: pointer; }
+.usage-ring-ctx-chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-ring-ctx-chip[data-level='high'] { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.usage-ring-ctx-chip[hidden] { display: none; }
+.usage-ring-ctx-chip:hover { background: color-mix(in srgb, var(--warn) 20%, transparent); }
+.usage-ring-ctx-chip:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+/* The ring is 26 px: in a 32 px pill it sits 3 px from the top, the bottom and the left edge alike (border included). */
+.usage-ring { display: inline-flex; align-items: center; gap: 7px; box-sizing: border-box; height: 32px; padding: 0 12px 0 2px; border: 1px solid transparent; border-radius: 999px; background: transparent;
+  color: var(--rd-ink-dim, var(--text-dim)); font: 11.5px var(--rd-font-ui, inherit); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.usage-ring[hidden] { display: none; }
+.usage-ring:hover, .usage-ring[aria-expanded="true"] { border-color: var(--rd-line, var(--border)); background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); color: var(--rd-ink, var(--text)); }
+.usage-ring:focus-visible, .usage-ring-details:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.usage-ring-glyph, .usage-ring-rowglyph { display: grid; place-items: center; flex: none; }
+.usage-ring-svg { display: block; }
+.usage-ring-svg circle { fill: none; }
+.usage-ring-track { stroke: var(--rd-line, var(--border)); }
+.usage-ring-week { stroke: var(--rd-gold, var(--accent)); stroke-linecap: round; }
+.usage-ring-hour { stroke: var(--rd-working, var(--accent)); stroke-linecap: round; }
+.usage-ring-label { overflow: hidden; text-overflow: ellipsis; max-width: 26ch; }
+.usage-ring-pop { position: absolute; inset-inline-end: 0; bottom: calc(100% + 8px); z-index: 40; width: 300px; max-width: calc(100vw - 24px); padding: 14px; border-radius: 18px;
+  border: 1px solid var(--rd-line-strong, var(--border-strong)); background: var(--rd-surface-solid, var(--bg-panel-solid)); color: var(--rd-ink, var(--text));
+  box-shadow: var(--rd-elev-panel, var(--shadow-elevated)); text-align: left; white-space: normal; }
+.usage-ring-pop[hidden] { display: none; }
+.usage-ring-title { margin-bottom: 4px; font-size: var(--rd-label-size, 11px); font-weight: 600; letter-spacing: var(--rd-label-tracking, .1em); text-transform: uppercase; color: var(--text-faint); }
+.usage-ring-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.usage-ring-row + .usage-ring-row { border-top: 1px solid var(--rd-line, var(--border)); }
+.usage-ring-rowtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.usage-ring-rowtext b { font-size: 13.5px; font-weight: 600; }
+.usage-ring-rowtext small { font-size: 12px; font-weight: 500; color: var(--rd-gold, var(--accent)); }
+.usage-ring-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.usage-ring-key { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.usage-ring-key-hour { background: var(--rd-working, var(--accent)); }
+.usage-ring-key-week { background: var(--rd-gold, var(--accent)); }
+/* This chat's context, one line: the label, the reading, what it is of, and a thin bar when the window is known. */
+.usage-ring-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 8px 0; border-top: 1px solid var(--rd-line, var(--border)); font-size: 12px; color: var(--text-dim); }
+.usage-ring-ctx-label { font-size: var(--rd-label-size, 11px); font-weight: 600; letter-spacing: var(--rd-label-tracking, .1em); text-transform: uppercase; color: var(--text-faint); }
+.usage-ring-ctx-value { font-size: 13.5px; font-weight: 600; color: var(--rd-ink, var(--text)); font-variant-numeric: tabular-nums; }
+.usage-ring-ctx-detail { font-variant-numeric: tabular-nums; }
+.usage-ring-ctx-bar { flex: 0 0 100%; height: 4px; margin-top: 4px; border-radius: 2px; overflow: hidden; background: var(--rd-line, var(--border)); }
+.usage-ring-ctx-bar i { display: block; height: 100%; border-radius: inherit; background: var(--text-dim); transition: width var(--rd-dur-tab, 200ms) var(--rd-ease, ease); }
+.usage-ring-context[data-level='warn'] .usage-ring-ctx-value { color: var(--warn); }
+.usage-ring-context[data-level='warn'] .usage-ring-ctx-bar i { background: var(--warn); }
+.usage-ring-context[data-level='high'] .usage-ring-ctx-value { color: var(--danger); }
+.usage-ring-context[data-level='high'] .usage-ring-ctx-bar i { background: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .usage-ring-ctx-bar i { transition: none; } }
+.usage-ring-actions { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--rd-line, var(--border)); }
+.usage-ring-details { min-height: 30px; padding: 4px 12px; border: 1px solid var(--rd-line-strong, var(--border-strong)); border-radius: 999px; background: transparent; color: var(--rd-ink, var(--text)); font: 500 12px var(--rd-font-ui, inherit); cursor: pointer; }
+.usage-ring-details:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 8%, transparent); }
+@media (max-width: 768px) {
+  /* In the header: the rings alone, a 44 px target; the popover drops from the header. */
+  .usage-ring-root { margin-inline-start: 0; }
+  .usage-ring { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%; }
+  .usage-ring-label { display: none; }
+  /* On a phone the chip is a small badge on the ring (the ring's popover has the context line); the header keeps its grid. */
+  .usage-ring-ctx-chip { position: absolute; top: -2px; inset-inline-end: -6px; z-index: 1; height: 18px; margin: 0; padding: 0 5px; font-size: 10.5px; pointer-events: none; }
+  .usage-ring-ctx-word { display: none; }
+  .usage-ring-pop { position: fixed; inset-inline: 12px; top: 72px; bottom: auto; width: auto; max-width: none; max-height: calc(100dvh - 96px); overflow-y: auto; }
+  .usage-ring-details { min-height: 44px; }
+  .chat-mobile-header:has(.usage-ring-root:not(:has(.usage-ring[hidden]))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px; }
+}
+@media (prefers-reduced-motion: no-preference) { .usage-ring-week, .usage-ring-hour { transition: stroke-dasharray var(--rd-dur-tab, 200ms) var(--rd-ease, ease); } }
+/* The project dialog's folder (PJ1, 2026-12-05; admins only): the path and Clear on one row, a refusal in plain words under it. */
+.project-folder { display: grid; gap: 6px; margin-bottom: 10px; }
+.project-folder[hidden] { display: none; }
+.project-folder-row { display: flex; gap: 8px; align-items: center; }
+.project-folder-row .project-folder-input { flex: 1; min-width: 0; margin: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }
+.project-folder-clear { flex: none; }
+.project-folder-error { margin: 0; color: var(--danger); font-size: 12.5px; line-height: 1.4; }
+.project-folder-error[hidden] { display: none; }
+@media (max-width: 768px) { .project-folder-clear { min-height: 44px; } }
+/* The project dialog's fields stack, one under another, the width of the dialog. */
+.workspace-modal:has(> .project-folder) { display: flex; flex-direction: column; }
+.workspace-modal:has(> .project-folder) > .workspace-path-input { width: 100%; box-sizing: border-box; }

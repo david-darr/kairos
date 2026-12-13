@@ -59,27 +59,49 @@ function createDownloads({ store, folder, notify = () => {}, shell }) {
     };
   }
 
-  function attach(partitionSession) {
-    partitionSession.on("will-download", (_event, item, webContents) => {
-      const id = crypto.randomUUID();
-      const dir = folder();
-      fs.mkdirSync(dir, { recursive: true });
-      item.setSavePath(uniquePath(dir, safeName(item.getFilename())));
-      const referrer = webContents && !webContents.isDestroyed() ? webContents.getURL() : "";
-      items.set(id, item);
-      const report = (extra) => { const r = row(id, item, extra); store.putDownload(r); notify(r); };
-      report();
-      item.on("updated", () => report());
-      item.once("done", (_e, state) => {
-        items.delete(id);
-        let marked = false;
-        if (state === "completed") {
-          try { marked = markFromInternet(item.getSavePath(), item.getURL(), referrer); }
-          catch (err) { console.error(`[browser] could not mark a download as from the internet: ${err.message}`); }
-        }
-        report({ state, endedAt: Date.now(), marked });
-      });
+  let attached = null;
+  let closed = false;
+
+  function download(_event, item, webContents) {
+    const id = crypto.randomUUID();
+    const dir = folder();
+    fs.mkdirSync(dir, { recursive: true });
+    item.setSavePath(uniquePath(dir, safeName(item.getFilename())));
+    const referrer = webContents && !webContents.isDestroyed() ? webContents.getURL() : "";
+    items.set(id, item);
+    const report = (extra) => {
+      if (closed) return;
+      const update = row(id, item, extra);
+      store.putDownload(update);
+      notify(update);
+    };
+    report();
+    item.on("updated", () => report());
+    item.once("done", (_e, state) => {
+      items.delete(id);
+      let marked = false;
+      if (state === "completed") {
+        try { marked = markFromInternet(item.getSavePath(), item.getURL(), referrer); }
+        catch (err) { console.error(`[browser] could not mark a download as from the internet: ${err.message}`); }
+      }
+      report({ state, endedAt: Date.now(), marked });
     });
+  }
+
+  function attach(partitionSession) {
+    attached = partitionSession;
+    attached.on("will-download", download);
+  }
+
+  function close() {
+    attached?.removeListener("will-download", download);
+    attached = null;
+    closed = true;
+    for (const [id, item] of items) {
+      store.putDownload(row(id, item, { state: "cancelled", endedAt: Date.now() }));
+      item.cancel();
+    }
+    items.clear();
   }
 
   function control(id, action) {
@@ -99,7 +121,7 @@ function createDownloads({ store, folder, notify = () => {}, shell }) {
     return { ok: false };
   }
 
-  return { attach, control, list: () => store.downloads() };
+  return { attach, close, control, list: () => store.downloads() };
 }
 
 module.exports = { createDownloads, _safeName: safeName, _uniquePath: uniquePath, _zoneIdentifier: zoneIdentifier, _markFromInternet: markFromInternet };

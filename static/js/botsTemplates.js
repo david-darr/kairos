@@ -4,8 +4,9 @@ import { fileProblem, failure, plural } from './botsPackageModel.js';
 import { renderPreview } from './botsPackagePreview.js';
 
 const BASE = '/api/bot-lifecycle';
-export async function request(path, body, signal) {
-  try { return await api(BASE + path, { method: 'POST', body: JSON.stringify(body), signal, toast: false }); }
+export async function request(path, body, signal, headers = {}) {
+  try { return await api(BASE + path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal, toast: false }); }
   catch (error) { throw new Error(failure(error)); }
 }
 export async function uploadFile(path, file, signal, password) {
@@ -17,8 +18,9 @@ export async function uploadFile(path, file, signal, password) {
   if (!response.ok) throw new Error(failure(result));
   return result;
 }
-export async function download(path, body, signal, filename) {
-  const response = await api(BASE + path, { method: 'POST', body: JSON.stringify(body), signal, toast: false });
+export async function download(path, body, signal, filename, headers = {}) {
+  const response = await api(BASE + path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal, toast: false });
   const blob = await response.blob();
   if (signal.aborted) return;
   const url = URL.createObjectURL(blob), a = el('a', { href: url, download: filename });
@@ -46,7 +48,7 @@ export function mount(host, ctx = {}) {
     if (destroyed) return;
     view.abort(); view = new AbortController(); const signal = view.signal;
     buttons.forEach(b => { const active = b.dataset.tab === tab; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; });
-    content.replaceChildren(el('p', { text: 'Loading...' }));
+    content.replaceChildren(el('p', { text: 'Loading…' }));
     const showError = error => { if (!signal.aborted) content.replaceChildren(el('p', { role: 'alert', text: failure(error) }), Button({ label: 'Retry', onClick: refresh })); };
     const act = async (button, fn, status) => { button.disabled = true; try { await fn(); } catch (error) { if (!signal.aborted) status.textContent = failure(error); } finally { if (!signal.aborted) button.disabled = false; } };
     const showImport = result => {

@@ -151,7 +151,8 @@ class Switching(SwitcherBase):
     def test_a_password_change_revokes_the_accounts_other_sign_ins(self):
         laptop = device(); sign_in(laptop, "ana"); sign_in(laptop, "cy")  # ana remembered on a second device
         switch(self.device, "ana")
-        r = self.device.post("/api/auth/password", json={"current_password": PASSWORDS["ana"], "new_password": "ana-new-password-9"})
+        proof = self.device.post("/api/auth/reauth", json={"password": PASSWORDS["ana"]}).json()["proof"]
+        r = self.device.post("/api/auth/password", headers={"X-Kairos-Reauth": proof}, json={"new_password": "ana-new-password-9"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(who(self.device), "ana", "the session that changed it stays")
         laptop_view = on_device(laptop)

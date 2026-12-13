@@ -61,6 +61,7 @@ export function initToolStoreMobile({ view, results, toolbar, filters, installed
   menu.setAttribute("role", "group");
   menu.setAttribute("aria-label", "Add or manage");
 
+  const lifetime = new AbortController(), { signal } = lifetime;
   const phone = window.matchMedia(PHONE);
   const placeHeader = () => {
     if (phone.matches) {
@@ -97,7 +98,7 @@ export function initToolStoreMobile({ view, results, toolbar, filters, installed
   });
   document.addEventListener("pointerdown", event => {
     if (menuOpen() && !menu.contains(event.target) && !plus.contains(event.target)) setMenu(false);
-  });
+  }, { signal });
   view.addEventListener("keydown", event => {
     if (event.key === "Escape" && menuOpen()) { event.stopPropagation(); setMenu(false); plus.focus(); }
   });
@@ -150,9 +151,9 @@ export function initToolStoreMobile({ view, results, toolbar, filters, installed
   function sync() {
     if (!view.isConnected) { closeSheet(false); return; }
     placeHeader();
-
-    measurePad();
-    syncChips();
+    // The sticky header's padding and the chip row's fade are phone-only (redesign-toolstore.css, 768px and under): measuring them
+    // on a computer read styles and layout after every search keystroke for nothing. The phone change below measures them when it comes.
+    if (phone.matches) { measurePad(); syncChips(); }
     let section = null;
     for (const node of results.children) {
       if (node.matches(".tool-store-heading")) {
@@ -250,8 +251,10 @@ export function initToolStoreMobile({ view, results, toolbar, filters, installed
       (row?.querySelector(".ts-row-hit") || plus).focus();
     }
   }
-  phone.addEventListener("change", () => { placeHeader(); measurePad(); if (!phone.matches) { closeSheet(false); setMenu(false); } });
-  window.addEventListener("resize", measurePad);
+  phone.addEventListener("change", () => { placeHeader(); if (phone.matches) { measurePad(); syncChips(); } else { closeSheet(false); setMenu(false); } }, { signal });
+  window.addEventListener("resize", () => { if (phone.matches) measurePad(); }, { signal });
 
-  return { sync };
+  // The page is going: its document and window listeners, the focus watcher and an open sheet go with it.
+  const dispose = () => { lifetime.abort(); focusWatch?.disconnect(); closeSheet(false); };
+  return { sync, dispose };
 }

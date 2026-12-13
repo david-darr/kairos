@@ -59,7 +59,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   };
   const states = [], captions = [], errors = [], infos = [];
   const client = realtimeVoice(state => states.push(state), (role, text) => captions.push([role, text]), () => {}, message => errors.push(message), info => infos.push(info), {
-    makeSocket: fakeSocket, makeContext, WorkletNode: FakeNode, location: { protocol: 'http:', host: '127.0.0.1:8420' },
+    makeSocket: fakeSocket, makeContext, WorkletNode: FakeNode, location: { protocol: 'http:', host: '127.0.0.1:8420' }, reconnectDelay: 1,
     getMedia: async () => ({ getTracks: () => [{ stop() {} }], getAudioTracks: () => [{ enabled: true }] }),
   });
 
@@ -112,6 +112,26 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   socket.onmessage({ data: JSON.stringify({ type: 'work', task_id: 't1', status: 'running' }) });
   assert.equal(infos[infos.length - 1].work.task_id, 't1');
 
+  // a dropped socket is opened again and resumes the same call (Cloudflare plan U3b): no error, no end
+  const dropped = socket, errorsBefore = errors.length, wait = async test => { for (let i = 0; i < 400 && !test(); i++) await new Promise(r => setTimeout(r, 2)); };
+  dropped.readyState = 3; dropped.onclose();
+  await wait(() => socket !== dropped && socket.readyState === 1 && sent.some(m => m.type === 'resume'));
+  assert.equal(socket.url, dropped.url, 'the same call');
+  const fresh = socket;
+  fresh.onmessage({ data: JSON.stringify({ type: 'resumed', provider: 'xai', voice: 'cedar' }) });
+  fresh.onmessage({ data: JSON.stringify({ type: 'assistant_text', delta: 'while away' }) });
+  await wait(() => sent.filter(m => m.type === 'mute').length >= 2);
+  assert.equal(sent.filter(m => m.type === 'mute').pop().value, true, 'a muted microphone stays muted on the new socket');
+  assert.deepEqual(captions.pop(), ['Agent', 'while away']);
+  assert.equal(errors.length, errorsBefore, 'a reconnect is not an error');
+  assert.ok(!sent.some(m => m.type === 'end'));
+  // ...and a call that ended meanwhile says so once, without retrying for ever
+  fresh.readyState = 3; fresh.onclose();
+  await wait(() => socket !== fresh && socket.readyState === 1);
+  socket.onmessage({ data: JSON.stringify({ type: 'error', message: 'This realtime call has ended.' }) });
+  await wait(() => errors.length > errorsBefore);
+  assert.deepEqual(errors.slice(errorsBefore), ['This realtime call has ended.']);
+
   client.stop();
   assert.ok(sent.some(m => m.type === 'end'));
   assert.ok(contexts.every(c => c.closed));
@@ -123,6 +143,33 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     getMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }),
   });
   await assert.rejects(second.start('zzz', 'e', 'v', false), /Enable paid realtime voice/);
+
+  // a reconnect try that never connects is given up on in time, and the next try resumes the call
+  {
+    const made = [], errs = [];
+    const third = realtimeVoice(() => {}, () => {}, () => {}, message => errs.push(message), () => {}, {
+      makeSocket: url => {
+        const s = { url, readyState: 0, sent: [], send(data) { this.sent.push(JSON.parse(data)); }, close() { this.readyState = 3; } };
+        made.push(s);
+        if (made.length !== 2) setImmediate(() => { s.readyState = 1; s.onopen?.(); });   // the second one hangs
+        return s;
+      },
+      makeContext, WorkletNode: FakeNode, location: { protocol: 'http:', host: 'h' }, reconnectDelay: 1, tryMs: 50,
+      getMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }),
+    });
+    const starting3 = third.start('id3', 'e', 'v', true);
+    while (!made[0] || made[0].readyState !== 1) await tick();
+    made[0].onmessage({ data: JSON.stringify({ type: 'ready' }) });
+    await starting3;
+    made[0].readyState = 3; made[0].onclose();
+    const until = async test => { for (let i = 0; i < 500 && !test(); i++) await new Promise(r => setTimeout(r, 2)); };
+    await until(() => made[2]?.sent.some(m => m.type === 'resume'));
+    assert.ok(made[2], 'a hung try is given up on and another is made');
+    made[2].onmessage({ data: JSON.stringify({ type: 'resumed' }) });
+    await until(() => false === true || made.length > 2);
+    assert.deepEqual(errs, []);
+    third.stop();
+  }
 
   console.log('realtime voice client: ok');
 })().catch(error => { console.error(error); process.exit(1); });

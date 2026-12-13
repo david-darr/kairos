@@ -3,19 +3,24 @@
 Only relevant when AUTH_ENABLED=true — see core/auth.py for the single-user
 default that skips all of this.
 """
+import asyncio
 import logging
+import re
 import time
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
 from core import accounts
 from core import auth as auth_module
+from core import remote_tunnel
 from core import try_limits
 from core.auth import auth_manager, auth_enabled, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS, SINGLE_USER, UI_COOKIE_NAME
 from core.auth import ACCOUNT_COLORS, ACCOUNTS_COOKIE_NAME, DEVICE_COOKIE_NAME, MAX_DEVICE_ACCOUNTS, REMEMBER_SHOWN_AFTER_EXPIRY_SECONDS
-from core.middleware import get_current_user, require_admin, require_user
+from core.middleware import get_current_user, require_admin, require_recent_auth, require_user
 from core.constants import INSTANCE
 from services.email_service import email_service
 
@@ -134,6 +139,12 @@ async def switch_account(body: SwitchRequest, request: Request) -> Response:
         if changed:
             _store_device(answer, device)
         return answer
+    if (remote_tunnel.is_tunnel(request.scope) and auth_manager.is_admin(body.username)
+            and not auth_manager.totp_enabled(body.username)
+            and any(r["username"] == body.username for r in auth_manager.device_accounts(device))):
+        # As at sign-in (login, below). Asked only of an account this device holds, so it tells nobody else which
+        # names are admins.
+        raise HTTPException(status_code=403, detail=ADMIN_NEEDS_TWO_STEP)
     result = auth_manager.device_switch(device, body.username, body.pin, session)
     if result["ok"]:
         answer = JSONResponse({"username": body.username, "color": auth_manager.account_color(body.username)})
@@ -225,13 +236,35 @@ async def set_switch_pin(body: SwitchPinRequest, request: Request, user: str = D
     """My account: set (4 to 8 digits) or clear (no pin) the PIN asked when switching into this account on a
     device. The password is asked for either way, so an open, unattended app cannot change it."""
     _from_the_app(request)
-    if not auth_manager.verify_password(user, body.password):
+    if not await run_in_threadpool(auth_manager.verify_password, user, body.password):
         raise HTTPException(status_code=401, detail="That password is not right.")
     try:
         auth_manager.set_switch_pin(user, body.pin or None)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "switch_pin": auth_manager.has_switch_pin(user)}
+
+
+class DesktopSignInSetting(BaseModel):
+    enabled: bool
+    password: str | None = None
+
+
+@router.put("/account/desktop-sign-in")
+async def set_desktop_sign_in(body: DesktopSignInSetting, request: Request, user: str = Depends(require_user)) -> dict:
+    """My account: may another computer's Kairos add this account to its account switcher, with the password (and
+    two-step code)? Off by default. Turning it on asks the password, so an open, unattended app cannot; turning it off
+    signs every such computer out at once."""
+    from core import phone_devices
+    _from_the_app(request)
+    if body.enabled and not await run_in_threadpool(auth_manager.verify_password, user, body.password or ""):
+        raise HTTPException(status_code=401, detail="That password is not right.")
+    try:
+        auth_manager.set_desktop_sign_in(user, body.enabled)
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Accounts are off: there is no account to change.")
+    ended = 0 if body.enabled else phone_devices.revoke_kind(user, "desktop")
+    return {"ok": True, "desktop_sign_in": auth_manager.allows_desktop_sign_in(user), "signed_out": ended}
 
 
 class SetupRequest(BaseModel):
@@ -261,9 +294,12 @@ async def status(request: Request) -> dict:
         "own_sign_in": bool(user) and auth_enabled() and auth_manager.account_id(user) != auth_manager.first_admin_account(),
         # Account > Two-factor shows whether it is on and offers only the matching action.
         "totp_enabled": bool(user) and auth_manager.totp_enabled(user),
+        "min_password_length": auth_module.MIN_PASSWORD_LENGTH,
         # The account switcher: this account's colour and whether switching into it asks a PIN.
         "color": auth_manager.account_color(user) if user and auth_enabled() else None,
         "switch_pin": bool(user) and auth_enabled() and auth_manager.has_switch_pin(user),
+        # Whether another computer's Kairos may add this account to its switcher (Settings > Your account).
+        "desktop_sign_in": bool(user) and auth_enabled() and auth_manager.allows_desktop_sign_in(user),
         # Whether a real "Switch User" is even meaningful right now (David's
         # ask 2026-08-31) — a plain boolean, not the user list itself:
         # GET /users is admin-only (enumerating accounts is a real privacy
@@ -285,7 +321,7 @@ async def ui_code(request: Request) -> dict:
     holds that access can mint one."""
     if auth_enabled() or not auth_module.UI_SECRET:
         raise HTTPException(status_code=404, detail="not needed: sign in, or the app is already open to local requests")
-    if get_current_user(request) != SINGLE_USER:
+    if get_current_user(request) is not SINGLE_USER:
         raise HTTPException(status_code=401, detail="authentication required")
     return {"code": auth_module.mint_ui_code()}
 
@@ -309,7 +345,10 @@ async def setup(body: SetupRequest, request: Request, response: Response) -> dic
         raise HTTPException(status_code=400, detail="AUTH_ENABLED is false — no setup needed")
     if auth_manager.has_any_users():
         raise HTTPException(status_code=400, detail="setup already completed")
-    auth_manager.create_user(body.username, body.password, is_admin=True)
+    try:
+        await run_in_threadpool(auth_manager.create_user, body.username, body.password, is_admin=True)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     _sign_in_here(request, response, body.username)
     return {"username": body.username, "is_admin": True}
 
@@ -323,12 +362,24 @@ async def setup(body: SetupRequest, request: Request, response: Response) -> dic
 # A locked caller is answered 429 before the password is looked at, so a locked try can never be the right guess,
 # and it adds nothing to either count. A wrong two-step code counts like a wrong password; a missing one does
 # not. A right sign-in clears nothing (core/try_limits.py says why).
+# A browser that already holds a remembered sign-in for the name (the kairos_device cookie, a bearer secret only a
+# past password sign-in on that browser got) is not held to the per-name count either, and its tries add nothing
+# to it (Cloudflare plan 2.2 item 2, 2026-12-09): on the public address nothing is loopback, so without this a
+# stranger who knows "david" could keep David out of every browser, forever. Its per-address count still holds.
+# Any other browser, while the name is held, is slowed rather than shut out when the account has two-step sign-in:
+# the password and a current code sent together still get in (LOGIN_NAME_LOCKED asks for both). Anything less is
+# answered the same 429, whichever part was wrong, so a held name confirms nothing; a wrong pair adds to the
+# caller's address count. An account without two-step stays held for the window (plan 2.2 item 2).
 LOGIN_WINDOW_SECONDS = 10 * 60
 LOGIN_TRIES_PER_ADDRESS = 5
 LOGIN_TRIES_PER_USERNAME = 10
 _login_by_address = try_limits.TryLimit(LOGIN_TRIES_PER_ADDRESS, LOGIN_WINDOW_SECONDS)
 _login_by_username = try_limits.TryLimit(LOGIN_TRIES_PER_USERNAME, LOGIN_WINDOW_SECONDS)
 LOGIN_LOCKED = "Too many wrong sign-in tries. Wait a few minutes and try again."
+LOGIN_NAME_LOCKED = ("Too many wrong sign-in tries for this account. If it uses 2FA, enter the password and the 2FA "
+                     "code together to sign in now; otherwise wait a few minutes and try again.")
+ADMIN_NEEDS_TWO_STEP = ("Admin accounts need two-step sign-in to sign in on the public address. "
+                        "Turn it on in Settings > Account on the desktop first.")
 
 
 def _login_caller(request: Request, username: str) -> tuple[str, str, bool]:
@@ -337,26 +388,98 @@ def _login_caller(request: Request, username: str) -> tuple[str, str, bool]:
     return try_limits.address_key(host), "user:" + username[:200], try_limits.is_loopback(host)
 
 
-def _login_wait(request: Request, username: str) -> int:
+def _remembered_here(request: Request, username: str) -> bool:
+    """Does this browser hold a remembered sign-in for this name (live or expired)?"""
+    device = _device_secret(request)
+    return bool(device) and any(r["username"] == username for r in auth_manager.device_accounts(device))
+
+
+def _login_wait(request: Request, username: str) -> tuple[int, int]:
+    """Seconds this caller's address is held, and seconds the name is held for this caller (0 when it is exempt)."""
     address, name, local = _login_caller(request, username)
-    return max(_login_by_address.wait(address), 0 if local else _login_by_username.wait(name))
+    exempt = local or _remembered_here(request, username)
+    return _login_by_address.wait(address), (0 if exempt else _login_by_username.wait(name))
 
 
 def _login_failed(request: Request, username: str) -> None:
     address, name, _ = _login_caller(request, username)
     _login_by_address.add(address)
-    _login_by_username.add(name)
+    if not _remembered_here(request, username):
+        _login_by_username.add(name)
+
+
+# A password-only account under repeated wrong tries answers each further wrong password a little later, and later again
+# the more there have been (security review M6). It slows a guesser, and costs the person who knows the password nothing:
+# only a wrong password is ever delayed, and the delay is spent without holding up anyone else's request.
+DELAY_AFTER_TRIES = 2
+DELAY_STEP_SECONDS = 0.5
+DELAY_MAX_SECONDS = 4.0
+
+
+def progressive_delay(tries: int) -> float:
+    """Seconds a wrong password is held before it is answered, given how many wrong tries the account has had."""
+    return min(DELAY_MAX_SECONDS, max(0, tries - DELAY_AFTER_TRIES) * DELAY_STEP_SECONDS)
+
+
+async def slow_wrong_password(request: Request, username: str) -> None:
+    """Called after a wrong password on an account without two-step sign-in."""
+    if auth_manager.totp_enabled(username):
+        return
+    held = progressive_delay(_login_by_username.count(_login_caller(request, username)[1]))
+    if held:
+        await asyncio.sleep(held)
+
+
+class ReauthRequest(BaseModel):
+    password: str = Field(max_length=1024)
+    totp_code: str | None = Field(default=None, max_length=16)
+
+
+_reauth_by_address = try_limits.TryLimit(LOGIN_TRIES_PER_ADDRESS, LOGIN_WINDOW_SECONDS)
+_reauth_by_username = try_limits.TryLimit(LOGIN_TRIES_PER_USERNAME, LOGIN_WINDOW_SECONDS)
+_verification_sends = try_limits.TryLimit(3, 3600)
+
+
+@router.post("/reauth")
+async def reauthenticate(body: ReauthRequest, request: Request, response: Response,
+                         user: str = Depends(require_user)) -> dict:
+    if user is SINGLE_USER:
+        raise HTTPException(status_code=403, detail="Turn on sign-in to use this action.")
+    address, name, local = _login_caller(request, user)
+    wait = max(_reauth_by_address.wait(address), 0 if local else _reauth_by_username.wait(name))
+    if wait:
+        raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(wait)})
+    proof = await run_in_threadpool(auth_manager.reauthenticate, user, request.cookies.get(SESSION_COOKIE_NAME) or "",
+                                    body.password, body.totp_code)
+    if not proof:
+        _reauth_by_address.add(address)
+        if not local:
+            _reauth_by_username.add(name)
+        raise HTTPException(status_code=403, detail="Check your password and authenticator code. A code you've already used needs to refresh.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"proof": proof}
 
 
 @router.post("/login")
 async def login(body: LoginRequest, request: Request, response: Response) -> dict:
     if not auth_enabled():
         raise HTTPException(status_code=400, detail="AUTH_ENABLED is false — no login needed")
-    wait = _login_wait(request, body.username)
-    if wait:
-        raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(wait)})
-    if not auth_manager.verify_password(body.username, body.password):
+    address_wait, name_wait = _login_wait(request, body.username)
+    if address_wait:
+        raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(max(address_wait, name_wait))})
+    if name_wait:
+        # Held name: only the password and a current two-step code together get in, and every miss looks the same.
+        password_ok = await run_in_threadpool(auth_manager.verify_password, body.username, body.password)
+        if not (password_ok and body.totp_code and auth_manager.totp_enabled(body.username)
+                and auth_manager.verify_totp(body.username, body.totp_code)):
+            if body.totp_code or not password_ok:
+                _login_by_address.add(_login_caller(request, body.username)[0])
+            raise HTTPException(status_code=429, detail=LOGIN_NAME_LOCKED, headers={"Retry-After": str(name_wait)})
+        _sign_in_here(request, response, body.username)
+        return {"username": body.username, "is_admin": auth_manager.is_admin(body.username)}
+    if not await run_in_threadpool(auth_manager.verify_password, body.username, body.password):
         _login_failed(request, body.username)
+        await slow_wrong_password(request, body.username)
         raise HTTPException(status_code=401, detail="invalid username or password")
     if auth_manager.totp_enabled(body.username):
         if not body.totp_code or not auth_manager.verify_totp(body.username, body.totp_code):
@@ -365,18 +488,22 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
             if body.totp_code:
                 _login_failed(request, body.username)
             raise HTTPException(status_code=401, detail="invalid or missing 2FA code")
+    elif auth_manager.is_admin(body.username) and remote_tunnel.is_tunnel(request.scope):
+        # An admin signs in on the public address only with two-step sign-in on (Cloudflare plan 2.3, decision 6):
+        # the address is not turned on without it, and turning it off later must not open a password-only way in.
+        raise HTTPException(status_code=403, detail=ADMIN_NEEDS_TWO_STEP)
     # Joins this device's switcher (signing in with another account open is "Add another account").
     _sign_in_here(request, response, body.username)
     return {"username": body.username, "is_admin": auth_manager.is_admin(body.username)}
 
 
 class ForgotPasswordRequest(BaseModel):
-    username: str
-    email: str
+    username: str = Field(max_length=200)
+    email: str = Field(max_length=254)
 
 
 # Same wording every time, on every branch below (unknown username, email
-# that doesn't match any configured account, real send failure, or a
+# that doesn't match the account's verified address, real send failure, or a
 # genuine success) - a forgot-password endpoint that returns different
 # responses for "no such user" vs "wrong email" is a free username/email
 # enumeration oracle. Logged-out by design, so it can't be require_user-gated.
@@ -387,58 +514,62 @@ _FORGOT_PASSWORD_GENERIC_RESPONSE = {
 
 
 @router.post("/forgot-password")
-async def forgot_password(body: ForgotPasswordRequest) -> dict:
-    if not auth_enabled():
-        raise HTTPException(status_code=400, detail="AUTH_ENABLED is false — no accounts to reset")
-
-    entered_email = body.email.strip().lower()
-    # Nobody is signed in here: look in the install's own mail (the first admin's account), where it always was.
-    with accounts.as_account(accounts.local_account()):
-        account = next(
-            (a for a in email_service.list_accounts() if a.get("email", "").strip().lower() == entered_email),
-            None,
-        )
-    if account is None:
-        return _FORGOT_PASSWORD_GENERIC_RESPONSE
-
-    code = auth_manager.create_password_reset(body.username.strip())
-    if not code:
-        return _FORGOT_PASSWORD_GENERIC_RESPONSE
-
-    try:
-        with accounts.as_account(accounts.local_account()):
-            email_service.send_message(
-                account["id"],
-                to=account["email"],
-                subject="Kairos password reset code",
-                body=(
-                    f"Your Kairos password reset code is: {code}\n\n"
-                    "This code expires in 15 minutes and can only be used once. "
-                    "If you didn't request this, you can safely ignore this email."
-                ),
-            )
-    except Exception:
-        # Still the generic response - a real send failure (bad SMTP creds,
-        # network blip) shouldn't tell an attacker their guess was closer
-        # than a genuinely unknown username/email would have been.
-        logger.exception("forgot_password: failed to send reset code via account %s", account["id"])
-
+async def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks) -> dict:
+    if auth_enabled():
+        # Deliver after the generic reply, so SMTP failures and timing don't reveal a match.
+        background.add_task(_send_password_reset, body.username, _recovery_email(body.email))
     return _FORGOT_PASSWORD_GENERIC_RESPONSE
 
 
+def _send_password_reset(username: str, email: str) -> None:
+    reset = auth_manager.create_password_reset(username, email)
+    if reset:
+        _send_recovery_code(auth_manager.account_id(username), *reset, verification=False)
+
+
+def _recovery_sender() -> Optional[dict]:
+    return next((sender for sender in email_service.list_accounts()
+                 if sender.get("smtp_security") in {"ssl", "starttls"}), None)
+
+
+def _send_recovery_code(account: Optional[str], address: str, code: str, *, verification: bool) -> None:
+    if not account:
+        return
+    try:
+        # Some mail providers keep outgoing copies. Avoid exposing one Kairos account's
+        # recovery codes in another account's connected mailbox.
+        with accounts.as_account(account):
+            sender = _recovery_sender()
+            if sender is None:
+                logger.warning("Account recovery mail needs a TLS-enabled outgoing Email account.")
+                return
+            purpose = "recovery address verification" if verification else "password reset"
+            minutes = 5 if verification else 15
+            email_service.send_message(
+                sender["id"], to=address, subject=f"Kairos {purpose} code",
+                body=f"Your Kairos {purpose} code is: {code}\n\n"
+                     f"This code is good for up to {minutes} minutes and can only be used once. "
+                     "If you didn't request this, you can safely ignore this email.",
+                require_tls=True,
+            )
+    except Exception:
+        logger.warning("Kairos could not deliver an account recovery email.")
+
+
 class ResetPasswordRequest(BaseModel):
-    username: str
-    code: str
-    new_password: str
+    username: str = Field(max_length=200)
+    code: str = Field(max_length=64)
+    new_password: str = Field(max_length=1024)
 
 
 @router.post("/reset-password")
 async def reset_password(body: ResetPasswordRequest) -> dict:
     if not auth_enabled():
         raise HTTPException(status_code=400, detail="AUTH_ENABLED is false — no accounts to reset")
-    if len(body.new_password) < 8:
-        raise HTTPException(status_code=400, detail="Use a password of at least 8 characters.")
-    ok = auth_manager.redeem_password_reset(body.username.strip(), body.code.strip(), body.new_password)
+    try:
+        ok = await run_in_threadpool(auth_manager.redeem_password_reset, body.username, body.code, body.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=400, detail="That code is invalid, expired, or already used.")
     return {"ok": True}
@@ -467,7 +598,57 @@ async def logout(request: Request, response: Response) -> dict:
 
 
 class TotpVerifyRequest(BaseModel):
-    code: str
+    code: str = Field(max_length=64)
+
+
+def _recovery_email(value: str) -> str:
+    local, sep, domain = value.strip().rpartition("@")
+    return local + sep + domain.lower()
+
+
+class RecoveryAddressRequest(BaseModel):
+    email: str = Field(max_length=254)
+
+
+@router.get("/recovery")
+async def recovery_address(user: str = Depends(require_user)) -> dict:
+    return {"email": auth_manager.recovery_address(user)}
+
+
+@router.post("/recovery")
+async def start_recovery(body: RecoveryAddressRequest, request: Request, background: BackgroundTasks,
+                         user: str = Depends(require_user)) -> dict:
+    expires = require_recent_auth(request, user)
+    address = _recovery_email(body.email)
+    if not re.fullmatch(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address):
+        raise HTTPException(status_code=400, detail="Enter a single email address.")
+    account = auth_manager.account_id(user)
+    with accounts.as_account(account):
+        if _recovery_sender() is None:
+            raise HTTPException(status_code=409, detail="Connect an outgoing account with TLS in Email before setting up recovery.")
+    wait = _verification_sends.wait(user)
+    if wait:
+        raise HTTPException(status_code=429, detail="Too many verification emails requested. Try again later.",
+                            headers={"Retry-After": str(wait)})
+    _verification_sends.add(user)
+    code = auth_manager.start_recovery_verification(user, request.cookies[SESSION_COOKIE_NAME], address, expires)
+    background.add_task(_send_recovery_code, account, address, code, verification=True)
+    return {"ok": True}
+
+
+@router.post("/recovery/confirm")
+async def confirm_recovery(body: TotpVerifyRequest, request: Request, user: str = Depends(require_user)) -> dict:
+    session = request.cookies.get(SESSION_COOKIE_NAME)
+    if not session or not auth_manager.confirm_recovery_address(user, session, body.code):
+        raise HTTPException(status_code=400, detail="That code is invalid or expired. Start again if it has expired.")
+    return {"ok": True}
+
+
+@router.delete("/recovery")
+async def remove_recovery(request: Request, user: str = Depends(require_user)) -> dict:
+    require_recent_auth(request, user)
+    auth_manager.remove_recovery_address(user, request.cookies[SESSION_COOKIE_NAME])
+    return {"ok": True}
 
 
 @router.post("/onboarding-complete")
@@ -480,39 +661,42 @@ async def onboarding_complete(user: str = Depends(require_user)) -> dict:
 
 
 @router.post("/totp/enroll")
-async def totp_enroll(user: str = Depends(require_user)) -> dict:
-    uri = auth_manager.start_totp_enrollment(user)
+async def totp_enroll(request: Request, response: Response, user: str = Depends(require_user)) -> dict:
+    expires = require_recent_auth(request, user)
+    uri = auth_manager.start_totp_enrollment(user, request.cookies[SESSION_COOKIE_NAME], expires)
+    response.headers["Cache-Control"] = "no-store"
     return {"provisioning_uri": uri}
 
 
 @router.post("/totp/confirm")
-async def totp_confirm(body: TotpVerifyRequest, user: str = Depends(require_user)) -> dict:
-    ok = auth_manager.confirm_totp_enrollment(user, body.code)
+async def totp_confirm(body: TotpVerifyRequest, request: Request, user: str = Depends(require_user)) -> dict:
+    session = request.cookies.get(SESSION_COOKIE_NAME)
+    ok = user is not SINGLE_USER and session and auth_manager.confirm_totp_enrollment(user, body.code, session)
     if not ok:
         raise HTTPException(status_code=400, detail="invalid code")
     return {"ok": True}
 
 
 @router.post("/totp/disable")
-async def totp_disable(user: str = Depends(require_user)) -> dict:
-    auth_manager.disable_totp(user)
+async def totp_disable(request: Request, user: str = Depends(require_user)) -> dict:
+    require_recent_auth(request, user)
+    auth_manager.disable_totp(user, request.cookies[SESSION_COOKIE_NAME])
     return {"ok": True}
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str
+    new_password: str = Field(max_length=1024)
 
 
 @router.post("/password")
 async def change_password(body: ChangePasswordRequest, request: Request, user: str = Depends(require_user)) -> dict:
     """Self-service password change (Settings > Account, David's ask
     2026-08-31, matching Odysseus's Account panel)."""
-    if not auth_manager.verify_password(user, body.current_password):
-        raise HTTPException(status_code=401, detail="current password is incorrect")
-    auth_manager.change_password(user, body.new_password)
-    # Every other sign-in of this account ends, on every device (sessions and remembered sign-ins); this one stays.
-    auth_manager.revoke_other_sign_ins(user, request.cookies.get(SESSION_COOKIE_NAME))
+    require_recent_auth(request, user)
+    try:
+        await run_in_threadpool(auth_manager.change_password, user, body.new_password, request.cookies[SESSION_COOKIE_NAME])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True}
 
 
@@ -530,9 +714,11 @@ class CreateUserRequest(BaseModel):
 
 
 @router.post("/users")
-async def create_user(body: CreateUserRequest, user: str = Depends(require_admin)) -> dict:
+async def create_user(body: CreateUserRequest, request: Request, user: str = Depends(require_admin)) -> dict:
+    if body.is_admin:
+        require_recent_auth(request, user)
     try:
-        auth_manager.create_user(body.username, body.password, is_admin=body.is_admin)
+        await run_in_threadpool(auth_manager.create_user, body.username, body.password, is_admin=body.is_admin)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     # A new account starts with its own Kip (Multi-Account group 4, decision D7) and the bundled skills (group 7).
@@ -555,7 +741,9 @@ class SetAdminRequest(BaseModel):
 
 
 @router.post("/users/{username}/admin")
-async def set_user_admin(username: str, body: SetAdminRequest, user: str = Depends(require_admin)) -> dict:
+async def set_user_admin(username: str, body: SetAdminRequest, request: Request, user: str = Depends(require_admin)) -> dict:
+    if body.is_admin:
+        require_recent_auth(request, user)
     try:
         auth_manager.set_admin(username, body.is_admin)
     except KeyError:
@@ -570,8 +758,11 @@ class SetMachineAccessRequest(BaseModel):
 
 
 @router.put("/users/{username}/machine-access")
-async def set_user_machine_access(username: str, body: SetMachineAccessRequest, user: str = Depends(require_admin)) -> dict:
+async def set_user_machine_access(username: str, body: SetMachineAccessRequest, request: Request,
+                                  user: str = Depends(require_admin)) -> dict:
     """Let one account's chats and bots use this computer's shell and files (admins always can)."""
+    if body.enabled:
+        require_recent_auth(request, user)
     try:
         auth_manager.set_machine_access(username, body.enabled)
     except KeyError:
@@ -586,26 +777,29 @@ class AdminResetPasswordRequest(BaseModel):
 
 
 @router.post("/users/{username}/password")
-async def admin_reset_password(username: str, body: AdminResetPasswordRequest, user: str = Depends(require_admin)) -> dict:
+async def admin_reset_password(username: str, body: AdminResetPasswordRequest, request: Request,
+                               user: str = Depends(require_admin)) -> dict:
     """An admin sets a new password for a member who forgot theirs. Never for an admin account or one's own
     (those use Settings > Account), and the member's open sessions end."""
     if username == user:
         raise HTTPException(status_code=400, detail="Use Account settings to change your own password.")
-    if len(body.new_password) < 8:
-        raise HTTPException(status_code=400, detail="Use a password of at least 8 characters.")
+    require_recent_auth(request, user)
     if username not in {u["username"] for u in auth_manager.list_users()}:
         raise HTTPException(status_code=404, detail="user not found")
     if auth_manager.is_admin(username):
         raise HTTPException(status_code=400, detail="Admin passwords can only be changed by that admin in Account settings.")
-    auth_manager.change_password(username, body.new_password)
-    auth_manager.drop_sessions(username)
+    try:
+        await run_in_threadpool(auth_manager.change_password, username, body.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True}
 
 
 @router.delete("/users/{username}")
-async def delete_user(username: str, user: str = Depends(require_admin)) -> dict:
+async def delete_user(username: str, request: Request, user: str = Depends(require_admin)) -> dict:
     if username == user:
         raise HTTPException(status_code=400, detail="can't delete your own account while logged in as it")
+    require_recent_auth(request, user)
     try:
         auth_manager.delete_user(username)
         from core import mobile_activity

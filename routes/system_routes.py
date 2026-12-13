@@ -3,6 +3,7 @@ wipe (David's ask 2026-08-31, matching Odysseus's diagnostics/backup/
 admin_wipe routes). All admin-gated: this surface can read health details
 across every domain and destroy data globally.
 """
+import asyncio
 import os
 import shutil
 import time
@@ -16,7 +17,7 @@ from starlette.background import BackgroundTask
 from core import backup, custom_tabs, events, logs as log_files, model_endpoints, settings as settings_store, system_admin, task_scheduler
 from core.channels import discord_channel
 from core.constants import DATA_DIR
-from core.middleware import require_admin, require_user
+from core.middleware import require_admin, require_local_backup, require_user
 from core.auth import auth_manager
 from core.vault import resolve_vault_dir
 from services.task_service import task_service
@@ -29,6 +30,18 @@ custom_views_router = APIRouter(tags=["custom-tabs"])
 async def home_tab_cards(user: str = Depends(require_user)) -> dict:
     from core import tab_hooks
     return {"cards": await tab_hooks.home_cards(user)}
+
+
+@custom_views_router.get("/api/home/glance")
+async def home_glance(user: str = Depends(require_user)) -> dict:
+    from services.home_glance import home_glance as summarize
+    return summarize(user)
+
+
+@custom_views_router.get("/api/home/overview")
+async def home_overview(user: str = Depends(require_user)) -> dict:
+    from services.home_overview import home_overview as summarize
+    return summarize(user)
 
 
 @custom_views_router.get("/api/home/week")
@@ -199,8 +212,8 @@ async def approve_custom_tab(slug: str, body: ApproveCustomTabRequest, request: 
 
 
 @custom_views_router.get("/custom-views/{slug}.js")
-async def custom_tab_view(slug: str, user: str = Depends(require_user)):
-    result = custom_tabs.approved_view_bytes(slug)
+async def custom_tab_view(slug: str, request: Request, user: str = Depends(require_user)):
+    result = await asyncio.to_thread(custom_tabs.mounted_legacy_view_bytes, request.app, slug)
     if result is None:
         raise HTTPException(status_code=404, detail="custom tab view is not approved")
     return Response(content=result, media_type="application/javascript",
@@ -280,16 +293,23 @@ async def delete_custom_tab(slug: str, request: Request, user: str = Depends(req
 # Back up everything and restore it (roadmap phase 8, core/backup.py). The
 # JSON export below stays: it is portable between machines and versions.
 @router.get("/backup/full")
-async def full_backup(include_keys: bool = False, user: str = Depends(require_admin)) -> FileResponse:
-    """The whole data folder as one zip. Saved passwords and keys only when
-    asked for: a backup carrying them is as sensitive as they are."""
+async def full_backup(request: Request, include_keys: bool = False, user: str = Depends(require_admin)) -> FileResponse:
+    """A portable ZIP of the data folder with credentials excluded."""
     import asyncio
     import tempfile
+    require_local_backup(request, user)
+    if include_keys:
+        raise HTTPException(status_code=400, detail="Unencrypted ZIP backups cannot include credentials or keys.")
     folder = tempfile.mkdtemp(prefix="jarvis-full-backup-")
     stamp = time.strftime("%Y-%m-%d-%H%M")
-    path = os.path.join(folder, f"jarvis-backup-{stamp}{'-with-keys' if include_keys else ''}.zip")
-    await asyncio.to_thread(backup.make_backup, path, include_keys)
+    path = os.path.join(folder, f"jarvis-backup-{stamp}.zip")
+    try:
+        await asyncio.to_thread(backup.make_backup, path)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return FileResponse(path, filename=os.path.basename(path), media_type="application/zip",
+                        headers={"Cache-Control": "no-store"},
                         background=BackgroundTask(shutil.rmtree, folder, True))
 
 
@@ -299,11 +319,12 @@ async def restore_status(user: str = Depends(require_admin)) -> dict:
 
 
 @router.post("/backup/restore")
-async def stage_restore(file: UploadFile, user: str = Depends(require_admin)) -> dict:
+async def stage_restore(file: UploadFile, request: Request, user: str = Depends(require_admin)) -> dict:
     """Check an uploaded backup and swap it in at the next start; the
     current data is kept as a safety copy then."""
     import asyncio
     import tempfile
+    require_local_backup(request, user)
     folder = tempfile.mkdtemp(prefix="jarvis-restore-upload-")
     try:
         path = os.path.join(folder, "backup.zip")
@@ -318,12 +339,15 @@ async def stage_restore(file: UploadFile, user: str = Depends(require_admin)) ->
 
 
 @router.delete("/backup/restore")
-async def cancel_restore(user: str = Depends(require_admin)) -> dict:
+async def cancel_restore(request: Request, user: str = Depends(require_admin)) -> dict:
+    require_local_backup(request, user)
     return {"ok": backup.cancel_restore()}
 
 
 @router.get("/backup/export")
-async def export_backup(user: str = Depends(require_admin)) -> dict:
+async def export_backup(request: Request, response: Response, user: str = Depends(require_admin)) -> dict:
+    require_local_backup(request, user)
+    response.headers["Cache-Control"] = "no-store"
     return system_admin.export_backup()
 
 
@@ -332,7 +356,8 @@ class ImportBackupRequest(BaseModel):
 
 
 @router.post("/backup/import")
-async def import_backup(body: ImportBackupRequest, user: str = Depends(require_admin)) -> dict:
+async def import_backup(body: ImportBackupRequest, request: Request, user: str = Depends(require_admin)) -> dict:
+    require_local_backup(request, user)
     if not isinstance(body.data, dict) or "version" not in body.data:
         raise HTTPException(status_code=400, detail="not a recognized backup file")
     return system_admin.import_backup(body.data)

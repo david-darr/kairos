@@ -47,9 +47,10 @@ def provider_for_endpoint(endpoint: dict) -> str | None:
     return None
 
 
-def _claude_cli_token(account_id: str | None = None) -> str | None:
-    """Borrow the current access token, read-only. Claude Code owns refresh. The account's own sign-in
-    (core/cli_env.py): the current account's, or the one named, e.g. a shared connection's owner."""
+def claude_credentials(account_id=None) -> list[dict]:
+    """Claude Code's saved sign-ins, read-only, as parsed JSON: the macOS login Keychain's entry first (where Claude
+    Code keeps it on a Mac), then .credentials.json (where it keeps it elsewhere). Empty when there is neither. The
+    values are never logged or stored; callers pass a token only to the request it is for (core/quota_usage.py)."""
     root = cli_env.claude_dir(account_id)
     path = os.path.join(root, ".credentials.json")
     candidates = []
@@ -69,6 +70,11 @@ def _claude_cli_token(account_id: str | None = None) -> str | None:
                 candidates.append(json.load(stream))
     except (OSError, ValueError):
         pass
+    return candidates
+
+
+def claude_token(candidates: list[dict]) -> str | None:
+    """The access token that stays valid longest among saved sign-ins (claude_credentials), or None."""
     valid: list[tuple[float, str]] = []
     for data in candidates:
         oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
@@ -80,6 +86,12 @@ def _claude_cli_token(account_id: str | None = None) -> str | None:
                 and isinstance(token, str) and token):
             valid.append((expires_at, token))
     return max(valid)[1] if valid else None
+
+
+def _claude_cli_token(account_id: str | None = None) -> str | None:
+    """Borrow the current access token, read-only. Claude Code owns refresh. The account's own sign-in
+    (core/cli_env.py): the current account's, or the one named, e.g. a shared connection's owner."""
+    return claude_token(claude_credentials(account_id))
 
 
 def _api_key(endpoint: dict) -> str | None:
@@ -242,16 +254,17 @@ async def list_for_endpoint(endpoint: dict, *, force: bool = False) -> list[dict
         except (OSError, ValueError, asyncio.TimeoutError):
             live = []
         if live:
-            fallback_by_id = {m["id"]: m for m in model_catalog._load_codex_models()}
+            fallback_by_id = {m["id"]: m for m in model_catalog._load_codex_models(owner)}
             for entry in live:
                 cached = fallback_by_id.get(entry["id"])
-                if cached and not entry.get("context_window"):
-                    entry["context_window"] = cached.get("context_window")
+                if cached:
+                    entry["context_window"] = entry.get("context_window") or cached.get("context_window")
                     entry["effective_context_percent"] = cached.get("effective_context_percent")
+                    entry["auto_compact_token_limit"] = cached.get("auto_compact_token_limit")
             model_catalog.remember_codex_live(live, _TTL_SECONDS, owner)
             _cache[cache_key] = (time.monotonic(), live)
             return live
-        return cached[1] if cached else model_catalog.list_models(kind)
+        return cached[1] if cached else model_catalog.list_models(kind, owner)
     if provider is None:
         return []
     token = _claude_cli_token(cli_env.account_for_endpoint(endpoint)) if kind == "claude_cli" else _api_key(endpoint)

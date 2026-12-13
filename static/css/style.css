@@ -264,11 +264,6 @@
 .session-chat-queue { padding: 10px 12px; border-top: 1px solid var(--border); max-height: 180px; overflow-y: auto; flex: none; }
 .session-chat-queue-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .session-chat-queue-row textarea { min-width: 0; flex: 1; resize: vertical; font-size: 12px; }
-.forge-mode-switch { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; margin-bottom: 18px; flex: none; }
-.forge-mode-switch .segmented-tab { flex: 1; padding: 7px 5px; }
-.forge-mode-switch small { display: block; font-size: 9px; color: var(--text-faint); }
-.forge-mode-rail { display: none; background: none; border: none; color: var(--text); cursor: pointer; padding: 8px; border-radius: 7px; }
-.forge-mode-rail svg { width: 22px; height: 22px; } /* The circle mark fills about 60% of its box. */
 .forge-preview { display: inline-block; font: 500 10px var(--font-sans); letter-spacing: 0; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-dim); vertical-align: middle; }
 .forge-hero { position: relative; isolation: isolate; overflow: hidden; border-radius: 18px; border: 1px solid var(--border); padding: 90px 28px 26px; background: var(--bg-panel); }
 .forge-banner { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
@@ -310,7 +305,7 @@
 .forge-activity-total { font-size: 26px; font-weight: 500; margin: 6px 0; }
 .forge-bar-chart { position: relative; margin: 14px 0; }
 .forge-bar-chart svg { width: 100%; display: block; overflow: visible; }
-.forge-bar rect { fill: var(--accent); transition: opacity 120ms ease; }
+.forge-bar rect { fill: var(--accent); transition: opacity var(--rd-dur-tap) var(--rd-ease); }
 .forge-bar rect.forge-bar-target { fill: transparent; }
 .forge-bar:hover rect:not(.forge-bar-target), .forge-bar:focus rect:not(.forge-bar-target) { fill: var(--chart-2); }
 .forge-chart-tooltip { position: absolute; inset: 0 auto auto 0; z-index: 1; max-width: 100%; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-panel-solid); color: var(--text); font-size: 11px; box-shadow: var(--popup-shadow); pointer-events: none; }
@@ -334,11 +329,6 @@
 .forge-form input { width: 100%; }
 .forge-folder-list { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
 .forge-folder-list .btn { text-align: left; white-space: normal; }
-@media (min-width: 769px) {
-  .sidebar-collapsed .forge-mode-switch { border: none; justify-content: center; padding: 0; }
-  .sidebar-collapsed .forge-mode-switch .segmented-tab { display: none; }
-  .sidebar-collapsed .forge-mode-rail { display: flex; }
-}
 @media (max-width: 768px) {
   .forge-widget-grid, .forge-analysis-grid { grid-template-columns: minmax(0, 1fr); }
   .forge-hero { padding: 70px 14px 18px; }
@@ -363,6 +353,11 @@
   --on-image: #fff;
   --on-image-shade: 0, 0, 0;
   --google-blue: #4285f4;
+  /* Library make tab, Tweak: the colours a make can be given (core/make_patch.py COLOURS, by name). They are saved
+     into the make's own page, which has none of Kairos's CSS, so they are the same in every theme. */
+  --make-tweak-ink: #2b2118; --make-tweak-ink-soft: #5c4f42; --make-tweak-paper: #fffaf2; --make-tweak-cream: #f3eadb;
+  --make-tweak-gold: #c8963e; --make-tweak-gold-deep: #9a6d24; --make-tweak-sage: #6f8a6a; --make-tweak-clay: #b5654a;
+  --make-tweak-sky: #4f7396; --make-tweak-night: #1b1714;
   --bg: var(--k-parchment);
   --bg-panel: rgba(251, 246, 238, .86);
   --bg-panel-solid: var(--k-surface);
@@ -422,7 +417,6 @@
   /* Every menu and picker (the popup block further down). */
   --popup-shadow: 0 1px 2px rgba(var(--shade-rgb), .06), 0 14px 36px rgba(var(--shade-rgb), .14);
   --shadow-lifted: 0 16px 50px rgba(var(--shade-rgb), .14);
-  --ease-out: cubic-bezier(.22,1,.36,1);
   --font-sans: var(--k-font-sans);
   --font-display: var(--k-font-serif);
   --font-mono: 'Cascadia Code', Consolas, monospace;
@@ -430,24 +424,22 @@
 
 * { box-sizing: border-box; }
 
-/* -- custom scrollbars everywhere (David's ask, 2026-08-31) -------------- */
-/* Electron/Chromium supports ::-webkit-scrollbar directly, so this applies
-   globally to every scrollable element (sidebar, chat sessions/messages,
-   any .view with overflow-y) without needing per-component wiring. */
-* {
-  scrollbar-width: thin; /* Firefox-shaped fallback, harmless in Chromium */
-  scrollbar-color: var(--border-strong) transparent;
-}
-*::-webkit-scrollbar { width: 9px; height: 9px; }
-*::-webkit-scrollbar-track { background: transparent; }
+/* -- custom scrollbars everywhere (David's ask, 2026-08-31; restyled 2026-11-16) --
+   One style for every scrollable element: a thin rounded capsule floating in a clear track,
+   faint at rest, firmer while the area is hovered, gold under the pointer and while dragged,
+   no arrow buttons (David, 2026-11-16, from the iPhone-style mock).
+   Never set scrollbar-width or scrollbar-color anywhere: since Chromium 121 either one turns
+   these ::-webkit-scrollbar rules off for that element (scrollbar-width: none to hide one is fine). */
+*::-webkit-scrollbar { width: 12px; height: 12px; }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 *::-webkit-scrollbar-thumb {
-  background: rgba(var(--accent-rgb), 0.25);
-  border-radius: 6px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  min-height: 40px; border-radius: 999px; border: 4px solid transparent; background-clip: padding-box;
+  background-color: rgba(var(--ink-rgb), .12);
 }
-*::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), 0.45); background-clip: padding-box; }
-*::-webkit-scrollbar-corner { background: transparent; }
+*:hover::-webkit-scrollbar-thumb { background-color: rgba(var(--ink-rgb), .26); }
+*::-webkit-scrollbar-thumb:hover { border-width: 3px; background-color: rgba(var(--accent-rgb), .75); }
+*::-webkit-scrollbar-thumb:active { border-width: 3px; background-color: var(--accent); }
 
 /* The phone page height (2026-10-21). In the browser it is the dynamic
    viewport, so nothing hides behind Safari's or Chrome's toolbars. A
@@ -500,35 +492,85 @@ html, body {
   background: var(--sidebar-bg); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; padding: 24px 12px 14px;
   position: relative; z-index: 10;
-  transition: width 260ms var(--ease-out);
+  transition: width var(--rd-dur-tab) var(--rd-ease);
 }
 
 .sidebar-header { display: flex; align-items: center; gap: 4px; height: 28px; flex-shrink: 0; margin-bottom: 28px; }
-/* -- the desktop title bar -------------------------------------------------
-   One bar across the window: drag anywhere on it. It sits above every layer,
-   so a dialog's dimming passes underneath and never greys out the Windows
-   controls, which are painted over its right end in the bar's own colour. */
-:root { --titlebar-h: 0px; }
-:root.electron-shell { --titlebar-h: 36px; }
-.titlebar { display: none; }
-:root.electron-shell .titlebar {
-  display: flex; align-items: center; gap: 14px; position: fixed; inset: 0 0 auto; z-index: 10100;
-  height: var(--titlebar-h); padding: 0 152px 0 18px; background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--border); -webkit-app-region: drag; user-select: none;
+/* -- the desktop window's top bar (2026-11-24, then 2026-12-09) -------------------------------------------------------------
+   There is no title bar: the page starts at the top of the window and draws its own background there, with the window's own
+   buttons (Windows) on top of it, clear, in the page's colours (electron/main.js, appearance.js syncTitleBar). Since
+   2026-12-09 (David: "Yes build A", the top bar mock's variant A) the window's top 40 px are one bar beside the sidebar card:
+   a chat's header controls live in it (redesign-chat.css "The desktop top bar"), the window buttons close it at the right,
+   and the side panel and every right-hand column start below it. Other pages leave it empty: drag space and the buttons.
+     --window-controls-h  how tall the window's own buttons are, the band the page keeps for them (40 px, the overlay's height).
+     --window-buttons-h   the same, but 0 on a Mac, whose lights sit at the top left over the sidebar card.
+     --window-controls-w  how wide the Windows buttons are, with 10 px of air (0 on a Mac).
+     --top-bar-h          the bar's height: the buttons' band, never less than 40 px.
+     --top-bar-left       where the bar starts: the sidebar card's right edge (0 in a window without the sidebar).
+   #window-drag is the empty, transparent layer along the top edge the window is dragged by. It is the first thing in the page,
+   because a control marked no-drag only cuts a hole in a drag region that comes before it, so every control that reaches into
+   the band is marked no-drag below and keeps working. On Windows the sidebar card is no-drag as a whole: what drags is the
+   bar beside it (its left edge follows the card as it collapses, on the card's own spring) and the 12 px gutter above it. */
+:root { --window-controls-h: 0px; --window-controls-w: 0px; --window-buttons-h: 0px; --top-bar-h: 0px; --top-bar-left: 0px; }
+:root.electron-shell { --window-controls-h: 40px; --top-bar-h: max(40px, var(--window-buttons-h)); }
+/* The Windows buttons, at the top right: how tall and wide the room is that a page keeps clear of them. Macs keep theirs at
+   the top left, so nothing at the right needs room there; the sidebar clears them instead. */
+:root.electron-shell:not(.platform-mac) { --window-buttons-h: 40px; --window-controls-w: 148px; }
+/* The window says where its buttons really are (Window Controls Overlay: the title bar area stops where they start).
+   That measure wins when it is larger than the fixed one: a zoomed page, a scaled display or a wider set of buttons
+   would otherwise leave the bar's last buttons under them (David, 2026-12-04). 10px of air beside them. */
+@supports (width: env(titlebar-area-width, 0px)) {
+  :root.electron-shell:not(.platform-mac) {
+    --window-controls-w: max(148px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px));
+    --window-buttons-h: max(40px, env(titlebar-area-height, 40px));
+  }
 }
-:root.electron-shell.platform-mac .titlebar { padding: 0 18px 0 84px; } /* clears the traffic lights */
-.titlebar-brand { display: flex; align-items: center; gap: 8px; color: var(--text); }
-.titlebar-brand .brand-wordmark { height: 12px; width: auto; }
-.titlebar-tab { color: var(--text-faint); font-size: 12px; padding-left: 14px; border-left: 1px solid var(--border); line-height: 14px; }
-.titlebar-tab:empty { display: none; }
-:root.electron-shell #app { margin-top: var(--titlebar-h); height: calc(100% - var(--titlebar-h)); }
-:root.electron-shell #brand { display: none; }
-:root.electron-shell #sidebar { padding-top: 12px; }
-:root.electron-shell .sidebar-header { justify-content: flex-end; margin-bottom: 6px; }
+@media (min-width: 769px) {
+  :root.electron-shell { --top-bar-left: calc(var(--rd-side-gap, 12px) + var(--rd-side-w, var(--sidebar-width))); }
+  /* The chat history docked beside the sidebar pushes the page right (redesign-sidebar.css): the bar starts where the page does. */
+  :root.electron-shell.rd-history-docked { --top-bar-left: calc(var(--rd-side-gap, 12px) + var(--rd-side-w, var(--sidebar-width)) + min(366px, calc(100vw - var(--rd-side-gap, 12px) - var(--rd-side-w, var(--sidebar-width)) - 480px))); }
+  :root.electron-shell.single-chat-window { --top-bar-left: 0px; }
+}
+/* A page's own top padding (.view, interface.css): in the Windows app the page's first row starts below the bar's band. */
+:root.electron-shell:not(.platform-mac) { --view-pad-top: var(--top-bar-h); }
+/* The rows that sit at the very top of a full-bleed page and carry buttons at their right end (a phone-width chat window's
+   header, a bot's top bar) keep the window buttons' width clear: their own buttons stop short of them (Windows app only). On a
+   desktop-width chat the header is the top bar itself (redesign-chat.css), which keeps that room on its own. */
+:root.electron-shell:not(.platform-mac) :is(.chat-mobile-header, .bots-topbar) { padding-right: var(--window-controls-w); }
+/* ...but not while a pane or panel sits to their right: that column owns the corner and clears the buttons itself (below),
+   so the header keeps its own padding. */
+:root.electron-shell:not(.platform-mac) .bots-shell:has(> .bots-workbench, > .bots-panel-aside) .bots-topbar { padding-right: 0; }
+/* Kip's page: its header's buttons (More, Call, Settings, Details) stop short of the window buttons too. On a desktop-width window the
+   header is the top bar itself (kip-companion.css), which keeps that room on its own, over the panel's column too; the panel
+   starts below the bar, like the chat's. */
+@media (max-width: 768px) {
+  :root.electron-shell:not(.platform-mac) .bots-shell.is-companion .kc-head { padding-right: var(--window-controls-w); }
+}
+@media (min-width: 769px) {
+  :root.electron-shell .bots-shell.is-companion > .side-panel { margin-top: calc(var(--top-bar-h) + var(--rd-side-gap, 12px)); }
+}
+/* The columns that reach the top right corner start below the bar: a phone-width chat's side panes and a bot's workbench
+   (bots-shell.css and bots-attention.css start their panel and drawer below --window-buttons-h, the same band). */
+:root.electron-shell:not(.platform-mac) .chat-layout > .chat-pane-stack { padding-top: calc(var(--window-buttons-h) + 4px); }
+:root.electron-shell:not(.platform-mac) .bots-workbench { padding-top: var(--window-buttons-h); box-sizing: border-box; }
+/* A Mac's traffic lights sit at the top left of every window: a chat in its own window (no sidebar) starts its header past them. */
+:root.electron-shell.platform-mac.single-chat-window .chat-mobile-header { padding-left: 78px; }
+.window-drag { display: none; }
+:root.electron-shell .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--window-controls-h); -webkit-app-region: drag; user-select: none; }
+@media (min-width: 769px) {
+  :root.electron-shell .window-drag { height: var(--top-bar-h); }
+  /* Windows: the card is not a handle (the mock's drag regions: the bar and the gutter above the card). A Mac keeps the card's
+     top as a handle beside its lights. */
+  :root.electron-shell:not(.platform-mac) #sidebar { -webkit-app-region: no-drag; }
+}
+/* Anything you can press, type in or read as a pop-up stays clickable where it crosses the strip. */
+:root.electron-shell :is(button, a[href], input, select, textarea, summary, label, [role="button"], [role="tab"], [role="menu"], [role="menuitem"],
+  [role="menuitemradio"], [role="listbox"], [role="option"], [role="slider"], [role="separator"], [role="dialog"], [role="alertdialog"], [contenteditable="true"], dialog,
+  .settings-window, .rd-modepop, .rd-all-tabs, .rd-history, .overflow-menu, .toast) { -webkit-app-region: no-drag; }
 #sidebar-toggle { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--text-faint); cursor: pointer; }
 #sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
-.sidebar-toggle-chevron { transform-origin: 14px 12px; transition: transform 260ms var(--ease-out); }
-.sidebar-tooltip { position: fixed; z-index: 2700; pointer-events: none; padding: 7px 10px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong); border-radius: 7px; box-shadow: var(--shadow-elevated); color: var(--text); font-size: 12px; opacity: 0; transform: translateX(-4px); transition: opacity 120ms ease, transform 120ms ease; }
+.sidebar-toggle-chevron { transform-origin: 14px 12px; transition: transform var(--rd-dur-tab) var(--rd-ease); }
+.sidebar-tooltip { position: fixed; z-index: 2700; pointer-events: none; padding: 7px 10px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong); border-radius: 7px; box-shadow: var(--shadow-elevated); color: var(--text); font-size: 12px; opacity: 0; transform: translateX(-4px); transition: opacity var(--rd-dur-tap) var(--rd-ease), transform var(--rd-dur-tap) var(--rd-ease); }
 .sidebar-tooltip.show { opacity: 1; transform: translateX(0); }
 
 #brand {
@@ -542,14 +584,14 @@ html, body {
 #brand .brand-wordmark { height: 14px; width: auto; flex-shrink: 0; color: var(--text); overflow: visible; }
 .brand-point { fill: var(--point); }
 /* A development copy of Kairos (app.js buildSidebar). */
-#brand .instance-badge, .titlebar-brand .instance-badge {
+#brand .instance-badge {
   padding: 1px 6px; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent);
   font-size: 10px; font-weight: 600; letter-spacing: .06em;
 }
 
 nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; overflow-x: hidden; }
 
-#brand, .nav-item > span, .sidebar-user-name { transition: opacity 150ms ease; }
+#brand, .nav-item > span, .sidebar-user-name { transition: opacity var(--rd-dur-menu) var(--rd-ease); }
 .nav-item > span { white-space: nowrap; overflow: hidden; }
 @media (min-width: 769px) {
   .sidebar-collapsed #sidebar { width: var(--sidebar-rail-width); padding-left: 6px; padding-right: 6px; }
@@ -576,7 +618,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   padding: 9px 11px; border-radius: 7px; text-align: left;
   color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer;
   background: transparent; border: 1px solid transparent;
-  transition: color .18s, background .18s; user-select: none;
+  transition: color var(--rd-dur-menu) var(--rd-ease), background var(--rd-dur-menu) var(--rd-ease); user-select: none;
 }
 .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.8; }
 .nav-item:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); }
@@ -599,7 +641,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 .sidebar-user-card {
   display: flex; align-items: center; padding: 9px 10px; border-radius: 8px; cursor: pointer;
   border: 1px solid transparent; color: var(--text-dim); min-width: 0;
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .sidebar-user-card:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); border-color: var(--border); }
 .sidebar-user-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -607,7 +649,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   width: 34px; height: 34px; border-radius: 8px; cursor: pointer;
   background: none; border: 1px solid transparent; color: var(--text-dim);
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .sidebar-settings-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); border-color: var(--border); }
 .sidebar-settings-btn svg { width: 16px; height: 16px; opacity: 0.8; }
@@ -629,7 +671,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 /* Soft fade-slide on every tab switch (David's ask 2026-09-02, proper-app
    polish) — animation triggers on the display:none → flex flip switchTab()
    performs, so no JS wiring needed. Short and subtle on purpose. */
-.view.active { display: flex; animation: view-in 0.18s ease; }
+.view.active { display: flex; animation: view-in var(--rd-dur-menu) var(--rd-ease); }
 @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* Readable content width (David's ask 2026-09-03) — without this, forms and
@@ -658,7 +700,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   background: transparent; border: 1px solid var(--hairline-soft);
   color: var(--text); border-radius: 999px; padding: 8px 14px; min-height: 32px;
   font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
-  transition: background .18s, border-color .18s, translate .18s var(--ease-out);
+  transition: background var(--rd-dur-menu) var(--rd-ease), border-color var(--rd-dur-menu) var(--rd-ease), translate var(--rd-dur-menu) var(--rd-ease);
   white-space: nowrap;
 }
 .btn:hover {
@@ -676,7 +718,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 input, textarea, select {
   background: rgba(var(--ink-rgb), .025); border: 1px solid var(--border-strong);
   border-radius: 10px; padding: 8px 12px; color: var(--text); font-size: 13px; font-family: inherit;
-  transition: border-color .18s, box-shadow .18s;
+  transition: border-color var(--rd-dur-menu) var(--rd-ease), box-shadow var(--rd-dur-menu) var(--rd-ease);
 }
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select { min-height: 34px; }
 /* Native date and time pickers keep their behaviour, in the app's type. */
@@ -794,7 +836,7 @@ input[type="checkbox"] {
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   box-shadow: inset 0 1px 2px rgba(var(--shade-rgb), 0.06);
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease), box-shadow var(--rd-dur-tap) var(--rd-ease);
 }
 input[type="checkbox"]:hover { border-color: var(--accent); }
 input[type="checkbox"]:focus-visible {
@@ -808,7 +850,7 @@ input[type="checkbox"]:checked {
 }
 /* The check draws itself on the box just clicked (it has focus); boxes that
    load already checked don't animate. */
-input[type="checkbox"]:checked:focus::after { animation: check-draw 200ms cubic-bezier(.22, 1, .36, 1); }
+input[type="checkbox"]:checked:focus::after { animation: check-draw var(--rd-dur-fade) var(--rd-ease); }
 @keyframes check-draw { from { transform: rotate(45deg) scale(.2); opacity: 0; } }
 input[type="checkbox"]:checked::after {
   content: "";
@@ -820,7 +862,7 @@ input[type="checkbox"]:checked::after {
 }
 
 .card {
-  padding: 18px 20px; margin-bottom: 10px; transition: border-color .18s;
+  padding: 18px 20px; margin-bottom: 10px; transition: border-color var(--rd-dur-menu) var(--rd-ease);
 }
 .card:hover {
   border-color: var(--border-strong);
@@ -844,14 +886,14 @@ input[type="checkbox"]:checked::after {
    full-text Delete/Remove buttons down a list. Hidden until the row is
    hovered or something inside it has keyboard focus, same reveal idea as
    chat's .msg-actions, so lists read as content first. */
-.row-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity 0.14s ease; }
+.row-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease); }
 .has-row-actions:hover .row-actions,
 .has-row-actions:focus-within .row-actions { opacity: 1; }
 .row-action-btn {
   display: flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; padding: 0; border-radius: 7px; cursor: pointer;
   background: none; border: 1px solid transparent; color: var(--text-dim);
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .row-action-btn svg { width: 15px; height: 15px; }
 .row-action-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.06); border-color: var(--border); }
@@ -899,7 +941,7 @@ input[type="checkbox"]:checked::after {
 .tab-build-chip {
   background: rgba(var(--ink-rgb), 0.035); border: 1px solid var(--border); color: var(--text-dim);
   border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .tab-build-chip:hover { color: var(--text); border-color: var(--border-strong); }
 .tab-build-chip.active { color: var(--accent); background: var(--accent-dim); border-color: var(--border-strong); }
@@ -933,7 +975,7 @@ input[type="checkbox"]:checked::after {
 .chat-layout { position: relative; isolation: isolate; }
 .chat-backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: rgb(var(--wash-rgb)); }
 .chat-backdrop .dither-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.chat-backdrop::before, .chat-backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; transition: opacity 700ms ease; }
+.chat-backdrop::before, .chat-backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; transition: opacity 700ms var(--rd-ease); }
 /* Figure: the composer and greeting sit centre-left; the figure shows right. */
 .chat-backdrop::before { opacity: 0; background:
   radial-gradient(ellipse 46% 40% at 42% 50%, rgba(var(--wash-rgb), .9), rgba(var(--wash-rgb), .55) 60%, rgba(var(--wash-rgb), 0) 100%),
@@ -963,13 +1005,13 @@ input[type="checkbox"]:checked::after {
 /* overflow: clip, because these images, unlike <img>, aren't clipped when
    object-fit scales them past their box (found 2026-10-07: the card spilled
    over the sidebar). */
-::view-transition-group(kairos-backdrop) { overflow: clip; animation-duration: 480ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+::view-transition-group(kairos-backdrop) { overflow: clip; animation-duration: 480ms; animation-timing-function: var(--rd-ease); }
 ::view-transition-old(kairos-backdrop), ::view-transition-new(kairos-backdrop) {
   height: 100%; object-fit: cover; object-position: 70% 40%; animation-duration: 480ms; }
 ::view-transition-new(kairos-chat-main), ::view-transition-new(kairos-chat-sessions),
-::view-transition-new(kairos-home-header), ::view-transition-new(kairos-home-intro) { animation: chat-lands 300ms 200ms both ease-out; }
+::view-transition-new(kairos-home-header), ::view-transition-new(kairos-home-intro) { animation: chat-lands var(--rd-dur-push) var(--rd-dur-fade) both var(--rd-ease); }
 ::view-transition-old(kairos-chat-main), ::view-transition-old(kairos-chat-sessions),
-::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves 160ms both ease-in; }
+::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves var(--rd-dur-menu) both var(--rd-ease-in); }
 @keyframes chat-leaves { to { opacity: 0; } }
 @keyframes chat-lands { from { opacity: 0; transform: translateY(6px); } }
 
@@ -1010,12 +1052,12 @@ input[type="checkbox"]:checked::after {
 .skeleton-line:nth-child(odd) { width: 82%; }
 /* The history column sits on the chat's own sky behind a wash, and its header
    row matches the conversation's (54 px, one hairline), so the top reads as
-   one band under the title bar. */
+   one band across the top of the chat. */
 #chat-sessions {
   width: 236px; flex-shrink: 0; border-right: 1px solid var(--border);
   background: color-mix(in srgb, var(--sidebar-bg) 74%, transparent); backdrop-filter: blur(8px);
   padding: 0 12px 18px; overflow-y: auto; overflow-x: hidden;
-  transition: width 260ms var(--ease-out), padding 260ms var(--ease-out), opacity 180ms ease;
+  transition: width var(--rd-dur-tab) var(--rd-ease), padding var(--rd-dur-tab) var(--rd-ease), opacity var(--rd-dur-menu) var(--rd-ease);
 }
 #chat-sessions > * { min-width: 180px; }
 .chat-history-close.input-icon-btn { display: none; }
@@ -1124,7 +1166,7 @@ input[type="checkbox"]:checked::after {
 
 .msg-actions {
   display: flex; align-items: center; gap: 4px; margin-top: 7px;
-  opacity: 0; transition: opacity 0.14s;
+  opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease);
 }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
 /* A finished reply keeps its row visible — the done checkmark is a status,
@@ -1137,7 +1179,7 @@ input[type="checkbox"]:checked::after {
   padding: 5px; display: flex; border-radius: 6px;
 }
 .msg-action-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.06); }
-.session-item { padding: 10px; border-radius: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background 160ms, color 160ms; }
+.session-item { padding: 10px; border-radius: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--rd-dur-menu) var(--rd-ease), color var(--rd-dur-menu) var(--rd-ease); }
 .session-item:hover { background: rgba(var(--ink-rgb), 0.03); }
 .session-item.active { color: var(--accent); background: var(--accent-dim); }
 .session-rename-input {
@@ -1202,7 +1244,7 @@ input[type="checkbox"]:checked::after {
   background: var(--bg-panel-solid);
   border: 1px solid rgba(var(--ink-rgb), .1);
   box-shadow: 0 6px 28px rgba(var(--shade-rgb), .12);
-  transition: border-color .2s, box-shadow .2s;
+  transition: border-color var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
 }
 /* Focus lifts it further, the way Claude's composer responds when active. */
 .chat-input-bar:focus-within {
@@ -1304,7 +1346,7 @@ input[type="checkbox"]:checked::after {
    choice gets an ink check. Placement stays with each menu's own rule. */
 .custom-select-menu, .model-picker-menu, .overflow-menu, .context-menu, .chat-reference-picker {
   padding: 6px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong);
-  border-radius: 14px; box-shadow: var(--popup-shadow); animation: popup-in 120ms ease-out;
+  border-radius: 14px; box-shadow: var(--popup-shadow); animation: popup-in var(--rd-dur-tap) var(--rd-ease);
 }
 @keyframes popup-in { from { opacity: 0; transform: translateY(4px); } }
 .custom-select-item, .model-picker-item, .overflow-menu-item, .context-menu-item {
@@ -1322,33 +1364,16 @@ input[type="checkbox"]:checked::after {
 .context-menu-item.danger:hover { background: rgba(var(--danger-rgb), 0.08); }
 /* Rows without a logo line up with the ones that have one. */
 .model-picker-item .model-mark { margin-right: 7px; }
-.model-picker-menu:has(.model-mark) .model-picker-item:not(:has(.model-mark)) { padding-left: calc(26px + 1em); }
+/* .has-marks: views/chat.js, when the menu is built with any logo (a class, not :has(), 2026-12-11: the menu is rebuilt on
+   each chat opened, and each change in it made the browser work out the whole menu again). */
+.model-picker-menu.has-marks .model-picker-item:not(:has(.model-mark)) { padding-left: calc(26px + 1em); }
 /* Menus opened from the composer sit fully above it, aligned to its edges,
    instead of covering its text box. */
 .chat-input-bar .overflow-wrapper, .chat-input-bar .model-picker-wrap { position: static; }
 .chat-input-bar .overflow-menu { bottom: calc(100% + 8px); left: 0; }
 .chat-input-bar .model-picker-menu { bottom: calc(100% + 8px); right: 0; }
-.documents-popover { width: 330px; min-width: 0; z-index: 60; overflow-y: auto; }
-.documents-menu-heading { display: grid; gap: 3px; padding: 5px 6px 11px; }
-.documents-menu-heading strong { color: var(--text); font-size: 13px; font-weight: 650; }
-.documents-menu-heading span { color: var(--text-dim); font-size: 11px; }
-.documents-menu-search { width: 100%; margin-bottom: 10px; font-size: 12px; }
-.documents-menu-group { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
-.documents-menu-summary { display: flex; align-items: center; gap: 9px; padding: 10px; color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
-.documents-menu-summary::-webkit-details-marker { display: none; }
-.documents-menu-summary:hover { background: var(--accent-dim); }
-.documents-menu-summary > span:first-child { flex: 1; }
-.documents-menu-group[open] .library-chevron { transform: rotate(90deg); }
-.documents-menu-rows { display: grid; gap: 3px; padding: 4px; border-top: 1px solid var(--border); }
-.documents-menu-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 9px; border: 0; border-radius: 7px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.documents-menu-row:hover { background: var(--accent-dim); }
-.documents-menu-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--accent-dim); color: var(--accent); }
-.documents-menu-icon svg { width: 17px; height: 17px; }
-.documents-menu-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
-.documents-menu-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
-.documents-menu-copy small { color: var(--text-dim); font-size: 10.5px; }
-.documents-menu-empty { padding: 14px 10px; color: var(--text-dim); font-size: 11px; }
-.documents-menu-summary:focus-visible, .documents-menu-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.documents-popover { width: 340px; min-width: 0; z-index: 60; overflow-y: auto; }
+.documents-menu-rows { display: grid; gap: 2px; }
 
 /* Centered on the same column as the messages/composer (David's ask
    2026-09-03) — it sits between them, so a full-width strip would break
@@ -1379,9 +1404,9 @@ input[type="checkbox"]:checked::after {
    the panel rises 6 px into place; closing (.hidden) plays it backwards,
    since display waits for the transition (allow-discrete). A dialog that is
    removed outright (confirmDialog) only animates in. */
-.modal-backdrop { transition: opacity 160ms ease, display 180ms allow-discrete; }
+.modal-backdrop { transition: opacity var(--rd-dur-menu) var(--rd-ease), display var(--rd-dur-menu) allow-discrete; }
 .modal-backdrop.hidden { opacity: 0; }
-.modal-backdrop > * { transition: opacity 180ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1); }
+.modal-backdrop > * { transition: opacity var(--rd-dur-menu) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease); }
 .modal-backdrop.hidden > * { opacity: 0; transform: translateY(6px) scale(.985); }
 @starting-style {
   .modal-backdrop:not(.hidden) { opacity: 0; }
@@ -1540,7 +1565,7 @@ input[type="checkbox"]:checked::after {
   border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-elevated);
   border-left: 3px solid var(--accent);
   opacity: 0; transform: translateY(10px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity var(--rd-dur-fade) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease);
 }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.success { border-left-color: var(--accent); }
@@ -1555,9 +1580,9 @@ input[type="checkbox"]:checked::after {
    .msg-thinking-dot's own keyframe for a consistent "still working" look
    between the chat view itself and this overlay. */
 #chat-progress-host {
-  position: fixed; top: calc(var(--titlebar-h) + 20px); right: 20px; z-index: 3000;
+  position: fixed; top: calc(var(--window-controls-h) + 20px); right: 20px; z-index: 3000;
   display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
-  max-width: calc(100vw - 40px); max-height: calc(100dvh - var(--titlebar-h) - 40px); overflow-y: auto;
+  max-width: calc(100vw - 40px); max-height: calc(100dvh - var(--window-controls-h) - 40px); overflow-y: auto;
   pointer-events: none;
 }
 #chat-progress-list {
@@ -1575,7 +1600,7 @@ input[type="checkbox"]:checked::after {
   border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-elevated);
   border-left: 2px solid var(--accent);
   opacity: 0; transform: translateY(-10px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity var(--rd-dur-fade) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease);
 }
 .chat-progress-card.show { opacity: 1; transform: translateY(0); }
 .chat-progress-card.done { border-left-color: var(--accent); }
@@ -1650,7 +1675,7 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .disclosure-panel:not([open]) { border-color: transparent; background: transparent; padding: 0; }
 .disclosure-panel > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; margin: 12px 0; padding: 7px 15px;
   border: 1px solid var(--hairline-soft); border-radius: 999px; font-size: 12.5px; font-weight: 500; color: var(--text); cursor: pointer;
-  transition: background .18s, border-color .18s; }
+  transition: background var(--rd-dur-menu) var(--rd-ease), border-color var(--rd-dur-menu) var(--rd-ease); }
 .disclosure-panel > summary::-webkit-details-marker { display: none; }
 .disclosure-panel > summary:hover { background: var(--surface-2); border-color: var(--hairline); }
 .disclosure-panel:not([open]) > summary { margin: 0 0 4px; }
@@ -1678,7 +1703,7 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .library-section-copy strong { color: var(--text); font-size: 15px; font-weight: 650; }
 .library-section-copy small { color: var(--text-dim); font-size: 11.5px; }
 .library-count { flex: none; min-width: 26px; padding: 3px 7px; border-radius: 999px; color: var(--text-dim); background: rgba(var(--ink-rgb), .055); text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
-.library-chevron { flex: none; color: var(--text-dim); font-size: 20px; line-height: 1; transform: rotate(0deg); transition: transform .18s ease; }
+.library-chevron { flex: none; color: var(--text-dim); font-size: 20px; line-height: 1; transform: rotate(0deg); transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .library-section[open] > summary .library-chevron, .library-chat-group[open] > summary .library-chevron { transform: rotate(90deg); }
 .document-grid { margin: 0; padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; }
 .library-document-card, .library-file-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(var(--ink-rgb), .025); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
@@ -1821,17 +1846,17 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .dashboard-grid > .dashboard-stats { grid-column: 1 / -1; margin: 2px 0 4px; }
 .dashboard-grid > [hidden], .dashboard-stat[hidden] { display: none; }
 .dashboard-wide { grid-column: span 2; }
-.is-filled .dashboard-section-body { animation: home-fill 320ms ease-out both; }
-.is-filled .dashboard-grid > :nth-child(2) .dashboard-section-body { animation-delay: 40ms; }
-.is-filled .dashboard-grid > :nth-child(3) .dashboard-section-body { animation-delay: 80ms; }
-.is-filled .dashboard-grid > :nth-child(4) .dashboard-section-body { animation-delay: 120ms; }
-.is-filled .dashboard-grid > :nth-child(5) .dashboard-section-body { animation-delay: 160ms; }
-.is-filled .dashboard-grid > :nth-child(6) .dashboard-section-body { animation-delay: 200ms; }
-.is-filled .dashboard-grid > :nth-child(7) .dashboard-section-body { animation-delay: 240ms; }
+.is-filled .dashboard-section-body { animation: home-fill var(--rd-dur-sheet) var(--rd-ease) both; }
+.is-filled .dashboard-grid > :nth-child(2) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 1); }
+.is-filled .dashboard-grid > :nth-child(3) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 2); }
+.is-filled .dashboard-grid > :nth-child(4) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 3); }
+.is-filled .dashboard-grid > :nth-child(5) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 4); }
+.is-filled .dashboard-grid > :nth-child(6) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 5); }
+.is-filled .dashboard-grid > :nth-child(7) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 6); }
 @keyframes home-fill { from { opacity: 0; transform: translateY(4px); } }
 /* A completed note: the strike draws across, the text dims. */
 /* Inline, so the strike runs under the words on each line, not the row. */
-.note-title { display: inline; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(currentColor, currentColor) 0 55% / 0 1px no-repeat; transition: background-size 280ms ease, opacity 280ms ease; }
+.note-title { display: inline; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(currentColor, currentColor) 0 55% / 0 1px no-repeat; transition: background-size var(--rd-dur-push) var(--rd-ease), opacity var(--rd-dur-push) var(--rd-ease); }
 .note-title.is-done { background-size: 100% 1px; opacity: .5; }
 .note-title.is-settled { transition: none; }
 .dashboard-section { min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel); }
@@ -1881,7 +1906,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
 .dashboard-quota-head > span { white-space: nowrap; }
 .dashboard-quota-note { grid-column: 1 / -1; font-size: 10px; color: var(--text-faint); }
 .dashboard-quota-track { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
-.dashboard-quota-fill { display: block; height: 100%; border-radius: inherit; transition: width 400ms ease; }
+.dashboard-quota-fill { display: block; height: 100%; border-radius: inherit; transition: width 400ms var(--rd-ease); }
 .dashboard-quota-fill.tone-ample { background: var(--success); }
 .dashboard-quota-fill.tone-watch { background: var(--warn); }
 .dashboard-quota-fill.tone-crit { background: var(--danger); }
@@ -2011,7 +2036,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
 @media (max-width: 768px) {
   .mobile-menu-btn {
     display: flex; align-items: center; justify-content: center;
-    position: fixed; top: calc(var(--titlebar-h) + 12px + var(--mobile-safe-top)); left: max(12px, var(--mobile-safe-left)); z-index: 60;
+    position: fixed; top: calc(var(--window-controls-h) + 12px + var(--mobile-safe-top)); left: max(12px, var(--mobile-safe-left)); z-index: 60;
     width: 44px; height: 44px; border-radius: 9px;
     background: var(--bg-panel-solid);
     backdrop-filter: blur(14px) saturate(1.5); -webkit-backdrop-filter: blur(14px) saturate(1.5);
@@ -2029,9 +2054,9 @@ button.dashboard-row:hover { background: var(--surface-2); }
   /* Sidebar becomes a slide-out drawer instead of a permanent column. */
   #app { position: relative; }
   #sidebar {
-    position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
+    position: fixed; inset: var(--window-controls-h) auto 0 0; z-index: 56;
     width: 78vw; max-width: 300px; height: auto;
-    transform: translateX(-100%); transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     padding-top: calc(22px + var(--mobile-safe-top));
     padding-bottom: max(14px, var(--mobile-safe-bottom));
     padding-left: max(10px, var(--mobile-safe-left));
@@ -2053,9 +2078,9 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .chat-layout { flex-direction: column; }
   .chat-mobile-header { display: flex; }
   #chat-sessions {
-    position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
+    position: fixed; inset: var(--window-controls-h) auto 0 0; z-index: 56;
     width: 82vw; max-width: 320px; height: auto;
-    transform: translateX(-100%); transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     background: var(--bg-panel-solid);
     padding-top: calc(14px + var(--mobile-safe-top));
     padding-bottom: max(14px, var(--mobile-safe-bottom));
@@ -2171,7 +2196,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .settings-content { padding: 18px 16px; }
   .cal-day { min-height: 65px; padding: 4px; }
   .cal-event-pill { font-size: 9px; padding: 2px; }
-  #chat-progress-host { top: calc(var(--titlebar-h) + 68px); right: 12px; max-width: calc(100vw - 24px); max-height: calc(100dvh - var(--titlebar-h) - 80px); }
+  #chat-progress-host { top: calc(var(--window-controls-h) + 68px); right: 12px; max-width: calc(100vw - 24px); max-height: calc(100dvh - var(--window-controls-h) - 80px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2180,7 +2205,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .msg-thinking-text { color: var(--text-dim); background: none; }
 }
 
-/* -- Settings > Speech (David's ask 2026-09-15) ------------------------- */
+/* -- Settings > Models and voice > Speech and voice (David's ask 2026-09-15) ------------------------- */
 .speech-model-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .speech-model-actions .meta { font-variant-numeric: tabular-nums; min-width: 38px; text-align: right; }
 /* The one Voice choice (2026-11-10, voiceEnginesSetup.js voiceChoice) and More options. */
@@ -2582,19 +2607,3 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .dashboard-wide { grid-column: auto; }
   .dashboard-stat { flex: 1 1 40%; }
 }
-/* The desktop app's modes, in the title bar (David, 2026-11-03, option C): Kairos, Forge and
-   Bots as tabs, then Browse set apart as a pill. Buttons opt out of the window drag region. */
-.titlebar-modes { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
-.titlebar-mode {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 7px;
-  background: transparent; color: var(--text-dim); font: inherit; font-size: 12.5px; cursor: pointer;
-}
-.titlebar-mode:hover { background: rgba(var(--ink-rgb), .06); color: var(--text); }
-.titlebar-mode.active { background: var(--bg-panel-solid); color: var(--text); font-weight: 500; box-shadow: inset 0 -2px 0 var(--accent); }
-.titlebar-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* With the modes up here, the page name after them is left out (David, 2026-11-03). */
-.titlebar:has(.titlebar-modes) .titlebar-tab { display: none; }
-.titlebar-modes-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--border-strong); }
-.titlebar-browse { border: 1px solid var(--border-strong); border-radius: 999px; }
-.titlebar-browse svg { color: var(--accent); }
-.titlebar-browse.active { box-shadow: none; border-color: var(--accent); }

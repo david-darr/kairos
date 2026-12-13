@@ -580,10 +580,25 @@ def _run(data_dir, steps, account, safety) -> Optional[dict]:
     return _carry_on(data_dir, journal_path, journal, result)
 
 
+JOURNAL_READ_WAIT = (0.05, 0.1, 0.2, 0.3, 0.35)  # about 1 s in all
+
+
+def _read_journal(journal_path: str) -> dict:
+    """Read the journal, waiting out a brief hold on it. Just after the app is killed, Windows (or a scanner looking at
+    the new file) can still hold it for a moment; that is not damage (routine-flake-2, 2026-12-02)."""
+    for pause in (*JOURNAL_READ_WAIT, None):
+        try:
+            with open(journal_path, encoding="utf-8") as f:
+                return json.load(f)
+        except OSError as error:
+            if pause is None or not (isinstance(error, PermissionError) or getattr(error, "winerror", None) in _BUSY):
+                raise
+            time.sleep(pause)
+
+
 def _resume(data_dir: str, journal_path: str, tidied: list) -> dict:
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            journal = json.load(f)
+        journal = _read_journal(journal_path)
         journal["moves"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         # Written whole or not at all, so this means the disk itself was damaged: leave it for a person.

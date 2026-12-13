@@ -4,8 +4,8 @@ import { api, el, toast, confirmDialog } from "./api.js";
 // have shared with each other. Sharing publishes a snapshot under your name;
 // adding makes a private copy in your own account. Routes: routes/library_routes.py.
 
-const KIND_LABELS = { skill: "Skill", automation: "Automation", design: "Look", bot: "Bot", style_pack: "Video style" };
-const SHARE_WORDS = { skill: "skill", automation: "automation", design: "look", bot: "bot", style_pack: "video style" };
+const KIND_LABELS = { skill: "Skill", automation: "Automation", design: "Look", bot: "Bot", style_pack: "Video style", make: "Make" };
+const SHARE_WORDS = { skill: "skill", automation: "automation", design: "look", bot: "bot", style_pack: "video style", make: "make" };
 
 // A library write that can answer "check this first" (a skill the safety scan wants confirmed), which api()
 // would turn into an unreadable error, so it reads the answer itself.

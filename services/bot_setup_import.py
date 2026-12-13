@@ -4,6 +4,8 @@ A preview reads a few well-known files under the person's home folder and lists 
 copies nothing and runs nothing. Applying imports only what the person selected, and everything lands
 inert: MCP servers are saved switched OFF with no secret values (their header, variable and key
 names are listed as "needs a value"), skills come in switched off for review (bot_skill_import).
+A local command (stdio) is shown whole in the preview (`command_line`) and is saved only when the apply names that
+exact line in `confirm` (Settings > Connectors, 2026-12-02); it is still saved off, and nothing is ever run here.
 
 Bounds: 1 MiB per config file, 100 servers in all, two seconds for the scan, no links or junctions,
 nothing outside the home folder, and credential files are never opened. Secret values are dropped
@@ -94,6 +96,12 @@ def _scrub_url(url: str) -> tuple[str, list]:
     return urlunsplit((parts.scheme, host, parts.path, urlencode(kept), "")), removed
 
 
+def command_line(command: str, args: list) -> str:
+    """One line a person can read: each part quoted when it holds a space or a quote, so nothing hides between parts."""
+    return " ".join(json.dumps(part) if (not part or any(c.isspace() or c in "\"'" for c in part)) else part
+                    for part in [command, *args])
+
+
 def _entry(tool: str, name: str, blob: dict) -> dict:
     row = {"tool": tool, "name": name, "status": "ready", "reason": "", "gaps": [], "warnings": [], "summary": ""}
     try:
@@ -102,6 +110,8 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
         return {**row, "status": "refused", "reason": str(error)}
     draft, gaps = built["draft"], built["gaps"]
     row["name"] = draft["name"]
+    if integrations.reserved_server_name(draft["name"]):   # it would pass for Kairos's own tools
+        return {**row, "status": "refused", "reason": "That name is Kairos's own. Rename it in its file to import it."}
     row["gaps"] = [g for names in gaps.values() for g in names]
     if draft["transport"] == "stdio":
         clean_args, secret_args = [], []
@@ -115,10 +125,13 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
         draft["args"] = clean_args
         row["gaps"] += secret_args
         row["summary"] = Path(draft["command"].replace("\\", "/")).name
+        # The whole command, as it would run, for the person to read before it is saved (Connectors page, 2026-12-02).
+        row["transport"], row["command_line"] = "stdio", command_line(draft["command"], clean_args)
     else:
         draft["url"], removed = _scrub_url(draft["url"])
         row["gaps"] += removed
         row["summary"] = urlsplit(draft["url"]).hostname or ""
+        row["transport"], row["url"] = "http", draft["url"]
     row["warnings"] = ["Needs a value before it can work: " + ", ".join(row["gaps"]) + "."] if row["gaps"] else []
     try:
         bot_mcp_config.clean({k: v for k, v in draft.items() if k != "headers"})
@@ -130,11 +143,23 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
     return row
 
 
-def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skills: bool = True) -> dict:
-    """Preview what other tools left behind. Reads only."""
-    home = Path(home or cli_env.import_root() or Path.home()).resolve()
+def _picked(sign_in):
+    """One of the profile's own Claude or ChatGPT sign-ins to import from (core/cli_sign_ins.py), or None."""
+    if not sign_in:
+        return None
+    from core import cli_sign_ins
+    try:
+        return cli_sign_ins.import_locations(sign_in)
+    except (KeyError, cli_env.SignInUnavailable) as error:
+        raise McpConfigError("That sign-in is not one of yours.", 404) from error
+
+
+def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skills: bool = True, sign_in=None) -> dict:
+    """Preview what other tools left behind. Reads only. `sign_in` reads one added sign-in's own folder instead."""
+    picked = _picked(sign_in)
+    home = Path(picked[0] if picked else (home or cli_env.import_root() or Path.home())).resolve()
     deadline, limited, seen, mcp = clock() + seconds, False, set(), []
-    for tool, path, kind in _locations(home):
+    for tool, path, kind in (picked[1] if picked else _locations(home)):
         if clock() > deadline or len(mcp) >= MAX_SERVERS:
             limited = True
             break
@@ -158,27 +183,31 @@ def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skill
         except ImportError:
             result["skills_note"] = "Skill import is not available in this build."
         else:
-            found = bot_skill_import.scan_setup_skills(home)
+            found = bot_skill_import.scan_setup_skills(home, **({"locations": picked[2]} if picked else {}))
             result.update(skills=found.get("skills", []), skills_available=True, skills_limited=bool(found.get("limited")))
     return result
 
 
-def apply(selections: dict, *, home=None, bot_id=None) -> dict:
+def apply(selections: dict, *, home=None, bot_id=None, sign_in=None) -> dict:
     """Import the chosen entries, inert. `selections` is {"mcp": [{"tool", "name"}], "skills": [{"tool", "folder"}]}.
     Re-scans first, so only what is still there and still clean is imported."""
-    if not isinstance(selections, dict) or set(selections) - {"mcp", "skills"}:
+    if not isinstance(selections, dict) or set(selections) - {"mcp", "skills", "confirm"}:
         raise McpConfigError("Choose what to import.")
+    # A local command is saved only when the person confirmed that exact command line, as the preview showed it.
+    confirmed = {(c.get("tool"), c.get("name"), c.get("command_line")) for c in selections.get("confirm") or []
+                 if isinstance(c, dict)}
     wanted_mcp = {(s.get("tool"), s.get("name")) for s in selections.get("mcp") or [] if isinstance(s, dict)}
     wanted_skills = [s for s in selections.get("skills") or [] if isinstance(s, dict)]
     if not wanted_mcp and not wanted_skills:
         raise McpConfigError("Choose at least one thing to import.")
     if len(wanted_mcp) > MAX_SELECT:
         raise McpConfigError(f"Import up to {MAX_SELECT} servers at a time.", 413)
-    home_path = Path(home or cli_env.import_root() or Path.home()).resolve()
+    picked = _picked(sign_in)
+    home_path = Path(picked[0] if picked else (home or cli_env.import_root() or Path.home())).resolve()
     results = {"mcp": [], "skills": []}
     if wanted_mcp:
         built = {}
-        for tool, path, kind in _locations(home_path):
+        for tool, path, kind in (picked[1] if picked else _locations(home_path)):
             if path.is_file() and not _linked(path) and _inside(path, home_path):
                 for name, blob in _servers_in(path, kind).items():
                     row = _entry(tool, str(name), blob)
@@ -189,6 +218,9 @@ def apply(selections: dict, *, home=None, bot_id=None) -> dict:
                 results["mcp"].append({"tool": tool, "name": name, "status": "missing", "reason": "It is no longer in that file."})
             elif row["status"] != "ready":
                 results["mcp"].append({"tool": tool, "name": name, "status": row["status"], "reason": row["reason"]})
+            elif row.get("command_line") and (tool, name, row["command_line"]) not in confirmed:
+                results["mcp"].append({"tool": tool, "name": name, "status": "unconfirmed",
+                                       "reason": "Read its command and confirm it before it is imported."})
             else:
                 draft = {**row["_draft"], "enabled": False}  # imported servers are always saved off, with no secrets
                 try:
@@ -203,5 +235,6 @@ def apply(selections: dict, *, home=None, bot_id=None) -> dict:
             from services import bot_skill_import
         except ImportError as error:
             raise McpConfigError("Skill import is not available in this build.", 501) from error
-        results["skills"] = bot_skill_import.apply_setup_skills(bot_id, wanted_skills, home=home_path).get("results", [])
+        results["skills"] = bot_skill_import.apply_setup_skills(bot_id, wanted_skills, home=home_path,
+                                                               **({"locations": picked[2]} if picked else {})).get("results", [])
     return results

@@ -1,13 +1,15 @@
-// "Pair the iPhone app", the last part of Settings > Remote Access (specs/phone-api.md).
+// "Pair the iPhone app", the last part of Settings > Connections > Remote access (specs/phone-api.md).
 //
 // A phone is paired once: this page makes a six-digit code, the person types the address and the code into the
 // Kairos iPhone app, and the app is then signed in to this account without a password ever being typed on the
-// phone. The code works once and lasts ten minutes. Below it, the phones already paired with this account, each
-// with Remove (the phone is signed out at once), and where phone notifications are sent.
+// phone. The code works once and lasts ten minutes. Below it, the phones and Macs already paired with this account, each
+// with Remove (signed out at once), and where phone notifications are sent. A Mac also lists its sources (Messages,
+// Photos, iCloud Drive, iPhone) with Turn off only: a source is turned on only on the Mac itself (Mac plan unit D1).
 //
 // Built only from the Settings kit, like every Settings page. Returns the sections; each keeps itself current.
 import { api, el, toast, confirmDialog } from "./api.js";
 import { group, row, field, pill, note, empty } from "./settingsKit.js";
+import { requestRecentAuth } from "./recentAuth.js";
 
 const WATCH_MS = 3000;   // while a code is showing, look for the phone that claimed it
 
@@ -38,6 +40,10 @@ export function iphonePairing({ ready, address }) {
   let watch = null;
   let expiry = null;
   const stopWatching = () => { clearInterval(watch); clearTimeout(expiry); watch = expiry = null; };
+  async function makeCode() {
+    const headers = await requestRecentAuth("Pair a device");
+    if (headers) showCode(await api("/api/phone/pair/start", { method: "POST", headers }));
+  }
 
   // -- the code ---------------------------------------------------------------------------------------------
   const codeRow = el("div");
@@ -49,8 +55,9 @@ export function iphonePairing({ ready, address }) {
     const make = el("button", { class: "btn primary", text: "Make a code" });
     make.addEventListener("click", async () => {
       make.disabled = true; make.textContent = "Working…";
-      try { showCode(await api("/api/phone/pair/start", { method: "POST" })); }
-      catch { make.disabled = false; make.textContent = "Make a code"; }
+      try { await makeCode(); }
+      catch { /* API shows the error. */ }
+      finally { make.disabled = false; make.textContent = "Make a code"; }
     });
     codeRow.replaceChildren(row({
       title: "Pairing code",
@@ -80,7 +87,9 @@ export function iphonePairing({ ready, address }) {
     const again = el("button", { class: "btn", text: "New code" });
     again.addEventListener("click", async () => {
       again.disabled = true;
-      try { showCode(await api("/api/phone/pair/start", { method: "POST" })); } catch { again.disabled = false; }
+      try { await makeCode(); }
+      catch { /* API shows the error. */ }
+      finally { again.disabled = false; }
     });
     controls.push(again);
     codeRow.replaceChildren(row({ title: [el("span", { text: "Waiting for your phone" }), pill("10 minutes", "accent")],
@@ -98,8 +107,36 @@ export function iphonePairing({ ready, address }) {
     }, WATCH_MS);
   }
 
-  // -- the paired phones ------------------------------------------------------------------------------------
-  const phonesSection = group({ title: "Paired phones", description: "Phones signed in to your account. Removing one signs it out at once." });
+  // -- the paired phones and Macs -----------------------------------------------------------------------------
+  const phonesSection = group({ title: "Paired devices", description: "Phones, Macs and other computers signed in to your account. Removing one signs it out at once." });
+
+  const SOURCE_STATE = { on: ["On", "accent"], off: ["Off", "muted"], needs_permission: ["Needs permission on the Mac", "muted"],
+    not_connected: ["Mac not connected", "muted"] };
+
+  // A Mac's sources: state in plain words and, while one is on, Turn off. Turning one back on happens on the Mac.
+  function sourceRows(device) {
+    return (device.sources || []).map((item) => {
+      const [label, tone] = SOURCE_STATE[item.status] || SOURCE_STATE.off;
+      let control = pill(label, tone);
+      if (item.status === "on" || item.status === "needs_permission") {
+        const off = el("button", { class: "btn", text: "Turn off", "aria-label": `Turn off ${item.label} on ${device.name}` });
+        off.addEventListener("click", async () => {
+          const yes = await confirmDialog({ title: `Turn off ${item.label}?`,
+            message: `Agents stop using ${item.label} on ${device.name} at once, and what they read from it is removed from your chats here. Turn it on again in Kairos on the Mac.`,
+            confirmLabel: "Turn off" });
+          if (!yes) return;
+          off.disabled = true;
+          try {
+            await api(`/api/devices/${encodeURIComponent(device.id)}/sources/${item.source}/off`, { method: "POST", body: JSON.stringify({ history: true }) });
+            toast(`${item.label} turned off`, "success");
+            await loadPhones();
+          } catch { off.disabled = false; }
+        });
+        control = [pill(label, tone), off];
+      }
+      return row({ title: item.label, description: `On ${device.name}. Turned on only in Kairos on the Mac.`, control, cls: "set-mac-source" });
+    });
+  }
 
   async function loadPhones() {
     let devices;
@@ -110,23 +147,32 @@ export function iphonePairing({ ready, address }) {
       return;
     }
     known = new Set(devices.map((device) => device.id));
-    if (!devices.length) { phonesSection.body.replaceChildren(empty("No phones are paired with your account.")); return; }
-    phonesSection.body.replaceChildren(...devices.map((device) => {
+    if (!devices.length) { phonesSection.body.replaceChildren(empty("No phones or Macs are paired with your account.")); return; }
+    phonesSection.body.replaceChildren(...devices.flatMap((device) => {
+      const mac = device.kind === "mac";
+      // Another computer's Kairos signed in to this account (remote accounts): removed like a phone, said as what it is.
+      const desktop = device.kind === "desktop";
+      const noun = mac ? "Mac" : desktop ? "computer" : "phone";
       const remove = el("button", { class: "btn danger", text: "Remove", "aria-label": `Remove ${device.name}` });
       remove.addEventListener("click", async () => {
-        const yes = await confirmDialog({ title: "Remove this phone?",
-          message: `${device.name} is signed out at once and stops getting notifications. To use it again, pair it again.`,
-          confirmLabel: "Remove phone" });
+        const yes = await confirmDialog({ title: `Remove this ${noun}?`,
+          message: mac ? `${device.name} is signed out at once, its tools leave every chat, and what this computer kept from it is deleted. To use it again, pair it again.`
+            : desktop ? `${device.name} is signed out of this account at once. To use it again, sign in from that computer again.`
+            : `${device.name} is signed out at once and stops getting notifications. To use it again, pair it again.`,
+          confirmLabel: `Remove ${noun}` });
         if (!yes) return;
+        const headers = await requestRecentAuth(`Remove ${noun}`);
+        if (!headers) return;
         remove.disabled = true;
         try {
-          await api(`/api/phone/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
-          toast("Phone removed", "success");
+          await api(`/api/phone/devices/${encodeURIComponent(device.id)}`, { method: "DELETE", headers });
+          toast(`${noun[0].toUpperCase()}${noun.slice(1)} removed`, "success");
           await loadPhones();
         } catch { remove.disabled = false; }
       });
-      const details = [`Paired ${day(new Date(device.created_at))}.`, lastUsed(device.last_seen_at)].filter(Boolean).join(" ");
-      return row({ title: device.model ? `${device.name} (${device.model})` : device.name, description: details, control: remove });
+      const details = [`${desktop ? "Signed in" : "Paired"} ${day(new Date(device.created_at))}.`, lastUsed(device.last_seen_at)].filter(Boolean).join(" ");
+      const kind = mac ? "Mac" : desktop ? "Kairos on another computer" : device.model;
+      return [row({ title: kind ? `${device.name} (${kind})` : device.name, description: details, control: remove }), ...(mac ? sourceRows(device) : [])];
     }));
   }
 

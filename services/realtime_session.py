@@ -38,6 +38,8 @@ CONNECT = _connect                    # tests: a stand-in that talks to a local 
 
 
 CLOSE_SECONDS = 5                     # how long a close waits for the provider's final usage (GPT-Live's session.closed)
+RESUME_SECONDS = 20                   # how long a call whose socket dropped waits for the browser to reconnect (U3b)
+HELD_LIMIT = 200                      # events kept for a reconnecting socket (audio is never kept)
 DELEGATION_SETTLE = 0.6               # GPT-Live: let the transcript of the request arrive before reading it
 DELEGATION_QUIET = 1.2                # ...and send nothing before its own acknowledgement (any append cancels that)
 BARGE_GAP = 0.25                      # GPT-Live: no audio for this long while the person talks means it stopped for them
@@ -106,6 +108,14 @@ class RealtimeSession:
         # Latency (Hermes audit): when the person's words last arrived, waiting for the model's next audio.
         self.user_at: Optional[float] = None
         self.first_audio_done = False
+        # The browser's socket can drop without the call ending (a Cloudflare address restarts its connections, Wi-Fi
+        # changes): the provider session is held for RESUME_SECONDS and a new socket picks it up (Cloudflare plan U3b).
+        self.owner: object = None                  # the socket handler that is attached now
+        self.detached_at: Optional[float] = None
+        self.held: list = []                       # what the session said while no socket was attached
+        self.holds = 0
+        self._expiry: Optional[asyncio.Task] = None    # the hold's timer: outside self.tasks, so a close does not cancel it
+        self._gone = asyncio.Event()                     # set by close()
 
     # -- lifecycle -------------------------------------------------------------------------------------------
 
@@ -139,6 +149,54 @@ class RealtimeSession:
         await self.sink(info)
         return info
 
+    # -- a dropped socket ----------------------------------------------------------------------------------------
+
+    @property
+    def detached(self) -> bool:
+        return self.detached_at is not None
+
+    async def _hold(self, message: dict) -> None:
+        # Audio said while no one was listening is not replayed late; captions, work and errors are kept.
+        if message.get("type") == "audio":
+            return
+        self.held.append(message)
+        del self.held[:-HELD_LIMIT]                # the newest are kept
+
+    def detach(self, owner: object, on_expired: Callable[[], Awaitable[None]], seconds: Optional[float] = None) -> bool:
+        """The socket of `owner` dropped without an end: hold the provider session for a new socket. Returns False
+        (and holds nothing) when another socket already took over, or the session is not live."""
+        if self.closed or self.ready_at is None or owner is not self.owner:
+            return False
+        self.owner, self.detached_at, self.held, self.sink = None, self.clock(), [], self._hold
+        self.holds += 1
+        hold = self.holds
+
+        async def expire():
+            # Runs out, or the provider session closes meanwhile (its socket dropped): either way the call ends.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._gone.wait(), RESUME_SECONDS if seconds is None else seconds)
+            if self.detached and self.holds == hold:
+                await on_expired()
+        self._expiry = asyncio.create_task(expire())
+        return True
+
+    async def attach(self, owner: object, sink: Callable[[dict], Awaitable[None]]) -> dict:
+        """A new socket picks up the session: a held one, or one whose old socket has not noticed it is gone yet (a
+        network change leaves the desktop's end of a socket open for a while). The caller has checked it is the
+        call's own person. What was said meanwhile (not its audio) goes to the new socket first."""
+        if self.closed:
+            raise ValueError("This realtime call has ended.")
+        self.owner = owner                         # an old handler still reading stops at its next message
+        info = {"type": "resumed", "provider": self.provider, "label": self.adapter.label, "model": self.model,
+                "voice": self.voice, "price_per_minute": self.price_per_minute, "free_tier": self.free_tier,
+                "rate_in": 16000, "rate_out": self.adapter.rate_out, "verified": self.adapter.verified, "muted": self.muted}
+        await sink(info)
+        while self.held:
+            await sink(self.held.pop(0))
+        self.detached_at, self.sink = None, sink
+        self.pending = None                        # the interruption's "this much was played" went with the old socket
+        return info
+
     def _spawn(self, coroutine):
         task = asyncio.create_task(coroutine)
         self.tasks.add(task)
@@ -150,7 +208,9 @@ class RealtimeSession:
         if self.closed:
             return
         self.closed = True
-        SESSIONS.pop(self.call["id"], None)
+        self._gone.set()
+        if SESSIONS.get(self.call["id"]) is self:      # a refused second session must not drop the call's live one
+            SESSIONS.pop(self.call["id"], None)
         socket, self.socket = self.socket, None
         if socket is not None:
             goodbye = self.adapter.close_messages() if self.ready_at is not None else []
@@ -171,7 +231,9 @@ class RealtimeSession:
         if self.ready_at is not None:
             # The provider's own final count when it confirmed one (GPT-Live's session.closed), else the clock.
             final = self._final.is_set() and self.billed_seconds is not None
-            seconds = self.billed_seconds if final else self.clock() - self.ready_at
+            # A hold that ran out counts up to when the socket dropped: no one was on the call after that.
+            ended_at = self.detached_at if self.detached_at is not None else self.clock()
+            seconds = self.billed_seconds if final else ended_at - self.ready_at
             self.call["realtime"] = {**(self.call.get("realtime") or {}), "seconds": round(seconds, 1),
                                      "cost_estimate": 0.0 if self.free_tier else realtime_voice.cost_estimate(self.provider, seconds)}
             calls._save(self.call)

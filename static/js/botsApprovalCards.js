@@ -41,6 +41,10 @@ export function settledText(card) {
 
 export function isWaiting(card) { return card.status === 'pending' || card.status === 'settling'; }
 
+// Whether a card keeps its row in the chat. An approval the person allowed leaves it (David, 2026-11-17: the "Allowed once"
+// rows piled up in every bot chat); waiting cards, answered questions and anything that did not go through stay.
+export function shownInChat(card) { return isWaiting(card) || !(card.kind === 'approval' && card.status === 'allowed'); }
+
 // Oldest first; the pending cards, in the same order.
 export function splitCards(cards) {
   const sorted = [...(cards || [])].sort((a, b) => a.created_at - b.created_at);
@@ -229,6 +233,26 @@ export async function mount(host, ctx = {}) {
     view.timer = setTimeout(() => refresh(), POLL_MS);
   }
 
+  // A panel's entrance plays once, when its card first appears, never again on a redraw (an option pick, a tab,
+  // Next or Back, every keystroke in "Something else" all rebuild the panel; the entrance used to replay each time
+  // and flicker). arrivedAt remembers when each card's panel first arrived; a redraw inside the entrance continues
+  // it from where it was instead of restarting.
+  const arrivedAt = new Map();
+  // The window is the entrance's own length (the bouncy spring token), read when a panel arrives; 600ms if it cannot be read.
+  const arriveMs = () => { const raw = getComputedStyle(root).getPropertyValue('--rd-dur-spring-bouncy').trim(); const n = parseFloat(raw); return n > 0 ? (raw.endsWith('ms') ? n : n * 1000) + 50 : 600; };
+  function markArrivals() {
+    const now = Date.now();
+    for (const panel of root.querySelectorAll('.bots-cards-panel[data-card-id]')) {
+      const id = panel.dataset.cardId;
+      if (!arrivedAt.has(id)) arrivedAt.set(id, now);
+      const elapsed = now - arrivedAt.get(id);
+      if (elapsed >= arriveMs()) continue;
+      panel.classList.add('is-arriving');
+      if (elapsed > 0) panel.style.animationDelay = `-${elapsed}ms`;
+      panel.addEventListener('animationend', event => { if (event.target !== panel) return; panel.classList.remove('is-arriving'); panel.style.animationDelay = ''; });
+    }
+  }
+
   // The poll redraws only when a card changed: a rebuild every few seconds would pull focus out of a half-typed answer.
   let drawn = null;
   async function refresh() {
@@ -277,13 +301,15 @@ export async function mount(host, ctx = {}) {
 
   function approvalPanel(card) {
     const titleId = nextId('bots-card-title');
+    // DOM order stays Deny first (Tab reaches Deny before Allow, and the stacked phone layout is unchanged). On a wide card
+    // bots-cards.css shows Deny on the left and the gold Allow once on the right, like the iPhone's Reject | Allow (2026-11-17).
     const buttons = [
       ['Deny', '', () => send(card, 'respond', approvalBody(card, 'deny')), { 'data-action': 'deny' }],
       ['Allow once', 'primary', () => send(card, 'respond', approvalBody(card, 'allow', 'once')), { 'data-action': 'allow-once' }],
       ...rememberChoices(card).map(choice => [choice.label, '', () => send(card, 'respond', approvalBody(card, 'allow', choice.remember)),
         { 'data-action': `remember-${choice.remember}` }]),
     ];
-    return h('section', { class: 'bots-cards-panel approval', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
+    return h('section', { class: 'bots-cards-panel rd-needs-card approval', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
       'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
       h('div', { class: 'bots-caps', text: 'Needs your OK' }),
       h('h3', { class: 'bots-cards-title', id: titleId }, [icon('shield', { size: 16 }), h('span', { text: card.title })]),
@@ -347,7 +373,7 @@ export async function mount(host, ctx = {}) {
       ...(last ? [['Submit', 'primary', () => send(card, 'respond', questionBody(card, state)), { 'data-action': 'submit', ...(ready ? {} : { 'aria-disabled': 'true' }) }]]
         : [['Next', 'primary', () => { goTo(state, questions, advanceTarget(state, questions)); rerender(); }, { 'data-action': 'next' }]]),
     ];
-    const panel = h('section', { class: 'bots-cards-panel question', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
+    const panel = h('section', { class: 'bots-cards-panel rd-needs-card question', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
       'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
       h('div', { class: 'bots-caps', text: 'Needs your answer' }),
       h('h3', { class: 'bots-cards-title', id: titleId }, [icon('circle-alert', { size: 16 }), h('span', { text: card.title })]),
@@ -371,7 +397,7 @@ export async function mount(host, ctx = {}) {
   function typedPanel(card) {
     const titleId = nextId('bots-card-title');
     const note = card.kind === 'credential' ? 'The value goes straight into Settings. Never paste it in a chat.' : '';
-    return h('section', { class: `bots-cards-panel ${card.kind}`, role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
+    return h('section', { class: `bots-cards-panel rd-needs-card ${card.kind}`, role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
       'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
       h('div', { class: 'bots-caps', text: 'Needs you' }),
       h('h3', { class: 'bots-cards-title', id: titleId }, [icon('info', { size: 16 }), h('span', { text: card.title })]),
@@ -403,9 +429,10 @@ export async function mount(host, ctx = {}) {
       if (pending[0]) nodes.push(panelFor(pending[0]));
       if (pending.length > 1) nodes.push(h('p', { class: 'bots-cards-more', text: `${pending.length - 1} more waiting after this one.` }));
     } else {
-      for (const card of [...settled, ...pending]) nodes.push(cardRow(card));
+      for (const card of [...settled, ...pending].filter(shownInChat)) nodes.push(cardRow(card));
     }
     root.replaceChildren(...nodes);
+    markArrivals();
     drawn = JSON.stringify(view.cards);
     root.dataset.pending = String(pending.length);
     if (hadFocus && hadFocus.id) {

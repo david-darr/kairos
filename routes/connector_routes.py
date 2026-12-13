@@ -1,4 +1,4 @@
-"""Settings > Channels > Connectors (core/connectors). Managing connectors
+"""Settings > Connections > Channels and connectors > Connectors (core/connectors). Managing connectors
 is each account's own (it sees and edits only the connectors it made): a connector can let messages reach
 that account's Kairos and agents, and what they start runs as an admin chat only for an admin.
 The webhook endpoint is public by necessity and trusts nothing until the
@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from core import model_endpoints
+from core import model_endpoints, tunnel_guard
 from core.connectors import KINDS, hub, store
 from core.middleware import require_user
 
@@ -127,8 +127,9 @@ async def test_connector(connector_id: str, body: TestBody, user: str = Depends(
 async def webhook(connector_id: str, request: Request) -> Response:
     """Public: called by the platform. The adapter verifies its signature
     (or, for WhatsApp's setup check, its verify token) before anything."""
-    body = await request.body()
-    if len(body) > 2_000_000:
+    # Read as a bounded stream: the size is checked as the bytes arrive, never after the whole body is in memory.
+    body = await tunnel_guard.read_limited(request, 2_000_000)
+    if body is None:
         return Response(status_code=413)
     status, content, media_type = await hub.webhook(connector_id, request.method, dict(request.headers),
                                                     dict(request.query_params), body)

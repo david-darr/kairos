@@ -50,6 +50,16 @@ def visible_packet(packet: dict, user: str, app_window: bool = False) -> dict | 
             return False
     if packet['type'] == 'heartbeat':
         return packet
+    if packet['type'] == 'workspace_changed':
+        from core import accounts
+        from services import chat_workspace
+        try:
+            session = chat_workspace.owned(packet['sessionId'], user)
+        except KeyError:
+            return None
+        if (session.get('workspace_dir') or session.get('forge')) and not accounts.has_machine_access():
+            return None
+        return packet
     if packet['type'] in ('bg_tasks', 'bg_followup'):
         from services.background_tasks import owner_allowed
         return packet if owner_allowed(packet.get('sessionId'), user) else None
@@ -146,6 +156,39 @@ def _broadcast(packet: dict) -> None:
             queue.put_nowait(packet)
 
 
+_DRAFT_ROOM = 64  # drafts go to a viewer only while its queue holds fewer than this (a quarter of it): review L3
+
+
+def _send_drafts(session_id: str, run: dict, packets: list[dict]) -> None:
+    """make_draft packets (Makes unit C, core/make_drafts.py): the Makes pane's live view of a make being written.
+    Owner-filtered like every turn packet (visible_packet). Never kept: not in the run, so not in a snapshot, and not
+    projected to the phone. A viewer that has fallen behind at all (a quarter of its queue waiting) skips them, so
+    drafts never take more than a quarter of the queue and the turn's real packets (make_changed among them) keep
+    the rest before any reset; the client sees the gap in `seq` and waits for the stored version."""
+    for packet in packets:
+        packet = {**packet, "sessionId": session_id, "turnId": run["turnId"]}
+        for queue in tuple(_subscribers):
+            if queue.qsize() < _DRAFT_ROOM:
+                queue.put_nowait(packet)
+
+
+def _draft(session_id: str, run: dict, value: dict) -> None:
+    """A tool_input item from chat_service: a piece of a drafted call's arguments, or that call starting or finishing."""
+    from core import make_drafts
+    drafts = run.get("_drafts")
+    if drafts is None:
+        drafts = run["_drafts"] = make_drafts.Drafts()
+    call_id = value.get("id") or ""
+    if value.get("phase") == "started":
+        packets = drafts.written(call_id)
+    elif value.get("phase") == "finished":
+        packets = drafts.finished(call_id, bool(value.get("ok")), value.get("output") or "")
+    else:
+        _responded(run)
+        packets = drafts.feed(call_id, value.get("name") or "", value.get("fragment") or "")
+    _send_drafts(session_id, run, packets)
+
+
 APP_ONLY_PACKETS = ("cli_pair", "cli_pair_closed")
 
 
@@ -168,8 +211,19 @@ def _finish(session_id: str, run: dict, status: str, error: str | None = None) -
     if run["status"] != "processing":
         return
     _update(session_id, run, status=status, stopping=False, permission=None, error=error,
-            waitingSince=None, providerDetail=None)
+            waitingSince=None, providerDetail=None, waitingOnOpenAI=False)
     run["endedAt"] = time.time()
+    from services import chat_workspace
+    chat_workspace.forget(session_id)
+    checkpoint = chat_service.LIVE_CHECKPOINT.get() or {}
+    if run.get("_workspace_written") or (
+        checkpoint.get("source") == f"chat:{session_id}" and any(
+            root.get("workspace_changes") or root.get("workspace_unprotected")
+            for root in checkpoint["roots"]
+        )
+    ):
+        broadcast_owner({"type": "workspace_changed", "sessionId": session_id, "turnId": run["turnId"],
+                         "paths": [], "outside": [], "finished": True})
 
 
 def _responded(run: dict) -> None:
@@ -262,6 +316,8 @@ def _client_error(error: Exception) -> str:
         return "The selected model is rate limited. Choose another model to retry."
     if kind == "request_error":
         return "The message could not be completed. Check its attachments and references before retrying."
+    if message := chat_service.user_error_message(error):
+        return message
     return "The selected model failed. Check its connection or choose another model. Any partial reply has been saved."
 
 
@@ -287,12 +343,14 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
           reference_context: str, references: list[dict], *, user: str = SINGLE_USER,
           request_id: str | None = None, turn_id: str | None = None, accepted_index: int | None = None,
           claimed: bool = False, turn_note: str = "", chunk_filter=None, from_phone: bool = False,
-          by_hand: bool = False) -> dict:
+          by_hand: bool = False, unattended: bool = False, report_to: str | None = None) -> dict:
     """Begin a server-owned turn. The Bots admission door (services/bot_chat_service.py)
     passes the pieces it already settled: `turn_id` (its generation), the saved
     message's `accepted_index` (so the turn does not append it again), `claimed`
     (it holds the session claim) and, for goal mode, a private `turn_note` and
-    a `chunk_filter` that keeps the control envelope out of the live text."""
+    a `chunk_filter` that keeps the control envelope out of the live text.
+    Nested chats (services/chat_family.py) start turns nobody started by hand: `unattended` (their approvals wait in
+    the owner's Inbox, and the kill switch stops them) and `report_to`, the parent chat that gets the answer."""
     _prune()
     session = require_session(session_id, user)
     fingerprint = hashlib.sha256(json.dumps([text, attachment_ids, references], sort_keys=True).encode()).hexdigest()
@@ -309,7 +367,8 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
            "handoffs": None, "runId": None, "error": None, "revision": 1,
            "provider": (chat_service._resolve_endpoint(session_id) or {}).get("name") or "",
            "waitingSince": time.time(), "providerDetail": None, "_ollama": _ollama_target(session_id),
-           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter}
+           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter,
+           "_unattended": unattended, "_report_to": report_to}
     _runs[session_id] = run
     if run.get("_agent_id"):
         from core import bot_policy
@@ -347,6 +406,9 @@ def _task_done(session_id: str, run: dict, task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception():
         logger.error("live chat task failed for %s", session_id, exc_info=task.exception())
     run["_settled"] = True
+    if run.get("_report_to"):
+        from services import chat_family
+        chat_family.turn_ended(session_id, run)
     if run.get("_agent_id"):
         from core import bot_policy
         if bot_policy.generation(session_id) == run.get("_card_generation"):
@@ -381,6 +443,9 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                       turn_note: str = "") -> None:
     run["_started"] = True
     chat_service.LIVE_STEPS.set(True)  # this task's own context only
+    checkpoint_token = chat_service.LIVE_CHECKPOINT.set(None)
+    chat_service.UNATTENDED_TURN.set(bool(run.get("_unattended")))  # and this: a nested chat's turn nobody watches
+    runs.DRAFTS_WATCHED.set(True)      # and so its API or local model streams its tool rounds (core/providers/tool_stream.py)
     try:
         stream = chat_service.stream_message(session_id, run["prompt"], attachment_ids, is_admin,
                                              reference_context, references, claimed=True,
@@ -407,6 +472,19 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                     _broadcast({"type": "chunk", "sessionId": session_id,
                                 "turnId": run["turnId"], "revision": run["revision"], "chunk": visible})
                 elif isinstance(item, dict):
+                    if item.get("type") == "interim":
+                        run["text"] = ""
+                        # The steps' marks pointed into the text that just left the screen: they start again at 0,
+                        # so a window that reads the snapshot splits notes from the answer as a watching one does.
+                        for step in run["toolSteps"]:
+                            step["text_at"] = 0
+                        if run.get("_filter"):
+                            run["_filter"].reset()
+                        run["revision"] += 1
+                        run["interimRevision"] = run["revision"]
+                        _broadcast({"type": "interim", "sessionId": session_id,
+                                    "turnId": run["turnId"], "revision": run["revision"]})
+                        continue
                     if item.get("run_id") and run["runId"] != item["run_id"]:
                         _update(session_id, run, runId=item["run_id"])
                     for key, value in item.items():
@@ -419,6 +497,8 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             permission_answered(value)
                         elif key == "handoffs":
                             _update(session_id, run, handoffs=value)
+                        elif key == "waiting_on_openai":
+                            _update(session_id, run, waitingOnOpenAI=value)
                         elif key == "tool_event":
                             _responded(run)
                             run["toolEvents"].append(value)
@@ -426,11 +506,30 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             _broadcast({"type": "tool_event", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
                         elif key == "tool_step":
+                            value["text_at"] = len(run["text"])   # what the screen holds: where the working notes end (A2)
                             _stepped(run, value)
                             run["toolSteps"].append(value)
                             run["revision"] += 1
                             _broadcast({"type": "tool_step", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
+                        elif key == "workspace_write":
+                            from services import chat_workspace
+                            checkpoint_id, targets = value
+                            write = asyncio.create_task(asyncio.to_thread(
+                                chat_workspace.note_write, session_id, run["turnId"], targets,
+                                checkpoint_id=checkpoint_id, checkpoint=chat_service.LIVE_CHECKPOINT.get()))
+                            try:
+                                await asyncio.shield(write)
+                            except asyncio.CancelledError:
+                                # The final checkpoint needs this receipt even if Stop arrived during the read.
+                                await write
+                                raise
+                            finally:
+                                if write.done() and not write.cancelled() and (changed := write.result()):
+                                    run["_workspace_written"] = True
+                                    broadcast_owner(changed)
+                        elif key == "tool_input":
+                            _draft(session_id, run, value)
         if run.get("_filter"):
             held = run["_filter"].flush()
             if held:
@@ -446,9 +545,25 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
         raise
     except Exception as error:
         logger.exception("live chat failed for %s", session_id)
+        # What the incident feed needs (services/bot_incidents.py): a brain's watchdog stopped it, or it never began.
+        run["_stalled"] = chat_service.stall_error(error)
+        if not run["text"]:
+            run["_could_not_start"] = chat_service.start_refusal(error)
         _finish(session_id, run, "failed", _client_error(error))
     finally:
+        chat_service.LIVE_CHECKPOINT.reset(checkpoint_token)
+        # A draft whose tool never ran (stopped, failed, or the model gave up on the call) is thrown away.
+        if run.get("_drafts"):
+            _send_drafts(session_id, run, run["_drafts"].drop_all())
+        refused = chat_service.START_REFUSED.pop(session_id, None)
+        if refused and not run.get("_could_not_start"):
+            run["_could_not_start"] = refused
         chat_service.release_session(session_id)
+        if run.get("status") == "done":
+            try:
+                chat_service.prepare_native_compaction(session_id)
+            except Exception:
+                logger.exception("could not schedule idle compaction for %s", session_id)
 
 
 def stop(session_id: str, turn_id: str | None = None, reason: str = "person") -> bool:
@@ -489,6 +604,11 @@ def current_turn(session_id: str) -> dict | None:
             "text": run.get("text", "")}
 
 
+def running_count() -> int:
+    """Chat turns running right now, every account together (the Mac's Quit question)."""
+    return sum(1 for run in _runs.values() if run["status"] == "processing")
+
+
 def running_threads(agent_id: str) -> list[str]:
     """Sessions of one bot with a turn running right now."""
     return [sid for sid, run in _runs.items() if run["status"] == "processing" and run.get("_agent_id") == agent_id]
@@ -503,6 +623,38 @@ async def wait_settled(session_id: str, turn_id: str, timeout: float = 20.0) -> 
             return True
         await asyncio.sleep(0.02)
     return False
+
+
+def text_control_turn(session_id: str, user: str, prompt: str, line: str, control: dict) -> dict:
+    """A header change typed in words (services/chat_text_controls.py, 2026-11-30), told to every open client
+    as a turn that starts and finishes at once: `started`, the line as one `chunk` (so a client that shows
+    only text, the Kairos CLI, shows it too), an `update` with the change itself as `textControl`, then done.
+    Clients already read those packets; the phone app reads the chat again when a turn ends, which is how its
+    header learns the new mode or model. No model runs and no push is sent (mobile_activity has no record of
+    this turn)."""
+    _prune()
+    if is_processing(session_id):
+        raise HTTPException(409, "This chat is busy. Wait for the current response to finish.")
+    run = {"turnId": uuid.uuid4().hex, "sessionTitle": (chat_service.session_manager.get_session(session_id) or {}).get("title") or "Chat",
+           "prompt": prompt, "text": "", "startedAt": time.time(), "status": "processing", "stopping": False,
+           "permission": None, "toolEvents": [], "toolSteps": [], "handoffs": None, "runId": None, "error": None,
+           "revision": 1, "provider": "", "waitingSince": None, "providerDetail": None, "textControl": None,
+           "_owner": user, "_started": True, "_settled": True}
+    _runs[session_id] = run
+    _broadcast({"type": "started", "sessionId": session_id, "run": _visible(run)})
+    run["text"] = line
+    run["revision"] += 1
+    _broadcast({"type": "chunk", "sessionId": session_id, "turnId": run["turnId"], "revision": run["revision"], "chunk": line})
+    _update(session_id, run, textControl=control)
+    _finish(session_id, run, "done")
+    return {"turn_id": run["turnId"]}
+
+
+def note_text_control(session_id: str, line: str) -> None:
+    """An approval answered in words while its turn runs: a line on the live turn for every open client."""
+    run = _runs.get(session_id)
+    if run and run["status"] == "processing":
+        _update(session_id, run, textControlNote=line)
 
 
 def permission_answered(request_id: str) -> None:

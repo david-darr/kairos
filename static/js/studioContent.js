@@ -1,4 +1,4 @@
-import { api, el, toast, confirmDialog, openPanelDialog } from './api.js';
+import { api, el, toast, confirmDialog, openPanelDialog, clearSharedReads } from './api.js';
 import { group, row, pill, note, empty, hueFor } from './settingsKit.js';
 import * as M from './studioContentModel.js';
 import { libraryShareButton } from './libraryShare.js';
@@ -16,10 +16,14 @@ import { ICONS } from './icons.js';
 // go out", and Post to TikTok (the person's own choices each time, as TikTok requires) and Post to Instagram on posts.
 // Formats shows the Researcher's format cards and the ports the Evaluator checked; the bots write them, this only reads.
 // Characters (Pack A) lists each character's versions with their reference sheets: a sheet waiting for you is also in
-// Approvals, and only you approve it (routes/character_routes.py). A video may only use an approved version.
+// Approvals, and only you approve it (routes/character_routes.py). Only reusable library characters use sheet approval.
 // Styles lists the account's own style packs (routes/style_pack_routes.py): make one from a written brief, duplicate one,
 // add the starter pack or import a pack file; edit the brief (a new version), render its sample, export it, share it, and
 // approve or reject it. A pack waiting for you is also in Approvals. Channels pick their pack in Look.
+// Delete (Delete Characters and Styles, 2026-11-15): a character or style card's Delete asks the backend first
+// (routes/content_trash_routes.py); one in use shows where, and a style offers to switch those uses to another style; else
+// the desktop shell prompts natively naming it and moves it to the account's trash (electron/content-trash.js). Recently
+// deleted, under Characters and under Styles, restores an item for 30 days; after that it is removed for good.
 // Long videos (Video Styles unit 4): a long video's shot plan waits in Approvals before it renders (approved at
 // /api/videos/<id>/plan); a YouTube channel sets its long videos a week in Look (one by default); an approval card shows the
 // chapter list that goes into the YouTube description.
@@ -34,6 +38,7 @@ import { ICONS } from './icons.js';
 const BASE = '/api/content-studio';
 const CHARACTERS = '/api/characters';
 const STYLES = '/api/style-packs';
+const TRASH = '/api/content-trash';
 const sendTo = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body), toast: false });
 const get = path => api(BASE + path);
 const send = (path, body = {}) => api(BASE + path, { method: 'POST', body: JSON.stringify(body), toast: false });
@@ -515,6 +520,12 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     notes.value = channel.notes || '';
     const voice = textInput('Narrator voice', { value: channel.voice || '', maxlength: '40', placeholder: 'For example, af_heart' });
     const pack = selectOf('Style pack', M.packOptions(data.styles?.available), channel.style_pack || '');
+    const mascotOptions = (data.styles?.illustrated_mascots || []).map(m => [`${m.id}:${m.version}`, `${m.name} · v${m.version}`]);
+    const mascot = selectOf('Recurring mascot', [['', 'New cast in each video'], ...mascotOptions], channel.illustrated_mascot || '');
+    const mascotRow = row({ title: 'Recurring mascot', description: 'Optional for Illustrated Stories. The team uses this approved version for the lead role.', control: mascot });
+    const usesEpisodeCast = () => data.styles?.built_in?.some(style => style.id === pack.value && style.episode_cast);
+    const showMascot = () => { mascotRow.hidden = !usesEpisodeCast(); };
+    showMascot(); pack.addEventListener('change', showMascot);
     // Pack B: what renders this channel's 3D videos. Blender is offered only when it is installed on this computer.
     const status3d = data.styles?.renderers;
     const renderer = selectOf('3D renderer', M.rendererOptions(status3d, { inherit: true }), channel.renderer || '');
@@ -532,13 +543,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       status.textContent = '';
       const week = Number(longWeek.value);
       if (youtube && (!Number.isInteger(week) || week < 0 || week > 7)) { status.textContent = 'Long videos a week is a whole number from 0 to 7.'; return; }
-      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(youtube ? { long_per_week: week } : {}) }); }
+      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(usesEpisodeCast() ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       toast('Settings saved.'); await reload();
     }, 'primary', { 'aria-label': `Save the settings of ${M.channelName(channel)}` });
     return [
       group({ title: 'How its videos look', description: 'The Editor renders this channel\'s videos in its style pack, look and aspect.' }, [
-        row({ title: 'Style pack', description: 'How this channel\'s videos look and sound. Only approved packs are listed (Styles).', control: pack }),
+        row({ title: 'Style pack', description: 'Applied when the team picks a topic. Choose a built-in style or an approved custom pack.', control: pack }),
+        mascotRow,
         row({ title: '3D renderer', description: status3d?.blender?.supported ? `For glossy 3D packs. three.js is built in and fast; Blender ${status3d.blender.version} is installed here: softer light, much slower.` : 'For glossy 3D packs. three.js is built in. Blender isn\'t installed on this computer, so it cannot be picked.', control: renderer }),
         row({ title: 'Look', description: 'A Studio video look id. Leave it empty to let the Editor choose.', control: look, stack: true }),
         row({ title: 'Aspect', control: aspect }),
@@ -689,6 +701,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     try { const { switchMode } = await import('./app.js'); await switchMode('browse'); } catch { /* stays here; the tab is open in Browse */ }
   }
 
+  // Check this file: the delivery checks on a render made before Kairos checked finished files. It can take a minute.
+  async function checkRender(item) {
+    toast('Checking the video file. This can take a minute.');
+    const out = await send(`/posts/${item.post_id}/check-render`);
+    toast(out.blocker || `The video file passed its checks. ${out.audio_note}`, out.blocker ? 'error' : undefined);
+    await reload();
+  }
+
   async function prepareItem(item, schedule) {
     const prep = await send(`/posts/${item.post_id}/prepare`, schedule ? { schedule_at: schedule } : {});
     toast(M.prepareText(prep));
@@ -786,10 +806,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   function itemActions(item, { inDialog = false, close = () => {} } = {}) {
     const out = [], label = `${item.title} on ${M.platformName(item.platform)}`;
     const after = fn => async () => { close(); await fn(); };
+    // The delivery checks on the file that would go out: a file with problems, or one never checked, is not posted.
+    const held = item.render_check && item.render_check.state !== 'ok';
+    if (item.render_check?.state === 'unchecked') out.push(btn('Check this file', after(() => checkRender(item)), 'primary', { 'aria-label': `Check the video file of ${label}`, 'data-check-render': '' }));
     if (item.state === 'awaiting_approval') out.push(btn('Go to Approvals', after(() => select('approvals')), 'primary', { 'aria-label': `Go to Approvals for ${label}` }));
-    if (item.state === 'approved') out.push(btn('Prepare post', after(() => prepareItem(item)), 'primary', { 'aria-label': `Prepare ${label}` }));
+    if (item.state === 'approved' && !held) out.push(btn('Prepare post', after(() => prepareItem(item)), 'primary', { 'aria-label': `Prepare ${label}` }));
     if (['prepared', 'waiting_for_you', 'failed'].includes(item.state)) {
-      const blocked = item.problems?.length;
+      const blocked = item.problems?.length || held;
       const apiPending = item.fill?.stage === 'api_pending';   // sent through TikTok's API, waiting for its link
       if (item.platform === 'youtube' && item.routes?.includes('api') && !blocked) out.push(btn('Post to YouTube', after(() => postToYouTube(item)), 'primary', { 'aria-label': `Post ${label} to YouTube` }));
       if (item.platform === 'tiktok' && item.routes?.includes('api') && !blocked && !apiPending) out.push(btn('Post to TikTok', after(() => tiktokPostDialog(item)), 'primary', { 'aria-label': `Post ${label} to TikTok` }));
@@ -1057,6 +1080,74 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     return node;
   }
 
+  // -- deleting and restoring (core/content_trash.py) -------------------------------------------------------
+
+  // The page only asks for a one-time code; the desktop shell shows its own prompt naming the item and acts with its
+  // secret. In a plain browser (no shell) it says where to do it instead.
+  async function trashAct(body) {
+    let asked;
+    try { asked = await sendTo(`${TRASH}/ask`, body); } catch (error) { toast(M.loadFailure(error), 'error'); return null; }
+    if (!asked.nonce) return { refused: asked };
+    const shell = window.jarvis?.contentTrash;
+    if (!shell) { toast('Delete and restore in Studio in the Kairos desktop app or the iPhone app.'); return null; }
+    const done = await shell.act({ nonce: asked.nonce });
+    clearSharedReads();   // the shell changed things outside api(), so the next read must not reuse a cached one
+    if (!done?.ok) {
+      if (done?.uses?.length) return { refused: { ...asked, uses: done.uses, switchable: body.kind === 'style_pack' } };
+      if (!done?.cancelled) toast(done?.message || 'That did not work.', 'error');
+      return null;
+    }
+    return { done: done.result || {}, asked };
+  }
+
+  async function deleteItem(kind, item) {
+    const out = await trashAct({ action: 'delete', kind, id: item.id });
+    if (out?.refused) { inUseDialog(kind, item, out.refused); return; }
+    if (!out) return;
+    toast(`${item.name} moved to Recently deleted. You can restore it there for 30 days.`);
+    await reload();
+  }
+
+  // Where an item is still used; a style can switch those uses to another style and be deleted in one step.
+  function inUseDialog(kind, item, refused) {
+    const what = kind === 'character' ? 'character' : 'style';
+    const list = el('ul', { class: 'sc-problems', 'data-in-use': item.id }, (refused.uses || []).map(u => el('li', { text: u.label })));
+    const parts = [note(`The ${what} ${item.name} is still used here, so it was not deleted.`), list];
+    let footer = el('div', {}, [btn('Close', () => dialog.close(), 'quiet')]);
+    const targets = kind === 'style_pack' && refused.switchable ? M.switchTargets(data.styles?.available, item.id) : [];
+    if (targets.length) {
+      const to = selectOf('Switch to', targets, targets[0][0]);
+      parts.push(note('Posted posts and rendered videos keep their style. Everything else listed switches.'), group({}, [row({ title: 'Switch to', control: to })]));
+      footer = el('div', {}, [btn('Switch and delete', async () => {
+        const out = await trashAct({ action: 'switch', kind: 'style_pack', id: item.id, to: to.value });
+        if (!out?.done) { if (out?.refused) toast('It is still in use. Reload and try again.', 'error'); return; }
+        dialog.close(); toast(`Switched to ${out.asked.to_name} and moved ${item.name} to Recently deleted.`); await reload();
+      }, 'danger', { 'aria-label': `Switch the uses of ${item.name} and delete it` })]);
+    } else if (kind === 'character') {
+      parts.push(note('Take it out of those styles and videos first. A rendered video keeps its files and does not count.'));
+    }
+    const dialog = openPanelDialog({ title: `${item.name} is in use`, body: el('div', { class: 'sc-dialog' }, parts), footer, className: 'sc-dialog-panel' });
+  }
+
+  // Recently deleted for one kind: each item with its days left and Restore; Remove expired now when something is past 30 days.
+  async function trashGroup(kind) {
+    let items = [];
+    try { items = M.trashOf((await api(TRASH)).items, kind); } catch { return null; }
+    if (!items.length) return null;
+    const rows = items.map(item => row({ title: item.name, description: M.trashText(item), attrs: { 'data-trash-item': item.id },
+      control: btn('Restore', async () => {
+        const out = await trashAct({ action: 'restore', kind, id: item.id });
+        if (!out?.done) return;
+        toast(out.done.message || `Restored ${item.name}.`); await reload();
+      }, '', { 'aria-label': `Restore ${item.name}` }) }));
+    const actions = items.some(item => !item.days_left) ? [btn('Remove expired now', async () => {
+      const out = await trashAct({ action: 'purge' });
+      if (!out?.done) return;
+      toast('Removed what was past 30 days.'); await reload();
+    }, 'quiet danger')] : [];
+    return group({ title: 'Recently deleted', description: 'Restore within 30 days. After that it is removed for good.', cls: 'sc-trash', actions }, rows);
+  }
+
   // -- characters (Pack A) -------------------------------------------------------------------------
 
   // A sheet waiting for the person: the picture, then Approve or Reject with a note.
@@ -1083,15 +1174,21 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   }
 
   function newCharacterDialog() {
-    const family = selectOf('Family', M.FAMILIES, 'round');
+    const design = selectOf('Starting design', M.STARTING_DESIGNS, '2d:round');
+    const role = selectOf('Role', M.NEW_ROLE_CHOICES, '');
+    const roleRow = row({ title: 'Role', description: 'A role figure\'s costume, headwear and hand prop', control: role });
+    const shown = () => { roleRow.hidden = !design.value.startsWith('role:'); };
+    design.addEventListener('change', shown); shown();
     const name = textInput('Name', { maxlength: '40', placeholder: 'For example, Pip' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [
-      note('Kairos starts from its own round, square or triangle design with dot eyes. Change the colours in a new version. Never another channel\'s characters.'),
-      group({}, [row({ title: 'Family', control: family }), row({ title: 'Name', control: name, stack: true })]), status]);
+      note('Kairos starts from one of its own designs: a round, square or triangle mascot with dot eyes, or a role figure (a person or robot by role: a farmer, a merchant, a scientist, a guard and more, ink outlined, with a prop in the hand). Change the colours and outfit in a new version. Never another channel\'s characters.'),
+      group({}, [row({ title: 'Starting design', control: design }), roleRow, row({ title: 'Name', control: name, stack: true })]), status]);
     const make = btn('Make character', async () => {
       status.textContent = '';
-      try { await sendTo(CHARACTERS, { family: family.value, ...(name.value.trim() ? { name: name.value.trim() } : {}) }); }
+      const [form, family] = design.value.split(':');
+      const changes = form === 'role' && role.value ? { role: role.value } : {};
+      try { await sendTo(CHARACTERS, { form, family, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(Object.keys(changes).length ? { changes } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       dialog.close(); toast('Character made. Make its sheet to send it for approval.'); await draw();
     }, 'primary');
@@ -1100,18 +1197,37 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function versionDialog(character) {
     const got = await api(`${CHARACTERS}/${character.id}`), spec = got.spec;
-    const colour = (key, label) => { const node = el('input', { type: 'color', 'aria-label': label, value: spec.palette[key] }); return [key, label, node]; };
-    const colours = [colour('body', 'Body'), colour('body_shade', 'Body shade'), colour('head', 'Head'), colour('accent', 'Accent')];
-    const accessory = selectOf('Accessory', M.ACCESSORIES, spec.accessory);
+    // A character with an outfit (role figures, classic block) is changed through its outfit; its palette follows from it.
+    const label = key => key[0].toUpperCase() + key.slice(1).replace('_', ' ');
+    const colour = (key, title, value) => { const node = el('input', { type: 'color', 'aria-label': title, value }); return [key, title, node]; };
+    const colours = spec.outfit ? M.outfitColours(spec).map(key => colour(`outfit.${key}`, label(key), spec.outfit[key]))
+      : [colour('body', 'Body', spec.palette.body), colour('body_shade', 'Body shade', spec.palette.body_shade), colour('head', 'Head', spec.palette.head), colour('accent', 'Accent', spec.palette.accent)];
+    const styles = spec.outfit ? Object.entries(M.outfitStyles(spec)).filter(([key]) => key in spec.outfit)
+      .map(([key, options]) => [`outfit.${key}`, label(key), selectOf(label(key), options, spec.outfit[key])]) : [];
+    const build = spec.form === 'flat' || spec.form === 'role' ? selectOf('Build', M.FLAT_BUILDS, spec.build) : null;
+    // A role figure's role: a new role starts from that role's own outfit, with the colours and styles changed here on top.
+    const roleSelect = spec.form === 'role' ? selectOf('Role', M.ROLE_CHOICES, spec.role) : null;
+    // A flat character's shape: head, eyes, nose, mouth, cut, hands (robots: head, eyes, mouth, antenna, body, hands) and two sizes.
+    const shapes = Object.entries(M.shapeStyles(spec)).map(([key, { options, value }]) => [`shape.${key}`, label(key), selectOf(label(key), options, value)]);
+    if (spec.form === 'flat') {
+      for (const [key, [low, high]] of Object.entries(M.FLAT_SIZES)) {
+        shapes.push([`shape.${key}`, label(key), el('input', { type: 'number', 'aria-label': label(key), min: String(low), max: String(high), step: '0.05', value: String(M.shapeSize(spec, key)) })]);
+      }
+    }
+    const accessory = spec.outfit ? null : selectOf('Accessory', M.ACCESSORIES, spec.accessory);
     const name = textInput('Name', { value: spec.name, maxlength: '40' });
     const why = textInput('What changed', { maxlength: '300', placeholder: 'For example, warmer orange for the autumn series' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version. Older versions stay as they were, and videos keep the version they cast.'),
-      group({}, [row({ title: 'Name', control: name, stack: true }), ...colours.map(([, label, node]) => row({ title: label, control: node })),
-        row({ title: 'Accessory', control: accessory }), row({ title: 'What changed', control: why, stack: true })]), status]);
+      group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles, ...shapes].map(([, title, node]) => row({ title, control: node })),
+        roleSelect ? row({ title: 'Role', control: roleSelect }) : null,
+        build ? row({ title: 'Build', control: build }) : null, accessory ? row({ title: 'Accessory', control: accessory }) : null,
+        row({ title: 'What changed', control: why, stack: true })].filter(Boolean)), status]);
     const save = btn('Save new version', async () => {
       status.textContent = '';
-      const changes = M.characterChanges(spec, { ...Object.fromEntries(colours.map(([key, , node]) => [key, node.value])), accessory: accessory.value, name: name.value });
+      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles, ...shapes].map(([key, , node]) => [key, node.value])),
+        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}),
+        ...(roleSelect ? { role: roleSelect.value } : {}), name: name.value });
       if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
       try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
@@ -1122,9 +1238,9 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function charactersView() {
     const got = await api(CHARACTERS);
-    const out = [el('div', { class: 'sc-bar' }, [note('Characters for the Flat 2D style pack. Each version has a reference sheet you approve; videos can only use an approved version.'),
+    const out = [el('div', { class: 'sc-bar' }, [note('Reusable character library. Approve a sheet to cast that version across videos. Characters made for one video render automatically.'),
       btn('New character', () => newCharacterDialog())])];
-    if (!got.characters.length) out.push(empty('No characters yet. Make one here, or the Editor makes one when a channel uses the Flat 2D pack.'));
+    if (!got.characters.length) out.push(empty('No reusable characters yet. Characters created for individual videos stay in those projects.'));
     for (const character of got.characters) {
       const rows = [...character.versions].reverse().map(v => {
         const [label, tone] = M.characterStatus(v.status), controls = [pill(label, tone)];
@@ -1137,9 +1253,18 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         return row({ title: `Version ${v.version}`, description: [v.note, v.reason ? `Rejected: ${v.reason}` : ''].filter(Boolean).join(' ') || ' ',
           control: controls, below, attrs: { 'data-character-version': `${character.id}-${v.version}` } });
       });
-      out.push(group({ title: character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
-        actions: [btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` })] }, rows));
+      // A retired flat person is never offered for a video: one click makes it a role figure (a new draft version).
+      const change = character.retired
+        ? btn('Convert to a role figure', async () => {
+          await sendTo(`${CHARACTERS}/${character.id}/to-role`); toast(`${character.name} is now a role figure. Make its sheet to send it for approval.`); await draw();
+        }, 'primary', { 'aria-label': `Convert ${character.name} to a role figure` })
+        : btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` });
+      out.push(group({ title: character.retired ? `${character.name} (flat person, retired)` : character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
+        actions: [change,
+          btn('Delete', () => deleteItem('character', character), 'quiet danger', { 'aria-label': `Delete ${character.name}` })] }, rows));
     }
+    const deleted = await trashGroup('character');
+    if (deleted) out.push(deleted);
     return out;
   }
 
@@ -1179,15 +1304,19 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { maxlength: '60', placeholder: 'Optional. For example, Calm space explainer' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [
-      note('A model from your Settings > Models turns the brief into the pack\'s look, scenes, pacing and sound. The brief stays with the pack. Use your own characters and words, never another channel\'s.'),
+      note('A model from your Settings > Models and voice > Models and connections turns the brief into the pack\'s look, scenes, pacing and sound. The brief stays with the pack. Use your own characters and words, never another channel\'s.'),
       group({}, [row({ title: 'Brief', control: brief, stack: true }), row({ title: 'Name', control: name, stack: true })]), status]);
     const make = btn('Make pack', async () => {
       status.textContent = '';
       if (!brief.value.trim()) { status.textContent = 'Write the brief first.'; return; }
       status.textContent = 'Turning the brief into a pack...';
-      try { await sendTo(STYLES, { source: 'brief', brief: brief.value.trim(), name: name.value.trim() }); }
+      let made;
+      try { made = await sendTo(STYLES, { source: 'brief', brief: brief.value.trim(), name: name.value.trim() }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
-      dialog.close(); toast('Pack made as a draft. Render its sample to send it for your OK.'); await reload();
+      dialog.close();
+      // What the brief asked for that no kit can draw is said plainly, and stays on the pack's card.
+      toast(made?.cannot_match?.length ? `Pack made as a draft. It cannot match ${made.cannot_match.length} thing${made.cannot_match.length === 1 ? '' : 's'} in the brief; see its card.`
+        : 'Pack made as a draft. Render its sample to send it for your OK.'); await reload();
     }, 'primary');
     const dialog = openPanelDialog({ title: 'New style pack from a brief', body, footer: el('div', {}, [make]), className: 'sc-dialog-panel' });
   }
@@ -1211,7 +1340,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { maxlength: '60', value: spec.name });
     const summary = el('textarea', { rows: 2, 'aria-label': 'Summary', maxlength: '300' }); summary.value = spec.summary || '';
     const brief = el('textarea', { rows: 12, 'aria-label': 'Director brief', maxlength: '12000' }); brief.value = spec.director_brief || '';
-    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful']], spec.music.mood);
+    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful'], ['cinematic', 'Cinematic']], spec.music.mood);
     const caseSel = selectOf('Caption case', [['sentence', 'Sentence case'], ['upper', 'Upper case']], spec.captions.case);
     const captions = selectOf('Captions', [['on', 'On'], ['off', 'Off']], spec.captions.on ? 'on' : 'off');
     const voice = textInput('Narrator voice', { maxlength: '40', value: spec.voice.voice });
@@ -1294,12 +1423,40 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         await sendTo(STYLES, { source: 'starter', starter: starter.id }); toast(`${starter.name} added as a draft. Make its sample to review it.`); await reload();
       }, '', { 'aria-label': `Add the starter pack ${starter.name}` }));
     }
-    const out = [el('div', { class: 'sc-bar' }, [note('A style pack is how a channel\'s videos look and sound: palette, characters, scenes, camera, pacing, captions, music and voice, with a director brief the team follows. You approve each pack from its sample before a channel can use it.'),
+    const out = [el('div', { class: 'sc-bar' }, [note('Choose a built-in style in Channel Settings, or approve a custom style from its sample.'),
       el('div', { class: 'sc-actions' }, actions)])];
-    if (!got.packs.length) out.push(empty('No style packs yet. Write a brief, add the starter pack, or import a pack file.'));
+    for (const pack of got.built_in || []) {
+      if (pack.episode_cast) out.push(group({ title: pack.name, description: pack.note }, []));
+    }
+    if (!got.packs.length) out.push(empty('No custom style packs yet.'));
     for (const pack of got.packs) {
       const spec = pack.spec;
       const rows = M.packFacts(spec, got.renderers).map(([k, v]) => row({ title: k, description: v, stack: true }));
+      if (pack.origin?.cannot_match?.length) {
+        rows.push(row({ title: 'What Kairos cannot draw from the brief', stack: true, below: el('ul', { class: 'sc-limits' }, pack.origin.cannot_match.map(text => el('li', { text }))) }));
+      }
+      if (pack.origin?.reference) rows.push(row({ title: 'Reference video', description: M.referenceText(pack.origin.reference), stack: true }));
+      // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
+      for (const v of M.exactRequests(pack)) {
+        const choose = choice => async () => {
+          // The desktop shell makes the choice (electron/exact-choice.js: its own prompt, its own secret); a web page cannot.
+          const shell = window.jarvis?.styleExact;
+          if (!shell) { toast('Choose an exact match in the Kairos desktop app or the iPhone app.'); return; }
+          const done = await shell.choose({ pack_id: pack.id, version: v.version, choice, nonce: v.exact_request.nonce });
+          if (!done?.ok) { if (!done?.cancelled) toast(done?.message || 'That did not work.'); return; }
+          clearSharedReads();   // the shell changed the pack outside api(), so the next read must not reuse a cached one
+          toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
+        };
+        rows.push(row({ title: `Exact match of the reference, version ${v.version}: your choice`, stack: true, attrs: { 'data-exact-choice': String(v.version) },
+          below: el('div', { class: 'sc-exact' }, [el('p', { class: 'sc-text', text: v.exact_request.notice || '' }),
+            el('p', { class: 'sc-text', text: 'Until you choose, this style is inspired by the reference, with original characters.' }),
+            el('div', { class: 'sc-actions' }, [btn('Match exactly', choose('exact'), 'primary'), btn('Keep it original', choose('original'), 'quiet')])]) }));
+      }
+      for (const grant of pack.origin?.exact_grants || []) rows.push(row({ title: 'Exact match', description: M.exactGrantText(grant), stack: true }));
+      const card = [...pack.versions].reverse().find(v => v.sample?.scorecard)?.sample?.scorecard;
+      if (card) {
+        rows.push(row({ title: 'How close the sample came to the reference', stack: true, below: el('ul', { class: 'sc-limits' }, M.scorecardLines(card).map(text => el('li', { text }))) }));
+      }
       if (spec?.director_brief) {
         rows.push(row({ title: 'Director brief', stack: true, below: el('details', { class: 'sc-brief' }, [el('summary', { text: 'Show the brief' }), el('p', { class: 'sc-text', text: spec.director_brief })]) }));
       }
@@ -1309,11 +1466,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         btn('Duplicate', () => duplicateDialog(pack), 'quiet', { 'aria-label': `Duplicate ${pack.name}` }),
         el('a', { class: 'btn quiet', href: latest.export_url.replace(/v=\d+$/, `v=${pack.approved_version || latest.version}`), download: '', text: 'Export', 'aria-label': `Export ${pack.name}` })];
       if (pack.approved_version) tools.push(libraryShareButton('style_pack', pack.id, { text: 'Share' }));
+      tools.push(btn('Delete', () => deleteItem('style_pack', pack), 'quiet danger', { 'aria-label': `Delete ${pack.name}` }));
       out.push(group({ title: pack.name, description: [spec?.summary, M.packOriginText(pack.origin), M.packUseText(pack)].filter(Boolean).join(' '), cls: 'sc-style-pack',
         actions: tools }, rows));
     }
     const built = got.built_in.map(p => row({ title: p.name, description: p.note, control: pill(p.available ? 'Available' : 'Not built yet', p.available ? 'ok' : 'muted'), attrs: { 'data-pack': p.id } }));
     out.push(group({ title: 'Built into Kairos', description: 'The engines every pack is drawn by.' }, built));
+    const deleted = await trashGroup('style_pack');
+    if (deleted) out.push(deleted);
     return out;
   }
 

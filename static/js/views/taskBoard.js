@@ -1,5 +1,6 @@
 import { api, el, customSelect, toast, confirmDialog } from "../api.js";
 import { runHistory } from "../runHistory.js";
+import { runNow } from "../taskRunNow.js";
 
 // The work board (Hermes track 2026-09-23, after Hermes's kanban): one-off
 // cards Kairos works through by itself. The task loop claims one Ready card at
@@ -38,13 +39,17 @@ function loadCards() {
   return api("/api/tasks").then((all) => all.filter((t) => t.schedule_kind === "card"));
 }
 
-async function refreshColumns(columns) {
+// `poll`: the timer's own refresh. When no card changed it leaves the columns as they are and only sets the next look.
+async function refreshColumns(columns, poll = false) {
   if (!document.body.contains(columns)) return;
-  drawColumns(columns, await loadCards());
+  const cards = await loadCards();
+  if (poll && columns.drawn === JSON.stringify(cards)) { clearTimeout(columns.pollTimer); watch(columns, cards); return; }
+  drawColumns(columns, cards);
 }
 
 function drawColumns(columns, cards) {
   clearTimeout(columns.pollTimer);
+  columns.drawn = JSON.stringify(cards);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const modelName = new Map((columns.models || []).map((m) => [m.id, m.name]));
   columns.innerHTML = "";
@@ -55,6 +60,10 @@ function drawColumns(columns, cards) {
       ...column.map((card) => cardEl(columns, card, byId, modelName)),
     ]));
   }
+  watch(columns, cards);
+}
+
+function watch(columns, cards) {
   // Keep watching while work is in motion. Wait while someone is writing a
   // change request, rather than redraw it away.
   if (cards.some((c) => c.status === "ready" || c.status === "running")) {
@@ -62,7 +71,7 @@ function drawColumns(columns, cards) {
       if (!document.body.contains(columns)) return;
       const typing = [...columns.querySelectorAll(".board-feedback")].some((i) => i.value || i === document.activeElement);
       if (typing) columns.pollTimer = setTimeout(tick, POLL_MS);
-      else refreshColumns(columns);
+      else refreshColumns(columns, true);
     };
     columns.pollTimer = setTimeout(tick, POLL_MS);
   }
@@ -143,7 +152,8 @@ function cardEl(columns, card, byId, modelName) {
   const button = (text, onclick, cls = "btn") => el("button", { class: cls, text, onclick });
   const runNow = button("Run now", async (event) => {
     event.currentTarget.disabled = true;
-    try { await api(`/api/tasks/${card.id}/run`, { method: "POST" }); } catch (problem) { toast(problem.message, "error"); }
+    // Answered as soon as it starts (taskRunNow.js); the board re-reads itself while a card runs.
+    try { await runNow(card.id); } catch (problem) { toast(problem.message, "error"); }
     await refreshColumns(columns);
   });
   if (card.status === "backlog") actions.append(button("Ready", () => move(columns, card, "ready")), runNow);

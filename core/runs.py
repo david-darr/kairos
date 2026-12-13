@@ -17,9 +17,8 @@ whatever runs it - Claude Code, Codex, a local or API model, or Swarm:
   started and finished, quota readings, checkpoints, and how it ended.
 
 An adapter (each chat brain) has events(prompt) and cancel(). A run that
-fails raises; a run that finished ends with one RESULT event. The adapters'
-old text streams are projections of their events, so the text a person sees
-is the same text the contract carries.
+fails raises; a run that finished ends with one RESULT event. Typed events
+carry live text. Final-text readers keep the segment after the last INTERIM.
 
 The usage buckets follow Hermes Agent's CanonicalUsage
 (agent/usage_pricing.py, MIT License, Copyright (c) 2025 Nous Research).
@@ -58,8 +57,13 @@ TIMELINE_CLIP = 300
 
 class EventKind(StrEnum):
     TEXT = "visible_text"
+    INTERIM = "interim"
     TOOL_STARTED = "action_started"
     TOOL_FINISHED = "action_finished"
+    # A piece of a tool call's arguments while the model is still writing them (Makes unit C, 2026-11-30): only
+    # from a provider that streams them, only for the calls core/make_drafts.py drafts. Shown live, never kept.
+    TOOL_INPUT = "action_input"
+    PROVIDER_WAIT = "provider_wait"
     USAGE = "usage"
     # An account-level allowance reading (Claude's rate-limit message), not
     # this run's own spend.
@@ -104,17 +108,65 @@ def text(chunk: str) -> RunEvent:
     return RunEvent(EventKind.TEXT, {"text": chunk})
 
 
+def interim() -> RunEvent:
+    """Mark text since the last boundary as interim work rather than reply content."""
+    return RunEvent(EventKind.INTERIM)
+
+
 def tool_started(call_id: str, name: str, arguments, quality: Optional[str] = None) -> RunEvent:
     """quality (unit 3): how well-formed the model's call was, for local and API models whose calls Kairos
     parses itself: clean, repaired, invalid_json, unknown_tool or missing_arguments. None when not judged."""
     data = {"id": call_id, "name": name, "input": clip(arguments)}
+    tool = name.casefold().removeprefix("mcp__hive_mind__")
+    if isinstance(arguments, dict) and tool in {
+        "write", "edit", "multiedit", "notebookedit", "apply_patch", "str_replace_editor",
+        "create_file", "write_file", "edit_file", "replace_in_file",
+    }:
+        changes = arguments.get("changes")
+        targets = ([change.get("path") for change in changes[:200] if isinstance(change, dict)]
+                   if tool == "apply_patch" and isinstance(changes, list) else
+                   [arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("path")])
+        data["write_paths"] = [path for path in targets if isinstance(path, str) and 0 < len(path) <= 1024]
     if quality:
         data["quality"] = quality
     return RunEvent(EventKind.TOOL_STARTED, data)
 
 
+def tool_input(call_id: str, name: str, fragment: str) -> RunEvent:
+    """A piece of a call's raw JSON arguments as the provider streamed it ("" when the call starts). Not clipped: the
+    only reader (core/make_drafts.py via services/chat_live.py) decodes it as it goes and keeps none of it."""
+    return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": fragment or ""})
+
+
+def tool_input_dropped(call_id: str, name: str) -> RunEvent:
+    """A call whose pieces went out will never run under that id: its streamed request failed and the provider loop
+    asked again without streaming (core/providers/tool_stream.py). Its draft closes."""
+    return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": "", "dropped": True})
+
+
+# True on the live feed (services/chat_live.py): API and local models stream tool rounds so prose
+# and a make's draft arrive while they are written (core/providers/tool_stream.py).
+DRAFTS_WATCHED: contextvars.ContextVar[bool] = contextvars.ContextVar("drafts_watched", default=False)
+
+
 def tool_finished(call_id: str, ok: bool, output) -> RunEvent:
     return RunEvent(EventKind.TOOL_FINISHED, {"id": call_id, "ok": bool(ok), "output": clip(output or "")})
+
+
+class SuccessfulWrites:
+    """Match structured file targets with the provider's successful completion event."""
+    def __init__(self):
+        self.pending = {}
+
+    def targets(self, item: RunEvent):
+        if item.kind is EventKind.TOOL_STARTED and item.data.get("write_paths"):
+            if len(self.pending) < 200:
+                self.pending[item.data["id"]] = item.data["write_paths"]
+        elif item.kind is EventKind.TOOL_FINISHED:
+            targets = self.pending.pop(item.data["id"], None)
+            if item.data.get("ok"):
+                return targets
+        return None
 
 
 def result(usage_complete: bool, **provider_meta) -> RunEvent:
@@ -298,9 +350,10 @@ def normalize_usage(raw) -> Optional[Usage]:
     if anthropic:
         read, write, uncached = (_int(raw.get("cache_read_input_tokens")),
                                  _int(raw.get("cache_creation_input_tokens")), inp)
-    elif "cached_input_tokens" in raw:
+    elif "cached_input_tokens" in raw or "cache_write_input_tokens" in raw:
         read = _int(raw.get("cached_input_tokens"))
-        uncached = None if read is None or inp is None else max(inp - read, 0)
+        write = _int(raw.get("cache_write_input_tokens"))
+        uncached = None if read is None or inp is None else max(inp - read - (write or 0), 0)
     elif "prompt_cache_hit_tokens" in raw or "prompt_cache_miss_tokens" in raw:
         read, uncached = _int(raw.get("prompt_cache_hit_tokens")), _int(raw.get("prompt_cache_miss_tokens"))
     elif isinstance(raw.get("prompt_tokens_details"), dict) and "cached_tokens" in raw["prompt_tokens_details"]:
@@ -308,7 +361,8 @@ def normalize_usage(raw) -> Optional[Usage]:
         uncached = None if read is None or reported is None else max(reported - read, 0)
     elif isinstance(raw.get("input_tokens_details"), dict) and "cached_tokens" in raw["input_tokens_details"]:
         read = _detail(raw, "input_tokens_details", "cached_tokens")
-        uncached = None if read is None or inp is None else max(inp - read, 0)
+        write = _detail(raw, "input_tokens_details", "cache_write_tokens")
+        uncached = None if read is None or inp is None else max(inp - read - (write or 0), 0)
 
     output = _int(raw.get("output_tokens"))
     if output is None:
@@ -321,14 +375,20 @@ def normalize_usage(raw) -> Optional[Usage]:
 
     whole = _int(raw.get("total_tokens"))
     if whole is None:
-        whole = sum(int(v) for k, v in raw.items() if k.endswith("tokens") and isinstance(v, (int, float)))
+        if prompt is None and output is None:
+            return None
+        whole = (prompt or 0) + (output or 0)
     return Usage(prompt_tokens=prompt, uncached_input_tokens=uncached, cache_read_tokens=read,
                  cache_write_tokens=write, output_tokens=output, reasoning_tokens=reasoning, total_tokens=whole)
 
 
-def usage_event(raw) -> Optional[RunEvent]:
-    usage = normalize_usage(raw)
-    return RunEvent(EventKind.USAGE, {"usage": usage}) if usage is not None else None
+def usage_event(raw, model: Optional[str] = None) -> Optional[RunEvent]:
+    """A turn's usage; `model` is the model that answered when the provider says (the Claude CLI does on each reply),
+    so a run on a CLI's default model is still priced (2026-11-17)."""
+    usage = raw if isinstance(raw, Usage) else normalize_usage(raw)
+    if usage is None:
+        return None
+    return RunEvent(EventKind.USAGE, {"usage": usage, **({"model": model} if isinstance(model, str) and model else {})})
 
 
 def claude_quota(message) -> Optional[dict]:
@@ -352,13 +412,16 @@ def claude_quota(message) -> Optional[dict]:
 # -- reading a run ---------------------------------------------------------------
 
 async def text_only(stream: AsyncIterator[RunEvent]) -> AsyncIterator[str]:
-    """An adapter's old text stream: the text of its events. Closing this
-    closes the events at once, so a stopped turn's process or connection is
-    cleaned up now rather than whenever the stream is garbage collected."""
+    """Yield only the final text segment. Use typed events for live streaming."""
+    parts = []
     async with contextlib.aclosing(stream) as items:
         async for item in items:
             if item.kind is EventKind.TEXT:
-                yield item.data["text"]
+                parts.append(item.data["text"])
+            elif item.kind is EventKind.INTERIM:
+                parts.clear()
+    for part in parts:
+        yield part
 
 
 # -- running one to the end ----------------------------------------------------
@@ -378,6 +441,7 @@ class Tally:
     TIMELINE_LIMIT, the last one saying when more were left out."""
     parts: list = field(default_factory=list)
     usages: list = field(default_factory=list)
+    model: Optional[str] = None   # the model that answered, when the provider reports it
     tool_calls: int = 0
     finished: Optional[RunEvent] = None
     timeline: list = field(default_factory=list)
@@ -389,6 +453,9 @@ class Tally:
     last_output_at: Optional[float] = None
     # Tool-call quality counts (unit 3), only from adapters that judge their calls.
     tool_quality: dict = field(default_factory=dict)
+    # Offsets within the current reply segment for the work strip (core/work_steps.py).
+    chars: int = 0
+    chars_at: dict = field(default_factory=dict)
 
     def step(self, kind: str, name: Optional[str] = None, ok: Optional[bool] = None, detail="",
              seconds: Optional[float] = None) -> None:
@@ -405,15 +472,25 @@ class Tally:
                     observer(item, CURRENT.get())
                 except Exception:
                     logger.exception("tool event observer failed")
+        before = len(self.timeline)
         if item.kind is EventKind.TEXT:
             self.parts.append(item.data["text"])
+            self.chars += len(item.data["text"])
             if item.data["text"]:
                 now = time.time()
                 if self.first_output_at is None:
                     self.first_output_at = now
                 self.last_output_at = now
+        elif item.kind is EventKind.INTERIM:
+            if self.parts:
+                self.step("interim", detail="".join(self.parts))
+            self.parts.clear()
+            self.chars_at.clear()
+            self.chars = 0
         elif item.kind is EventKind.USAGE:
             self.usages.append(item.data["usage"])
+            if item.data.get("model"):
+                self.model = item.data["model"]
             usage = item.data["usage"]
             # Numeric usage only. Never retain provider metadata or content.
             self.step("model_call", detail=json.dumps({
@@ -436,6 +513,8 @@ class Tally:
             self.step("checkpoint", detail=item.data)
         elif item.kind is EventKind.RESULT:
             self.finished = item
+        if item.kind in (EventKind.TOOL_STARTED, EventKind.TOOL_FINISHED) and len(self.timeline) > before:
+            self.chars_at[self.timeline[-1]["at"]] = self.chars
 
     @property
     def usage(self) -> Optional[Usage]:
@@ -493,7 +572,7 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             "id": context.run_id, "parent_id": context.parent_run_id, "surface": context.surface,
             "session_id": context.session_id, "agent_id": context.agent_id, "task_id": context.task_id,
             "endpoint_id": context.actual_model.get("endpoint_id", context.endpoint_id),
-            "model": context.actual_model.get("model", context.model), "started_at": context.started_at,
+            "model": context.actual_model.get("model") or tally.model or context.model, "started_at": context.started_at,
             "ended_at": time.time(), "outcome": outcome,
             "stop_confirmed": None if stop is None else int(stop.confirmed),
             "tool_calls": tally.tool_calls, "total_tokens": usage.total_tokens if usage else None,
@@ -501,6 +580,7 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             "usage_complete": int(tally.usage_complete), "detail": (detail or "")[:500],
             # Schema v8: null wherever the provider said nothing.
             "input_tokens": usage.prompt_tokens if usage else None,
+            "fresh_input_tokens": usage.uncached_input_tokens if usage else None,
             "output_tokens": usage.output_tokens if usage else None,
             "cache_write_tokens": usage.cache_write_tokens if usage else None,
             "first_output_at": tally.first_output_at, "last_output_at": tally.last_output_at,
@@ -538,7 +618,8 @@ def _observe(context: RunContext, tally: Tally) -> None:
         logger.exception("could not observe run %s", context.run_id)
 
 
-async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Optional[Tally] = None) -> RunOutcome:
+async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Optional[Tally] = None,
+                   *, on_event=None) -> RunOutcome:
     """Run to the end: the reply as the old run_turn returned it (joined and
     stripped), its usage summed over every provider call, and how many tools
     it used; the run is recorded either way. Recording its usage on Home is
@@ -552,6 +633,8 @@ async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Opti
         async with contextlib.aclosing(adapter.events(prompt, stream=False)) as items:
             async for item in items:
                 tally.add(item)
+                if on_event:
+                    await on_event(item)
         if tally.finished is None:
             raise RuntimeError("the run ended without finishing")
     except (asyncio.CancelledError, GeneratorExit):
@@ -606,8 +689,8 @@ async def side_call(brain, prompt, purpose: str, *, session_id: Optional[str] = 
     with SideRun(purpose, session_id=session_id, endpoint=endpoint,
                  model=model or (named if isinstance(named, str) else None), context=context) as side:
         reply = await brain.run_turn(prompt)
-        usage = getattr(brain, "last_usage", None)
-        if isinstance(usage, dict):
+        usage = getattr(brain, "last_turn_usage", getattr(brain, "last_usage", None))
+        if isinstance(usage, (dict, Usage)):
             side.usage(usage)
         side.text(reply if isinstance(reply, str) else "")
     return reply

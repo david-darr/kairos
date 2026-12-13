@@ -32,6 +32,13 @@ class ThreadRead(BaseModel):
     ancestry: Optional[list[str]] = Field(default=None, max_length=2000)
 
 
+class Filing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: Optional[str] = Field(default=None, max_length=200)
+    # The sidebar sees /api/agents/inbox, which has a report's run count but not this inbox's revision (2026-11-17).
+    expected_runs: Optional[int] = Field(default=None, ge=1, le=100000)
+
+
 @router.get("/inbox")
 def inbox(user: str = Depends(require_user)) -> dict:
     return bot_attention.inbox(user)
@@ -45,10 +52,9 @@ def inbox_read(ident: str, user: str = Depends(require_user)) -> dict:
 
 
 @router.post("/inbox/{ident}/done")
-def inbox_done(ident: str, user: str = Depends(require_user)) -> dict:
-    # Done is a personal filing choice. It never approves or answers anything.
-    bot_attention.inbox_row(user, ident)
-    store.set_inbox(user, ident, read=True, done=True)
+def inbox_done(ident: str, body: Optional[Filing] = None, user: str = Depends(require_user)) -> dict:
+    # Done is a personal filing choice. It never approves or answers anything (a report is closed at its source).
+    bot_attention.file_done(user, ident, body.expected_revision if body else None, body.expected_runs if body else None)
     return {"ok": True}
 
 

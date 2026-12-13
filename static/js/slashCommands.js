@@ -1,6 +1,9 @@
-import { api, confirmDialog } from './api.js';
+import { api } from './api.js';
 import { isComposingKey } from './composerKeyboard.js';
 import { getShortcutGroups, shortcutHelp } from './shortcuts.js';
+
+// A business install (businessBrand.js marks the page) has no Cookbook or Forge.
+const hiddenForBusiness = (command) => !!command.notForBusiness && typeof document !== 'undefined' && !!document.documentElement?.dataset?.business;
 
 function navigate(tab, options = {}) {
   document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
@@ -70,14 +73,14 @@ export const COMMANDS = {
   },
   delete: {
     category: 'Chats', help: 'Delete the current chat after you confirm.', usage: '/delete',
-    details: 'Kairos asks you to confirm first. Deleting a chat removes its full message history and cannot be undone.',
+    details: 'Kairos asks you to confirm first. A deleted chat goes to Recently deleted, where you can restore it for 30 days.',
     handler: async (_args, ctx) => {
       if (!ctx.sessionId()) return NEED_CHAT;
       const id = ctx.sessionId();
-      const ok = await confirmDialog({ title: 'Delete this chat?', message: "This conversation and its full message history will be permanently deleted. This can't be undone.", confirmLabel: 'Delete chat' });
-      if (!ok) return 'Cancelled. Your chat was kept.';
-      await api(`/api/sessions/${id}`, { method: 'DELETE' });
-      ctx.onCurrentSessionDeleted(); await ctx.refreshSessions(); return 'Chat deleted.';
+      // The chat list's own delete: the confirmation, the question about the chats it started, and what was done.
+      const done = await ctx.deleteChat(id);
+      if (!done) return 'Cancelled. Your chat was kept.';
+      ctx.onCurrentSessionDeleted(); await ctx.refreshSessions(); return done;
     },
   },
   terminal: {
@@ -101,7 +104,7 @@ export const COMMANDS = {
     handler: chatAction('find', 'Opened find in chat.'),
   },
   notes: toolCommand('notes', 'Notes'),
-  tasks: toolCommand('tasks', 'Tasks'),
+  tasks: toolCommand('tasks', 'Automations'),
   calendar: toolCommand('calendar', 'Calendar'),
   email: toolCommand('email', 'Email'),
   vault: {
@@ -112,7 +115,7 @@ export const COMMANDS = {
     category: 'Go to', help: 'Open Tool Store to browse Skills and tools.', usage: '/store',
     handler: () => { navigate('tool-store'); return 'Opened Tool Store.'; },
   },
-  cookbook: toolCommand('cookbook', 'Cookbook'),
+  cookbook: { ...toolCommand('cookbook', 'Cookbook'), notForBusiness: true },
   settings: {
     category: 'Go to', help: 'Open Settings.', usage: '/settings',
     handler: () => { navigate('settings'); return 'Opened Settings.'; },
@@ -121,7 +124,7 @@ export const COMMANDS = {
   library: toolCommand('library', 'Library'),
   agents: toolCommand('agents', 'Agents'),
   forge: {
-    category: 'Go to', help: 'Open Forge to work on software projects.', usage: '/forge', adminOnly: true,
+    category: 'Go to', help: 'Open Forge to work on software projects.', usage: '/forge', adminOnly: true, notForBusiness: true,
     details: 'Forge is available to admins. It opens the same Forge view as the sidebar mode switch.',
     handler: async () => { const { switchMode } = await import('./app.js'); await switchMode('forge'); return 'Opened Forge.'; },
   },
@@ -193,7 +196,7 @@ async function listSkills() {
 }
 export const CATEGORY_ORDER = ['Getting started', 'Chats', 'Go to', 'Agent', 'Models', 'Memory'];
 export function visibleCommands(ctx = {}) {
-  return Object.entries(COMMANDS).filter(([, command]) => !command.adminOnly || ctx.isAdmin?.());
+  return Object.entries(COMMANDS).filter(([, command]) => (!command.adminOnly || ctx.isAdmin?.()) && !hiddenForBusiness(command));
 }
 export async function renderHelp(name, ctx = {}) {
   const commands = visibleCommands(ctx);
@@ -219,7 +222,7 @@ export async function runSlashCommand(text, ctx = {}) {
   if (!text.startsWith('/')) return { handled: false };
   const [token, ...args] = text.slice(1).trim().split(/\s+/);
   const command = COMMANDS[(token || '').toLowerCase()];
-  if (!command || (command.adminOnly && !ctx.isAdmin?.())) return { handled: true, output: `Unknown command: /${token}. Try /help.` };
+  if (!command || (command.adminOnly && !ctx.isAdmin?.()) || hiddenForBusiness(command)) return { handled: true, output: `Unknown command: /${token}. Try /help.` };
   try { return { handled: true, output: await command.handler(args, ctx) || 'Done.' }; }
   catch (error) { return { handled: true, output: `Couldn't run /${token}: ${error.message}` }; }
 }

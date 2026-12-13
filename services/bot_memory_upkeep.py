@@ -437,6 +437,8 @@ async def _review_job(bot_id: str, thread_id: str) -> None:
     lines = [f"{m['role']}: {m.get('content') or ''}" for m in bot_message_tree.ancestry(session)
              if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("display_only")]
     transcript = "\n".join(lines)[-24000:]
+    if not transcript:   # a bot's unattended runs have no conversation: the counter kept their text
+        transcript = bot_skill_review.saved_transcript({"bot_id": bot_id}, thread_id)
     approval = bot_threads.thread_view(session).get("approval_mode")
     loop = asyncio.get_running_loop()
     from services import bot_side_jobs

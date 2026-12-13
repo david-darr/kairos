@@ -5,15 +5,25 @@ import { createVaultStore, railOpen, setRailOpen, relativeTime } from './vaultSt
 import { icon, renderVaultBody, renderRail, breadcrumb, noteMeta, moreMenu, askKairos, propertyPills } from './vaultReader.js';
 import { renderVaultHome, createTodaysNote, indexPrompt } from './vaultHome.js';
 import { mountVaultEditor } from './vaultEditor.js';
+import { createVaultGraph } from './vaultGraph.js';
+import { resizeHandle } from './libraryControls.js';
+
+// The Library's three panes (Library Redesign 2.4): the notes list and "About this note" are resizable. Each has a
+// minimum and maximum; dragging past the minimum collapses it; a double-click puts back the default.
+export const VAULT_PANES = { left: { min: 200, max: 420, value: 280 }, right: { min: 240, max: 440, value: 300 } };
 
 // Library > Vault > Browse (Library Vault Polish, locked 2026-10-22): one
 // working surface of sidebar, reader and context rail on desktop; on a phone
 // the shell's list and detail pattern, with the rail as a bottom sheet.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export function createVaultExplorer(container, { store = createVaultStore(), open: initial = null, onMap } = {}) {
+// onNote(id, name): told each time a note opens (Library keeps its note tab and address in step).
+// panes { widths: { left, right }, onChange(widths) }: the Library's resizable panes, with the Map in the centre pane
+// (desktop). Without it, as before: three fixed columns, and the Map is onMap's (a page of its own).
+// onMode('home' | 'map'): the centre pane moved to Home or the Map. mode: 'map' opens on the Map.
+export function createVaultExplorer(container, { store = createVaultStore(), open: initial = null, onMap, onNote, panes = null, onMode, mode: initialMode = null } = {}) {
   let disposed = false, selected = null, note = null, editor = null, rail = null, sheet = null, requestVersion = 0, searchVersion = 0;
-  let pendingIndex = null, searchTimer = null, home = null, admin = false, titleObserver = null;
+  let pendingIndex = null, searchTimer = null, home = null, admin = false, titleObserver = null, map = null, centre = 'home';
   const openFolders = new Set();
 
   const search = el('input', { type: 'search', class: 'library-vault-search', placeholder: 'Search vault', 'aria-label': 'Search vault notes', autocomplete: 'off' });
@@ -34,10 +44,55 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
   const browser = el('div', { class: 'library-vault-browser' }, [sidebar, reader, railHost]);
   container.replaceChildren(browser);
 
+  // -- resizable panes (Library, desktop) ---------------------------------------------
+  // Saved widths follow the handle's own rule: past 60% of the minimum is collapsed, otherwise min to max.
+  const fit = (side, n) => { const { min, max, value } = VAULT_PANES[side]; if (!Number.isFinite(n)) return value; return n < min * 0.6 ? 0 : Math.min(max, Math.max(min, n)); };
+  const widths = { left: fit('left', panes?.widths?.left ?? VAULT_PANES.left.value), right: fit('right', panes?.widths?.right ?? VAULT_PANES.right.value) };
+  // A right pane saved as collapsed and the rail setting are the same thing.
+  if (panes && !widths.right) { widths.right = VAULT_PANES.right.value; if (railOpen()) setRailOpen(false); }
+  let leftHandle = null, rightHandle = null;
+  // Narrow window (spec 2.7): "About this note" starts as a button and floats over the note when opened. That choice
+  // lasts while the window stays narrow and does not change the wide layout's saved setting.
+  const narrow = panes ? window.matchMedia('(min-width: 769px) and (max-width: 1100px)') : null;
+  let narrowRail = false;
+  const railShown = () => narrow?.matches ? narrowRail : railOpen();
+  const onNarrow = () => { narrowRail = false; applyWidths(); syncRailToggle(); };
+  narrow?.addEventListener('change', onNarrow);
+  const applyWidths = () => {
+    browser.style.setProperty('--vault-left', `${widths.left}px`);
+    browser.style.setProperty('--vault-right', `${railOpen() ? widths.right : 0}px`);
+    browser.classList.toggle('vault-left-collapsed', !widths.left);
+    browser.classList.toggle('vault-rail-closed', narrow?.matches ? !narrowRail : !railOpen());
+  };
+  if (panes) {
+    const changed = side => size => {
+      if (side === 'right') { setRailOpen(size > 0); if (size) widths.right = size; } else widths.left = size;
+      applyWidths();
+      syncRailToggle();
+      panes.onChange?.({ ...widths });
+    };
+    leftHandle = resizeHandle({ label: 'Notes list', ...VAULT_PANES.left, defaultValue: VAULT_PANES.left.value, value: widths.left, edge: 'start', onChange: changed('left') });
+    rightHandle = resizeHandle({ label: 'About this note', ...VAULT_PANES.right, defaultValue: VAULT_PANES.right.value, value: railOpen() ? widths.right : 0, edge: 'end', onChange: changed('right') });
+    leftHandle.classList.add('vault-pane-handle', 'vault-pane-handle-left');
+    rightHandle.classList.add('vault-pane-handle', 'vault-pane-handle-right');
+    sidebar.after(leftHandle); reader.after(rightHandle);
+    browser.classList.add('has-panes');
+    applyWidths();
+  }
+  // The note's rail button and the right pane are one setting: closing either collapses the pane.
+  function setRail(open) {
+    if (narrow?.matches) { narrowRail = open; applyWidths(); syncRailToggle(); return; }
+    setRailOpen(open);
+    if (rightHandle) { rightHandle.setValue(open ? widths.right : 0); applyWidths(); }
+    else browser.classList.toggle('vault-rail-closed', !open);
+    syncRailToggle();
+  }
+  function syncRailToggle() { reader.querySelector('.vault-rail-toggle')?.setAttribute('aria-pressed', String(railShown())); }
+
   homeBtn.addEventListener('click', () => goHome());
   // The Map pill opens the whole map, with the open note highlighted; the
   // rail's "Open in Map" opens it focused on the note instead.
-  mapBtn.addEventListener('click', async () => { if (await canLeave()) onMap?.(null, 1, selected); });
+  mapBtn.addEventListener('click', () => showMap(null, 1, selected));
   todayBtn.addEventListener('click', () => openToday());
   refreshBtn.addEventListener('click', async () => {
     if (!await canLeave()) return;
@@ -65,6 +120,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
       todayBtn.hidden = !(admin && store.daily?.template_exists);
       drawCount(); drawTree();
       if (initial && store.note(initial)) await openNote(initial);
+      else if (initialMode === 'map') await showMap();
       else showHome();
     } catch (error) {
       if (disposed || version !== requestVersion) return;
@@ -205,9 +261,34 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
   }
 
   // -- the reader -----------------------------------------------------------------
-  function setMode(home) {
-    homeBtn.classList.toggle('active', home); homeBtn.setAttribute('aria-pressed', String(home));
-    browser.classList.toggle('vault-at-home', home);
+  // The centre pane: 'home', 'note' or 'map'. The side panes stay.
+  function setMode(home, next = home ? 'home' : 'note') {
+    centre = next;
+    homeBtn.classList.toggle('active', next === 'home'); homeBtn.setAttribute('aria-pressed', String(next === 'home'));
+    mapBtn.classList.toggle('active', next === 'map'); mapBtn.setAttribute('aria-pressed', String(next === 'map'));
+    browser.classList.toggle('vault-at-home', next === 'home' || (next === 'map' && !selected));
+    browser.classList.toggle('vault-at-map', next === 'map');
+    if (next !== 'map') disposeMap();
+  }
+  function disposeMap() { map?.destroy(); map = null; }
+
+  // The Map in the centre pane (desktop Library): a circle of the vault's notes. A dot opens its note here, which
+  // makes it a Library tab. The note open before stays picked, and its "About this note" stays beside the map.
+  async function showMap(focus = null, depth = 1, select = null) {
+    if (!panes || mobileOn()) { if (await canLeave()) onMap?.(focus, depth, select); return; }
+    if (!await canLeave()) return;
+    // A note still loading must not draw over the Map, and a Map already shown is replaced, not leaked.
+    ++requestVersion; disposeMap();
+    editor?.destroy(); editor = null; browser.classList.remove('vault-editing');
+    if (select && select !== selected && store.note(select)) selected = select;
+    setMode(false, 'map');
+    if (!selected) { note = null; disposeRail(); }
+    homeHost.remove();
+    const host = el('div', { class: 'vault-map-host' });
+    reader.replaceChildren(host);
+    map = createVaultGraph(host, { store, focus, depth, select: selected, ring: true, onOpenNote: id => openNote(id) });
+    if (!search.value) drawTree();
+    onMode?.('map');
   }
 
   function showHome() {
@@ -217,6 +298,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
     placeHome();
     drawTree();
     if (mobileOn()) setDetail(false);
+    onMode?.('home');
   }
 
   async function goHome() {
@@ -228,16 +310,18 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
   function placeHome() {
     // On a phone, Home sits on the list page above the folders; on desktop it fills the reader.
     if (mobileOn()) { if (homeHost.parentElement !== sidebar) tree.before(homeHost); if (!selected) reader.replaceChildren(); }
+    else if (centre === 'map') homeHost.remove();
     else if (!selected) reader.replaceChildren(homeHost);
     else homeHost.remove();
   }
 
   async function openNote(id, { force = false } = {}) {
-    if (!force && selected === id && !editor && note) { if (mobileOn()) setDetail(true); return; }
+    if (!force && selected === id && !editor && note && centre === 'note') { if (mobileOn()) setDetail(true); return; }
     if (!await canLeave()) return;
     editor?.destroy(); editor = null; browser.classList.remove('vault-editing');
     selected = id; store.remember(id); setMode(false);
     const node = store.note(id);
+    onNote?.(id, node?.name);
     const folderParts = (node?.folder || '').split('/').filter(Boolean);
     for (let i = 0; i < folderParts.length; i++) openFolders.add(folderParts.slice(0, i + 1).join('/'));
     const version = ++requestVersion;
@@ -286,11 +370,11 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
       finally { pin.disabled = false; }
     });
     actions.append(pin);
-    const railToggle = el('button', { type: 'button', class: 'btn quiet vault-rail-toggle', 'aria-pressed': String(railOpen()), title: 'Show or hide the details rail', 'aria-label': 'Details rail' }, [icon('rail')]);
-    railToggle.addEventListener('click', () => { setRailOpen(!railOpen()); railToggle.setAttribute('aria-pressed', String(railOpen())); browser.classList.toggle('vault-rail-closed', !railOpen()); });
+    const railToggle = el('button', { type: 'button', class: 'btn quiet vault-rail-toggle', 'aria-pressed': String(railShown()), title: 'Show or hide the details rail', 'aria-label': 'Details rail' }, [icon('rail')]);
+    railToggle.addEventListener('click', () => setRail(!railShown()));
     actions.append(railToggle);
     const more = el('button', { type: 'button', class: 'btn quiet vault-more', 'aria-label': 'More actions', title: 'More' }, [icon('more')]);
-    const openMore = anchor => moreMenu(anchor, node, { admin, onHistory: admin ? () => { if (mobileOn()) openRailSheet(node, anchor, true); else { setRailOpen(true); browser.classList.remove('vault-rail-closed'); rail?.openHistory?.(); } } : null, onMap: id => onMap?.(id, 1) });
+    const openMore = anchor => moreMenu(anchor, node, { admin, onHistory: admin ? () => { if (mobileOn()) openRailSheet(node, anchor, true); else { setRail(true); rail?.openHistory?.(); } } : null, onMap: id => showMap(id, 1) });
     more.addEventListener('click', () => openMore(more));
     actions.append(more);
 
@@ -309,7 +393,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
     placeNoteChrome();
     titleObserver.observe(article.querySelector('.vault-note-title'));
     reader.scrollTop = 0;
-    browser.classList.toggle('vault-rail-closed', !railOpen());
+    if (panes) applyWidths(); else browser.classList.toggle('vault-rail-closed', !railOpen());
     drawRail(node);
   }
 
@@ -345,7 +429,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
 
   function railOptions(node) {
     return { store, node, note, admin, onOpen: id => { sheet?.close(); openNote(id); },
-      onFocusMap: onMap ? (id, depth) => { sheet?.close(); canLeave().then(ok => ok && onMap(id, depth)); } : null,
+      onFocusMap: onMap || panes ? (id, depth) => { sheet?.close(); showMap(id, depth); } : null,
       onHistoryChanged: () => reloadNote() };
   }
 
@@ -361,7 +445,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
   function openRailSheet(node, opener, history = false) {
     const content = renderRail(railOptions(node));
     sheet = openMobileSheet({ title: node.name, content, opener, fullHeight: true, onClose: () => { content.destroy(); sheet = null; } });
-    if (!sheet) { setRailOpen(true); browser.classList.remove('vault-rail-closed'); return; }
+    if (!sheet) { setRail(true); return; }
     requestAnimationFrame(() => { content.start(); if (history) content.openHistory?.(); });
   }
 
@@ -423,21 +507,26 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
     placeHome();
     placeNoteChrome();
     if (note && !editor) { const node = store.note(note.path); if (node) drawRail(node); }
+    // A phone has no map in the centre pane: it is a page of its own there.
+    if (mobileOn() && centre === 'map') { const focus = map?.focusId?.() || null; showHome(); onMap?.(focus, 1, selected); }
   };
   phone.addEventListener('change', syncPhone); document.addEventListener('kairos:appearance', syncPhone);
 
   // A swipe right runs Back to Vault (.vault-phone-back) through the app's shared swipe back (mobileSidebar.js).
 
   async function canLeave() {
-    return editor ? editor.canLeave() : true;
+    if (editor) return editor.canLeave();
+    return map ? map.canLeave() : true;
   }
 
   return {
     canLeave, store,
-    open: id => openNote(id),
+    open: id => openNote(id), openToday, showMap, home: () => goHome(),
+    centre: () => centre,
     destroy() {
+      narrow?.removeEventListener('change', onNarrow);
       disposed = true; ++requestVersion; ++searchVersion; clearTimeout(searchTimer);
-      editor?.destroy(); disposeRail(); sheet?.close(); unsubscribe(); titleObserver?.disconnect();
+      editor?.destroy(); disposeMap(); disposeRail(); sheet?.close(); unsubscribe(); titleObserver?.disconnect();
       phone.removeEventListener('change', syncPhone); document.removeEventListener('kairos:appearance', syncPhone);
     },
   };

@@ -12,13 +12,14 @@ desktop shell, holding a secret the page never sees, can confirm, activate and c
 """
 import os
 import secrets
+import time
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import bot_outbound, bot_policy, permissions
+from core import accounts, bot_outbound, bot_policy, permissions
 from core.middleware import require_user
 
 router = APIRouter(tags=["bot-approvals"])
@@ -101,10 +102,34 @@ async def prepare_elevation(bot_id: str, body: ElevateBody, user: str = Depends(
     """Step one of raising the level. Changes nothing; the desktop shell finishes it."""
     _bot(bot_id)
     try:
-        return bot_policy.prepare_elevation(bot_id, body.mode, scope=body.scope, thread_id=body.thread_id,
-                                            expected_revision=body.expected_revision, user=user)
+        prepared = bot_policy.prepare_elevation(bot_id, body.mode, scope=body.scope, thread_id=body.thread_id,
+                                                expected_revision=body.expected_revision, user=user)
     except bot_policy.PolicyError as error:
         raise _fail(error)
+    _remember_account(prepared["request_id"], prepared.get("expires_in") or bot_policy.ELEVATION_SECONDS)
+    return prepared
+
+
+# The desktop shell's steps carry the desktop secret and no sign-in, but approval state lives inside each account
+# (core/account_migration.py), so they run in the account the request was prepared in. Kept here in memory, keyed by
+# the server-issued request id, never by anything the page or the shell says (Chris, 2.3.0-beta.5: every raise failed
+# with "authentication required", 2026-11-16).
+_ELEVATION_ACCOUNTS: dict[str, tuple[str, float]] = {}
+
+
+def _remember_account(request_id: str, seconds: float) -> None:
+    now = time.time()
+    for rid in [rid for rid, (_a, until) in _ELEVATION_ACCOUNTS.items() if until < now]:
+        _ELEVATION_ACCOUNTS.pop(rid, None)
+    _ELEVATION_ACCOUNTS[request_id] = (accounts.effective_account(), now + seconds)
+
+
+def _account_for(request_id: str) -> Optional[str]:
+    entry = _ELEVATION_ACCOUNTS.get(request_id)
+    if entry is None or entry[1] < time.time():
+        _ELEVATION_ACCOUNTS.pop(request_id, None)
+        return None
+    return entry[0]
 
 
 def _desktop_only(request: Request) -> None:
@@ -120,19 +145,30 @@ def _desktop_only(request: Request) -> None:
 @router.post("/api/internal/bots-approvals/{step}", dependencies=[Depends(_desktop_only)])
 async def desktop_step(step: Literal["confirm", "activate", "commit", "revoke"], body: StepBody,
                        request: Request) -> dict:
-    try:
+    account = _account_for(body.request_id)
+    if account is None:
         if step == "revoke":
-            return {"revoked": bot_policy.revoke_elevation(body.request_id)}
-        if body.bot_id is None or body.mode is None or body.revision is None:
-            raise HTTPException(400, "bot_id, mode and revision are required.")
-        function = {"confirm": bot_policy.confirm_elevation, "activate": bot_policy.activate_elevation,
-                    "commit": bot_policy.commit_elevation}[step]
-        return function(body.request_id, body.bot_id, body.thread_id, body.mode, body.revision)
-    except bot_policy.PolicyError as error:
-        raise _fail(error)
-    except ValueError as error:
-        bot_policy.revoke_elevation(body.request_id)
-        raise HTTPException(409, str(error))
+            return {"revoked": False}
+        raise HTTPException(404, "That request is not waiting for confirmation.")
+    with accounts.as_account(account):
+        try:
+            if step == "revoke":
+                _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+                return {"revoked": bot_policy.revoke_elevation(body.request_id)}
+            if body.bot_id is None or body.mode is None or body.revision is None:
+                raise HTTPException(400, "bot_id, mode and revision are required.")
+            function = {"confirm": bot_policy.confirm_elevation, "activate": bot_policy.activate_elevation,
+                        "commit": bot_policy.commit_elevation}[step]
+            result = function(body.request_id, body.bot_id, body.thread_id, body.mode, body.revision)
+        except bot_policy.PolicyError as error:
+            raise _fail(error)
+        except ValueError as error:
+            bot_policy.revoke_elevation(body.request_id)
+            _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+            raise HTTPException(409, str(error))
+    if step == "commit":
+        _ELEVATION_ACCOUNTS.pop(body.request_id, None)
+    return result
 
 
 @router.get("/api/bots-approvals/{bot_id}/commands")

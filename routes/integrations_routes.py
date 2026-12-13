@@ -4,16 +4,19 @@ machine-access grant (core/integrations.py, core/mcp_client.py), and the REA dow
 """
 import asyncio
 import html
+import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from core import contacts_store, dav_client, integrations, mcp_client, mcp_oauth, rea_integration, sync_engine
-from core.middleware import local_api_base, require_admin, require_user
+from core import contacts_store, dav_client, remote_tunnel, route_access, integrations, mcp_client, mcp_oauth, phone_devices, rea_integration, sync_engine
+from core.auth import auth_manager
+from core.middleware import local_api_base, phone_device, require_admin, require_user
 from services.calendar_service import calendar_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 
 
@@ -31,6 +34,10 @@ class CreateMcpServerRequest(BaseModel):
     url: Optional[str] = None
     api_key: Optional[str] = None
     auth: Optional[str] = None  # "oauth": used once signed in
+    # Editing a server through this route (Settings > Connections, for servers the bots editor cannot store): replace_id names the
+    # record, keep_api_key keeps its saved token when none is sent.
+    replace_id: Optional[str] = None
+    keep_api_key: bool = False
 
 
 @router.get("")
@@ -55,8 +62,10 @@ async def rea_status(user: str = Depends(require_admin)) -> dict:
 
 
 @router.post("/rea")
-async def add_rea(user: str = Depends(require_admin)) -> dict:
+async def add_rea(request: Request, user: str = Depends(require_admin)) -> dict:
     """The UI reviews the download; this route rechecks before running npx."""
+    if phone_device(request) is not None:  # REA is a local command (core/phone_devices.local_command_server)
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
     current = rea_integration.existing()
     if current:
         return current
@@ -76,15 +85,21 @@ async def add_rea(user: str = Depends(require_admin)) -> dict:
 
 
 @router.post("/mcp-server")
-async def create_mcp_server(body: CreateMcpServerRequest, user: str = Depends(require_user)) -> dict:
-    return await add_mcp_server(body)
+async def create_mcp_server(body: CreateMcpServerRequest, request: Request, user: str = Depends(require_user)) -> dict:
+    stored = integrations.get_integration(body.replace_id) if body.replace_id else None
+    if phone_device(request) is not None and phone_devices.local_command_server(body.mcp_type, body.command, body.args, stored):
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
+    # Editing a saved server through this route is for admins (a member edits through the bots editor, which has its own rules).
+    if body.replace_id and not auth_manager.is_admin(user):
+        raise HTTPException(status_code=403, detail="admin privileges required")
+    return await add_mcp_server(body, replace_id=body.replace_id)
 
 
 async def add_mcp_server(body: CreateMcpServerRequest, *, replace_id=None) -> dict:
     """Shared add/check gate, including community updates preserving tool pins."""
     try:
         item = integrations.create_mcp_server(body.name, body.mcp_type, body.command, body.args, body.url,
-                                              body.api_key, body.auth, replace_id=replace_id)
+                                              body.api_key, body.auth, replace_id=replace_id, keep_api_key=body.keep_api_key)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     # Checked at once (roadmap phase 6): the answer says whether it works,
@@ -159,6 +174,21 @@ async def oauth_callback(state: str = "", code: Optional[str] = None, iss: Optio
     return HTMLResponse(page, status_code=200 if ok else 400)
 
 
+def _why(exc: Exception) -> str:
+    """The reason to show for a failed fetch: fixed words, never the network error itself (security review H8). The
+    detail goes to the log."""
+    logger.warning("integrations: %s", exc)
+    return dav_client.public_error(exc)
+
+
+def _checked_address(url: str) -> None:
+    """Refuse an address that can't be used (not https, userinfo, not a web address) before anything is stored."""
+    try:
+        dav_client.check_url(url)
+    except dav_client.DavError as exc:
+        raise HTTPException(status_code=400, detail=exc.public)
+
+
 class CreateDavRequest(BaseModel):
     name: str
     url: str
@@ -171,23 +201,25 @@ async def create_caldav(body: CreateDavRequest, user: str = Depends(require_user
     """Creates the integration and runs its first sync immediately — so
     "Add" visibly does something real rather than just saving credentials
     that only take effect on some later manual step."""
+    _checked_address(body.url)
     item = integrations.create_dav("caldav_calendar", body.name, body.url, body.username, body.password)
     try:
         await _sync_caldav(item["id"])
     except Exception as e:
         integrations.delete_integration(item["id"])
-        raise HTTPException(status_code=400, detail=f"couldn't reach that calendar: {str(e)[:300]}")
+        raise HTTPException(status_code=400, detail=f"couldn't reach that calendar: {_why(e)}")
     return integrations.get_integration_masked(item["id"])
 
 
 @router.post("/carddav")
 async def create_carddav(body: CreateDavRequest, user: str = Depends(require_user)) -> dict:
+    _checked_address(body.url)
     item = integrations.create_dav("carddav_contacts", body.name, body.url, body.username, body.password)
     try:
         await _sync_carddav(item["id"])
     except Exception as e:
         integrations.delete_integration(item["id"])
-        raise HTTPException(status_code=400, detail=f"couldn't reach that address book: {str(e)[:300]}")
+        raise HTTPException(status_code=400, detail=f"couldn't reach that address book: {_why(e)}")
     return integrations.get_integration_masked(item["id"])
 
 
@@ -214,12 +246,13 @@ async def create_ical_feed(body: CreateIcalFeedRequest, user: str = Depends(requ
     simpler than CalDAV: one GET, one document, no PROPFIND. Most public
     feeds (Google's "secret address in iCal format", Apple share links)
     need no auth, so username/password are optional here unlike CalDAV."""
+    _checked_address(body.url)
     item = integrations.create_ical_feed(body.name, body.url, body.username, body.password)
     try:
         await _sync_ical_feed(item["id"])
     except Exception as e:
         integrations.delete_integration(item["id"])
-        raise HTTPException(status_code=400, detail=f"couldn't reach that feed: {str(e)[:300]}")
+        raise HTTPException(status_code=400, detail=f"couldn't reach that feed: {_why(e)}")
     return integrations.get_integration_masked(item["id"])
 
 
@@ -239,7 +272,7 @@ async def sync_integration(item_id: str, user: str = Depends(require_user)) -> d
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"sync failed: {str(e)[:300]}")
+        raise HTTPException(status_code=502, detail=f"sync failed: {_why(e)}")
     return {"ok": True, "count": count}
 
 
@@ -258,10 +291,14 @@ async def list_contacts(user: str = Depends(require_user)) -> list[dict]:
 
 
 @router.delete("/{item_id}")
-async def delete_integration(item_id: str, user: str = Depends(require_user)) -> dict:
+async def delete_integration(item_id: str, request: Request, user: str = Depends(require_user)) -> dict:
     item = integrations.get_integration(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="integration not found")
+    # Integration management is desktop-only on the public address (core/route_access.py); the calendar and
+    # contact sources a remote member adds there stay removable from there.
+    if remote_tunnel.is_tunnel(request.scope) and item["kind"] not in sync_engine.SYNCABLE_KINDS:
+        raise HTTPException(status_code=403, detail=route_access.DESKTOP_ONLY_MESSAGE)
     # Real gap found live: deleting only removed the integration record,
     # leaving its synced calendar events/contacts orphaned forever (no
     # integration left to re-sync or clear them through). Cascade-clean here.

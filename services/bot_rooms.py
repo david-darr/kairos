@@ -320,8 +320,9 @@ def _drop_seat(room_id: str, bot_id: str, seat: str | None = None) -> None:
     from services import chat_service
     if chat_service.is_busy(seat):
         return
+    from core import session_manager_store as sstore
     try:
-        if session_manager.get_session(seat) is not None:
+        if sstore.session_exists(seat, include_trashed=True):      # a seat in Recently deleted goes with its room too
             session_manager.delete_session(seat)
     except Exception:
         logger.exception("could not remove the seat %s", seat)

@@ -166,6 +166,7 @@ def main():
                                    is_backgrounded=True, task_type='local_bash' if tool == 'Bash' else 'local_agent'))
             script.append(UserMessage(content=[ToolResultBlock(tool_use_id='tool-' + command_id,
                 content=f'Command running in background with ID: {command_id}. Output is being written to: {output}.')]))
+            script.append(text('The repo survey and slow test suite are running in the background.'))
             script.append(result())
             for item in script:
                 self.queue.put_nowait(item)

@@ -31,7 +31,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     await navigate('botsHome');
     await waitFor("!!document.querySelector('.bots-home .bots-grid')");
@@ -39,11 +39,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     // 1. Both entry points open one dialog. An untouched dialog closes on Escape and writes nothing.
     await setAdvanced(false);
     let mark = writes.length;
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.simple')`);
     await capture?.('desktop-bots-birth-dialog');
-    assert.equal(await js(`document.querySelectorAll('${dialog} .bots-swatch').length`), 6, 'creation leads with the six Kip colours');
-    assert.ok(await js(`!!document.querySelector('${dialog} .bots-avatar-face img, ${dialog} img')`), 'creation shows a Kip face');
+    assert.equal(await js(`document.querySelectorAll('${dialog} .blp-swatch').length`), 6, 'creation leads with the six Kip colours');
+    assert.ok(await js(`!!document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar')`), 'creation shows a Kip face');
     await pressEscape();
     await waitFor(`!document.querySelector('${dialog}')`);
     assert.equal(creates(mark).length, 0, 'an untouched Escape creates nothing');
@@ -54,7 +54,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
 
     // 2. In Advanced, a typed draft asks before Escape can discard it; Keep editing keeps it; phone fills the screen.
     await setAdvanced(true);
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     assert.ok(await js(`document.querySelectorAll('${dialog} .bots-text-row, ${dialog} .bots-card-body > *').length >= 8`), 'Advanced creation uses the Bots rows');
     await fill(`${dialog} input[aria-label=Name]`, 'Temporary');
@@ -76,7 +76,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     assert.equal(creates(mark).length, 0, 'a discarded draft creates nothing');
 
     // 3. A name gates creation; a starting role fills editable fields; the exact connection, version, effort and look are saved.
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     await fill(`${dialog} input[aria-label=Name]`, '');
     assert.equal(await js(`document.querySelector('${dialog} .bots-btn.primary').disabled`), true, 'no name, no Create');
@@ -95,15 +95,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     await select(`${dialog} select[aria-label="Model version"]`, 'workspace-large');
     await select(`${dialog} select[aria-label="Reasoning"]`, 'high');
     assert.ok(await js(`document.querySelector('${dialog} .agent-model-summary').textContent.includes('Claude · Workspace Large · high')`), 'the summary shows connection, version and effort');
-    const firstFace = await js(`document.querySelector('${dialog} .agent-avatar-picker-preview img').src`);
+    const firstFace = await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`);
     for (const [key, value] of [['shape', 'tall'], ['body', '#D99A92'], ['accessory', 'scarf']]) await click(`${dialog} [aria-label="Kip ${key}"] [data-value="${value}"]`);
-    assert.notEqual(await js(`document.querySelector('${dialog} .agent-avatar-picker-preview img').src`), firstFace, 'the picker updates the live preview');
+    assert.notEqual(await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`), firstFace, 'the picker updates the live preview');
     assert.equal(await js(`document.querySelectorAll('${dialog} [aria-label="Kip body"] [role=radio]').length`), 6, 'the six pastels');
     await js(`(() => { const pick = document.querySelector('${dialog} [aria-label="Kip shape"] [aria-checked=true]'); pick.focus(); pick.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); })()`);
     assert.equal(await js(`document.querySelector('${dialog} [aria-label="Kip shape"] [aria-checked=true]').dataset.value`), 'squircle', 'arrow keys move the radio choice');
-    const before = await js(`document.querySelector('${dialog} .agent-avatar-picker-preview img').src`);
-    await click(`${dialog} .agent-avatar-shuffle`);
-    assert.notEqual(await js(`document.querySelector('${dialog} .agent-avatar-picker-preview img').src`), before, 'Shuffle changes the face');
+    const before = await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`);
+    await click(`${dialog} .blp-shuffle`);
+    assert.notEqual(await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`), before, 'Shuffle changes the face');
     mark = writes.length;
     await click(`${dialog} .bots-btn.primary`);
     const made = await waitCreate(mark);
@@ -121,6 +121,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
 
     // 4. A second write failing is explicit: the warning names it and the bot stays.
     demoState.botsConfiguredWarnings = ['The routine Daily watch was made but could not be turned on: Routine service unavailable'];
+    // The phone-width step above closed the Bots popup (it is a desktop's); open it again as its Bots row would (2026-11-20).
+    await js("import('/static/js/botsPopout.js').then(m => { m.openBotsPopout(); return true; })");
+    await waitFor("!!document.querySelector('#rd-bots-popout .bots-rail-new')");
     await click('.bots-rail-new');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     const survivor = `Routine Survivor ${Date.now() % 100000}`;
@@ -190,7 +193,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     demoState.liveHoldIds = ['s1'];
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await navigate('chat');
     await js("import('/static/js/views/chat.js').then(m => m.openSessionById('s1'))");
     await waitFor("!!document.querySelector('#chat-input')");

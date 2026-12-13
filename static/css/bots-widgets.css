@@ -91,7 +91,7 @@
 .bots-app-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .bots-app-stepper { display: inline-flex; align-items: center; gap: 2px; }
 .bots-app-rev { font: 12px var(--bots-font-mono); color: var(--bots-ink-secondary); min-width: 5ch; text-align: center; }
-.bots-app-updated { color: var(--bots-success); font-size: var(--bots-text-hint); margin-left: 6px; animation: bots-app-flash 2.5s ease-out both; }
+.bots-app-updated { color: var(--bots-success); font-size: var(--bots-text-hint); margin-left: 6px; animation: bots-app-flash 2.5s var(--rd-ease) both; }
 @keyframes bots-app-flash { 0% { opacity: 0; } 12% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
 .bots-app-point[aria-pressed="true"] { color: var(--bots-accent-text); border-color: var(--bots-accent); }
 .bots-app-info { padding: 0 12px 8px; color: var(--bots-ink-secondary); font-size: var(--bots-text-hint-lg); }

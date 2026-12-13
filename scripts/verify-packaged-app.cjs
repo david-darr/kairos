@@ -147,7 +147,8 @@ async function launch(profile, label, { args = [], env: extra = {} } = {}) {
   const log = fs.openSync(logPath, 'a');
   // A second isolation layer: if the package ever ignores --user-data-dir,
   // its pinned JARVIS folder still lands under this throwaway profile.
-  const env = { ...process.env, ELECTRON_ENABLE_LOGGING: '1', ...extra, APPDATA: profile };
+  // KAIROS_FIRST_CHOICE=0: a fresh profile starts its own Kairos at once, as before the first-launch question (remote accounts).
+  const env = { ...process.env, ELECTRON_ENABLE_LOGGING: '1', KAIROS_FIRST_CHOICE: '0', ...extra, APPDATA: profile };
   delete env.JARVIS_BACKEND_URL; // An inherited override would bypass the packaged backend.
   delete env.JARVIS_INSTANCE;
   delete env.JARVIS_PORT;

@@ -147,7 +147,7 @@ class BotsRoutesTests(unittest.TestCase):
         self.assertNotIn("id: 'agents'", sidebar)
         self.assertIn("id: 'bots'", sidebar)
         self.assertIn("new Set(['home', 'chat'])", (JS / "mobileTabSheet.js").read_text(encoding="utf-8"))
-        self.assertNotIn("Agents", (JS / "redesignHome.js").read_text(encoding="utf-8").split("const DEFAULT_ORDER")[0])
+        self.assertNotIn("Agents", (JS / "views" / "home.js").read_text(encoding="utf-8"))
 
     def test_the_old_agents_view_is_only_a_redirect(self):
         source = (JS / "views" / "agents.js").read_text(encoding="utf-8")
@@ -164,8 +164,10 @@ class BotsRoutesTests(unittest.TestCase):
         legacy = body.index("routeLegacy(tabId, options)")
         self.assertLess(legacy, body.index("phoneRoute(tabId, options)"))
         self.assertLess(legacy, app_js.index("const mode = SHARED_TABS.has(tabId)"))
-        # Notification links go through the one boundary, not their own parsing.
-        self.assertIn("notificationTarget(url, location.origin)", app_js)
+        # Notification links go through the one boundary, not their own parsing: app.js reads every address with
+        # routes.js parseRoute, which reads the old bot links with botsNavigation.js notificationTarget.
+        self.assertIn("parseRoute(url, location.origin)", app_js)
+        self.assertIn("notificationTarget(link.href, origin)", (JS / "routes.js").read_text(encoding="utf-8"))
         self.assertNotIn("switchTab('agents'", app_js)
 
 

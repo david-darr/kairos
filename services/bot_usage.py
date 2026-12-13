@@ -8,6 +8,7 @@ import asyncio
 import copy
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -69,7 +70,9 @@ def bounds(start=None, end=None):
             return dt.replace(tzinfo=dt.tzinfo or timezone.utc).timestamp()
         except (ValueError, TypeError, AttributeError):
             raise ValueError("Use an ISO date or timestamp") from None
-    end = parse(end, time.time())
+    # The default end takes in "now" itself: a run stamped in the clock's current tick (15.6 ms on Windows) sat
+    # exactly at an exclusive end and was left out (routine-flake, 2026-12-02).
+    end = parse(end, math.nextafter(time.time(), math.inf))
     start = parse(start, end - 30 * 86400)
     if not (0 <= start <= end and end - start <= 366 * 86400):
         raise ValueError("Choose a range of at most 366 days")
@@ -90,6 +93,7 @@ def rows(start=None, end=None, bot_id=None, user=None):
     """user=None is trusted internal accounting only; routes always supply it."""
     start, end = bounds(start, end)
     seen = set()
+    overrides = settings()["prices_override"]
     with LOCK:
         paths = sorted(root().glob("????-??.jsonl"))
         # Hold the writer lock while streaming so no partial append is read.
@@ -112,6 +116,10 @@ def rows(start=None, end=None, bot_id=None, user=None):
                         continue
                     if user is not None and not visible(row, user):
                         continue
+                    if row.get("cost_usd") is None and row.get("cost_source") == "unknown" and row.get("model"):
+                        # A run recorded before its model had a price is priced from its tokens now (2026-11-17);
+                        # still unknown when its tokens or model price are.
+                        row.update(price(row["model"], row.get("tokens") or {}, None, overrides))
                     yield row
 
 

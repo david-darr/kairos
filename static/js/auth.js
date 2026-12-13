@@ -19,9 +19,11 @@ import { restoreWelcomeAppearance } from "./appearance.js";
 // A development copy (scripts/dev_instance.py) names itself on the sign-in
 // card too, so a password is never typed into the wrong window by mistake.
 let appName = "Kairos";
+let minPasswordLength = 12;
 export async function run(overlay) {
   restoreWelcomeAppearance();
   const status = await api("/api/auth/status");
+  minPasswordLength = status.min_password_length || minPasswordLength;
   if (status.instance) appName = `Kairos (${status.instance})`;
   if (status.local_access_locked) {
     // Accounts are off and this page is not the Kairos app window, so the
@@ -74,7 +76,7 @@ function card(children) {
 
 function renderSetup(overlay, onDone) {
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
-  const passInput = el("input", { type: "password", placeholder: "Password", autocomplete: "new-password" });
+  const passInput = el("input", { type: "password", placeholder: `Password (${minPasswordLength}+ characters)`, autocomplete: "new-password" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
 
   const submit = async () => {
@@ -174,22 +176,15 @@ function renderLogin(overlay, onDone, { chooser = false, username = '', reason =
   }).catch(() => {});
 }
 
-// Forgot password (David's ask 2026-09-10): there's no per-user email field
-// anywhere in auth.json, so identity is checked against whatever's already
-// configured in the Email tab instead - enter a username plus an address
-// that matches one of those accounts, and a 6-digit code goes out through
-// that same account's own SMTP. Two steps, same shape as TOTP's
-// enroll-then-confirm flow: request the code, then redeem it.
+// Request a code for the account's verified recovery address, then redeem it.
 function renderForgotPassword(overlay, onDone) {
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
-  const emailInput = el("input", { placeholder: "Connected email address", type: "email", autocomplete: "email" });
+  const emailInput = el("input", { placeholder: "Verified recovery email", type: "email", autocomplete: "email" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
-  const info = el("div", { class: "meta", style: "min-height: 18px; margin-top: 8px;" });
-
   const submit = async () => {
-    err.textContent = ""; info.textContent = "";
+    err.textContent = "";
     if (!userInput.value.trim() || !emailInput.value.trim()) {
-      err.textContent = "Enter both your username and the connected email.";
+      err.textContent = "Enter your username and verified recovery email.";
       return;
     }
     try {
@@ -197,12 +192,7 @@ function renderForgotPassword(overlay, onDone) {
         method: "POST",
         body: JSON.stringify({ username: userInput.value.trim(), email: emailInput.value.trim() }),
       });
-      // Deliberately the same message whether or not anything actually
-      // matched server-side - the backend already made that choice
-      // (routes/auth_routes.py), the UI just displays it as-is rather than
-      // inferring anything from it.
-      info.textContent = r.message;
-      renderResetCode(overlay, userInput.value.trim(), onDone);
+      renderResetCode(overlay, userInput.value.trim(), r.message, onDone);
     } catch (e) {
       err.textContent = e.message.replace(/^\d+: /, "");
     }
@@ -212,11 +202,10 @@ function renderForgotPassword(overlay, onDone) {
   overlay.innerHTML = "";
   overlay.appendChild(card([
     el("h2", { text: "Reset password" }),
-    el("div", { class: "sub", text: "Enter your username and the email address already connected in the Email tab. If they match, a code goes out to that address." }),
+    el("div", { class: "sub", text: "Enter your username and the recovery email you verified in Account settings." }),
     userInput,
     emailInput,
     err,
-    info,
     el("div", { class: "onboarding-actions" }, [
       el("div", {}),
       el("button", { class: "btn", text: "Send code", onclick: submit }),
@@ -226,9 +215,9 @@ function renderForgotPassword(overlay, onDone) {
   userInput.focus();
 }
 
-function renderResetCode(overlay, username, onDone) {
-  const codeInput = el("input", { placeholder: "6-digit code", autocomplete: "one-time-code", inputmode: "numeric" });
-  const passInput = el("input", { type: "password", placeholder: "New password (8+ characters)", autocomplete: "new-password" });
+function renderResetCode(overlay, username, message, onDone) {
+  const codeInput = el("input", { placeholder: "10-digit code", autocomplete: "one-time-code", inputmode: "numeric" });
+  const passInput = el("input", { type: "password", placeholder: `New password (${minPasswordLength}+ characters)`, autocomplete: "new-password" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
 
   const submit = async () => {
@@ -248,7 +237,7 @@ function renderResetCode(overlay, username, onDone) {
   overlay.innerHTML = "";
   overlay.appendChild(card([
     el("h2", { text: "Enter your code" }),
-    el("div", { class: "sub", text: `Check the inbox for the email you entered. The code expires in 15 minutes.` }),
+    el("div", { class: "sub", text: `${message} The code expires in 15 minutes.` }),
     codeInput,
     passInput,
     err,

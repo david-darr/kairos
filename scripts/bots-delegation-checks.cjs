@@ -13,7 +13,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, base }) =
   const made = [];
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const stamp = Date.now().toString(36);
     for (const name of [`Lead ${stamp}`, `Reader ${stamp}`]) {
       const created = await call('/api/agents', 'POST', { name });

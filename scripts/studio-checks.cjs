@@ -17,8 +17,8 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
 const output = path.join(root, 'data/ui-review', 'studio-' + Date.now());
-const lock = path.join(root, 'data/electron.lock');
-let ownsLock = false, win, server;
+const slots = require('./electron-slots.cjs');
+let heldSlot = null, slotBase = null, win, server;
 const errors = [], outside = [], writes = [];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const id = 'abcdef123456';
@@ -102,6 +102,40 @@ const voxProject = { id: voxId, owner: 'local', title: 'Blocks and stories', loo
   cast: [{ character: blockPip, version: 1 }, { character: rookId, version: 1 }, { character: fennId, version: 1 }],
   beats: [voxelBeat, ...storyBeats], music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 const voxOriginal = structuredClone(voxProject);
+// The Cinematic film pack (Studio Film and Video Upgrade plan, S3): two film shots, stored as the server keeps them.
+const filmId = 'aaaa2222bbbb';
+const filmBeats = [
+  { id: 'f1', kind: 'shot', text: '', bars: 1, seconds: 4, shot: { seconds: 4, environment: 'mist', seed: 3, subject: { kind: 'hand', scale: 1 }, lighting: 'natural', into_next: 'dissolve', into_seconds: .8 } },
+  { id: 'f2', kind: 'shot', text: 'KAIROS', bars: 1, seconds: 3, shot: { seconds: 3, environment: 'river', seed: 0, lighting: 'natural', into_next: 'cut', text_at: .5 } }];
+const filmProject = { id: filmId, owner: 'local', title: 'Two shots', look: 'sport', bpm: 120, fps: 30, aspects: ['16:9'],
+  beats: structuredClone(filmBeats), music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
+// S7, the shot list: the eight-shot film (core/film_sample.py) and a 2.5D world video told by Kairos's role figures
+// (scripts/world_sample.py, its first four beats), stored as the server keeps them. Flat people never appear.
+const s7 = (() => {
+  const python = [path.join(root, '.venv', 'Scripts', 'python.exe'), path.join(root, '.venv', 'bin', 'python')].find(p => fs.existsSync(p));
+  const code = "import json, sys; sys.path.insert(0, 'scripts'); import world_sample as w; from core import film_sample as f; " +
+    "print(json.dumps({'film': f.project('aaaa4444dddd'), 'roles': w.characters(), 'world': w.beats()[:4], 'options': w.project_options()}))";
+  const out = require('node:child_process').spawnSync(python, ['-c', code], { cwd: root, encoding: 'utf8', windowsHide: true });
+  if (out.status !== 0) throw Error('Could not read the S7 samples: ' + out.stderr);
+  return JSON.parse(out.stdout);
+})();
+const reelId = 'aaaa4444dddd', worldId = 'aaaa5555eeee', roleIds = ['a1a1a1a1a1a1', 'b2b2b2b2b2b2', 'c3c3c3c3c3c3', 'd4d4d4d4d4d4'];
+roleIds.forEach((rid, i) => { PACK_C_SPECS[rid] = s7.roles[i]; });
+const reelProject = { ...s7.film, look: 'sport', owner: 'local', version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
+for (const beat of reelProject.beats) beat.seconds ??= beat.shot?.seconds ?? 2;
+const worldBeats = s7.world.map(beat => ({ ...beat, bars: 2, seconds: 3.5, world: { ...beat.world, cast: beat.world.cast.map(m => ({ ...m, character: roleIds[m.character] })) } }));
+const worldProject = { id: worldId, owner: 'local', title: 'How a crossroads became a town', bpm: 120, ...s7.options, look: 'sport', cast: roleIds.map(character => ({ character, version: 1 })),
+  beats: worldBeats, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
+// A shot's own video and the preview's sound (core/video_shots.py): made by job polls here, a real short tone for the sound.
+const shotJobs = [], shotSegments = {};
+const toneWav = (() => {
+  const rate = 8000, seconds = 90, n = rate * seconds, data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(Math.sin(i / rate * 2 * Math.PI * 220) * 1200), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVE', 8); head.write('fmt ', 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+})();
 // The app page carries the exact Content-Security-Policy the backend sends for "/" (core/middleware.py), so the
 // hashed three.js import map is checked in a real browser under the real policy.
 const appPolicy = (() => {
@@ -131,6 +165,48 @@ async function serve(req, res) {
       writes.push({ path: p, method: req.method, body });
     }
     if (p === '/api/system/custom-tabs') return json(res, enabled ? [customTab] : []);
+    // S7: the shot list's routes (routes/video_routes.py) for every video here.
+    const projectOf = v => [project, trackProject, longProject, sceneProject, voxProject, filmProject, reelProject, worldProject].find(x => x.id === v);
+    const s7Route = /^\/api\/videos\/([a-f0-9]{12})\/(render-route|shots|preview-sound)(?:\/(.+))?$/.exec(p);
+    if (s7Route) {
+      const [, v, what, rest] = s7Route, proj = projectOf(v);
+      if (what === 'render-route') {
+        const a = url.searchParams.get('aspect') || proj.aspects[0], [w, h] = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080] }[a];
+        const three = proj.beats.some(b => ['shot', 'world', 'stage', 'voxel'].includes(b.kind)), x264 = { encoder: 'libx264', encoder_label: "this computer's processor (libx264)" };
+        const drawn = three ? { renderer: 'threejs', renderer_label: 'three.js' } : { renderer: '2d', renderer_label: "Kairos's 2D engine" };
+        return json(res, { fps: proj.fps || 30, three_d: three, ffmpeg: true, aspect: a, workprint: { width: w / 2, height: h / 2, ...drawn, supersampled: false, ...x264 },
+          master: { width: w, height: h, ...drawn, supersampled: three, ...x264 }, blender: { stage_shots: false, installed: false, version: null, picked: false }, notes: [] });
+      }
+      if (what === 'shots' && !rest) return json(res, { aspect: url.searchParams.get('aspect'), shots: shotSegments[v] || {} });
+      if (what === 'shots' && rest.endsWith('/render')) {
+        const beat = decodeURIComponent(rest.split('/')[0]);
+        const job = { id: 'shot' + (shotJobs.length + 1), video_id: v, aspect: body.aspect, version: proj.version, status: 'queued', kind: 'shot', mode: 'workprint', beat, polls: 0 };
+        shotJobs.push(job); return json(res, job);
+      }
+      if (what === 'shots') { res.setHeader('Content-Type', 'video/mp4'); res.end(fs.readFileSync(path.join(root, 'docs/media/kairos-ad.mp4'))); return; }
+      if (what === 'preview-sound' && !rest) {
+        const key = `${v}-${proj.version}`, missing = proj.beats.filter(b => b.say && !b.spoken).map(b => b.id);
+        return json(res, { url: `/api/videos/${v}/preview-sound/sound-${key}.wav`, key, seconds: 90, version: proj.version, missing, format: 'wav' });
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': toneWav.length, 'Accept-Ranges': 'bytes' }); res.end(toneWav); return;
+    }
+    const shotJob = /^\/api\/video-jobs\/(shot\d+)$/.exec(p);
+    if (shotJob) {
+      const job = shotJobs.find(j => j.id === shotJob[1]);
+      job.polls++;
+      job.status = job.polls === 1 ? 'rendering 60/120' : job.polls === 2 ? 'encoding' : 'ready';
+      if (job.status === 'ready') {
+        const name = `${job.aspect.replace(':', '-')}-${job.beat}.mp4`;
+        Object.assign(job, { file: name, seconds: 4 });
+        (shotSegments[job.video_id] ||= {})[job.beat] = { key: 'k' + job.id, seconds: 4, frames: 120, made: Date.now() / 1000, encoder_label: "this computer's processor (libx264)",
+          renderer: 'threejs', version: job.version, file: name, url: `/api/videos/${job.video_id}/shots/${name}?m=1`, current: true };
+      }
+      return json(res, job);
+    }
+    if (p === `/api/videos/${reelId}`) return json(res, req.method === 'PUT' ? Object.assign(reelProject, body, { version: reelProject.version + 1 }) : reelProject);
+    if (p === `/api/videos/${worldId}`) return json(res, req.method === 'PUT' ? Object.assign(worldProject, body, { version: worldProject.version + 1 }) : worldProject);
+    if (p === `/api/tab-studio/videos/${reelId}/resources` || p === `/api/tab-studio/videos/${worldId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
+    if (p === `/api/tab-studio/videos/${reelId}/waveform` || p === `/api/tab-studio/videos/${worldId}/waveform`) return json(res, { beats: {} });
     if (p === `/api/videos/${trackId}`) return json(res, req.method === 'PUT' ? Object.assign(trackProject, body, { version: trackProject.version + 1 }) : trackProject);
     if (p === `/api/tab-studio/videos/${trackId}/resources`) return json(res, { assets: [imageAsset], renders: [], jobs: [], thumbnail: null });
     if (p === `/api/videos/${trackId}/assets/${imageAsset.slice(7)}`) { res.setHeader('Content-Type', 'image/png'); res.end(fs.readFileSync(path.join(root, 'static/img/app-192.png'))); return; }
@@ -194,6 +270,13 @@ async function serve(req, res) {
         frames_done: 360, frames_total: 720, fps: 41.5, eta_seconds: 9, polls: 0, resumed: true, reused: 1 };
       return json(res, longJob);
     }
+    // Check this file (core/video_delivery.check_existing): the long render here has no report, as one made before the checks.
+    if (p === `/api/videos/${longId}/renders/16-9-v1.mp4/check`) {
+      const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+        { id: 'loudness', label: 'Loudness', ok: true, note: true, message: 'Loudness reads -19.0 LUFS against a target of -16. This clip is under 10 seconds, too short to measure loudness reliably, so this is a note, not a failure.' }];
+      return json(res, { file: '16-9-v1.mp4', kind: 'master', ok: true, status: 'delivered', checks, passes: [checks[0].message], failures: [], notes: [checks[1].message], sheets: [], stills: [],
+        audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] });
+    }
     if (p === '/api/video-jobs/long1') {
       longJob.polls++;
       if (longJob.polls >= 2) {
@@ -204,6 +287,9 @@ async function serve(req, res) {
     }
     if (p === `/api/videos/${sceneId}`) return json(res, req.method === 'PUT' ? Object.assign(sceneProject, body, { version: sceneProject.version + 1 }) : sceneProject);
     if (p === `/api/videos/${voxId}`) return json(res, req.method === 'PUT' ? Object.assign(voxProject, body, { version: voxProject.version + 1 }) : voxProject);
+    if (p === `/api/videos/${filmId}`) return json(res, req.method === 'PUT' ? Object.assign(filmProject, body, { version: filmProject.version + 1 }) : filmProject);
+    if (p === `/api/tab-studio/videos/${filmId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
+    if (p === `/api/tab-studio/videos/${filmId}/waveform`) return json(res, { beats: {} });
     if (p === `/api/tab-studio/videos/${voxId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
     if (p === `/api/tab-studio/videos/${voxId}/waveform`) return json(res, { beats: {} });
     const packCSpec = /^\/api\/characters\/([a-f0-9]{12})\/versions\/1$/.exec(p);
@@ -236,8 +322,25 @@ async function serve(req, res) {
       Object.assign(project, structuredClone(prior), { version: project.version + 1 }); return json(res, project);
     }
     if (p === `/api/videos/${id}/render`) {
-      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
+      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, mode: body.mode || 'master', status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
       jobs.push(job); return json(res, job);
+    }
+    // The look-and-fix loop (core/video_lookfix.py): its estimate, a job in the queue, and the run's findings page.
+    if (p === `/api/videos/${id}/lookfix` && req.method !== 'POST') return json(res, { estimate: { text: 'Up to 3 passes and a closing look: at most 4 looks by Claude Code, each with 3 pictures (about 11,000 tokens in). Included in the plan Claude Code is signed in with; no per-token bill.' }, runs: [] });
+    if (p === `/api/videos/${id}/lookfix`) {
+      const job = { id: 'look' + (jobs.length + 1), video_id: id, aspect: body.aspect, kind: 'lookfix', mode: 'workprint', status: 'queued', polls: 0 };
+      jobs.push(job); return json(res, job);
+    }
+    if (p === `/api/videos/${id}/lookfix/lrun1.md`) { res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' }); return res.end('# Look and fix: Spring season\n\n## Pass 1\n'); }
+    if (p.startsWith('/api/video-jobs/') && jobs.find(j => j.id === p.split('/')[3])?.kind === 'lookfix') {
+      const job = jobs.find(j => j.id === p.split('/')[3]);
+      if (p.endsWith('/cancel')) job.status = 'failed: cancelled';
+      else if (!job.status.startsWith('failed:')) {
+        job.polls++; job.run = 'lrun1';
+        job.status = job.polls === 1 ? 'looking (pass 1 of 3)' : job.polls === 2 ? 'rendering 30/180' : 'ready';
+        if (job.status === 'ready') Object.assign(job, { file: '16-9-w2.mp4', notes: ['Stopped after pass 2: nothing open matters.', 'Found 2 things by looking over 2 looks; changed 2 in 1 new version.'] });
+      }
+      return json(res, job);
     }
     if (p.startsWith('/api/video-jobs/')) {
       const job = jobs.find(j => j.id === p.split('/')[3]);
@@ -248,11 +351,28 @@ async function serve(req, res) {
         if (job.status === 'ready' && job.kind === 'export') {
           const slug = job.aspect.replace(':', '-'); Object.assign(job, { file: `${slug}-v1.${job.format}`, bytes: 1572864, seconds_spent: 4.2, notes: [] });
         } else if (job.status === 'ready') {
-          const slug = job.aspect.replace(':', '-'); job.file = `${slug}-v1.mp4`; job.notes = ['The end card stays still.'];
-          if (!renders.includes(job.file)) renders.push(job.file, `sheet-${slug}.png`, 'soundtrack.wav');
+          const slug = job.aspect.replace(':', '-'), work = job.mode === 'workprint'; job.file = `${slug}-${work ? 'w' : 'v'}1.mp4`; job.notes = ['The end card stays still.'];
+          // The delivery checks (core/video_delivery.py): the master passes, the workprint has one failed check.
+          const base = `/api/videos/${id}/renders/${job.file}/delivery/`;
+          const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+            { id: 'av_length', label: 'Sound and picture length', ok: !work, message: work ? 'The sound runs 5.20 s and the picture 6.00 s: 0.80 s apart, and one frame (0.033 s) is the limit.' : 'Sound and picture are the same length (sound 6.00 s, picture 6.00 s).' }];
+          job.delivered = work ? 'delivered with problems' : 'delivered';
+          job.delivery = { file: job.file, kind: job.mode, ok: !work, status: job.delivered, checks, passes: checks.filter(c => c.ok).map(c => c.message), failures: checks.filter(c => !c.ok).map(c => c.message),
+            made_with: { encoder: 'libx264', encoder_label: "this computer's processor (libx264)", renderer: '2d-engine', width: work ? 960 : 1920, height: work ? 540 : 1080 },
+            sheets: [{ name: 'sheet-001.png', from: 0, to: 6, url: base + 'sheet-001.png' }],
+            stills: [{ name: 'first.jpg', what: 'first frame', frame: 0, time: 0, url: base + 'first.jpg' },
+              { name: 'join-001-before.jpg', what: 'before a join', join: 1, frame: 59, time: 1.967, before: 'title', after: 'message', url: base + 'join-001-before.jpg' },
+              { name: 'join-001-after.jpg', what: 'after a join', join: 1, frame: 60, time: 2, before: 'title', after: 'message', url: base + 'join-001-after.jpg' }],
+            audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] };
+          if (!renders.includes(job.file)) renders.push(job.file, ...(work ? [] : [`sheet-${slug}.png`, 'soundtrack.wav']));
         }
       }
       return json(res, job);
+    }
+    // A delivery picture or a compare frame of a finished render: a flat picture stands in.
+    if (/^\/api\/videos\/[a-f0-9]{12}\/renders\/[^/]+\/(delivery\/[^/]+|frame)$/.test(p)) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="#31506b"/></svg>');
     }
     if (p === '/api/tab-studio/chat') return json(res, { session_id: 's1' });
     if (p === '/api/chat/live/events') {  // The chat's live stream: an open, quiet event stream.
@@ -273,17 +393,23 @@ async function serve(req, res) {
   } catch { res.writeHead(404); res.end(); }
 }
 async function acquireLock() {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  // Started by run-electron-test.cjs or test_changed.py, which already hold the machine-wide lock (2026-12-08).
+  if (process.env.JARVIS_ELECTRON_LOCK_HELD) return;
+  // Run directly: one Electron test slot (scripts/electron-slots.cjs, 2026-12-10), the same slots the runner takes.
+  slotBase = slots.lockBase();
+  let waiting = [];
   for (let n = 0; n < 120; n++) {
-    try { fs.mkdirSync(lock); ownsLock = true; return; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    waiting = [];
+    heldSlot = slots.tryTakeOne({ base: slotBase, suite: 'studio-checks', waiting });
+    if (heldSlot) return;
     await pause(1000);
   }
-  throw Error('Another Electron test holds data/electron.lock');
+  throw Error('Every Electron test slot is taken: ' + waiting.join('; '));
 }
 function cleanup() {
   if (win && !win.isDestroyed()) win.destroy();
   server?.close();
-  if (ownsLock) { fs.rmdirSync(lock); ownsLock = false; }
+  if (heldSlot) { slots.releaseSlot(slotBase, heldSlot); heldSlot = null; }
 }
 app.setPath('userData', path.join(output, 'profile'));
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
@@ -301,8 +427,8 @@ app.whenReady().then(async () => {
     const js = code => win.webContents.executeJavaScript(code);
     // Renderer errors go to the log, so a failed check says why.
     win.webContents.on('console-message', (...args) => { const e = args[0], level = e.level ?? args[1], message = e.message ?? args[2]; if (level === 'error' || level === 3) console.error('renderer: ' + message); });
-    const wait = async expression => {
-      for (let n = 0; n < 300; n++) { if (await js(expression)) return; await pause(50); }
+    const wait = async (expression, tries = 300) => {
+      for (let n = 0; n < tries; n++) { if (await js(expression)) return; await pause(50); }
       throw Error('Timed out: ' + expression);
     };
     const click = async text => { await js(`[...document.querySelectorAll('.studio-view button')].find(b=>b.textContent===${JSON.stringify(text)}).click()`); await pause(100); };
@@ -357,7 +483,7 @@ app.whenReady().then(async () => {
     await js("document.querySelector('.studio-project button').click()");
     await wait("!!document.querySelector('.studio-stage canvas') && document.querySelectorAll('.ste-clip').length===3");
     await devtools();
-    assert.equal(await js('location.hash'), '#/studio/' + id);
+    assert.equal(await js('location.pathname + location.hash'), '/tab/studio/' + id, 'the open video has its own address');
     assert.equal(await js(`(() => { const c=document.querySelector('.studio-stage canvas'), pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data; return pixels.some((v,i)=>i%4===3 && v>0) && new Set(pixels).size>8; })()`), true, 'Preview draws real content');
     // The docked layout: beats and assets, the preview, the inspector, the timeline under them.
     assert.deepEqual(await js("['.ste-left','.ste-centre','.ste-right','.ste-timeline'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 150 && r.height > 120; })"), [true, true, true, true], 'Four docked panes');
@@ -484,12 +610,102 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-stage canvas')?.height===1920");
     assert.ok(await js("(() => { const f = document.querySelector('.ste-frame').getBoundingClientRect(); return Math.abs(f.width / f.height - 9 / 16) < .02; })()"), 'The preview keeps its aspect');
     await tab('render');
-    await click('Render 16:9');
+    // S7: one switch, workprint or master, says the route on this computer; the one button makes the chosen one.
+    await wait("document.querySelector('.ste-route')?.textContent.startsWith('Workprint: 960 x 540 at 30 frames a second')");
+    assert.equal(await js("document.querySelector('.ste-mode input:checked').value"), 'workprint', 'Workprint is the default');
+    assert.ok(await js("document.querySelector('.ste-route').textContent.includes(\"drawn by Kairos's 2D engine; encoded on this computer's processor (libx264)\")"));
+    await js("document.querySelector('.ste-mode input[value=master]').click()"); await pause(150);
+    await wait("document.querySelector('.ste-route')?.textContent.startsWith('Master: 1920 x 1080')");
+    assert.equal(await js("document.querySelector('[data-make]').dataset.make"), 'master');
+    await capture('desktop-render-switch');
+    await click('Make master');
     await wait("document.querySelector('.studio-job')?.textContent.includes('rendering')");
     await wait("document.querySelector('.studio-job')?.textContent.includes('encoding')");
     await wait("!!document.querySelector('.studio-download video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'master', 'Make master asks for the master');
     assert.equal(await js("document.querySelectorAll('.studio-download a[download]').length"), 3);
     assert.ok(await js("document.querySelector('.studio-job').textContent.includes('end card stays still')"));
+    // The delivery panel on the file card: the master's checks passed (the card lists only problems and notes), with the
+    // line that the audio was not listened to; the whole report is in the Delivery tab.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-mode=master] .studio-delivery').dataset.delivery"), 'ok');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] .studio-delivery-rows li').length"), 0);
+    assert.equal(await js("document.querySelector('.studio-download[data-render-mode=master] .studio-publish').dataset.publish"), 'ok');
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes('The audio was measured, not listened to.')"));
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes(\"encoded on this computer's processor (libx264)\")"), 'The panel says which route made the file');
+    // Workprint then master: a workprint is listed beside the master, its failed check is an error, not a note.
+    await js("document.querySelector('.ste-mode input[value=workprint]').click()"); await pause(150);
+    await click('Make workprint');
+    await wait("!!document.querySelector('.studio-workprint video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'workprint', 'Make workprint asks for a workprint');
+    assert.equal(await js("document.querySelector('.studio-workprint .studio-delivery').dataset.delivery"), 'problems');
+    assert.ok(await js("document.querySelector('.studio-workprint .studio-delivery h5').textContent.startsWith('Delivered with problems')"));
+    assert.ok(await js("document.querySelector('.studio-workprint li[data-ok=false]').textContent.includes('0.80 s apart')"));
+    assert.ok(await js("[...document.querySelectorAll('.studio-job strong')].some(n => /Workprint MP4.*delivered with problems/.test(n.textContent))"), 'The job is marked delivered with problems');
+    assert.equal(await js("document.querySelector('.studio-workprint .studio-publish').dataset.publish"), 'draft', 'A workprint is a draft, never posted');
+    await js("document.querySelector('.studio-download[data-render-mode=master] .studio-delivery').scrollIntoView()");
+    await capture('desktop-delivery-panel');
+    // The Delivery tab (S7): the whole report of the file the card opened, in problems, notes and passes, its contact
+    // sheet, the joins sheet with both sides of each join, the first frame, and whether Content may post the file.
+    await js("[...document.querySelectorAll('.studio-workprint button')].find(b => b.textContent === 'Open the delivery report').click()");
+    await wait("document.querySelector('.ste-tab[data-tab=delivery]').getAttribute('aria-selected')==='true' && !!document.querySelector('.ste-delivery .studio-delivery-full')");
+    assert.equal(await js("document.querySelector('.ste-delivery [aria-label=\"File to report on\"]').value"), '16-9-w1.mp4');
+    assert.equal(await js("document.querySelector('.ste-delivery .studio-publish').dataset.publish"), 'draft');
+    assert.deepEqual(await js("[...document.querySelectorAll('.ste-delivery [data-check-group]')].map(g => [g.dataset.checkGroup, g.querySelectorAll('li').length])"),
+      [['problems', 1], ['notes', 0], ['passes', 1]]);
+    assert.ok(await js("document.querySelector('.ste-delivery [data-check-group=problems] li[data-ok=false]').textContent.includes('0.80 s apart')"));
+    assert.equal(await js("document.querySelectorAll('.ste-delivery .studio-join[data-join=\"1\"] img').length"), 2, 'Both sides of the join');
+    assert.ok(await js("/^Join 1, shot [1-3] into shot [1-3] at 0:02\.0$/.test(document.querySelector('.ste-delivery .studio-join figcaption').textContent)"));
+    await wait("[...document.querySelectorAll('.ste-delivery img')].every(i => i.complete && i.naturalWidth > 0)");
+    await capture('desktop-delivery-tab'); await noOverflow(); await labels();
+    // The master: every check passed, Content can post it.
+    await js("(() => { const s = document.querySelector('.ste-delivery [aria-label=\"File to report on\"]'); s.value = '16-9-v1.mp4'; s.dispatchEvent(new Event('change')); })()"); await pause(150);
+    assert.equal(await js("document.querySelector('.ste-delivery .studio-publish').dataset.publish"), 'ok');
+    assert.equal(await js("document.querySelectorAll('.ste-delivery [data-check-group=passes] li[data-ok=true]').length"), 2);
+    // Sheets and stills open full size.
+    await js("document.querySelector('.ste-delivery .studio-delivery-picture').click()");
+    await wait("!!document.querySelector('dialog.studio-lightbox[open] img')");
+    await capture('desktop-delivery-lightbox');
+    await js("document.querySelector('dialog.studio-lightbox button').click()");
+    await wait("!document.querySelector('dialog.studio-lightbox')");
+    win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels();
+    await js("document.querySelector('.ste-delivery').scrollIntoView()"); await capture('phone-delivery-tab');
+    win.setContentSize(1440, 1000); await pause(300);
+    await tab('render');
+    // The two-up compare: the same time from the workprint and the master.
+    assert.ok(await js("(() => { const a = document.querySelector('.studio-compare img[data-compare=workprint]'), b = document.querySelector('.studio-compare img[data-compare=master]'); return a.src.includes('16-9-w1.mp4/frame?t=') && b.src.includes('16-9-v1.mp4/frame?t=') && a.src.split('?')[1] === b.src.split('?')[1]; })()"), 'Workprint and master frames at the same time');
+    await js("document.querySelector('.studio-compare').scrollIntoView()");
+    await capture('desktop-delivery');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] a[download]').length"), 3);
+    // The preview's own pixels beside the window capture: after a phone-width resize the offscreen window capture can show
+    // the frame empty (the same happens to desktop-ready on the base commit), while the canvas holds the picture.
+    fs.writeFileSync(path.join(output, 'desktop-render-canvas.png'), Buffer.from((await js("document.querySelector('.studio-stage canvas').toDataURL('image/png')")).split(',')[1], 'base64'));
+    // Look and fix: the estimate in a confirm dialog first (Cancel starts nothing), then Start queues a job with its own
+    // label, its summary when ready, and a link to the run's findings page.
+    await click('Look and fix');
+    await wait("!!document.querySelector('.confirm-panel')");
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('Look and fix?')"), 'The dialog names the loop');
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('at most 4 looks by Claude Code')"), 'The dialog shows the estimate');
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('Nothing is published and no master is made.')"));
+    await js("[...document.querySelectorAll('.confirm-panel button')].find(n=>n.textContent==='Cancel').click()");
+    await wait("!document.querySelector('.confirm-panel')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/lookfix`).length, 0, 'Cancel starts no run');
+    await click('Look and fix');
+    await wait("!!document.querySelector('.confirm-panel')");
+    await capture('desktop-lookfix-estimate');
+    await js("[...document.querySelectorAll('.confirm-panel button')].find(n=>n.textContent==='Start').click()");
+    await wait("!!document.querySelector('.studio-job[data-job-kind=lookfix]')");
+    const lookWrites = writes.filter(w => w.path === `/api/videos/${id}/lookfix`);
+    assert.equal(lookWrites.length, 1, 'Start asks for one run');
+    assert.ok(project.aspects.includes(lookWrites[0].body.aspect) && Object.keys(lookWrites[0].body).join() === 'aspect', 'The run is for one chosen aspect, and the body is only that');
+    assert.ok(await js("document.querySelector('.studio-job[data-job-kind=lookfix] strong').textContent.includes('Look and fix')"), 'The job card says Look and fix');
+    await wait("document.querySelector('.studio-job[data-job-kind=lookfix] strong')?.textContent.includes('ready')", 600);
+    assert.ok(await js("document.querySelector('.studio-job[data-job-kind=lookfix]').textContent.includes('nothing open matters')"), 'The summary shows on the job');
+    const runLink = await js("document.querySelector('.studio-job[data-job-kind=lookfix] a[data-lookfix-run]')?.getAttribute('href')");
+    assert.equal(runLink, `/api/videos/${id}/lookfix/lrun1.md`, 'The link opens the run page');
+    assert.equal(await js("document.querySelector('.studio-job[data-job-kind=lookfix] a[data-lookfix-run]').textContent"), 'Findings, pass by pass');
+    assert.ok((await js(`fetch(${JSON.stringify(`/api/videos/${id}/lookfix/lrun1.md`)}).then(r => r.text())`)).startsWith('# Look and fix: Spring season'), 'The run page is served');
+    await js("document.querySelector('.studio-job[data-job-kind=lookfix]').scrollIntoView()");
+    await capture('desktop-lookfix-job');
     await capture('desktop-render');
     await tab('history');
     await wait("[...document.querySelectorAll('.studio-view button')].some(n=>n.textContent.startsWith('Restore version'))");
@@ -751,6 +967,124 @@ app.whenReady().then(async () => {
       await pickBeat(0); await wait("!!document.querySelector('[data-voxel-form]')");
       win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-voxel');
       win.setContentSize(1440, 1000); await pause(300);
+
+      // The Cinematic film pack's Shot form: opening it writes nothing; real input writes exactly the shot schema.
+      const filmPuts = () => writes.filter(w => w.path === `/api/videos/${filmId}` && w.method === 'PUT');
+      await win.loadURL(base + '/#/studio/' + filmId); await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('[data-shot-form]')");
+      await devtools(); await blur(); await pause(1200);
+      assert.equal(filmPuts().length, 0, 'Opening a film shot in its form changes nothing');
+      assert.equal(await js("document.querySelector('[aria-label=\"Shot subject\"]').value"), 'hand');
+      const filmWrote = async test => { for (let n = 0; n < 100 && !test(filmPuts().at(-1)?.body.beats[0].shot); n++) await pause(100); assert.ok(test(filmPuts().at(-1)?.body.beats[0].shot), 'The shot was saved'); };
+      await choose('Shot environment', 'galaxy'); await filmWrote(s => s?.environment === 'galaxy');
+      await realClick(label('Set the camera path by hand')); await wait("document.querySelectorAll('[data-shot-key]').length === 2");
+      await clickButton('[data-shot-form]', 'Add a camera key'); await wait("document.querySelectorAll('[data-shot-key]').length === 3");
+      await choose('Key 2 ease', 'inout');
+      await choose('Shot transition', 'match');
+      await filmWrote(s => s?.into_next === 'match' && s.camera?.[1]?.ease === 'inout');
+      const shot = filmPuts().at(-1).body.beats[0].shot;
+      assert.equal(shot.environment, 'galaxy'); assert.equal(shot.into_next, 'match'); assert.equal(shot.seed, 3);
+      assert.deepEqual(shot.camera.map(k => [k.at, k.ease]), [[0, 'linear'], [.5, 'inout'], [1, 'linear']], 'The camera path is three keys in order');
+      assert.ok(shot.camera.every(k => k.pos.length === 3 && k.look.length === 3 && k.lens >= 12 && k.fstop >= .7));
+      assert.deepEqual(filmPuts().at(-1).body.beats[1], filmBeats[1], 'and leaves the other shot alone');
+      await capture('desktop-shot'); await noOverflow(); await labels();
+      win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-shot');
+      win.setContentSize(1440, 1000); await pause(300);
+    }
+
+    // S7, the shot list: one card per shot (thumbnail drawn from the shot, timing, camera, hand-off), V to switch, a card
+    // opens its shot, reorder, Regenerate makes the shot's own video; the preview plays the real soundtrack in sync.
+    {
+      const reelPuts = () => writes.filter(w => w.path === `/api/videos/${reelId}` && w.method === 'PUT');
+      await win.loadURL(base + '/#/studio/' + reelId); await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('.ste-tab[data-tab=shots]')");
+      await devtools(); await blur(); await pause(300);
+      await press('v');
+      await wait("document.querySelector('.ste-tab[data-tab=shots]').getAttribute('aria-selected')==='true' && !document.querySelector('.ste-shots').hidden");
+      assert.equal(await js("document.querySelector('.ste-preview-panel').hidden"), true, 'V swaps the preview for the shot list');
+      assert.equal(await js("document.querySelectorAll('.ste-shot').length"), reelProject.beats.length, 'One card per shot');
+      assert.ok(await js(`document.querySelector('.ste-shots-count').textContent.startsWith('${reelProject.beats.length} shots')`));
+      // The thumbnails are drawn from each shot by the same engine, one at a time, and kept.
+      await wait(`document.querySelectorAll('.ste-shot-thumb[data-thumb=ready] img').length === ${reelProject.beats.length}`, 1800);
+      assert.ok(await js("[...document.querySelectorAll('.ste-shot-thumb img')].every(i => i.src.startsWith('data:image/jpeg') && i.naturalWidth === 384 && i.naturalHeight === 216)"), 'Real 16:9 thumbnails');
+      assert.ok(await js("new Set([...document.querySelectorAll('.ste-shot-thumb img')].map(i => i.src)).size >= 5"), 'Different shots, different thumbnails');
+      const facts = await js("[...document.querySelectorAll('.ste-shot')].map(c => Object.fromEntries([...c.querySelectorAll('dd')].map(d => [d.dataset.fact, d.textContent])))");
+      assert.ok(facts[0].time.startsWith('0:00.0 to 0:0'), 'Shot 1 starts at the top: ' + facts[0].time);
+      assert.equal(facts[1].time.split(' to ')[0], facts[0].time.split(' to ')[1].split(' ')[0], 'Each shot starts where the last one ends');
+      assert.ok(facts.every(f => /mm, f\/[\d.]+/.test(f.camera)), 'Every film card names its lens and f-stop');
+      assert.equal(facts.at(-1).into, 'Ends the video');
+      const into = reelProject.beats[0].shot.into_next;
+      assert.ok(into === 'cut' ? facts[0].into === 'Cut' : facts[0].into.toLowerCase().includes({ 'fade-black': 'fade', zoomblur: 'zoom', particles: 'particle', match: 'match' }[into] || into), 'The hand-off: ' + facts[0].into);
+      await wait("document.querySelector('[data-shots-route]').textContent.includes('Workprint: 960 x 540 at 30 frames a second; 3D shots drawn by three.js')");
+      await capture('desktop-shotlist-film'); await noOverflow(); await labels();
+      // A card opens its shot in the Beat form.
+      await js("document.querySelectorAll('.ste-shot-pick')[2].click()"); await pause(250);
+      assert.equal(await js("document.querySelector('.ste-tab[data-tab=beat]').getAttribute('aria-selected')"), 'true');
+      assert.ok(await js("!!document.querySelector('[data-shot-form]')"), 'The film shot form is open');
+      assert.ok(await js("document.querySelector('.ste-shot[data-index=\"2\"]').classList.contains('selected')"), 'The opened card is marked');
+      assert.equal(reelPuts().length, 0, 'Opening shots writes nothing');
+      // Regenerate: the thumbnail is drawn again and the shot's own video is made, with its progress, then offered.
+      const second = reelProject.beats[1].id;
+      await js("document.querySelector('.ste-shot[data-index=\"1\"] [data-regenerate]').click()");
+      await wait(`!!document.querySelector('.ste-shot[data-index="1"] .ste-shot-video[data-segment=making]')`);
+      const ask = writes.filter(w => w.path === `/api/videos/${reelId}/shots/${second}/render`);
+      assert.equal(ask.length, 1, 'Regenerate asks for that shot\'s video'); assert.equal(ask[0].body.aspect, '16:9');
+      assert.equal(await js("document.querySelector('.ste-shot[data-index=\"1\"] [data-regenerate]').disabled"), true, 'One at a time per shot');
+      await capture('desktop-shotlist-making');
+      await wait("document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-video')?.dataset.segment === 'current'", 400);
+      assert.equal(await js("document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-thumb').dataset.thumb"), 'ready', 'Its thumbnail was drawn again');
+      await js("[...document.querySelectorAll('.ste-shot[data-index=\"1\"] button')].find(b => b.textContent === 'Play its video').click()");
+      await wait("!document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-player').hidden && document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-player').src.includes('/shots/16-9-')");
+      await js("document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-player').pause()");
+      await capture('desktop-shotlist-segment');
+      // Reorder from the cards: Later, then Alt + Up on the moved card. The thumbnails are not drawn again.
+      const order = () => reelPuts().at(-1)?.body.beats.map(b => b.id);
+      const ids = reelProject.beats.map(b => b.id);
+      await js("[...document.querySelectorAll('.ste-shot[data-index=\"0\"] button')].find(b => b.textContent === 'Later').click()");
+      for (let n = 0; n < 100 && order()?.[1] !== ids[0]; n++) await pause(100);
+      assert.deepEqual(order().slice(0, 2), [ids[1], ids[0]], 'Later moves the shot one place on');
+      assert.equal(await js("document.querySelectorAll('.ste-shot-thumb[data-thumb=ready]').length"), reelProject.beats.length, 'Moved cards keep their thumbnails');
+      await js("document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-pick').focus()");
+      await press('ArrowUp', 'alt');
+      for (let n = 0; n < 100 && order()?.[0] !== ids[0]; n++) await pause(100);
+      assert.deepEqual(order(), ids, 'Alt + Up moves it back');
+      // Phone width: cards stack, nothing sideways, every control labelled.
+      win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels();
+      await js("document.querySelector('.ste-shots').scrollIntoView()"); await capture('phone-shotlist-film');
+      win.setContentSize(1440, 1000); await pause(300);
+      // Back to the preview (V) and play: the soundtrack plays with the picture and follows the playhead.
+      await blur(); await press('v');
+      await wait("document.querySelector('.ste-tab[data-tab=preview]').getAttribute('aria-selected')==='true'");
+      await wait("!!document.querySelector('.ste-sound')?.dataset.soundKey && document.querySelector('.ste-sound').readyState >= 3", 400);
+      assert.equal(await js("document.querySelector('.ste-sound-toggle').getAttribute('aria-pressed')"), 'true', 'Sound is on');
+      await blur(); await press(' ');
+      await wait("!document.querySelector('.ste-sound').paused", 200);
+      await pause(1500);
+      const drift = await js("Math.abs(document.querySelector('.ste-sound').currentTime - Number(document.querySelector('.ste-playhead').getAttribute('aria-valuenow')))");
+      assert.ok(drift < .3, 'Sound and picture together: ' + drift);
+      assert.ok(await js("document.querySelector('.ste-sound').currentTime > 1"), 'The sound is playing on');
+      await blur(); await press(' '); await pause(200);
+      assert.equal(await js("document.querySelector('.ste-sound').paused"), true, 'Stopping the preview stops the sound');
+      // Sound off: playing stays silent.
+      await js("document.querySelector('.ste-sound-toggle').click()"); await blur(); await press(' '); await pause(500);
+      assert.equal(await js("document.querySelector('.ste-sound').paused"), true, 'Sound off plays silent');
+      await blur(); await press(' '); await js("document.querySelector('.ste-sound-toggle').click()");
+      assert.deepEqual(await js('window.__csp || []'), [], 'Nothing refused by the page policy');
+
+      // A 2.5D world video told by role figures: the world cards describe each camera key; unspoken lines are named.
+      await win.loadURL(base + '/#/studio/' + worldId); await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('.ste-tab[data-tab=shots]')");
+      await devtools(); await blur(); await tab('shots');
+      assert.equal(await js("document.querySelectorAll('.ste-shot[data-kind=world]').length"), worldBeats.length);
+      await wait(`document.querySelectorAll('.ste-shot-thumb[data-thumb=ready] img').length === ${worldBeats.length}`, 1800);
+      assert.ok(await js("[...document.querySelectorAll('.ste-shot-thumb img')].every(i => i.naturalWidth === 216 && i.naturalHeight === 384)"), 'Real 9:16 thumbnails');
+      assert.equal(await js("document.querySelector('.ste-shot [data-fact=camera]').textContent"), 'Wide dolly, then medium orbit, then close push');
+      assert.equal(await js("document.querySelectorAll('.ste-shot [data-fact=into]')[1].textContent"), 'Whip pan');
+      assert.ok(await js("document.querySelector('.ste-shot').textContent.includes('2.5D world')"));
+      await wait("document.querySelector('.ste-sound-note')?.textContent.includes('not spoken yet')", 400);
+      await capture('desktop-shotlist-world'); await noOverflow(); await labels();
+      win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels();
+      await js("document.querySelector('.ste-shots').scrollIntoView()"); await capture('phone-shotlist-world');
+      win.setContentSize(1440, 1000); await pause(300);
+      await tab('preview');
+      assert.equal(writes.filter(w => w.path === `/api/videos/${worldId}` && w.method === 'PUT').length, 0, 'Looking at the world shots writes nothing');
     }
 
     // Steps 3 and 4: tracks and clips on the timeline, the clip inspector, sounds, then Ask Kairos with comment pins,
@@ -999,18 +1333,35 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-long-job')?.dataset.longStatus==='ready'");
     await wait("[...document.querySelectorAll('.studio-download a[download]')].some(a=>a.textContent==='Download chapter list')");
     await noOverflow(); await labels();
+    // A render with no delivery report (made before the checks) says it cannot be posted yet, and Check this file checks it.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').dataset.delivery"), 'unchecked');
+    assert.ok(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').textContent.includes('Content cannot post it yet')"));
+    await tab('delivery');
+    assert.equal(await js("document.querySelector('.ste-delivery .studio-publish').dataset.publish"), 'unchecked', 'An unchecked file cannot be posted yet');
+    await js("document.querySelector('.ste-delivery [data-check-file]').click()");
+    await wait("document.querySelector('.ste-delivery .studio-publish')?.dataset.publish==='ok'");
+    assert.equal(await js("document.querySelectorAll('.ste-delivery [data-check-group=notes] li[data-note]').length"), 1, 'The loudness miss is listed as a note');
+    await capture('long-delivery-tab');
+    await tab('render');
+    await wait("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery')?.dataset.delivery==='ok'");
+    assert.ok(writes.some(w => w.path === `/api/videos/${longId}/renders/16-9-v1.mp4/check`), 'Check this file asks the backend to check the file');
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] li[data-note] .studio-delivery-mark').textContent"), 'Note', 'A short clip loudness miss is a note');
+    await capture('long-checked');
     await tab('beat');
     // Step 6: exports. WebM, MOV and a GIF of the work area, made from the MP4 of this version.
     await win.loadURL(base + '/#/studio/' + id); await wait("!!document.querySelector('.studio-stage canvas')");
     await tab('render');
     await wait("!!document.querySelector('[data-group=exports]')");
     await click('Export WebM');
-    await wait("[...document.querySelectorAll('.studio-job[data-job-kind=export] a[download]')].some(a => a.textContent === 'Download WEBM')");
+    // An export takes three job polls, 3 s apart, after the save: give it 30 s, not the usual 15.
+    await wait("[...document.querySelectorAll('.studio-job[data-job-kind=export] a[download]')].some(a => a.textContent === 'Download WEBM')", 600);
     assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.format, 'webm', 'The export asks for WebM');
     const ruler0 = await box('.ste-lane.ste-ruler');
     await blur(); await tap({ x: await timeX(1), y: ruler0.cy }); await blur(); await press('i');
     await tap({ x: await timeX(2.5), y: ruler0.cy }); await blur(); await press('o'); await tab('render');
-    await js("[...document.querySelectorAll('[data-group=exports] button')].find(b => b.textContent.startsWith('Export GIF')).click()"); await pause(400);
+    await js("[...document.querySelectorAll('[data-group=exports] button')].find(b => b.textContent.startsWith('Export GIF')).click()");
+    // The export saves first, then asks: wait for the ask itself, not a fixed pause.
+    for (let n = 0; n < 200 && writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.format !== 'gif'; n++) await pause(50);
     const gifAsk = writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body;
     assert.equal(gifAsk.format, 'gif', 'The GIF export'); assert.ok(Math.abs(gifAsk.start - 1) < .05 && Math.abs(gifAsk.end - 2.5) < .05, 'of the work area: ' + JSON.stringify(gifAsk));
     await js("document.querySelector('[data-group=exports]').scrollIntoView({ block: 'center' })"); await capture('desktop-exports');
@@ -1018,6 +1369,8 @@ app.whenReady().then(async () => {
     // Deep-link a fresh shell load.
     await win.loadURL(base + '/#/studio/' + id); await wait("!!document.querySelector('.studio-stage canvas')");
     enabled = false;
+    // The server's answer changed with no change event: drop the page's one-second share of its start-up read.
+    await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
     await js(`(async()=>{const m=await import('/static/js/chatContent.js');const b=document.createElement('div');document.querySelector('.studio-view').prepend(b);m.renderMessageBody(b,'[Video: Spring season](/videos/${id})','s1')})()`);
     await wait("document.querySelector('.video-card-link button')?.textContent==='Turn on Studio'");
     await js("document.querySelector('.video-card-link button').click()");
@@ -1027,11 +1380,11 @@ app.whenReady().then(async () => {
     console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['projects', 'FFmpeg banner', 'docked panes', 'safe-area guides', 'live canvas', 'edit and PUT', 'inline validation', 'reorder', 'undo',
       'timeline clip sizes', 'zoom button, keys and fit', 'playhead drag', 'snapping and Shift', 'clip selection opens the inspector', 'clip drag reorder', 'edge trim in half bars',
       'Space, J/K/L, frame steps, beat edges, I/O, Alt+X, Delete, Ctrl+D, Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, Alt+arrows, N, G, ?', 'keys in fields', 'aspect', 'render progress', 'downloads',
-      'history confirmation', 'pane persistence per person', 'both themes', 'phone stacked view', 'scene inspector round trip', 'scene undo and redo', 'stage inspector round trip', 'voxel and story forms: unchanged on open, real input, exact schema, line toggles speaker and hold', 'cast picker', 'waveform and music lanes',
+      'look and fix: estimate dialog, cancel, start, job label, summary, run page link', 'history confirmation', 'pane persistence per person', 'both themes', 'phone stacked view', 'scene inspector round trip', 'scene undo and redo', 'stage inspector round trip', 'voxel and story forms: unchanged on open, real input, exact schema, line toggles speaker and hold', 'cast picker', 'waveform and music lanes',
       'chat card', 'recovery', 'long video chapters, markers, plan gate and resume', '3D preview under the real policy',
       'tracks: add, drag, trim both edges, split, lanes, lock, hide, ripple, undo, sound, image', 'Ask Kairos: comment pin, run, undo, dry run',
       'step 5: track rename in place, canvas move, snap guide, nudges, scale, turn, keyframes (A, drag, row drag, copy, paste, delete, [ ], ease)',
-      'step 6: frame rate, WebM and GIF exports', 'step 7: video clip with its sound, frame drawn, word caption style and narrate', 'deep link', 'Studio enable handoff', '1440 and 390', 'labels', 'offline'] }));
+      'step 6: frame rate, WebM and GIF exports', 'S7: shot list cards, thumbnails, open, regenerate, reorder, V, workprint/master switch and route, Delivery tab, sound in sync', 'step 7: video clip with its sound, frame drawn, word caption style and narrate', 'deep link', 'Studio enable handoff', '1440 and 390', 'labels', 'offline'] }));
   } catch (error) {
     console.error(error.stack);
     if (win && !win.isDestroyed()) fs.writeFileSync(path.join(output, 'failure.png'), (await win.webContents.capturePage()).toPNG());

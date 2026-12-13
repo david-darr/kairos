@@ -3,7 +3,7 @@
 Keys are write-only. A saved key is encrypted with the account's own key (core/secret_storage), shown only
 as "saved" and its last four characters, and never sent back. A test returns a status word and a fixed
 sentence, never the key or the provider's reply. Rows are grouped AI, Servers, Voice, Computers, Apps
-and Helpers. AI and Helpers rows are the model connections that already exist (Settings > Models):
+and Helpers. AI and Helpers rows are the model connections that already exist (Settings > Models and voice > Models and connections):
 they are listed and tested here, and their keys stay where they are set.
 
 `resource_settings` is the protected, owner-scoped preferences document for the Phase 2 background
@@ -55,7 +55,7 @@ SLOTS = {
                            "headers": {"Version": "2021-07-28"}, "needs": ["highlevel-location"]}},
     "highlevel-location": {"group": "Apps", "label": "HighLevel location id", "hint": "The sub-account's location id.", "shape": "", "secret": False},
 }
-AI_NOTE = "Model keys are set in Settings > Models. They are listed here with their test."
+AI_NOTE = "Model keys are set in Settings > Models and voice > Models and connections. They are listed here with their test."
 
 
 class KeyError_(ValueError):

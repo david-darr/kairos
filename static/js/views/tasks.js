@@ -1,6 +1,7 @@
 import { api, el, customSelect, toast, iconButton } from "../api.js";
 import { workspaceConfirm as confirmDialog, workspaceEmpty as emptyState } from '../workspaceParts.js';
 import { renderTaskActivity } from '../taskActivity.js';
+import { runNow, runGoing, runResult } from '../taskRunNow.js';
 import { phoneDetails } from '../phoneRowDetails.js';
 import { ICONS } from "../icons.js";
 import { renderBoard } from "./taskBoard.js";
@@ -19,7 +20,7 @@ import { runHistory, outcomeLabel, formatDuration, runTime, deliveryState } from
 // subset (core/builtin_tasks.py) with a one-click Enable/Disable instead of
 // filling out the custom name/prompt/schedule form by hand.
 
-// The Schedule form's unsent draft, kept while Kairos stays open so leaving Tasks
+// The Schedule form's unsent draft, kept while Kairos stays open so leaving Automations
 // and coming back doesn't lose it (2026-11-05, found by g6-checks.cjs). Cleared
 // once the task is scheduled. Not saved to disk: it is a draft, not a setting.
 // readDraft reads the last form's fields (they stay readable once the view is gone).
@@ -35,7 +36,7 @@ export async function render(container) {
 
   const header = el("div", { class: "view-header" }, [
     el("div", {}, [
-      el("h2", { text: "Tasks" }),
+      el("h2", { text: "Automations" }),
       el("div", { class: "sub", text: "Give recurring work a rhythm. Schedule it once, keep moving." }),
     ]),
   ]);
@@ -62,7 +63,7 @@ export async function render(container) {
   const dailyInput = el("input", { type: "time", value: "06:00" });
   const channels = await api("/api/channels");
   const channelSelect = customSelect({ style: "font-size:12.5px;" }, [
-    el("option", { value: "", text: "Tasks tab only" }),
+    el("option", { value: "", text: "Automations tab only" }),
     ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
   ]);
   const models = await api("/api/models").catch(() => []);
@@ -198,7 +199,7 @@ async function refreshBuiltins(card) {
   const grid = el("div", { class: "automation-grid rd-stagger" });
   for (const b of builtins.sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)))) {
     const channelSelect = customSelect({ style: "font-size:11px;", disabled: b.enabled }, [
-      el("option", { value: "", text: "Tasks tab only" }),
+      el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: c.label })),
       missingChannel(channels, b.deliver_to_channel),
     ]);
@@ -236,19 +237,38 @@ async function refreshBuiltins(card) {
 
 const POLL_MS = 5000;
 
-async function refresh(list) {
+// Channels, models and the sign-in state change on other pages, not while a run goes on: a poll reuses them for a minute.
+const META_MS = 60000;
+
+// `poll`: the timer's own refresh (not one a person's action asked for). It leaves the list as it is when nothing in it changed.
+async function refresh(list, poll = false) {
   clearTimeout(list.pollTimer);
-  const [allTasks, channels, models, auth] = await Promise.all([api("/api/tasks"), api("/api/channels"), api("/api/models").catch(() => []), api("/api/auth/status").catch(() => ({}))]);
+  const meta = poll && list.meta && Date.now() - list.meta.at < META_MS ? list.meta : null;
+  const [allTasks, channels, models, auth] = meta ? [await api("/api/tasks"), meta.channels, meta.models, meta.auth]
+    : await Promise.all([api("/api/tasks"), api("/api/channels"), api("/api/models").catch(() => []), api("/api/auth/status").catch(() => ({}))]);
+  if (!meta) list.meta = { at: Date.now(), channels, models, auth };
   // Cards live on the work board above, not in the scheduled list.
   const tasks = allTasks.filter((t) => t.schedule_kind !== "card").sort((a, b) => Number(!a.enabled) - Number(!b.enabled));
-  list.innerHTML = "";
   const recordedRuns = [];
-  if (!list.activity.childElementCount) list.activity.append(el('p', { class: 'meta', role: 'status', text: 'Loading recorded runs…' }));
   // While something runs, keep the list current so its Stop button and then
   // its result appear without a reload (roadmap phase 4).
-  if (tasks.some((t) => t.run_started_at)) {
-    list.pollTimer = setTimeout(() => { if (document.body.contains(list)) refresh(list); }, POLL_MS);
+  // A Run now answered at once (taskRunNow.js): when its run is over, say how it went, as the wait used to.
+  for (const [id, name] of list.watching || []) {
+    if (tasks.some((t) => t.id === id && t.run_started_at)) continue;
+    list.watching.delete(id);
+    api(`/api/tasks/${id}/runs`).then((runs) => { const run = runs?.[0]; if (run && !runGoing(run)) toast(...runResult(name, run)); }).catch(() => {});
   }
+  if (tasks.some((t) => t.run_started_at) || list.watching?.size) {
+    list.pollTimer = setTimeout(() => { if (document.body.contains(list)) refresh(list, true); }, POLL_MS);
+  }
+  // Every task's run history is asked for at once and the list is drawn when they are all here (they were asked for one after
+  // another, with the list already emptied).
+  const history = await Promise.all(tasks.map((task) => task.last_run_at ? api(`/api/tasks/${task.id}/runs`) : null));
+  const snapshot = JSON.stringify([tasks, channels, auth, history]);
+  if (poll && list.drawn === snapshot && list.childElementCount) return;
+  list.drawn = snapshot;
+  list.innerHTML = "";
+  if (!list.activity.childElementCount) list.activity.append(el('p', { class: 'meta', role: 'status', text: 'Loading recorded runs…' }));
   if (tasks.length === 0) {
     renderTaskActivity(list.activity, recordedRuns);
     list.appendChild(emptyState({
@@ -262,7 +282,7 @@ async function refresh(list) {
     return;
   }
   let offHeading = false;
-  for (const task of tasks) {
+  for (const [taskIndex, task] of tasks.entries()) {
     if (!task.enabled && !offHeading) {
       list.append(el("h3", { class: "tool-store-heading", text: "Turned off", "data-disabled-tasks": "" }));
       offHeading = true;
@@ -289,18 +309,13 @@ async function refresh(list) {
       runBtn.disabled = true;
       runBtn.textContent = "Running...";
       runBtn.after(stopBtn);
-      const run = await api(`/api/tasks/${task.id}/run`, { method: "POST" }).catch((problem) => {
+      const run = await runNow(task.id).catch((problem) => {
         toast(problem.message, "error");
         return null;
       });
-      if (run) {
-        if (run.outcome === "stopped") toast(`${task.name} was stopped`, "success");
-        else if (run.error) toast(`${task.name} failed: ${run.error}`, "error");
-        else if (run.delivered === false) toast(`${task.name} ran, but delivery failed — check Settings > Channels`, "error");
-        else if (run.delivered === true) toast(`${task.name} ran and delivered`, "success");
-        else if (run.delivery) toast(`${task.name} ran; delivery didn't go through yet and will be tried again`, "error");
-        else toast(`${task.name} ran`, "success");
-      }
+      // Still going: this list re-reads itself while a run is on, and says how it went when it ends.
+      if (runGoing(run)) (list.watching ||= new Map()).set(task.id, task.name);
+      else if (run) toast(...runResult(task.name, run));
       await refresh(list);
     }});
     // Stop (roadmap phase 4): whoever started the run, it can be stopped.
@@ -325,9 +340,9 @@ async function refresh(list) {
     }, { danger: true });
 
     // Delivery target (David's ask 2026-08-31: task output sent to a
-    // Settings > Channels destination instead of only sitting here).
+    // Settings > Connectors > Messaging destination instead of only sitting here).
     const deliverySelect = customSelect({ style: "font-size:11.5px;" }, [
-      el("option", { value: "", text: "Tasks tab only" }),
+      el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
       missingChannel(channels, task.deliver_to_channel),
     ]);
@@ -351,6 +366,27 @@ async function refresh(list) {
     // but nothing in this view ever displayed it. Fixed by showing the
     // most recent run's output/error directly in the card.
     const runsHost = el("div", { style: "margin-top:8px;" });
+    // The Claude connectors this task may use when nobody is watching (Chris item 41, 2026-12-02): none by default, so a
+    // run cannot reach claude.ai Gmail and the like; named ones load, but never their send or forward (core/brain.py).
+    if (!task.builtin_action && task.schedule_kind !== "card" && !task.agent_id) {
+      const names = (task.allowed_connectors || []).join(", ");
+      const connectors = el("input", { type: "text", class: "task-connectors", value: names, placeholder: "None",
+        "aria-label": `Claude connectors ${task.name} may use`, "data-task-connectors": task.id, autocomplete: "off", spellcheck: "false" });
+      connectors.addEventListener("change", async () => {
+        const list = connectors.value.split(",").map((s) => s.trim()).filter(Boolean);
+        try {
+          await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ allowed_connectors: list }) });
+          toast(list.length ? `${task.name} may use ${list.join(", ")}` : `${task.name} uses no Claude connectors`, "success");
+        } catch (problem) { toast(problem.message, "error"); connectors.value = names; }
+      });
+      // Only a task that runs on Claude (Claude Code) has connectors; on another model the field would promise nothing.
+      const onClaude = (id) => !id || models.find((m) => m.id === id)?.kind === "claude_cli";
+      const connectorsRow = el("label", { class: "meta task-connectors-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
+        el("span", { text: "Claude connectors it may use (comma-separated, e.g. Gmail). It reads freely; anything that sends, shares or changes waits for your OK in the Inbox:" }), connectors]);
+      connectorsRow.hidden = !onClaude(task.endpoint_id);
+      modelSelect.addEventListener("change", () => { connectorsRow.hidden = !onClaude(modelSelect.value); });
+      runsHost.append(connectorsRow);
+    }
 
     const card = el("div", { class: "glass bracket card has-row-actions", "data-task": task.id, "data-enabled": String(Boolean(task.enabled)), "data-mobile-row": "" }, [
       el("div", { class: "card-row" }, [
@@ -382,7 +418,7 @@ async function refresh(list) {
         text: `Running now, started ${new Date(task.run_started_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` }));
     }
     if (task.last_run_at) {
-      const runs = await api(`/api/tasks/${task.id}/runs`);
+      const runs = history[taskIndex];
       recordedRuns.push(...runs);
       const last = runs[0];
       if (last) {
@@ -406,7 +442,7 @@ async function refresh(list) {
           runsHost.append(el("div", {
             class: "meta",
             style: `margin-top:4px;color:${state.error ? "var(--danger)" : "var(--text-dim)"};`,
-            text: state.error ? `${state.text[0].toUpperCase()}${state.text.slice(1)} — check Settings > Channels.`
+            text: state.error ? `${state.text[0].toUpperCase()}${state.text.slice(1)} — check Settings > Connectors > Messaging.`
               : `${state.text[0].toUpperCase()}${state.text.slice(1)}.`,
           }));
         }

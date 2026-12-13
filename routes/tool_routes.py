@@ -25,7 +25,7 @@ def _context(request: Request) -> tool_registry.ToolContext:
     return tool_registry.ToolContext(session_id=grant.session_id, is_admin=grant.is_admin,
                                      turn_taint=grant.turn_taint, agent_id=grant.agent_id, model=grant.model, read_only=grant.read_only,
                                      assignment_run_id=grant.assignment_run_id, source_card_id=grant.source_card_id,
-                                     owner_user=grant.owner_user)
+                                     owner_user=grant.owner_user, task_id=grant.task_id)
 
 
 async def _mcp_tool(name, arguments, request, ctx):
@@ -166,7 +166,8 @@ async def call_tool(name: str, request: Request, body: dict = Body(default={})) 
         if result.images and folder:
             folder.mkdir(parents=True, exist_ok=True)
             for image in result.images:
-                path = folder / f"{uuid.uuid4().hex}.png"
+                suffix = "jpg" if image.startswith(b"\xff\xd8") else "png"
+                path = folder / f"{uuid.uuid4().hex}.{suffix}"
                 path.write_bytes(image)
                 text += f"\nScreenshot saved: {path.resolve()}. Look at it with view_image."
         return {"result": text}

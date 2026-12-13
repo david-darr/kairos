@@ -23,6 +23,8 @@ alignment says so. The line starts STORY_LEAD into its shot and the gap after it
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 import wave
 from pathlib import Path
@@ -42,6 +44,24 @@ class NarrationUnavailable(RuntimeError):
     """Message is meant for the person or the model as-is."""
 
 
+# Studio's preview sound (core/video_shots.py, S7) plays before every line is spoken: inside skipping_missing(), track()
+# leaves a line that is not spoken yet silent instead of refusing. Renders never use it: they narrate first.
+_SKIP_MISSING = contextvars.ContextVar("skip_missing_lines", default=False)
+
+
+@contextlib.contextmanager
+def skipping_missing():
+    token = _SKIP_MISSING.set(True)
+    try:
+        yield
+    finally:
+        _SKIP_MISSING.reset(token)
+
+
+def skipping() -> bool:
+    return _SKIP_MISSING.get()
+
+
 def _folder(video_id) -> Path:
     return video_store._folder(video_id) / "narration"
 
@@ -57,11 +77,17 @@ def _ready(voice):
     ok, reason = kokoro_voice.ready()
     if not ok:
         raise NarrationUnavailable(f"Narration needs the Kokoro voice, which is not ready: {reason}. "
-                                   "Set it up in Settings > Speech, then narrate again.")
+                                   "Set it up in Settings > Models and voice > Speech and voice, then narrate again.")
     names = {v["id"] for v in kokoro_voice.voices()}
     if names and voice not in names:
         raise NarrationUnavailable(f"narration.voice: Kokoro has no voice {voice}. Choose one of: " + ", ".join(sorted(names)) + ".")
     return kokoro_voice
+
+
+# Kokoro's own pace at speed 1, in words a second: 3.38 measured on the starter pack's sample in af_heart (2026-11-14,
+# six lines, 60 words in 17.7 s of speech). The style samples cut and time their shots with it, and a reference's pace
+# becomes a voice speed against it; the render smoke's stand-in voice speaks at it so its timing matches the real voice.
+KOKORO_PACE = 3.4
 
 
 def speak(say, voice, synthesize=None, speed=1.):
@@ -169,7 +195,7 @@ def missing(project) -> list[str]:
 
 # Beats whose characters speak the line: Pack A scenes, Pack B stage shots and Pack C voxel shots. (Stage shots had no
 # mouth shapes before Pack C: their lips stayed at rest while the narration played.)
-TALKING = ("scene", "stage", "voxel", "story")
+TALKING = ("scene", "stage", "voxel", "story", "world")
 
 
 def prepare(video_id, synthesize=None):
@@ -184,7 +210,9 @@ def prepare(video_id, synthesize=None):
     # Word captions: lines spoken before the video asked for them are aligned from their own audio, without speaking again.
     # A Story Short's lines are always aligned (its captions show one word at a time).
     words = video_store.word_captions(project)
-    wants_words = lambda b: words or b["kind"] == "story"
+    punch = (project.get("narration") or {}).get("caption_style") == "punch"
+    # A world beat times its actions and sounds to its words, so its line is always aligned too.
+    wants_words = lambda b: words or b["kind"] in ("story", "world")
     unaligned = [b["id"] for b in project["beats"] if wants_words(b) and "spoken" in b and "align" not in b["spoken"] and b["id"] not in todo]
     if not todo and not lips and not unaligned:
         return project
@@ -201,7 +229,7 @@ def prepare(video_id, synthesize=None):
                 measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)
             if b["id"] in unaligned:
                 line_parts = [[s - lead, e - lead, t] for s, e, t in b["spoken"]["parts"]]
-                measured[b["id"]].update(_words_for(b, samples, lead, line_parts))
+                measured[b["id"]].update(_words_for(b, samples, lead, line_parts, punch))
             continue
         if b["id"] not in todo:
             continue
@@ -215,13 +243,16 @@ def prepare(video_id, synthesize=None):
             samples = pitch_shift(samples, voice["pitch"])
             samples, parts = trim(samples, parts)
         _write(clip_path(video_id, key), samples)
-        measured[b["id"]] = {"key": key, "seconds": round(len(samples) / RATE, 3),
-                             "parts": [[round(lead + s, 3), round(lead + e, 3), t] for s, e, t in parts]}
+        seconds = round(len(samples) / RATE, 3)
+        # Each part's end and the line's length are rounded separately: the last end can land a millisecond past the
+        # rounded length, which video_store refuses. Keep every end inside the line.
+        measured[b["id"]] = {"key": key, "seconds": seconds,
+                             "parts": [[round(lead + s, 3), round(min(lead + e, lead + seconds), 3), t] for s, e, t in parts]}
         if b["kind"] in TALKING:
             # A speaking character's mouth follows this line's own audio envelope (core/video_mouth.py).
             measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)
         if wants_words(b):
-            measured[b["id"]].update(_words_for(b, samples, lead, parts))
+            measured[b["id"]].update(_words_for(b, samples, lead, parts, punch))
     with video_store._lock("video:" + video_id):
         current = video_store.get(video_id)
         changed = False
@@ -234,10 +265,11 @@ def prepare(video_id, synthesize=None):
         return video_store.save(video_id, current) if changed else current
 
 
-def _words_for(b, samples, lead, parts):
-    """Aligned word times for a line; a story line whisper.cpp could not align confidently shares its parts by letters."""
+def _words_for(b, samples, lead, parts, punch=False):
+    """Aligned word times for a line; a story or world line (or any line under punch captions, which show one or two
+    words at a time) that whisper.cpp could not align confidently shares its parts by letters."""
     found = video_align.for_beat(b["say"], samples, RATE, lead, parts)
-    if b["kind"] == "story" and "words" not in found:
+    if (b["kind"] in ("story", "world") or punch) and "words" not in found:
         spread = letter_words(b["say"], parts)
         if spread:
             note = (found.get("align") or {}).get("note") or "whisper.cpp was unsure of this line"
@@ -266,10 +298,10 @@ def track(project, rate=OUT_RATE):
     report = {"lines": 0, "clipped_samples": 0, "peak": 0.}
     start = 0.
     gone = missing(project)
-    if gone:
+    if gone and not skipping():
         raise NarrationUnavailable("These beats' lines are not narrated yet: " + ", ".join(gone) + ". Run video_narrate.")
     for b in project["beats"]:
-        if "say" in b:
+        if "say" in b and b["id"] not in gone:
             raw = read_clip(project["id"], b["spoken"]["key"])
             report["lines"] += 1
             report["clipped_samples"] += int(np.count_nonzero(np.abs(raw.astype(np.int32)) >= CLIP))

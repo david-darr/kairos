@@ -51,6 +51,7 @@ class RoutineBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
@@ -72,6 +73,7 @@ class PatchBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
@@ -138,7 +140,7 @@ async def preview(body: PreviewBody, user: str = Depends(require_user)):
 @router.post("/api/bot-routines")
 async def create_routine(body: RoutineBody, user: str = Depends(require_user)):
     try:
-        return bot_routines.create_for_owner(user, body.bot_id, _fields(body))
+        return bot_routines.create_for_owner(user, body.bot_id, _fields(body), as_person=True)
     except RoutineError as error:
         return _fail(error)
 

@@ -20,13 +20,15 @@ from typing import Optional
 
 from core import design_looks, design_systems
 
-KINDS = ("poster", "screen", "website", "slides", "social", "print", "email", "banner", "video")
+KINDS = ("poster", "screen", "website", "slides", "social", "print", "email", "banner", "video", "graphic")
 KIND_ALIASES = {"app": "screen", "mobile": "screen", "ui": "screen", "onboarding": "screen", "dashboard": "screen",
                 "landing": "website", "web": "website", "site": "website", "page": "website", "homepage": "website",
                 "deck": "slides", "presentation": "slides", "slide": "slides", "pitch": "slides",
                 "flyer": "poster", "instagram": "social", "post": "social", "story": "social", "tiktok": "social",
                 "document": "print", "pdf": "print", "guide": "print", "resume": "print", "one-pager": "print",
-                "letter": "print", "report": "print", "newsletter": "email", "header": "banner", "cover": "banner"}
+                "letter": "print", "report": "print", "newsletter": "email", "header": "banner", "cover": "banner",
+                "logo": "graphic", "logos": "graphic", "icon": "graphic", "icons": "graphic", "wordmark": "graphic",
+                "diagram": "graphic", "flowchart": "graphic", "infographic": "graphic", "chart": "graphic"}
 # The layout skeletons in the design-canvas skill, by output type, best first.
 ARCHETYPES = {
     "poster": ["poster-stack", "big-number", "editorial-column", "grid-12"],
@@ -39,6 +41,7 @@ ARCHETYPES = {
     "email": ["editorial-column", "hero-split"],
     "banner": ["hero-split", "big-number"],
     "video": ["slide-title", "big-statement", "big-number", "image-led", "closing"],
+    "graphic": ["grid-12", "comparison", "timeline"],
 }
 RECENT = 5          # How many of the person's latest designs count as "recently used".
 RECENT_PENALTY = 2.5
@@ -48,7 +51,7 @@ BRIEF_WORDS = frozenset({"app", "design", "launch", "launching", "product", "pag
                          "guide", "post", "screen", "home", "video", "pdf", "pitch", "make", "new", "website", "site",
                          "landing", "instagram", "social", "email", "banner", "print", "flyer", "promo", "announcing"})
 # When a brief names several output words, the most specific wins ("a 3 page guide as a PDF" is print).
-KIND_PRIORITY = ("video", "pdf", "document", "resume", "one-pager", "report", "letter", "deck", "presentation", "slides",
+KIND_PRIORITY = ("video", "logo", "logos", "wordmark", "icon", "icons", "diagram", "flowchart", "infographic", "pdf", "document", "resume", "one-pager", "report", "letter", "deck", "presentation", "slides",
                  "slide", "pitch", "instagram", "tiktok", "story", "social", "newsletter", "email", "banner", "header",
                  "cover", "poster", "flyer", "onboarding", "dashboard", "app", "mobile", "ui", "screen", "landing",
                  "homepage", "website", "web", "site", "guide", "post", "page", "print")
@@ -152,8 +155,9 @@ def _kairos(kind: str) -> dict:
     return {"look": design_systems.BUILTIN_ID, "name": "Kairos", "mood": ["warm", "calm", "precise"],
             "why": "the brief is about Kairos" , "palette": {k: flat.get(f"--ds-{k}") for k in ("bg", "surface", "text", "accent")},
             "fonts": {"display": "Cormorant Garamond", "body": "Jost"}, "layout": ARCHETYPES[kind][:2],
-            "imagery": "Kairos's own screens, halftone and dither treatments",
-            "image_treatment": "halftone", "pattern": "dots", "guide": "Parchment, bistre ink, a gold point."}
+            "imagery": "Kairos's own screens, the Kip mascot, halftone and dither treatments",
+            "image_treatment": "halftone", "pattern": "dots",
+            "guide": "Kairos as it is today: a warm Night theme and a Parchment theme, a dot-grid ground, Kip, gold pills."}
 
 
 def describe(brief: str, kind: Optional[str] = None, *, owner: Optional[str] = None) -> str:
@@ -184,6 +188,14 @@ def describe(brief: str, kind: Optional[str] = None, *, owner: Optional[str] = N
         lines.append("After design_create, get the pictures before you finish: image_generate when connected, otherwise "
                      "image_search then use, or image_treat on the person's photo; image_pattern when no photo fits. "
                      "Place them with design_edit.")
+    if kind == "graphic":
+        lines.append("A logo, icon or diagram is format graphic (a 16:10 sheet, or size icon for one 1:1 icon), drawn as "
+                     "inline SVG on a grid: the Logos, Icons and Diagrams playbooks are in the design-canvas skill.")
+    from core import design_grounding
+    grounded = design_grounding.hint(brief)
+    if grounded:
+        lines.append(grounded.replace("call design_reference kit=", "pass kit to design_create with no boards (kit="))
+    lines.append("Every board you write comes back as a picture: look at it and fix what is weak before you reply.")
     lines.append("Every look's tokens are the same var(--ds-...) names; headlines use var(--ds-font-display), "
                  "text on an accent fill uses var(--ds-on-accent). Layout skeletons are in the design-canvas skill.")
     return "\n".join(lines)

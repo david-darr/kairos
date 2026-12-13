@@ -100,11 +100,11 @@ overlapping transition windows; the earliest matching cut wins.
 
 Run `node scripts/test_motion_engine.cjs` (Node 22.7+ detects these `.js` ES modules;
 the root CommonJS package may emit a harmless MODULE_TYPELESS_PACKAGE_JSON warning).
-Run visual checks with `node scripts/motion-engine-checks.cjs`, or give that file
-directly to Electron. It mirrors the shared runner because that runner currently
-has a fixed allowlist. The caller must already hold the shared
-`C:\Users\David\jarvis-app\data\electron.lock`; the suite never acquires or removes
-a lock. It uses a local fixture server and writes `data/ui-review/motion-{16x9,9x16,1x1}.png`. Colons are replaced
+Run visual checks with `node scripts/run-electron-test.cjs motion-engine-checks`,
+which takes every machine-wide slot for this serial-only suite (by default,
+`data/electron.lock` and `data/electron.lock.2` in the main checkout). For a direct
+launch, the caller must take and release every slot. It uses a local fixture server
+and writes `data/ui-review/motion-{16x9,9x16,1x1}.png`. Colons are replaced
 with `x` for Windows filenames. Each sheet has dark/light rows for every beat. Additional `motion-{aspect}-designed.png`
 sheets sample frame 0 and every beat at 60%. Pixel checks cover variance (including
 frame 0), >8% non-background coverage, type floors, contrast and determinism.
@@ -159,3 +159,37 @@ Captions stay clear of characters: a captioned scene stands its figures 3% of th
 caption band, and a close shot cuts the cast at the near ground layer (`castClip`), so a close
 figure is framed from the chest up and its box in `layout()` carries that `clip`. The render notes
 name any caption that still covers a character (core/video_checks.caption_clear_notes).
+
+## Role figures (character form `role`)
+
+`rolefigures.js` draws the people and robots of every video (David, 2026-12-08): a big round head with a pure white
+face, ink bean eyes with a catch light, bold ink brows and a simple mouth, a short costume body that says the role, thin
+ink-outlined limbs, small shoes, and a prop held in the hand that follows the arm (a tool across the fist, a pole upright
+through it, a bag or lantern hanging, a cup or book held up). `ROLES` has 22 roles (citizen, ruler, guard, scholar,
+scientist, worker, farmer, merchant, doctor, chef, pilot, detective, office, teacher, child, elder, sailor, monk, builder,
+athlete, artist, robot), each a costume, headwear, hair, facial hair, glasses, default prop, build and colours; `PROPS`
+has 22 hand props. All of it is our own design. core/character_store.py validates the same choices (ROLE_PRESETS;
+scripts/test_role_figures.py checks they match) and derives the palette and proportions from the outfit, build and role.
+`drawRole`, `roleBox` and `roleGeometry` keep rig.js's contract (four views, five expressions, six mouths, poseAt's
+actions, seeded blinks); rig.js dispatches to them by `spec.form`. The ink line is `spec.outline` thousandths of the
+height; in the 2.5D world, world3d.js redraws it each frame at the sets' own weight for the figure's size and depth
+(world.js `inkWidth`), on unlit cards, so the face stays pure white. Run `node scripts/test_role_figures.cjs`,
+`scripts/test_role_figures.py` and `scripts/role-figures-checks.cjs` (Electron, under the shared lock; it also draws
+data/ui-review/role-gallery.png of every role and prop).
+
+## Flat people (character form `flat`, retired 2026-12-08)
+
+No video draws a flat person any more: layout.js `normalizeProject` and world.js `inkSpec` turn any flat spec that reaches
+the engine into its role figure (`roleFromFlat`, the same as core/character_store.role_from_flat), a library flat person is
+refused at render with how to convert it, and Studio converts one in a click. `flatpeople.js` stays only so old data and
+old sheets still read. It draws a flat character (core/character_store.py: `kind` person or robot, `build`, an `outfit` whose colours
+give the palette) in a modern flat-vector look: solid fills, one flat darker shade shape per part (`shade`: each channel
+times 0.8, the same as core/character_store.shade), crisp edges, no gradient and no outline unless the spec has one.
+People: a rounded torso in a hoodie, tee, jacket or sweater, a skin face with dot eyes and brows, bold hair shapes kept
+above a hairline per view, mitten hands with a thumb, sneakers or boots with a sole stripe. Robots: a rounded-box head
+with a dark visor showing glowing eyes and mouth, ear discs, an antenna ball, a belly plate, thin jointed arms and
+chunky feet. `drawFlat`, `flatBox` and `flatGeometry` keep rig.js's contract (four views, five expressions, six mouths,
+poseAt's actions, seeded blinks); rig.js `drawCharacter`, `figureBox` and `geometry` dispatch to them by `spec.form`, so
+scene.js, lip sync and the sheet are unchanged. core/character_checks.flat_body repeats the body numbers (a test keeps
+them equal) and measures a flat body by its own colours, outline only when the spec has one. Run
+`node scripts/test_flat_people.cjs`.

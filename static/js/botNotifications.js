@@ -62,6 +62,7 @@ export function plan(newItems, { prefs: saved = prefs(), names = {}, focusedAgen
       agentId, kind: lead.kind, title: (TITLES[lead.kind] || TITLES.results)(name),
       body: lead.title + (more > 0 ? ` (and ${more} more)` : ''),
       ...(lead.target ? { target: lead.target } : {}),
+      ...(lead.inboxId && items.length === 1 ? { inboxId: lead.inboxId } : {}),
     };
   });
 }
@@ -96,6 +97,8 @@ export function feedItemsOf(feed) {
   return (feed?.rows || []).filter(row => row.agent_id && row.id).map(row => ({
     key: `feed:${row.id}`, agentId: row.agent_id, kind: FEED_KINDS[row.kind] || 'results', title: row.title || '',
     target: row.target || null, backlog: row.backlog === true, read: row.read === true,
+    // A report's notification opens that report in the Inbox (its reading view), not a chat.
+    ...(row.kind === 'done' && String(row.inbox_id || '').startsWith('item:') ? { inboxId: row.inbox_id } : {}),
   }));
 }
 

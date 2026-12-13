@@ -43,3 +43,16 @@ INSTANCE = os.getenv("JARVIS_INSTANCE", "") if re.fullmatch(r"[a-z0-9][a-z0-9-]{
 # halves of the hive mind see the same app-source surface.
 REPO_CODE_DIRNAMES = ["core", "routes", "services", "static", "scripts", "specs", "mcp_servers", "electron"]
 REPO_CODE_DIRS = [os.path.join(BASE_DIR, d) for d in REPO_CODE_DIRNAMES]
+
+
+def source_checkout() -> bool:
+    """True in a developer's source checkout (a .git folder, or a worktree's .git file, beside app.py). An installed
+    app has none (electron/package.json leaves .git out), and its files must never be written: on a Mac they are
+    signed, and one changed file breaks the app's seal (mac-plan-v2 H1)."""
+    return os.path.exists(os.path.join(BASE_DIR, ".git"))
+
+
+def repo_code_grants() -> list:
+    """The app-source folders a model may be given write access to: REPO_CODE_DIRS in a source checkout, none in an
+    installed app. Every brain's directory grant goes through this (Claude, Codex, Antigravity)."""
+    return list(REPO_CODE_DIRS) if source_checkout() else []

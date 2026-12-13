@@ -7,7 +7,7 @@ import time
 
 import httpx
 from core import mobile_activity as store, permissions, web_push
-from core.auth import auth_manager, auth_enabled
+from core.auth import SINGLE_USER, auth_manager, auth_enabled
 from core.session_manager import session_manager
 
 logger = logging.getLogger(__name__)
@@ -37,9 +37,11 @@ async def deliver_due(client):
         if not _authorized_device(item):
             store.revoke(session_binding=item["binding"])
             continue
+        # Local push records serialize the principal as a string. The binding was checked above.
+        owner = SINGLE_USER if item["binding"] == "local" else item["owner"]
         # A bot push has no chat behind it; bots are admin-only (2026-10-14).
         if item["kind"] in store.BOT_KINDS:
-            if not auth_manager.is_admin(item["owner"]):
+            if not auth_manager.is_admin(owner):
                 store.delivery_result(item, 403)
                 continue
             session = None
@@ -47,7 +49,7 @@ async def deliver_due(client):
             run = store.read_run(item["run_id"])
             session = _owners_session(item["owner"], run["session_id"]) if run else None
         if item["kind"] not in ("test", *store.BOT_KINDS) and (not session or (session.get("owner_user") not in (None, item["owner"])
-                            and not auth_manager.is_admin(item["owner"]))):
+                            and not auth_manager.is_admin(owner))):
             store.delivery_result(item, 403)
             continue
         if item["kind"] == "bot_call" and not _still_ringing(item):
@@ -167,7 +169,7 @@ def _who(item, payload, session):
     try:
         from core import accounts
         from services.agent_service import agent_service
-        account_id = accounts.account_for_user(item["owner"])
+        account_id = accounts.account_for_owner(item["owner"])
         if account_id is None:
             return ""
         with accounts.as_account(account_id):
@@ -230,7 +232,7 @@ async def _forget_at_relay(client):
 def _still_ringing(item):
     from core import accounts
     from services import rings
-    account_id = accounts.account_for_user(item["owner"])
+    account_id = accounts.account_for_owner(item["owner"])
     if account_id is None:
         return False
     return rings.outcome(account_id, item["run_id"]) == rings.RINGING
@@ -239,7 +241,7 @@ def _still_ringing(item):
 def _owners_session(owner, session_id):
     """The chat as its owner's account has it (Multi-Account group 3: each account has its own chats)."""
     from core import accounts
-    account_id = accounts.account_for_user(owner)
+    account_id = accounts.account_for_owner(owner)
     if account_id is None:
         return None
     with accounts.as_account(account_id):

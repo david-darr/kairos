@@ -16,7 +16,7 @@ module.exports = async ({ js, waitFor, win, demoState, base }) => {
   try {
     await win.loadURL(base);
     win.setContentSize(1440, 1000);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     preferences = await js(`Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('kairos:bots-draft:')).map(k=>[k,localStorage.getItem(k)]))`);
     for (const role of ['Scout', 'Writer']) {
       const created = await call('/api/agents', 'POST', { name: `${role} ${Math.random().toString(36).slice(2, 8)}` });

@@ -35,14 +35,18 @@ elif mode == "render-raise":
     armed = []
 
     def arm(self, lines):
-        armed.append(1)
+        armed.append(self.app)
         self.invalidate()
     tui.KairosApp.scroll = arm
     import prompt_toolkit.layout.containers as containers
+    from prompt_toolkit.application.current import get_app_or_none
     real = containers.Window.write_to_screen
 
     def bad(self, *a, **k):
-        if armed:
+        # Only the Kairos view's drawing breaks. Breaking every Window also broke prompt_toolkit's own "Press ENTER"
+        # prompt, so the error screen crashed at once, the view came back and crashed again, about every 20 ms, and
+        # the test saw whichever half of that loop it sampled (routine-flake-2, 2026-12-02).
+        if armed and get_app_or_none() is armed[0]:
             raise RuntimeError("forced render crash")
         return real(self, *a, **k)
     containers.Window.write_to_screen = bad

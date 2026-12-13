@@ -85,9 +85,14 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelector('#view-content')?.children.length > 0 && document.querySelector('#onboarding-overlay').classList.contains('hidden')");
     const nav = detail => js(`document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: ${JSON.stringify(detail)} })); true`);
 
-    // 1. The team's menu in the Bots rail: Team report.
-    await nav({ tab: 'botsShell', agentId: seed.bots.Producer });
-    await waitFor(`!!document.querySelector('[aria-label="Options for Content Studio"]')`, 30000);
+    // 1. The team's menu: Team report. The Bots rail that carried it in the main window is now only in the Bots pop-out
+    // (botsPopout.js); in the window the team's menu is on the team map (botsTeamCanvas.js), so the check opens it there.
+    await nav({ tab: 'botsTeamMap' });
+    await waitFor(`!!document.querySelector('[aria-label="Options for Content Studio"]')`, 30000).catch(async error => {
+      throw new Error(error.message + ' ' + JSON.stringify(await js(`({ view: document.querySelector('#view-content')?.dataset.view, mode: document.documentElement.dataset.appMode,
+        labels: [...document.querySelectorAll('[aria-label^="Options for"]')].map(n => n.getAttribute('aria-label')),
+        rail: document.querySelector('.bots-rail')?.innerText.slice(0, 400) || null, text: document.body.innerText.slice(0, 300) })`)));
+    });
     await js(`document.querySelector('[aria-label="Options for Content Studio"]').click(); true`);
     await waitFor("[...document.querySelectorAll('[role=menuitem], .bots-menu button, .bots-menu-row')].some(n => n.textContent.trim() === 'Team report')");
     await js("[...document.querySelectorAll('[role=menuitem], .bots-menu button, .bots-menu-row')].find(n => n.textContent.trim() === 'Team report').click(); true");

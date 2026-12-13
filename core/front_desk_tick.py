@@ -1,4 +1,4 @@
-"""Minute lifecycle tick. It never performs a model turn."""
+"""Minute lifecycle tick for Kip's routine, daily note and legacy recap."""
 import asyncio
 import logging
 
@@ -15,9 +15,9 @@ async def tick():
 
 
 async def _tick_one():
-    from services import front_desk_watch as watch, front_desk_brief as brief
+    from services import front_desk_watch as watch, front_desk_brief as brief, front_desk_proactive as proactive
     # Independent jobs: a connector/install failure must not suppress recap.
-    for method in (watch.ensure_watch, brief.morning_due, brief.recap_due):
+    for method in (watch.ensure_watch, proactive.tick, brief.morning_due, brief.recap_due):
         try:
             if asyncio.iscoroutinefunction(method):
                 await method()
@@ -36,6 +36,7 @@ async def _loop():
 def start():
     global _task
     from core import front_desk_watch_adapter
+    front_desk_watch_adapter.register()
     front_desk_watch_adapter.bind_loop(asyncio.get_running_loop())
     if _task is None or _task.done():
         _task = asyncio.create_task(_loop(), name="front-desk-tick")
