@@ -53,8 +53,13 @@ COVERAGE = SCRIPTS / "fixtures" / "ui-unit-coverage.json"
 # KAIROS_ELECTRON_LOCK names slot 1's folder instead.
 SLOTS_CONFIG = json.loads((SCRIPTS / "electron-slots.json").read_text(encoding="utf-8"))
 LOCK = ROOT / "data" / "electron.lock"
-if "worktrees" in ROOT.parts:
-    LOCK = Path(*ROOT.parts[:ROOT.parts.index("data")]) / "data" / "electron.lock"
+try:  # the main checkout's data/, as scripts/electron-slots.cjs finds it, so every worktree shares the slots
+    common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                     cwd=ROOT, encoding="utf-8", stderr=subprocess.DEVNULL).strip()
+    LOCK = Path(common).parent / "data" / "electron.lock"
+except (OSError, subprocess.CalledProcessError):
+    if "worktrees" in ROOT.parts and "data" in ROOT.parts:
+        LOCK = Path(*ROOT.parts[:ROOT.parts.index("data")]) / "data" / "electron.lock"
 if os.environ.get("KAIROS_ELECTRON_LOCK"):
     LOCK = Path(os.environ["KAIROS_ELECTRON_LOCK"])
 HELD_SLOTS = []  # the slot numbers this process holds
