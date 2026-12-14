@@ -571,7 +571,8 @@ SELF_ONLY_TOOLS = frozenset({"ring_me", "message_me", "ask_me_by_call", "notify_
 # Making a bot the person asked for in their own account (core/bot_maker_tools.py: Kip's create_bot and update_bot).
 # Below Full they never ask: the tool holds the limits itself (the new bot starts at Ask with paused routines, a cap an
 # hour, a live conversation only, never on a turn that read outside content) and refuses before this gate otherwise.
-PERSON_REQUESTED_TOOLS = frozenset({"create_bot", "update_bot"})
+# draft_bot_team (core/bot_team_maker.py) only keeps a draft; the person's Install click makes the team.
+PERSON_REQUESTED_TOOLS = frozenset({"create_bot", "update_bot", "draft_bot_team"})
 # Asking the person a question (agent_ask puts it in their Inbox, or with the requesting bot). Asking is how a bot
 # reaches the person when it is unsure, so it never needs an approval of its own (Bot team approvals, 2026-11-11).
 PERSON_ASK_TOOLS = frozenset({"agent_ask"})

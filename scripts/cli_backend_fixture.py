@@ -19,6 +19,7 @@ Prompts it understands (the first word decides):
     slow N           stream for N seconds, so a test can stop it
     fail             end the turn with an error
     makebot NAME | ROLE   call the real create_bot tool, as a model asked for a bot would
+    maketeam NAME | ...   call the real draft_bot_team tool with a three-bot team and a room (2.3.1)
     anything else    echo it back
 """
 import asyncio
@@ -213,6 +214,28 @@ async def fake_stream(session_id, text, attachment_ids=None, is_admin=False, ref
         yield {"tool_step": {"phase": "finished", "id": step_id, "name": "create_bot", "summary": name.strip(),
                              "ok": not str(result).startswith("Not"), "output": str(result), "at": now, "seconds": 0.1}}
         yield await say(("I made it. " if str(result).startswith("Made") else "") + str(result).split(". ")[0] + ".\n")
+    elif command == "maketeam":
+        from core import tool_registry
+        name = text.partition(" ")[2].partition("|")[0].strip() or "Field Desk"
+        session = session_manager.get_session(session_id) or {}
+        ctx = tool_registry.ToolContext(session_id=session_id, is_admin=is_admin, agent_id=session.get("agent_id"),
+                                        owner_user=session.get("owner_user"))
+        now = time.time()
+        step_id = f"t{secrets.token_hex(3)}"
+        yield {"tool_step": {"phase": "started", "id": step_id, "name": "draft_bot_team", "summary": name,
+                             "ok": None, "output": "", "at": now, "seconds": 0}}
+        result = await tool_registry.dispatch("draft_bot_team", {
+            "team_name": name, "description": "Researches and writes briefs.",
+            "team_instructions": "Cite every source.",
+            "bots": [{"name": "Iris", "role": "Leads the desk", "instructions": "Plan and review.", "lead": True, "color": "gold"},
+                     {"name": "Quill", "role": "Writes briefs", "instructions": "Plain sentences.", "color": "rose",
+                      "routines": [{"name": "Morning brief", "instructions": "Draft the morning brief.", "time": "07:30"}]},
+                     {"name": "Vera", "role": "Checks facts", "instructions": "Check each claim.", "color": "sage"}],
+            "rooms": [{"name": "Drafts", "purpose": "Where briefs are drafted", "responder": "lead"}],
+            "setup_notes": ["Add your research folder in Settings."]}, ctx, tool_registry.OPENAI)
+        yield {"tool_step": {"phase": "finished", "id": step_id, "name": "draft_bot_team", "summary": name,
+                             "ok": not str(result).startswith("Not"), "output": str(result), "at": now, "seconds": 0.1}}
+        yield await say(("I drafted it. " if str(result).startswith("Drafted") else "") + str(result).split(". ")[0] + ".\n")
     elif command == "fail":
         yield await say("Starting, then failing.\n")
         raise RuntimeError("scripted failure")

@@ -5,6 +5,7 @@ import { renderMessageBody } from './chatContent.js';
 import * as chatStream from './chatStream.js';
 import { agentAvatar as dotAvatar } from './agentAvatar.js';
 import { renderBotCreatedCard } from './botCreatedCard.js';
+import { renderBotTeamDraftCard } from './botTeamDraftCard.js';
 
 const STATUS = { queued: 'Queued', working: 'Working', needs_you: 'Needs you', done: 'Done', failed: 'Failed' };
 
@@ -17,6 +18,8 @@ export function agentAvatar(name, color, id, spec, size = 28) {
 export function renderAgentHandoff(message, sessionId) {
   // A bot made from this conversation (core/bot_maker_tools.py) shares the handoff rows' history and refresh.
   if (message.type === 'bot_created') return renderBotCreatedCard(message);
+  // A bot team drafted in this conversation (core/bot_team_maker.py, 2.3.1), installed from its card.
+  if (message.type === 'bot_team_draft') return renderBotTeamDraftCard(message);
   if (message.type !== 'handoff' && !message.agent_id) return null;
   const key = message.type === 'handoff' ? message.id : message.handoff_message_id;
   const card = el('div', { class: 'msg assistant agent-message', 'data-handoff-key': key || '',
@@ -70,7 +73,7 @@ export function watchAgentHandoffs(messages, getSessionId, onChange = () => {}) 
       if (disposed || id !== getSessionId() || !messages.isConnected) return;
       const saved = session.messages || [];
       for (const [index, message] of saved.entries()) {
-        const key = message.type === 'handoff' || message.type === 'bot_created' ? message.id : message.handoff_message_id;
+        const key = ['handoff', 'bot_created', 'bot_team_draft'].includes(message.type) ? message.id : message.handoff_message_id;
         if (!key) continue;
         const existing = [...messages.children].find(node => node.dataset.handoffKey === key);
         if (existing?.dataset.handoffSignature === JSON.stringify(message)) continue;
@@ -83,8 +86,8 @@ export function watchAgentHandoffs(messages, getSessionId, onChange = () => {}) 
         else {
           messages.querySelector('.agent-chat-empty')?.remove();
           // A bot card is saved before its turn's reply; once that reply is on screen, it goes above it.
-          const replied = message.type === 'bot_created' && saved.slice(index + 1).some(m => m.role === 'assistant' && !m.type);
-          const reply = replied ? [...messages.querySelectorAll(':scope > .msg.assistant:not(.agent-message):not(.bot-made-card)')].at(-1) : null;
+          const replied = ['bot_created', 'bot_team_draft'].includes(message.type) && saved.slice(index + 1).some(m => m.role === 'assistant' && !m.type);
+          const reply = replied ? [...messages.querySelectorAll(':scope > .msg.assistant:not(.agent-message):not(.bot-made-card):not(.bot-team-card)')].at(-1) : null;
           messages.insertBefore(node, messages.querySelector(':scope > .msg[aria-busy="true"]') || reply);
         }
         onChange();

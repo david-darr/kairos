@@ -578,7 +578,7 @@ def interrupt(owner: str, sid: str, turn_id: str) -> dict:
 # -- reading ---------------------------------------------------------------------
 
 _HIDDEN_KEYS = ("tool_rounds", "sent", "image_attachment_ids")
-_TYPED_ROWS = ("handoff", "fd_card", "bot_created")
+_TYPED_ROWS = ("handoff", "fd_card", "bot_created", "bot_team_draft")
 
 
 def _with_media_fields(items: list) -> list:

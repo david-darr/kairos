@@ -966,6 +966,29 @@
 .bot-made-card[data-state="removed"] { opacity: .7; }
 .bot-made-card[data-state="removed"] .bot-made-face { filter: grayscale(1); }
 
+/* A bot team drafted in the conversation (static/js/botTeamDraftCard.js, 2.3.1). Shares .bot-made-label/-detail/-actions. */
+.bot-team-card { border: 1px solid var(--hairline); border-radius: var(--radius); padding: 14px; display: grid; gap: 12px;
+  max-width: 560px; background: var(--surface-2); }
+.bot-team-head { display: grid; gap: 2px; min-width: 0; }
+.bot-team-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.bot-team-desc { color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.bot-team-bots { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.bot-team-bot { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.bot-team-face { flex: none; display: grid; place-items: center; }
+.bot-team-bot-text { display: grid; gap: 1px; min-width: 0; font-size: 13px; }
+.bot-team-bot-text strong { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.bot-team-lead { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px;
+  border: 1px solid var(--hairline); border-radius: 999px; color: var(--text-dim); }
+.bot-team-role { color: var(--text); overflow-wrap: anywhere; }
+.bot-team-meta { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+.bot-team-rooms { display: flex; flex-wrap: wrap; gap: 6px; }
+.bot-team-room { font-size: 12px; padding: 2px 8px; border: 1px solid var(--hairline); border-radius: 999px; color: var(--text-dim); }
+.bot-team-safety { margin: 0; color: var(--text-dim); font-size: 12px; }
+.bot-team-notes { display: grid; gap: 4px; font-size: 12.5px; }
+.bot-team-notes ul, .bot-team-warnings { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.bot-team-warnings { color: var(--text-dim); font-size: 12px; }
+.bot-team-card[data-state="removed"], .bot-team-card[data-state="replaced"], .bot-team-card[data-state="expired"] { opacity: .7; }
+
 /* -- usage ring under the prompt (chat workspace unit U1, 2026-12-03; static/js/chatUsageRing.js) --------------------
    The two-ring model meter (outer weekly, inner 5-hour, as Home's Model usage card) and its popover. The prompt bar is
    untouched: the button sits in the foot line under the prompt, or in the phone header. */

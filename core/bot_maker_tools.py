@@ -46,7 +46,9 @@ from services.bot_routines import MAX_ROUTINES_PER_BOT
 
 logger = logging.getLogger(__name__)
 
-NAMES = frozenset({"create_bot", "update_bot"})
+# draft_bot_team (core/bot_team_maker.py, 2.3.1) drafts a whole team under the same guard; it makes nothing until the
+# person presses Install on its card.
+NAMES = frozenset({"create_bot", "update_bot", "draft_bot_team"})
 CAP_PER_HOUR = 5
 LOG_KEEP = 200
 # Chris's list item 11 (2026-12-02): the routine engine's own limit, capped by what one-step creation
@@ -79,7 +81,7 @@ def guard(name: str, ctx) -> Optional[str]:
     """Run by core/tool_registry.call before the approval gate. None when the call may go on."""
     if name not in NAMES:
         return None
-    verb = "made" if name == "create_bot" else "changed"
+    verb = {"create_bot": "made", "draft_bot_team": "drafted"}.get(name, "changed")
     if ctx.turn_taint is not None and ctx.turn_taint.tainted:
         return (f"Not {verb}: this turn read outside content, so a bot is only {verb} when the person asks again "
                 "in a new message.")
@@ -113,10 +115,15 @@ def guard(name: str, ctx) -> Optional[str]:
     if name == "create_bot" and not asks_for_a_bot(latest_user_text(session)):
         return ("Not made: the person's latest message does not ask for a bot. Make one only when they ask for it "
                 "in their own words; if you suggested one, ask them to say so.")
+    if name == "draft_bot_team" and not (asks_for_a_bot(latest_user_text(session))
+                                         or TEAM_WORDS.search(latest_user_text(session))):
+        return ("Not drafted: the person's latest message does not ask for bots or a team. Draft one only when they "
+                "ask for it in their own words; if you suggested one, ask them to say so.")
     return None
 
 
 BOT_WORDS = re.compile(r"\b(bots?|agents?|assistants?|helpers?)\b", re.I)
+TEAM_WORDS = re.compile(r"\b(teams?|crew|squad)\b", re.I)
 
 
 def latest_user_text(session: dict) -> str:
@@ -182,9 +189,13 @@ def _settle(ident: str, drop: bool = False, **fields) -> None:
 
 
 def made_here(bot_id: str, session_id: str) -> bool:
+    """A bot this conversation made in the last day: with create_bot, or by installing a team it drafted (2.3.1)."""
     now = time.time()
-    return any(row.get("bot_id") == bot_id and row.get("session_id") == session_id
-               and now - float(row.get("at") or 0) < UPDATE_WINDOW for row in _log())
+    if any(row.get("bot_id") == bot_id and row.get("session_id") == session_id
+           and now - float(row.get("at") or 0) < UPDATE_WINDOW for row in _log()):
+        return True
+    from services import bot_team_drafts
+    return bot_team_drafts.installed_here(bot_id, session_id, UPDATE_WINDOW)
 
 
 # -- fields ---------------------------------------------------------------------------------
@@ -451,8 +462,14 @@ async def _update_bot(args, ctx):
         return f"Not changed: {', '.join(unknown)} cannot be changed here. The person changes that in the bot's settings."
     bot_id = args.pop("bot_id", None)
     agent = agent_service.get(bot_id) if isinstance(bot_id, str) else None
+    if agent is None and isinstance(bot_id, str):
+        # A team's bots are installed from the card, so the model knows them by name: match only bots made here.
+        named = [a for a in agent_service.list_agents()
+                 if a.get("name", "").casefold() == bot_id.strip().casefold() and made_here(a["id"], ctx.session_id)]
+        if len(named) == 1:
+            agent, bot_id = named[0], named[0]["id"]
     if not agent or not made_here(bot_id, ctx.session_id):
-        return "Not changed: update_bot only changes a bot this conversation made in the last day."
+        return "Not changed: update_bot only changes a bot this conversation made, or installed as part of a team, in the last day."
     from core.session_manager import session_manager
     if not asks_for_a_bot(latest_user_text(session_manager.get_session(ctx.session_id) or {}), agent["name"]):
         return (f"Not changed: the person's latest message does not ask to change {agent['name']}. Change it only "
@@ -525,7 +542,8 @@ CREATE_SCHEMA = _object({
 }, ("name", "role"))
 CREATE_SCHEMA["additionalProperties"] = False
 UPDATE_SCHEMA = _object({
-    "bot_id": _str("The id create_bot returned in this conversation."),
+    "bot_id": _str("The id create_bot returned in this conversation, or the exact name of a bot this conversation "
+                   "made or installed as part of a drafted team."),
     "name": {"type": "string", "maxLength": 100}, "role": {"type": "string", "maxLength": 200},
     "instructions": {"type": "string", "maxLength": 8000}, "intro": {"type": "string", "maxLength": 400}, **_LOOK_PROPS,
     **_MODEL_PROPS,
@@ -547,6 +565,12 @@ register(
 register(
     "update_bot",
     "Change the name, role, instructions, intro, look or model of a bot you made with create_bot in this "
-    "conversation, when the person asks for a change to it. Approval level, routines and access are changed by the "
+    "conversation, or of a bot in a team you drafted here that the person installed, when the person asks for a "
+    "change to it. Approval level, routines and access are changed by the "
     "person in the bot's settings.",
     UPDATE_SCHEMA, effect=WRITE)(_update_bot)
+
+
+# draft_bot_team (a whole team drafted from a chat, 2.3.1) reuses this module's checks, so it registers once this module
+# is whole: importing it from core/tool_registry.py would run it half-loaded when this module is imported first.
+from core import bot_team_maker  # noqa: E402,F401

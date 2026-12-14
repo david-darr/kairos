@@ -235,3 +235,40 @@ async def report_folder(user: str = Depends(require_user)):
 async def report_get(ident: str, user: str = Depends(require_user)):
     from services import bot_report
     return await asyncio.to_thread(bot_report.get, user, ident)
+
+
+# -- a bot team drafted in a chat (core/bot_team_maker.py, 2.3.1): the person installs or removes it ---------------
+@contextmanager
+def draft_guard():
+    from services.bot_team_drafts import DraftError
+    try:
+        yield
+    except DraftError as exc:   # before guard's ValueError: a draft that cannot be installed is a conflict
+        raise HTTPException(409, str(exc)) from exc
+    except ImportFailure as exc:
+        raise HTTPException(409, {"message": str(exc), "cleanup_errors": exc.cleanup_errors}) from exc
+    except KeyError:
+        raise HTTPException(404, "Not found") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/team-drafts/{draft_id}")
+async def team_draft(draft_id: str, user: str = Depends(require_user)):
+    from services import bot_team_drafts
+    with draft_guard():
+        return bot_team_drafts.public(await asyncio.to_thread(bot_team_drafts.get, draft_id, user))
+
+
+@router.post("/team-drafts/{draft_id}/install")
+async def team_draft_install(draft_id: str, user: str = Depends(require_user)):
+    from services import bot_team_drafts
+    with draft_guard():
+        return await asyncio.to_thread(bot_team_drafts.install, draft_id, user)
+
+
+@router.post("/team-drafts/{draft_id}/undo")
+async def team_draft_undo(draft_id: str, user: str = Depends(require_user)):
+    from services import bot_team_drafts
+    with draft_guard():
+        return await bot_team_drafts.undo(draft_id, user)
