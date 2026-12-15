@@ -6,7 +6,11 @@ page. It is saved under DATA_DIR/bin, never the install folder. Each Kairos rele
 
 The check is repeated every time the program is started, so a file changed on disk after the download is refused
 rather than run. On macOS the release is a .tgz: the checked archive is kept and the program is unpacked from it
-again on each start, so what runs always comes from checked bytes.
+again on each start, so what runs always comes from checked bytes. Two pins guard that path: the SHA-256 of the
+.tgz as GitHub serves it, checked on download and before each start, and the SHA-256 Cloudflare publishes in the
+release notes, which for the Mac files is the hash of the cloudflared program inside the .tgz (not of the .tgz),
+checked on the unpacked bytes before they are written. Kairos 2.3.1 compared the .tgz with the program's hash, so
+the Mac download never matched.
 
 `cloudflared` is Apache-2.0 (THIRD_PARTY_NOTICES.md). Kairos runs it with --no-autoupdate, so the checked file is
 the one that runs.
@@ -32,14 +36,24 @@ logger = logging.getLogger(__name__)
 PINNED_VERSION = "2026.12.0"
 RELEASE_BASE = f"https://github.com/cloudflare/cloudflared/releases/download/{PINNED_VERSION}/"
 
-# (os, cpu) -> (release file, its SHA-256 from the release notes of 2026.12.0, published 2026-12-03)
+# (os, cpu) -> (release file, the SHA-256 of that file as downloaded). Release 2026.12.0, published 2026-12-03.
+# Windows and Linux: the values in the release notes' "SHA256 Checksums" list, which are the file's own hash.
+# Mac .tgz: the hash of the archive as GitHub serves it (GitHub's asset digest for the file, checked against a
+# download on 2026-12-15); the release notes' value for these is the program inside, pinned in ARCHIVE_PROGRAMS.
 ASSETS: dict[tuple[str, str], tuple[str, str]] = {
     ("windows", "amd64"): ("cloudflared-windows-amd64.exe", "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba"),
     ("windows", "386"): ("cloudflared-windows-386.exe", "77b5d4ca359c6672b8a4904777cdb073f868cad23c52d5bedf7d245ed545e7c4"),
-    ("darwin", "arm64"): ("cloudflared-darwin-arm64.tgz", "95b34a85e06aa1d11e3b62fc305fa41078f33db0774f9c6ef5a298f52b1ba9dc"),
-    ("darwin", "amd64"): ("cloudflared-darwin-amd64.tgz", "0a36e20797f48bf8db09baa95a99a5f1293ebdc027b46ad9bc82b3166e0d791b"),
+    ("darwin", "arm64"): ("cloudflared-darwin-arm64.tgz", "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60"),
+    ("darwin", "amd64"): ("cloudflared-darwin-amd64.tgz", "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7"),
     ("linux", "amd64"): ("cloudflared-linux-amd64", "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef"),
     ("linux", "arm64"): ("cloudflared-linux-arm64", "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373"),
+}
+
+# release archive -> the SHA-256 of the one cloudflared program inside it, as the 2026.12.0 release notes list it
+# under the archive's name. An archive without an entry here is never unpacked.
+ARCHIVE_PROGRAMS: dict[str, str] = {
+    "cloudflared-darwin-arm64.tgz": "95b34a85e06aa1d11e3b62fc305fa41078f33db0774f9c6ef5a298f52b1ba9dc",
+    "cloudflared-darwin-amd64.tgz": "0a36e20797f48bf8db09baa95a99a5f1293ebdc027b46ad9bc82b3166e0d791b",
 }
 
 BIN_DIR = os.path.join(DATA_DIR, "bin")
@@ -101,14 +115,16 @@ def status() -> dict:
     return {"supported": True, "installed": _status_cache["ok"], "version": PINNED_VERSION}
 
 
-def _unpack(archive_bytes: bytes, dest: str) -> None:
-    """The one regular file named cloudflared from the release archive, written to dest. Nothing else is
-    extracted, so names like ../x or links in the archive go nowhere."""
+def _unpack(archive_bytes: bytes, dest: str, program_digest: str) -> None:
+    """The one regular file named cloudflared from the release archive, written to dest only if its SHA-256 is
+    program_digest. Nothing else is extracted, so names like ../x or links in the archive go nowhere."""
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
         members = [m for m in tar.getmembers() if m.isreg() and os.path.basename(m.name) == "cloudflared"]
         if len(members) != 1 or members[0].size > MAX_BYTES:
             raise ValueError("The cloudflared archive is not the expected shape.")
         data = tar.extractfile(members[0]).read()
+    if hashlib.sha256(data).hexdigest() != program_digest:
+        raise ValueError("The cloudflared program in the archive does not match the pinned SHA-256.")
     tmp = dest + ".part"
     with open(tmp, "wb") as f:
         f.write(data)
@@ -133,8 +149,12 @@ def checked_program() -> Optional[str]:
         return None
     if not name.endswith(".tgz"):
         return downloaded
+    program_digest = ARCHIVE_PROGRAMS.get(name)
+    if not program_digest:
+        logger.warning("tunnel_binary: no pinned SHA-256 for the program inside %s; not running it", name)
+        return None
     try:
-        _unpack(data, program_path())
+        _unpack(data, program_path(), program_digest)
     except (OSError, ValueError, tarfile.TarError):
         logger.exception("tunnel_binary: could not unpack cloudflared")
         return None

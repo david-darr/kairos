@@ -53,6 +53,24 @@ STAND_IN = [sys.executable, str(ROOT / "scripts" / "cloudflared_stand_in.py")]
 FAKE_TOKEN = base64.b64encode(json.dumps({"a": "acct-for-tests", "t": "tunnel-for-tests", "s": "c2VjcmV0LWZvci10ZXN0cw=="}).encode()).decode()
 
 
+# The pinned cloudflared release, recorded by hand from the release and a download (see BinaryTests).
+PINNED_RELEASE = {
+    "version": "2026.12.0",
+    "files": {
+        ("windows", "amd64"): ("cloudflared-windows-amd64.exe", "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba", "notes, github, download"),
+        ("windows", "386"): ("cloudflared-windows-386.exe", "77b5d4ca359c6672b8a4904777cdb073f868cad23c52d5bedf7d245ed545e7c4", "notes, github, download"),
+        ("darwin", "arm64"): ("cloudflared-darwin-arm64.tgz", "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60", "github, download (19,979,778 bytes)"),
+        ("darwin", "amd64"): ("cloudflared-darwin-amd64.tgz", "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7", "github, download (21,901,409 bytes)"),
+        ("linux", "amd64"): ("cloudflared-linux-amd64", "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef", "notes, github, download"),
+        ("linux", "arm64"): ("cloudflared-linux-arm64", "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373", "notes, github, download"),
+    },
+    "programs": {
+        "cloudflared-darwin-arm64.tgz": ("95b34a85e06aa1d11e3b62fc305fa41078f33db0774f9c6ef5a298f52b1ba9dc", "notes, inner (Mach-O arm64)"),
+        "cloudflared-darwin-amd64.tgz": ("0a36e20797f48bf8db09baa95a99a5f1293ebdc027b46ad9bc82b3166e0d791b", "notes, inner (Mach-O x86-64)"),
+    },
+}
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -163,13 +181,83 @@ class BinaryTests(unittest.TestCase):
         archive = buf.getvalue()
         served = Served({"cloudflared-test.tgz": archive})
         try:
-            with self.pin("cloudflared-test.tgz", archive):
+            with self.pin("cloudflared-test.tgz", archive), self.program_pin("cloudflared-test.tgz", b"the program"):
                 self.assertTrue(tunnel_binary.install(base_url=served.base)["ok"])
                 path = tunnel_binary.checked_program()
                 self.assertEqual(Path(path).read_bytes(), b"the program")
                 self.assertFalse(os.path.exists(os.path.join(os.path.dirname(tunnel_binary.BIN_DIR), "escape")))
         finally:
             served.close()
+
+    @staticmethod
+    def program_pin(name, program):
+        return patch.dict(tunnel_binary.ARCHIVE_PROGRAMS, {name: hashlib.sha256(program).hexdigest()})
+
+    @staticmethod
+    def mac_archive(program):
+        """The layout of Cloudflare's Mac release: one regular file named cloudflared at the top, mode 755."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("cloudflared"); info.size = len(program); info.mode = 0o755
+            tar.addfile(info, io.BytesIO(program))
+        return buf.getvalue()
+
+    def test_a_mac_archive_pinned_by_its_programs_hash_is_deleted(self):
+        # Kairos 2.3.1: the .tgz was compared with the release notes' value, the hash of the program inside it.
+        program = b"\xcf\xfa\xed\xfe pretend Mach-O"
+        archive = self.mac_archive(program)
+        served = Served({"cloudflared-test.tgz": archive})
+        try:
+            with self.pin("cloudflared-test.tgz", program):
+                result = tunnel_binary.install(base_url=served.base)
+                self.assertFalse(result["ok"])
+                self.assertIn("did not match", result["error"])
+                self.assertEqual([n for n in os.listdir(tunnel_binary.BIN_DIR) if n.startswith("cloudflared-test")], [])
+                self.assertIsNone(tunnel_binary.checked_program())
+        finally:
+            served.close()
+
+    def test_a_mac_archive_whose_program_does_not_match_is_not_unpacked(self):
+        archive = self.mac_archive(b"some other program")
+        served = Served({"cloudflared-test.tgz": archive})
+        try:
+            with self.pin("cloudflared-test.tgz", archive), self.program_pin("cloudflared-test.tgz", b"the program"):
+                self.assertTrue(tunnel_binary.install(base_url=served.base)["ok"])
+                self.assertIsNone(tunnel_binary.checked_program())
+                self.assertFalse(os.path.exists(tunnel_binary.program_path()))
+        finally:
+            served.close()
+
+    def test_a_mac_archive_without_a_program_pin_is_not_unpacked(self):
+        archive = self.mac_archive(b"the program")
+        served = Served({"cloudflared-test.tgz": archive})
+        try:
+            with self.pin("cloudflared-test.tgz", archive), patch.dict(tunnel_binary.ARCHIVE_PROGRAMS, {}, clear=True):
+                self.assertTrue(tunnel_binary.install(base_url=served.base)["ok"])
+                self.assertIsNone(tunnel_binary.checked_program())
+                self.assertFalse(os.path.exists(tunnel_binary.program_path()))
+        finally:
+            served.close()
+
+    def test_the_pins_are_the_recorded_values(self):
+        """Each value below was checked on 2026-12-15 against a download of the file from
+        github.com/cloudflare/cloudflared/releases/tag/2026.12.0. "notes" is the release notes' SHA256 list,
+        "github" is GitHub's asset digest for the file, "inner" is the program inside the Mac .tgz. Changing a pin
+        means checking the new value the same way and changing this table with it."""
+        self.assertEqual(tunnel_binary.PINNED_VERSION, PINNED_RELEASE["version"])
+        files = {key: (name, digest) for key, (name, digest, _src) in PINNED_RELEASE["files"].items()}
+        self.assertEqual(tunnel_binary.ASSETS, files)
+        programs = {name: digest for name, (digest, _src) in PINNED_RELEASE["programs"].items()}
+        self.assertEqual(tunnel_binary.ARCHIVE_PROGRAMS, programs)
+
+    def test_every_mac_archive_has_its_own_pin_and_a_program_pin(self):
+        archives = [name for name, _ in tunnel_binary.ASSETS.values() if name.endswith(".tgz")]
+        self.assertEqual(sorted(archives), sorted(tunnel_binary.ARCHIVE_PROGRAMS))
+        for (system, _cpu), (name, digest) in tunnel_binary.ASSETS.items():
+            self.assertEqual(name.endswith(".tgz"), system == "darwin", name)
+            if name.endswith(".tgz"):
+                self.assertRegex(tunnel_binary.ARCHIVE_PROGRAMS[name], r"^[0-9a-f]{64}$")
+                self.assertNotEqual(digest, tunnel_binary.ARCHIVE_PROGRAMS[name], f"{name}: the archive and the program are different bytes")
 
     def test_the_real_address_is_only_cloudflares(self):
         with patch.object(tunnel_binary, "RELEASE_BASE", "https://example.com/"):
