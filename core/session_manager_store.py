@@ -1210,6 +1210,27 @@ def run_of_trashed_chat(run_id: str) -> bool:
             (run_id,)).fetchone() is not None
 
 
+def first_user_messages(session_ids) -> dict:
+    """{session id: its first user message's text} for these chats, in one read (Kip's chat search, 2.3.2). Text
+    only: a message whose content is not a string (attachment blocks) gives ''. Never filters by owner: the caller
+    has already chosen ids the person owns."""
+    ids = [str(i) for i in session_ids or [] if i]
+    if not ids:
+        return {}
+    found = {}
+    with _LOCK:
+        conn = _connect()
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            rows = conn.execute(
+                f"""SELECT m.session_id AS id, m.content AS first FROM messages AS m
+                     WHERE m.session_id IN ({",".join("?" * len(chunk))}) AND m.role = 'user'
+                       AND m.idx = (SELECT MIN(f.idx) FROM messages AS f
+                                     WHERE f.session_id = m.session_id AND f.role = 'user')""", chunk).fetchall()
+            found.update({r["id"]: r["first"] if isinstance(r["first"], str) else "" for r in rows})
+    return found
+
+
 def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
                   owner_user: Optional[str] = None) -> list[dict]:
     """Sidebar metadata only — never message bodies. Field set matches what

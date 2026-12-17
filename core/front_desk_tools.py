@@ -196,7 +196,7 @@ TOOLS = [
     _definition("fd_list_bots", "Read the visible bot roster.", _schema({}), "read"),
     _definition("fd_route", "Pass typed work to an exact bot name.", _schema({"bot": _text(80), "task": _text(4000),
         "constraints": _text(2000), "good_answer": _text(2000)}, ("bot", "task")), "execute"),
-    _definition("fd_find_chat", "Find up to five of this person's conversations by title.",
+    _definition("fd_find_chat", "Find up to ten of this person's conversations: every word you give must be in the title or the first message.",
         _schema({"query": _text(200)}, ("query",)), "read"),
     _definition("fd_forge_projects", "Read available Forge project names.", _schema({}), "read"),
     _definition("fd_forge_propose", "Show a Forge proposal for the person to start.",

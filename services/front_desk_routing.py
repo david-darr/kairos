@@ -1,5 +1,6 @@
 """Read adapters and typed routing over Kairos's existing handoff runtime."""
 import json
+import re
 
 from core.untrusted import wrap_untrusted
 
@@ -57,26 +58,49 @@ def owner(ctx):
     return result
 
 
+FIND_CHAT_LIMIT = 10
+
+
+def _words(text) -> list:
+    """Lower-case words, so "budget review" finds "Review of the Q3 budget"."""
+    return [w for w in re.split(r"[^\w]+", str(text or "").casefold()) if w]
+
+
 def find_chat(query, ctx):
+    """This person's conversations whose title, or else whose first message, holds every word of the query; newest
+    first, at most FIND_CHAT_LIMIT. A chat that names no owner (made before accounts, or through a channel) counts as
+    the default account's (core/auth.owner_or_default), never anyone else's (2.3.2 field report)."""
+    from core import session_manager_store
+    from core.auth import owner_or_default
     from core.session_manager import session_manager
     from core.bot_message_tree import ancestry
     trusted_owner = owner(ctx)
-    query = query.strip()
+    words = _words(query)
     # None would mean all owners to list_sessions. Never pass it here.
-    headers = session_manager.list_sessions(include_agents=True, owner_user=trusted_owner)
+    headers = {h["id"]: h for h in session_manager.list_sessions(include_agents=True, owner_user=trusted_owner)}
+    if owner_or_default(None) == trusted_owner:
+        # Chats with no owner are the default account's: the full list, each checked against its own record below.
+        for header in session_manager.list_sessions(include_agents=True, owner_user=None):
+            headers.setdefault(header["id"], header)
+    ordered = sorted(headers.values(), key=lambda h: h.get("updated_at") or 0, reverse=True)
+    if not words:
+        return wrapped("conversation search", [], ctx)
+    by_title = [h for h in ordered if all(w in _words(h.get("title")) for w in words)]
+    titled = {h["id"] for h in by_title}
+    rest = [h for h in ordered if h["id"] not in titled]
+    firsts = session_manager_store.first_user_messages([h["id"] for h in rest])
+    by_first = [h for h in rest if all(w in _words(firsts.get(h["id"])) for w in words)]
     hits = []
-    for header in sorted(headers, key=lambda h: h.get("updated_at") or 0, reverse=True):
-        if query.casefold() not in (header.get("title") or "").casefold():
-            continue
+    for header in by_title + by_first:
         session = session_manager.get_session(header["id"])
-        if not session or session.get("owner_user") != trusted_owner:
+        if not session or owner_or_default(session.get("owner_user")) != trusted_owner:
             continue
         messages = ancestry(session) if session.get("agent_id") else session.get("messages", [])
         preview = next((" ".join(str(m.get("content") or "").split())[:120] for m in reversed(messages)
                         if m.get("role") in ("user", "assistant") and m.get("content")), "")
         hits.append({"id": header["id"], "title": header.get("title", ""),
                      "updated_at": header.get("updated_at"), "preview": preview})
-        if len(hits) == 5:
+        if len(hits) == FIND_CHAT_LIMIT:
             break
     return wrapped("conversation search", hits, ctx)
 

@@ -11,7 +11,7 @@ import test_bots_fdbot as lifecycle
 from core import front_desk_tools as tools, permissions, tool_registry as registry, task_scope
 from core.session_manager import session_manager
 from core.turn_taint import TurnTaint
-from services import front_desk, front_desk_cards as cards
+from services import front_desk, front_desk_cards as cards, front_desk_routing as routing
 from services.agent_service import agent_service
 from services.task_service import task_service
 
@@ -168,7 +168,7 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(create.called)
 
     async def test_find_chat_owner_caps_preview_and_taint(self):
-        for i in range(8):
+        for i in range(12):
             session = session_manager.create_session(f"Research {i}", owner_user="david")
             session_manager.append_message(session["id"], "assistant", "x" * 200)
         foreign = session_manager.create_session("Research private", owner_user="other")
@@ -176,10 +176,40 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("<<<UNTRUSTED-", output)
         self.assertTrue(self.ctx.turn_taint.tainted)
         payload = json.loads(output.splitlines()[2])
-        self.assertEqual(len(payload), 5)
+        self.assertEqual(len(payload), routing.FIND_CHAT_LIMIT)
+        self.assertEqual(routing.FIND_CHAT_LIMIT, 10)
         self.assertTrue(all(len(hit["preview"]) == 120 for hit in payload))
         self.assertNotIn(foreign["id"], output)
         self.assertNotIn("private", output)
+
+    async def find(self, query):
+        output = await self.call("fd_find_chat", {"query": query})
+        return [hit["title"] for hit in json.loads(output.splitlines()[2])]
+
+    async def test_find_chat_matches_every_word_in_any_order_then_the_first_message(self):
+        # 2.3.2 field report: the whole query had to be one piece of the title, so Kip could not find earlier chats.
+        session_manager.create_session("Review of the Q3 budget", owner_user="david")
+        session_manager.create_session("Budget", owner_user="david")
+        asked = session_manager.create_session("New chat", owner_user="david")
+        session_manager.append_message(asked["id"], "user", "Can you draft the budget review for Q3?")
+        session_manager.append_message(asked["id"], "assistant", "Here it is.")
+        answered = session_manager.create_session("Another chat", owner_user="david")
+        session_manager.append_message(answered["id"], "user", "Hello")
+        session_manager.append_message(answered["id"], "assistant", "The budget review is due Friday.")
+        self.assertEqual(await self.find("budget review"), ["Review of the Q3 budget", "New chat"],
+                         "title matches first, then a first message; never the assistant's words")
+        self.assertEqual(await self.find("Q3, Budget!"), ["Review of the Q3 budget", "New chat"])
+        self.assertEqual(await self.find("budget holiday"), [], "every word, not any")
+
+    async def test_find_chat_counts_a_chat_with_no_owner_as_the_default_accounts_only(self):
+        from core import auth
+        unowned = session_manager.create_session("Trip planning", owner_user=None)
+        session_manager.create_session("Trip planning (theirs)", owner_user="other")
+        with patch.object(auth, "owner_or_default", lambda o: o or "david"):
+            self.assertEqual(await self.find("trip planning"), ["Trip planning"])
+        with patch.object(auth, "owner_or_default", lambda o: o or "someone else"):
+            self.assertEqual(await self.find("trip planning"), [], "not the default account: not theirs")
+        self.assertIsNone(session_manager.get_session(unowned["id"]).get("owner_user"), "searching changes nothing")
 
     async def test_roster_read_does_not_block_person_requested_routing(self):
         await self.call("fd_list_bots")
