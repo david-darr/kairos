@@ -22,7 +22,8 @@ Work - Phase 4 (Build Spec)"):
 import asyncio
 import logging
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Optional
 
 from core import events, file_checkpoints, helpers, logs as log_files, outbox, runs, system_prompt, token_usage, task_scope
@@ -524,7 +525,7 @@ async def _run_task_tagged(task: dict, source: str) -> None:
         if task.get("taint") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = task["taint"]
         async with file_checkpoints.around_turn(f"task:{task['id']}"):
-            output = await complete(brain, task["prompt"], task, "task")
+            output = await complete(brain, dated_prompt(task, task["prompt"]), task, "task")
         delivery_id = _deliver(task, output)
         task_service.record_run(task["id"], output=output, delivery_id=delivery_id)
         events.emit("task.run", f"{task['name']} ran successfully", task_id=task["id"])
@@ -536,6 +537,24 @@ async def _run_task_tagged(task: dict, source: str) -> None:
     finally:
         if brain is not None:
             await brain.disconnect()
+
+
+def dated_prompt(task: dict, prompt: str, now: Optional[datetime] = None) -> str:
+    """A scheduled run's prompt with the local date, time and time zone in front (2.3.2 field report: a run sent the
+    prompt as written did not know what day it was). The zone is the task's own time_zone, else this computer's, as
+    the built-in tasks already do (core/builtin_tasks.py)."""
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    zone_name = task.get("time_zone")
+    try:
+        local = moment.astimezone(ZoneInfo(zone_name)) if zone_name else moment.astimezone()
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        zone_name, local = None, moment.astimezone()
+    offset = local.strftime("%z")
+    offset = f"UTC{offset[:3]}:{offset[3:]}" if offset else "UTC"
+    label = f"{zone_name}, {offset}" if zone_name else f"{local.tzname() or 'local time'}, {offset}"
+    hour = local.strftime("%I").lstrip("0") or "12"
+    stamp = f"{local:%A, %B} {local.day}, {local.year}, {hour}:{local:%M %p} ({label})"
+    return f"[Scheduled run. It is now {stamp}.]\n\n{prompt}"
 
 
 async def _run_builtin_task(task: dict, builtin_id: str) -> None:

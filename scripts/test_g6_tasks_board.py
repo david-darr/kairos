@@ -234,6 +234,37 @@ class RunNowAtOnce(Routes):
         self.assertEqual((plain.status_code, plain.json()["outcome"]), (200, "succeeded"), "without the header: as before")
 
 
+class ScheduledRunsKnowTheTime(Routes):
+    """2.3.2 field report: a scheduled run got its prompt as written and did not know the day, time or zone."""
+
+    def test_a_run_gets_the_local_date_time_and_zone_before_its_prompt(self):
+        tid = self.make(name="Morning check")["id"]
+        sent = []
+
+        async def complete(brain, prompt, task, surface, used=None):
+            sent.append(prompt)
+            return "ok"
+        with patch.object(task_scheduler, "complete", complete):
+            ran = self.web.post(f"/api/tasks/{tid}/run")
+        self.assertEqual(ran.status_code, 200)
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("[Scheduled run. It is now "), sent[0])
+        self.assertTrue(sent[0].endswith(task_service.get_task(tid)["prompt"]), "the prompt itself is unchanged")
+
+    def test_the_tasks_own_zone_wins_and_a_bad_one_falls_back_to_this_computers(self):
+        moment = datetime(2026, 12, 17, 14, 5, tzinfo=timezone.utc)
+        line = task_scheduler.dated_prompt({"time_zone": "America/New_York"}, "Check mail", moment)
+        self.assertEqual(line, "[Scheduled run. It is now Thursday, December 17, 2026, 9:05 AM "
+                               "(America/New_York, UTC-05:00).]\n\nCheck mail")
+        tokyo = task_scheduler.dated_prompt({"time_zone": "Asia/Tokyo"}, "x", moment)
+        self.assertIn("Thursday, December 17, 2026, 11:05 PM (Asia/Tokyo, UTC+09:00)", tokyo)
+        auckland = task_scheduler.dated_prompt({"time_zone": "Pacific/Auckland"}, "x", moment)
+        self.assertIn("Friday, December 18, 2026, 3:05 AM (Pacific/Auckland, UTC+13:00)", auckland, "the next day there")
+        local = task_scheduler.dated_prompt({"time_zone": "Not/AZone"}, "x", moment)
+        self.assertIn(moment.astimezone().strftime("%z")[:3], local, "this computer's offset")
+        self.assertIn("2026", task_scheduler.dated_prompt({}, "x", moment))
+
+
 class Ownership(Routes):
     """A12 'preserve owner' + the multi-account rules: a task made by one
     person is not another person's to read, change, run or stop."""
