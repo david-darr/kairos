@@ -154,6 +154,10 @@ class AuditTests(unittest.TestCase):
         for spec in writers:
             outcomes = iter(["done", "Not run: no", "boom"])
             ctx = tool_registry.ToolContext(session_id="chat-7", is_admin=True, agent_id=bot["id"])
+            who = "chat:chat-7"
+            if spec.name in tool_registry.TASK_ONLY_TOOLS:
+                # A plain scheduled task's own tool (task_message_me) runs only in a task's run: audited there.
+                ctx, who = tool_registry.ToolContext(is_admin=True, task_id="task-7"), "task:task-7"
             surface = next(iter(spec.surfaces))
             record = agent_service.get(bot["id"])
             if spec.name in bot_tool_catalog.OPT_IN:
@@ -173,7 +177,7 @@ class AuditTests(unittest.TestCase):
             self.assertEqual([e["decision"] for e in entries], ["tool used", "tool refused", "tool failed"], spec.name)
             for entry in entries:
                 self.assertEqual((entry["tool"], entry["effect"]), (spec.name, spec.effect))
-                self.assertIn("chat:chat-7", entry["by"], "who")
+                self.assertIn(who, entry["by"], "who")
                 self.assertIn("content", entry, "what it touched")
 
     def test_unavailable_addon_never_calls_handler_or_records_execution(self):

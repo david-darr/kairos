@@ -215,7 +215,8 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(result.stdout), {'questions': QUESTIONS})
         with patch.dict(os.environ, {'JARVIS_API_BASE': 'http://test/api', 'JARVIS_TOOL_TOKEN': 'token'}), patch.object(cli.httpx, 'post') as post:
             post.return_value.json.return_value = {'result': 'ok'}
-            for name, timeout in (('ask_user', 180.0), ('list_notes', 180.0)):
+            # Longer than a live approval card waits (15 minutes since 2.3.2; test_permissions keeps the order).
+            for name, timeout in (('ask_user', 17 * 60.0), ('list_notes', 17 * 60.0)):
                 self.assertEqual(cli.call(name, {}), 'ok')
                 self.assertEqual(post.call_args.kwargs['timeout'], timeout)
 
