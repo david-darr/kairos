@@ -42,6 +42,7 @@ A1, A2 = "acct1", "acct2"
 BOT = {"id": "bot-kip", "name": "Kip", "voice_id": None}
 ME_TG, ME_WA, ME_SMS, ME_SIG = "4242", "15557770001", "+15557770001", "+15557770009"
 BASE = "https://kairos.example.net"
+REAL_BOT = reach._bot   # the setUp stands a fake bot in; the task tests need the real sender lookup
 
 
 class FakeAPIs:
@@ -89,7 +90,7 @@ class ReachCase(unittest.IsolatedAsyncioTestCase):
             patch.object(reach, "_bot", lambda account, bot_id, strict=True: dict(BOT, id=bot_id)),
             patch.object(connection, "accounts_to_scan", lambda: [A1, A2]),
             patch("core.bot_attention_store.publish", lambda owner, source, row: self.feed.append((owner, row)) or row),
-            patch("core.mobile_activity.enqueue_bot", lambda kind, agent, allowed: self.pushed.append((kind, agent))),
+            patch("core.mobile_activity.enqueue_bot", lambda kind, agent, allowed, **k: self.pushed.append((kind, agent))),
             patch("services.bot_attention.target_for", lambda *a, **k: None),
             patch.object(reach, "_app_reachable", lambda account: (self.app_ready, "test")),
         ]
@@ -558,6 +559,103 @@ class CapsAndPolicy(ReachCase):
         self.assertEqual(len([r for r in self.api.to("sendMessage") if b"From the tool." in r["body"]]), 1,
                          "a retried call with the same invocation is the same queued message")
         self.assertTrue(again.startswith("Already sent"), again)
+
+
+class TaskAlerts(ReachCase):
+    """A plain scheduled task alerts its own owner (2.3.2 field report: message_me was a bot's tool only)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from services.task_service import task_service
+        with accounts.as_account(A1):
+            self.task = task_service.create_task("Watch the build", "tell me if it breaks", "interval", interval_seconds=3600,
+                                                 owner_user="ana")
+        self.more = [patch.object(reach, "_bot", REAL_BOT),
+                     patch.object(accounts, "account_for_owner", lambda owner: {"ana": A1, "ben": A2}.get(owner))]
+        for item in self.more:
+            item.start()
+
+    async def asyncTearDown(self):
+        for item in reversed(self.more):
+            item.stop()
+        await super().asyncTearDown()
+
+    def ctx(self, **fields):
+        from core import tool_registry
+        base = {"task_id": self.task["id"], "owner_user": "ana", "invocation_id": self.inv()}
+        return tool_registry.ToolContext(**{**base, **fields})
+
+    async def test_a_task_messages_its_owner_signed_with_its_name(self):
+        self.order(message=["telegram"])
+        result = await phone_tools.tool_task_message({"message": "The build broke."}, self.ctx())
+        self.assertTrue(result.startswith("Sent to the person: Telegram"), result)
+        sent = [r for r in self.api.to("sendMessage") if b"The build broke." in r["body"]]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Watch the build", sent[0]["body"].decode("utf-8"), "signed with the task's name")
+
+    async def test_the_app_way_leaves_it_in_the_feed_with_no_bot_to_open(self):
+        self.order(message=["app"])
+        self.app_ready = True
+        result = await phone_tools.tool_task_message({"message": "Done for today."}, self.ctx())
+        self.assertTrue(result.startswith("Sent to the person"), result)
+        row = self.feed[-1][1]
+        self.assertIsNone(row["agent_id"])
+        self.assertIn("Watch the build", row["title"])
+        self.assertEqual(self.pushed[-1], ("bot_results", ""))
+
+    async def test_only_a_plain_task_run_with_an_owner_can_use_it(self):
+        self.order(message=["telegram"])
+        for fields in ({"task_id": None}, {"agent_id": "bot-kip"}, {"session_id": "s1"}):
+            result = await phone_tools.tool_task_message({"message": "x"}, self.ctx(**fields))
+            self.assertEqual(result, "Not sent: only a scheduled task can use task_message_me.", fields)
+        self.assertEqual(await phone_tools.tool_task_message({"message": "x"}, self.ctx(owner_user=None)),
+                         "Not sent: this scheduled task has no owner to message.")
+        other = await phone_tools.tool_task_message({"message": "x"}, self.ctx(owner_user="ben"))
+        self.assertEqual(other, "Not sent: That scheduled task is not one of yours.",
+                         "another account's owner cannot borrow this task to reach anyone")
+        self.assertFalse(self.api.to("sendMessage"))
+
+    async def test_a_turn_that_read_outside_content_asks_the_owner_and_a_no_sends_nothing(self):
+        from core import permissions
+        from core.turn_taint import TurnTaint
+        self.order(message=["telegram"])
+        taint = TurnTaint()
+        taint.mark("a web page")
+        with patch.object(permissions, "background_owner", lambda surface: ("ana", "task")), \
+                patch.object(permissions, "_background_waiting", lambda *a, **k: None), \
+                patch.object(permissions, "_record_background", lambda *a, **k: None):
+            asking = asyncio.create_task(phone_tools.tool_task_message({"message": "Click this."}, self.ctx(turn_taint=taint)))
+            for _ in range(100):
+                waiting = [r for r in permissions._pending.values() if r.tool == "task_message_me"]
+                if waiting:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertTrue(waiting, "it waits for the owner instead of sending")
+            self.assertEqual(waiting[0].surface, f"task:{self.task['id']}")
+            permissions.answer(waiting[0].id, "reject", "ana")
+            result = await asyncio.wait_for(asking, 5)
+        self.assertTrue(result.startswith("Not sent"), result)
+        self.assertFalse(self.api.to("sendMessage"))
+
+    async def test_limits_quiet_hours_and_stop_hold_as_for_a_bot(self):
+        self.order(message=["telegram"])
+        reach_me.pause("telegram", "test", A1)
+        result = await phone_tools.tool_task_message({"message": "x"}, self.ctx())
+        self.assertTrue(result.startswith("Not sent"), result)
+        self.assertFalse(self.api.to("sendMessage"))
+
+    def test_it_is_listed_and_run_only_in_a_plain_tasks_run(self):
+        from core import task_scope, tool_registry
+        names = lambda **k: {s.name for s in tool_registry.specs(tool_registry.CLAUDE, True, **k)}
+        self.assertNotIn("task_message_me", names(), "not in a chat")
+        with task_scope.bind(self.task):
+            self.assertIn("task_message_me", names())
+            self.assertNotIn("task_message_me", names(agent=True), "not for a bot, which has message_me")
+        self.assertTrue(tool_registry.task_only_refused("task_message_me", tool_registry.ToolContext(session_id="s")))
+        self.assertFalse(tool_registry.task_only_refused("task_message_me", self.ctx()))
+        self.assertNotIn("message", json.dumps(tool_registry._REGISTRY["task_message_me"].schema.get("properties", {})
+                                                .get("to", {})), "no recipient argument")
+        self.assertEqual(set(tool_registry._REGISTRY["task_message_me"].schema["properties"]), {"message", "via"})
 
 
 class QuietHours(ReachCase):

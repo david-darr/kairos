@@ -75,6 +75,57 @@ async def tool_message(args, ctx):
     return await _run(args, ctx, _via(reach_me.message_me, args))
 
 
+async def tool_task_message(args, ctx):
+    """task_message_me: a plain scheduled task messages its own owner, through the same Reach me order, limits, quiet
+    hours and STOP as a bot's message_me (2.3.2). The owner and the task come from the run's trusted scope
+    (core/task_scope.py, carried on the tool context), never from arguments; the call goes through the one gate."""
+    from core import accounts, permissions
+    if not ctx.task_id or ctx.agent_id or ctx.session_id:
+        return "Not sent: only a scheduled task can use task_message_me."
+    owner = ctx.owner_user
+    account = accounts.account_for_owner(owner) if owner else None
+    if not account:
+        return "Not sent: this scheduled task has no owner to message."
+    text = args.get("message")
+    sender = reach_me.task_sender(ctx.task_id)
+    try:
+        signed = reach_me._bot(account, sender)["name"]
+    except reach_me.ReachRefused as error:
+        return f"Not sent: {error}"
+    from services.task_service import task_service
+    with accounts.as_account(account):
+        task = task_service.get_task(ctx.task_id) or {}
+    recorded = {task[k] for k in ("owner_user", "owner", "user_id", "created_by") if isinstance(task.get(k), str)}
+    if recorded and owner not in recorded:
+        return "Not sent: That scheduled task is not one of yours."
+    tainted = bool(getattr(getattr(ctx, "turn_taint", None), "tainted", False))
+    decision = await permissions.decide(
+        surface=ctx.permission_surface, tool="task_message_me", arguments=args if isinstance(args, dict) else {},
+        title=f"{signed} wants to message you", description=str(text or "")[:1500],
+        is_admin=ctx.is_admin, force_prompt=tainted)
+    if decision.behavior != "allow":
+        return f"Not sent: {decision.reason or 'not approved'}"
+    ident = ctx.invocation_id or f"task-{ctx.task_id}-{abs(hash(str(text)))}"
+    try:
+        return await _via(reach_me.message_me, args)(account, sender, text, ident)
+    except (phone_calls.PhoneRefused, reach_me.ReachRefused) as error:
+        return f"Not sent: {error}"
+    except (ValueError, KeyError) as error:
+        return f"Not sent: {error}"
+
+
+TASK_TOOLS = [
+    {"name": "task_message_me", "effect": "external", "handler": tool_task_message, "schema": _MESSAGE_VIA,
+     "description": ("Send the person who owns this scheduled task a short message where they chose to be reached in "
+                     "Settings > Reach me (the Kairos app, Telegram, Discord, WhatsApp, iMessage, Signal or SMS), in their "
+                     "order, falling back to the next one that works. Use it when the task's instructions say to alert, "
+                     "notify or text them, or for a result they should see soon. One or two plain sentences; it is signed "
+                     "with the task's name. During their quiet hours it waits until they end. Only the task's owner can be "
+                     "messaged, with a daily limit. The result says where it went; do not send the same message again. "
+                     "Only in a scheduled task's run.")},
+]
+
+
 async def tool_text(args, ctx):
     from core import reach_me as reach_settings
     try:

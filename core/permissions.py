@@ -34,6 +34,8 @@ PERMISSIONS_FILE = None  # tests may point this at their own file; else the curr
 # read the card). Expiry still denies that exact call; a run nobody watches waits longer (bot_policy).
 DEFAULT_TIMEOUT_SECONDS = 15 * 60
 QUESTION_TIMEOUT_SECONDS = 1800
+# A plain scheduled task's tools that reach only its own owner (services/phone_tools.py TASK_TOOLS).
+TASK_SELF_ONLY_TOOLS = frozenset({"task_message_me"})
 AUDIT_LIMIT = 500
 
 _lock = asyncio.Lock()
@@ -706,6 +708,13 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     if outcome is None and surface.startswith("task:") and not force_prompt:
         # A plain task's send or other outside action always waits for the owner's OK in the Inbox (Chris item 41,
         # the approval queue for outbound email from tasks): no saved "always" lets unattended work send on its own.
+        # The one exception reaches only the task's own owner, as a bot's self-only tools do (bot_policy.SELF_ONLY_TOOLS),
+        # bounded by Reach me's daily limit, quiet hours and STOP; a turn that read outside content still asks (2.3.2).
+        if tool in TASK_SELF_ONLY_TOOLS:
+            data = _load()
+            _record(data, {"decision": "allow", "source": "task_self_only", "tool": tool, "content": target})
+            _save(data)
+            return Decision("allow", "Reaches only this task's owner.")
         from core import tool_registry
         force_prompt = tool_registry.outside_tool(tool)
     # A tainted turn can force a fresh decision without revoking the person's

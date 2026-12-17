@@ -158,6 +158,15 @@ def register(name: str, description: str, schema: dict, surfaces: frozenset = AL
     return decorate
 
 
+# Listed and run only in a plain scheduled task's run (no bot, no chat): the owner they reach comes from the run's
+# trusted scope (core/task_scope.py), never from arguments.
+TASK_ONLY_TOOLS = frozenset({"task_message_me"})
+
+
+def task_only_refused(name: str, ctx: "ToolContext") -> bool:
+    return name in TASK_ONLY_TOOLS and not (ctx.task_id and not ctx.agent_id and not ctx.session_id)
+
+
 # Never a helper's, though they only read: a helper hands no work on and
 # reads no other helper's results.
 HELPER_BLOCKED = frozenset({"delegate", "helper_results", "forge_app_logs"})
@@ -240,6 +249,9 @@ def specs(surface: str, is_admin: bool = False, agent: bool = False, helper: boo
             hidden = hidden | bot_maker_tools.NAMES
     from core import mac_tools  # the Mac's tools: only while this account's Mac is connected and the source is on
     hidden = hidden | mac_tools.hidden_names(bot_id)
+    from core import task_scope  # a scheduled task's own tools: only while a plain task's run is bound here
+    if agent or helper or not task_scope.current_task():
+        hidden = hidden | TASK_ONLY_TOOLS
     return [s for s in _REGISTRY.values() if addons.tool_available(s.name) and surface in s.surfaces and (is_admin or not s.admin_only)
             and s.name not in hidden
             and (agent or not s.agent_only) and (not helper or helper_tool(s))
@@ -305,7 +317,8 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
         return 'Not run: Forge Plan mode is read-only.'
     if (spec is None or surface not in spec.surfaces or (spec.admin_only and not ctx.is_admin)
             or (name == 'forge_app_logs' and not forge_session(ctx.session_id))
-            or (spec.agent_only and not ctx.agent_id) or (ctx.helper and not helper_tool(spec))):
+            or (spec.agent_only and not ctx.agent_id) or (ctx.helper and not helper_tool(spec))
+            or task_only_refused(name, ctx)):
         return f"Unknown tool: {name}"
     ctx = dataclasses.replace(ctx, surface=surface)
     refusal = _grant_refusal(ctx, name, args)
@@ -2389,6 +2402,9 @@ def _register_bots_tool_data() -> None:
     for spec in bot_data.TOOLS + bot_widgets.TOOLS + bot_apps.TOOLS + voice_tools + phone_tools.TOOLS:
         if spec["name"] not in _REGISTRY:
             register(spec["name"], spec["description"], spec["schema"], agent_only=True, effect=spec["effect"])(spec["handler"])
+    for spec in phone_tools.TASK_TOOLS:   # a plain scheduled task alerts its own owner (2.3.2): see TASK_ONLY_TOOLS
+        if spec["name"] not in _REGISTRY:
+            register(spec["name"], spec["description"], spec["schema"], effect=spec["effect"])(spec["handler"])
     # Computer help (Phase 6 U1): a bot asks the person to take over its computer, or to sign in to one site.
     if "request_help" not in _REGISTRY:
         from services import bot_help

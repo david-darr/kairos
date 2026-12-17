@@ -61,8 +61,29 @@ def _owner(account: str) -> str:
     return settings.owner_of(account)
 
 
+TASK_SENDER = "task:"   # a plain scheduled task's task_message_me sends as "task:<task id>" (2.3.2)
+
+
+def task_sender(task_id: str) -> str:
+    return TASK_SENDER + str(task_id)
+
+
+def _task(account: str, sender: str) -> dict:
+    """The account's own scheduled task behind a "task:<id>" sender, as the sender record: its name signs the message."""
+    from services.task_service import task_service
+    with accounts.as_account(account):
+        task = task_service.get_task(sender[len(TASK_SENDER):])
+    if not task:
+        raise ReachRefused("That scheduled task is not one of yours.")
+    name = " ".join(str(task.get("name") or "").split())[:60] or "A scheduled task"
+    return {"id": sender, "name": f"Scheduled task \u201c{name}\u201d", "task": True}
+
+
 def _bot(account: str, bot_id: str, strict: bool = True) -> dict:
-    """The account's own bot. Calls pass strict=False: each call way checks the bot itself (rings, phone, Discord)."""
+    """The account's own bot. Calls pass strict=False: each call way checks the bot itself (rings, phone, Discord).
+    A "task:<id>" sender is the account's own scheduled task (task_message_me)."""
+    if str(bot_id).startswith(TASK_SENDER):
+        return _task(account, bot_id)
     from services.agent_service import agent_service
     with accounts.as_account(account):
         bot = agent_service.get(bot_id)
@@ -301,16 +322,19 @@ def _leave_in_app(account: str, bot: dict, text: str) -> None:
     from core import bot_attention_store, mobile_activity
     from services import bot_attention
     owner = _owner(account)
+    task = bool(bot.get("task"))       # a scheduled task's message: no bot to open, the push opens Kairos
     with accounts.as_account(account):
         try:
-            target = bot_attention.target_for(bot["id"], owner, {})
+            target = None if task else bot_attention.target_for(bot["id"], owner, {})
         except Exception:
             target = None
         bot_attention_store.publish(owner, "reach:" + uuid.uuid4().hex, {
-            "kind": "message", "agent_id": bot["id"], "title": f"Message from {bot.get('name') or 'your bot'}",
+            "kind": "message", "agent_id": None if task else bot["id"],
+            "title": f"Message from {bot.get('name') or 'your bot'}",
             "body": text[:2000], "target": target, "at": time.time()})
         try:
-            mobile_activity.enqueue_bot("bot_results", bot["id"], lambda who: who == owner)
+            mobile_activity.enqueue_bot("bot_results", "" if task else bot["id"], lambda who: who == owner,
+                                        who=bot.get("name") if task else None)
         except Exception:
             logger.exception("reach me: the push was not queued")
 
