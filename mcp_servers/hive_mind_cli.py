@@ -111,6 +111,12 @@ def json_file(filename):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+# A tool call may wait for the person's approval card (core/permissions.py DEFAULT_TIMEOUT_SECONDS, 15 minutes since
+# 2.3.2), so this waits longer than the card: giving up first would tell Codex the call failed while a later
+# approval still ran it. scripts/test_permissions.py checks the two stay in that order.
+CALL_TIMEOUT_SECONDS = 17 * 60.0
+
+
 def call(name: str, args: dict) -> str:
     api_base = os.environ.get("JARVIS_API_BASE")
     token = os.environ.get("JARVIS_TOOL_TOKEN")
@@ -118,7 +124,7 @@ def call(name: str, args: dict) -> str:
         raise RuntimeError("Kairos's tools work only when Kairos itself starts Codex "
                            "(JARVIS_API_BASE and JARVIS_TOOL_TOKEN are not set).")
     response = httpx.post(f"{api_base}/tools/{name}", json={"arguments": args},
-                          headers={"X-JARVIS-Tool-Token": token}, timeout=180.0)
+                          headers={"X-JARVIS-Tool-Token": token}, timeout=CALL_TIMEOUT_SECONDS)
     response.raise_for_status()
     return response.json()["result"]
 

@@ -88,6 +88,17 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Nobody answered", decision.reason)
         self.assertFalse(permissions.pending_for("chat:1"), "the expired card is gone, nothing waits to run it")
 
+    async def test_the_tool_clients_wait_longer_than_a_live_card(self):
+        # Codex's tool command and a bot's MCP proxy must not give up while the card still waits: a later approval
+        # would run a call the model was already told had failed, and it might try again.
+        root = Path(__file__).resolve().parents[1] / "mcp_servers"
+        for name in ("hive_mind_cli", "bot_mcp_proxy"):
+            text = (root / f"{name}.py").read_text(encoding="utf-8")
+            line = next(l for l in text.splitlines() if l.startswith(("CALL_TIMEOUT_SECONDS =", "TIMEOUT_SECONDS =")))
+            seconds = eval(line.split("=", 1)[1].split("#")[0])
+            self.assertGreater(seconds, permissions.DEFAULT_TIMEOUT_SECONDS, name)
+        self.assertIn("timeout=CALL_TIMEOUT_SECONDS", (root / "hive_mind_cli.py").read_text(encoding="utf-8"))
+
     async def test_closing_the_window_denies_what_was_waiting(self):
         queue = permissions.open_channel("chat:1")
         asking = asyncio.ensure_future(permissions.decide(
