@@ -117,6 +117,28 @@ def connector_named(server: str, allowed) -> bool:
     return bool(server) and connector_key(server) in {connector_key(a) for a in (allowed or []) if connector_key(a)}
 
 
+def mcp_server(tool_name: str, known=()) -> str:
+    """The server part of an MCP tool name ("mcp__<server>__<tool>"). A server's own name may hold "__" (a connector
+    called "Some  Connector" becomes "Some__Connector"), so splitting at the first "__" cut it wrongly. A server Kairos
+    handed the turn (`known`) matches on its full "mcp__<server>__" prefix, longest first, since its tools may hold
+    "__" (the bot proxy's do). Any other server is everything up to the last "__": a connector tool whose own name
+    held "__" then reads as an unnamed server and is refused, never taken for a named one."""
+    name = str(tool_name or "")
+    if not name.startswith("mcp__"):
+        return ""
+    for server in sorted((k for k in known if k), key=len, reverse=True):
+        if name.startswith(f"mcp__{server}__"):
+            return server
+    rest = name[len("mcp__"):]
+    cut = rest.rfind("__")
+    return rest[:cut] if cut > 0 else ""
+
+
+def mcp_tool(tool_name: str, server: str) -> str:
+    """The tool part after "mcp__<server>__"."""
+    return str(tool_name or "").removeprefix(f"mcp__{server}__") if server else ""
+
+
 # The SDK transport's per-JSON-line cap, read by services/chat_service.py as
 # well so the failure message can tell a user which attachment was over it.
 MAX_CLI_LINE_BYTES = 32 * 1024 * 1024
@@ -497,7 +519,7 @@ class Brain:
             # No connector tool is pre-approved in a run nobody watches: each call reaches can_use_tool, where a
             # sending or changing one runs only with the owner's Inbox answer (fix pass 2, S-new-2).
             allowed_tools = [name for name in allowed_tools if not name.startswith("mcp__")
-                             or name.split("__")[1] in self._explicit_servers]
+                             or mcp_server(name, mcp_servers) in self._explicit_servers]
 
         # A generated file needs somewhere to be built that isn't the vault
         # (David's ask 2026-09-12, after a live test found Claude writing a
@@ -623,16 +645,17 @@ class Brain:
         """A named connector's call in a plain task that is not plainly a read: it waits for the owner (review M2)."""
         if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__") or tool_name.count("__") < 2:
             return False
-        server = tool_name.split("__")[1]
+        server = mcp_server(tool_name, self._explicit_servers)
         if server in self._explicit_servers or not connector_named(server, self.allowed_connectors):
             return False
-        return not connector_modes.plain_read(tool_name.rsplit("__", 1)[-1])
+        return not connector_modes.plain_read(mcp_tool(tool_name, server))
 
     async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
         """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
+        server = mcp_server(tool_name, self._explicit_servers)
         decision = await permissions.decide(
             surface=self.surface, tool=tool_name, arguments=args if isinstance(args, dict) else {},
-            title=f"Let this scheduled task use {tool_name.split('__')[1]}: {tool_name.rsplit('__', 1)[-1]}",
+            title=f"Let this scheduled task use {server}: {mcp_tool(tool_name, server)}",
             description="A connector step that may send, share, post or change something outside Kairos.",
             is_admin=self.is_admin, force_prompt=True)
         if decision.behavior != "allow":
@@ -679,7 +702,7 @@ class Brain:
                 return held
         if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__"):
             return None
-        server = tool_name.split("__")[1] if tool_name.count("__") >= 2 else ""
+        server = mcp_server(tool_name, self._explicit_servers)
         if server in self._explicit_servers:
             return None
         if not connector_named(server, self.allowed_connectors):

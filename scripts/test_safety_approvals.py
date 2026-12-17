@@ -27,7 +27,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from core import bot_policy, email_send, email_write, permissions, safety_controls, task_scope, tool_registry  # noqa: E402
 from core.auth import SINGLE_USER  # noqa: E402
-from core.brain import Brain, connector_key, connector_named  # noqa: E402
+from core.brain import Brain, connector_key, connector_named, mcp_server  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
 from routes import safety_routes  # noqa: E402
 from services import bot_attention  # noqa: E402
@@ -499,6 +499,29 @@ class UnattendedConnectors(unittest.TestCase):
         self.assertIsNone(chat._unattended_refusal("mcp__claude_ai_Gmail__send_message"), "interactive chats unchanged")
         self.assertFalse(chat._connector_needs_ok("mcp__claude_ai_Gmail__send_message"))
         self.assertIsNone(chat._hook_timeout())
+
+    def test_a_connector_whose_name_holds_a_doubled_separator_is_read_whole(self):
+        # A connector called "Some  Connector" (two spaces) is named "Some__Connector" in its tools: the first "__"
+        # is part of the server, not the end of it (2.3.2 field report).
+        self.assertEqual(mcp_server("mcp__claude_ai_Some__Connector__list_items"), "claude_ai_Some__Connector")
+        self.assertEqual(mcp_server("mcp__claude_ai_Gmail__send_message"), "claude_ai_Gmail")
+        self.assertEqual(mcp_server("mcp__kairos_apps__gmail__send", {"kairos_apps", "hive_mind"}), "kairos_apps",
+                         "a server Kairos handed the turn matches on its full prefix; its tools may hold __")
+        self.assertEqual(mcp_server("mcp__hive_mind__send_email", {"hive_mind"}), "hive_mind")
+        self.assertEqual(mcp_server("Bash"), "")
+        self.assertEqual(mcp_server("mcp__nothing"), "")
+        brain = Brain()
+        brain.allowed_connectors = ["Some  Connector"]
+        self.assertIsNone(brain._unattended_refusal("mcp__claude_ai_Some__Connector__list_items"))
+        self.assertFalse(brain._connector_needs_ok("mcp__claude_ai_Some__Connector__list_items"), "a read goes ahead")
+        self.assertIsNone(brain._unattended_refusal("mcp__claude_ai_Some__Connector__send_message"))
+        self.assertTrue(brain._connector_needs_ok("mcp__claude_ai_Some__Connector__send_message"), "a send waits")
+        self.assertIn("was not given", brain._unattended_refusal("mcp__claude_ai_Some__Other__send_message"),
+                      "a different connector that shares the first part is not the named one")
+        only_some = Brain()
+        only_some.allowed_connectors = ["Some"]
+        self.assertIn("was not given", only_some._unattended_refusal("mcp__claude_ai_Some__Connector__list_items"),
+                      "naming \"Some\" does not let in \"Some  Connector\"")
 
     def test_a_named_connectors_send_waits_in_the_inbox_and_runs_only_once_allowed(self):
         task = task_service.create_task("Replies", "answer mail", "interval", interval_seconds=3600)
