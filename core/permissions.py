@@ -30,7 +30,9 @@ from core import accounts
 from core.atomic_io import write_json_atomic
 
 PERMISSIONS_FILE = None  # tests may point this at their own file; else the current account's permissions.json
-DEFAULT_TIMEOUT_SECONDS = 120
+# A live chat's approval card waits 15 minutes for its answer (2 minutes until 2.3.2, which ran out while people
+# read the card). Expiry still denies that exact call; a run nobody watches waits longer (bot_policy).
+DEFAULT_TIMEOUT_SECONDS = 15 * 60
 QUESTION_TIMEOUT_SECONDS = 1800
 AUDIT_LIMIT = 500
 

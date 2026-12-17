@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,6 +71,22 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                                             arguments={"command": "ls"}, timeout=0.2)
         self.assertEqual(decision.behavior, "deny")
         self.assertIn("Nobody answered", decision.reason)
+
+    async def test_a_live_card_waits_fifteen_minutes_then_denies_that_call(self):
+        # 2.3.2: two minutes ran out while people read the card. The default is now 15 minutes, and expiry
+        # still denies that exact call (the unattended hour in core/bot_policy.py is separate).
+        self.assertEqual(permissions.DEFAULT_TIMEOUT_SECONDS, 15 * 60)
+        queue = permissions.open_channel("chat:1")
+        started = time.time()
+        asking = asyncio.create_task(permissions.decide(surface="chat:1", tool="Bash", arguments={"command": "ls"}))
+        request = await asyncio.wait_for(queue.get(), timeout=5)
+        self.assertAlmostEqual(request["expires_at"] - started, 15 * 60, delta=5)
+        self.assertFalse(asking.done(), "still waiting for the person")
+        asking.cancel()
+        decision = await permissions.decide(surface="chat:1", tool="Bash", arguments={"command": "ls"}, timeout=0.2)
+        self.assertEqual(decision.behavior, "deny")
+        self.assertIn("Nobody answered", decision.reason)
+        self.assertFalse(permissions.pending_for("chat:1"), "the expired card is gone, nothing waits to run it")
 
     async def test_closing_the_window_denies_what_was_waiting(self):
         queue = permissions.open_channel("chat:1")
