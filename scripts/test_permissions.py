@@ -73,7 +73,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Nobody answered", decision.reason)
 
     async def test_a_live_card_waits_fifteen_minutes_then_denies_that_call(self):
-        # 2.3.2: two minutes ran out while people read the card. The default is now 15 minutes, and expiry
+        # 2.3.2 and before: two minutes ran out while people read the card. The default is now 15 minutes, and expiry
         # still denies that exact call (the unattended hour in core/bot_policy.py is separate).
         self.assertEqual(permissions.DEFAULT_TIMEOUT_SECONDS, 15 * 60)
         queue = permissions.open_channel("chat:1")

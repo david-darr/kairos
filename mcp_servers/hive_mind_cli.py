@@ -112,7 +112,7 @@ def json_file(filename):
 
 
 # A tool call may wait for the person's approval card (core/permissions.py DEFAULT_TIMEOUT_SECONDS, 15 minutes since
-# 2.3.2), so this waits longer than the card: giving up first would tell Codex the call failed while a later
+# 2.3.3), so this waits longer than the card: giving up first would tell Codex the call failed while a later
 # approval still ran it. scripts/test_permissions.py checks the two stay in that order.
 CALL_TIMEOUT_SECONDS = 17 * 60.0
 

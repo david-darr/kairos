@@ -77,7 +77,7 @@ async def tool_message(args, ctx):
 
 async def tool_task_message(args, ctx):
     """task_message_me: a plain scheduled task messages its own owner, through the same Reach me order, limits, quiet
-    hours and STOP as a bot's message_me (2.3.2). The owner and the task come from the run's trusted scope
+    hours and STOP as a bot's message_me (2.3.3). The owner and the task come from the run's trusted scope
     (core/task_scope.py, carried on the tool context), never from arguments; the call goes through the one gate."""
     from core import accounts, permissions
     if not ctx.task_id or ctx.agent_id or ctx.session_id:

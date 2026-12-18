@@ -159,7 +159,7 @@ ENDED = ("Not run: this turn ended (or stopped waiting for the result) while the
 
 
 async def _while_turn_waits(work, request: Request, ctx) -> str | tool_registry.ToolResult:
-    """Run one Codex tool call, and close its approval card when nobody is left to hear the answer (2.3.2, a real
+    """Run one Codex tool call, and close its approval card when nobody is left to hear the answer (2.3.3; found with a real
     Codex turn: its model stopped waiting after about ten minutes and ended the turn while the card waited, and a later
     Approve still ran the call). Once the turn's token is revoked or the tool command has gone away, a call still
     waiting on a card in this chat is cancelled: permissions.decide closes the card, and a late answer finds nothing.

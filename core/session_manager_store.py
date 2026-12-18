@@ -1211,7 +1211,7 @@ def run_of_trashed_chat(run_id: str) -> bool:
 
 
 def first_user_messages(session_ids) -> dict:
-    """{session id: its first user message's text} for these chats, in one read (Kip's chat search, 2.3.2). Text
+    """{session id: its first user message's text} for these chats, in one read (Kip's chat search, 2.3.3). Text
     only: a message whose content is not a string (attachment blocks) gives ''. Never filters by owner: the caller
     has already chosen ids the person owns."""
     ids = [str(i) for i in session_ids or [] if i]

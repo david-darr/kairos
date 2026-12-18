@@ -2402,7 +2402,7 @@ def _register_bots_tool_data() -> None:
     for spec in bot_data.TOOLS + bot_widgets.TOOLS + bot_apps.TOOLS + voice_tools + phone_tools.TOOLS:
         if spec["name"] not in _REGISTRY:
             register(spec["name"], spec["description"], spec["schema"], agent_only=True, effect=spec["effect"])(spec["handler"])
-    for spec in phone_tools.TASK_TOOLS:   # a plain scheduled task alerts its own owner (2.3.2): see TASK_ONLY_TOOLS
+    for spec in phone_tools.TASK_TOOLS:   # a plain scheduled task alerts its own owner (2.3.3): see TASK_ONLY_TOOLS
         if spec["name"] not in _REGISTRY:
             register(spec["name"], spec["description"], spec["schema"], effect=spec["effect"])(spec["handler"])
     # Computer help (Phase 6 U1): a bot asks the person to take over its computer, or to sign in to one site.

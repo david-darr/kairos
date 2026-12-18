@@ -23,7 +23,7 @@ from mcp.server.lowlevel import Server  # noqa: E402
 from mcp.server.stdio import stdio_server  # noqa: E402
 
 RENEW_BELOW_SECONDS = 600
-# Longer than a live approval card waits (core/permissions.py DEFAULT_TIMEOUT_SECONDS, 15 minutes since 2.3.2), so a
+# Longer than a live approval card waits (core/permissions.py DEFAULT_TIMEOUT_SECONDS, 15 minutes since 2.3.3), so a
 # call is never reported failed while a later approval still runs it.
 TIMEOUT_SECONDS = 17 * 60.0
 

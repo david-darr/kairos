@@ -61,7 +61,7 @@ def _owner(account: str) -> str:
     return settings.owner_of(account)
 
 
-TASK_SENDER = "task:"   # a plain scheduled task's task_message_me sends as "task:<task id>" (2.3.2)
+TASK_SENDER = "task:"   # a plain scheduled task's task_message_me sends as "task:<task id>" (2.3.3)
 
 
 def task_sender(task_id: str) -> str:
