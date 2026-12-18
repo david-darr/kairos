@@ -25,6 +25,8 @@ from services import skills_service, skills_guard, skill_curator
 from routes import integrations_routes
 
 BUILDERS = ("build-custom-tab", "build-skill", "build-mcp-server", "build-automation")
+# The pre-bundling 2026-09-07 build-custom-tab draft (sha-256 of its text, LF line endings).
+PRE_BUNDLING_DRAFT_SHA256 = "9208f6c1ecd88727c39e4da118b643adda15ab4d6b9fcff5be2ffe91c678ac50"
 
 
 def tearDownModule():
@@ -144,12 +146,17 @@ console.log('Builder brief handoffs passed');
                     saved["seeded_skill_hashes"] = {}
                     skills_service.seed_default_skills()
                     self.assertEqual(target.read_text(encoding="utf-8"), current)
-            # The pre-bundling draft early installs kept under this slug.
-            draft = (Path(__file__).resolve().parent / "fixtures" / "build-custom-tab-2026-09-07.md").read_text(encoding="utf-8")
-            target.write_text(draft, encoding="utf-8")
-            saved["seeded_skill_hashes"] = {}
-            skills_service.seed_default_skills()
-            self.assertEqual(target.read_text(encoding="utf-8"), current)
+            # The pre-bundling 2026-09-07 draft early installs kept under this slug stays listed by its hash (the draft
+            # itself is not kept in the repo: it named a client). A stand-in draft whose hash is listed the same way
+            # refreshes to the current skill.
+            self.assertIn(PRE_BUNDLING_DRAFT_SHA256, skills_service._LEGACY_SEED_HASHES["build-custom-tab"])
+            draft = "# Building a custom tab\n\nA pre-bundling draft, as early installs kept it.\n"
+            listed = skills_service._LEGACY_SEED_HASHES["build-custom-tab"] | {hashlib.sha256(draft.encode()).hexdigest()}
+            with patch.dict(skills_service._LEGACY_SEED_HASHES, {"build-custom-tab": listed}):
+                target.write_text(draft, encoding="utf-8")
+                saved["seeded_skill_hashes"] = {}
+                skills_service.seed_default_skills()
+                self.assertEqual(target.read_text(encoding="utf-8"), current)
             target.unlink()
             saved["seeded_skill_hashes"] = {}
             skills_service.seed_default_skills()

@@ -20,7 +20,7 @@ const output = path.join(root, 'data/ui-review');
 let win, server;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const project = { id: 'motion-check', title: 'Spring season', bpm: 120, fps: 30, aspects: ['16:9', '9:16', '1:1'], beats: [
-  { id: 'title', kind: 'title', text: 'Spring season is here', sub: 'PSA Soccer', bars: 1, camera: 'push', transition: 'whip' },
+  { id: 'title', kind: 'title', text: 'Spring season is here', sub: 'Northside Soccer', bars: 1, camera: 'push', transition: 'whip' },
   { id: 'statement', kind: 'statement', text: 'Every kid plays. Every game.', bars: 1, camera: 'pull', transition: 'zoom' },
   { id: 'number', kind: 'big-number', number: '312', text: 'players last fall', bars: 1, camera: 'shake', transition: 'flip' },
   { id: 'photo', kind: 'image', image: 'assets/field.svg', treatment: 'none', text: 'Saturdays at Riverside', sub: 'Find your team', bars: 1, camera: 'pan', transition: 'dither' },

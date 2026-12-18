@@ -451,7 +451,7 @@ class PagedRenderTests(unittest.TestCase):
 class WordTests(unittest.TestCase):
     def test_a_document_board_in_word(self):
         design_id, _ = make([{"title": "Guide", "format": "document", "orientation": "portrait", "size": "a4", "html": GUIDE}],
-                            look="sport", title="PSA Guide")
+                            look="sport", title="Camp Guide")
         response = client().post(f"/api/designs/{design_id}/export", json={"format": "docx"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["notes"], [])

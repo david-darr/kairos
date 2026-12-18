@@ -114,7 +114,7 @@ reason, date and signature lines.
 
 ```html
 <header style="padding: 160px 0 96px; border-bottom: 3px solid var(--ds-accent)">
-  <p style="margin: 0; color: var(--ds-accent-text); font-size: 14px; letter-spacing: .14em; text-transform: uppercase">PSA Soccer, Spring 2026</p>
+  <p style="margin: 0; color: var(--ds-accent-text); font-size: 14px; letter-spacing: .14em; text-transform: uppercase">Northside Soccer, Spring 2026</p>
   <h1 style="margin: 16px 0 24px; font: 400 64px/1.02 var(--ds-font-display)">Week 1 Coaching Guide</h1>
   <p style="margin: 0; color: var(--ds-text-dim); font-size: 18px">For volunteer coaches. Updated [DATE].</p>
 </header>

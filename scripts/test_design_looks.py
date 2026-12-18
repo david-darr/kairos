@@ -49,7 +49,7 @@ from routes import design_routes  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SUBJECTS = {
-    "soccer": "PSA Soccer Camp, a kids' soccer camp, ages 8 to 10, first touch, passing and teamwork",
+    "soccer": "Northside Soccer Camp, a kids' soccer camp, ages 8 to 10, first touch, passing and teamwork",
     "mocktrial": "our CS 405 mock trial, Moon Microsystems v. John Zucchini, a cybersquatting claim; we represent the defendant",
     "saas": "Ledgerly, an invoicing app launch for freelancers: invoices, reminders, card and bank payments",
     "minecraft": "our Minecraft server's comeback, 'Get back on the server', relaunch weekend, dragon fight",
