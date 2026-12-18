@@ -133,8 +133,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     assert.ok(await js("!!document.querySelector('#sidebar .rd-chats-active [data-session-id=\"f4\"]')"), 'a working child is under Active');
     const lefts = Object.fromEntries(sidebar.map(s => [s.split(':')[0], Number(s.split(':')[2])]));
     const fold = await box('#sidebar [data-for="f1"]');
-    assert.ok(lefts.f2 >= lefts.f1 && lefts.f2 > fold.l + 14 && lefts.f3 === lefts.f2, 'a child sits a step in, past the fold of its parent: ' + sidebar);
-    assert.equal(lefts.f2, lefts.f1, 'the sidebar child starts under its parent title (past the fold): ' + sidebar);
+    assert.ok(lefts.f2 > fold.l + 14 && lefts.f3 === lefts.f2, 'a child sits a step in, past the fold of its parent: ' + sidebar);
+    assert.equal(lefts.f2 - lefts.f1, 18, 'the sidebar child is one 18 px step in from its parent: ' + sidebar);
+    // David 2026-12-17: a parent row lines up with every other row; its fold sits in the row's own left gutter.
+    const lineUp = await js(`(() => { const name = id => document.querySelector('#sidebar .rd-chats-recent .rd-chat-row[data-session-id="' + id + '"] .rd-chat-row-name');
+      const plain = [...document.querySelectorAll('#sidebar .rd-chats-recent .rd-chat-item > .rd-chat-row:not(.is-nested-chat) .rd-chat-row-name')][0];
+      const f = document.querySelector('#sidebar [data-for="f1"]').getBoundingClientRect(), row = name('f1').closest('.rd-chat-row').getBoundingClientRect();
+      return { parent: Math.round(name('f1').getBoundingClientRect().left), plain: plain ? Math.round(plain.getBoundingClientRect().left) : null,
+        foldInside: f.left >= row.left - .5 && f.right <= name('f1').getBoundingClientRect().left + .5 }; })()`);
+    if (lineUp.plain !== null) assert.equal(lineUp.parent, lineUp.plain, 'a parent chat\'s title lines up with a plain chat\'s: ' + JSON.stringify(lineUp));
+    assert.ok(lineUp.foldInside, 'the fold sits in the row\'s gutter, before the title: ' + JSON.stringify(lineUp));
     await click('#sidebar [data-for="f1"]');
     await waitFor("['f2','f3'].every(id => { const r = document.querySelector('#sidebar .rd-chats-recent [data-session-id=\"' + id + '\"]'); return !r || !r.getClientRects().length; })");
     assert.equal(await js("document.querySelector('#sidebar [data-for=\"f1\"]').getAttribute('aria-expanded')"), 'false', 'the fold says it is folded');
@@ -148,6 +156,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     const popout = await js(`[...document.querySelectorAll('#rd-history .rd-history-row')].map(r => r.querySelector('.rd-history-open')?.dataset.sessionId).filter(id => ['f1','f2','f3','f4'].includes(id))`);
     assert.deepEqual(popout, ['f1', 'f2', 'f4', 'f3'], 'the history popout nests them too');
     assert.ok(await js("document.querySelector('#rd-history .rd-history-open[data-session-id=\"f4\"]').closest('.rd-history-row').classList.contains('is-nested-chat')"), 'a nested row is marked');
+    // David 2026-12-17: in the history list too, a parent's mark and title line up with every top-level row's.
+    const histLine = await js(`(() => { const rows = [...document.querySelectorAll('#rd-history .rd-history-row:not(.is-nested-chat)')];
+      const mark = r => Math.round(r.querySelector('.model-mark').getBoundingClientRect().left), name = r => Math.round(r.querySelector('.rd-history-name').getBoundingClientRect().left);
+      const parent = rows.find(r => r.querySelector('.chat-family-fold')), plain = rows.find(r => !r.querySelector('.chat-family-fold'));
+      return { parent: [mark(parent), name(parent)], plain: plain ? [mark(plain), name(plain)] : null }; })()`);
+    assert.ok(histLine.plain, 'the fixture has a plain top-level chat: ' + JSON.stringify(histLine));
+    assert.deepEqual(histLine.parent, histLine.plain, 'a parent chat lines up with a plain one in the history list: ' + JSON.stringify(histLine));
     await shot('desktop-history-nested');
     // S1: the Conversations list's rows (#sessions-list, behind the history button) nest the same way.
     const drawer = await js(`(() => Object.fromEntries([...document.querySelectorAll('#sessions-list .session-item')].filter(r => ['f1','f2','f3','f4'].includes(r.dataset.sessionId)).map(r => [r.dataset.sessionId, { margin: parseFloat(getComputedStyle(r).marginLeft), next: r.classList.contains('has-next-sibling'), overflow: getComputedStyle(r).overflow, elbow: getComputedStyle(r, '::before').content }])))()`);
