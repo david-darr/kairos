@@ -1,4 +1,4 @@
-"""Email attachments, both ways (Chris's list item 4, 2026-12-02).
+"""Email attachments, both ways (field-report list item 4, 2026-12-02).
 
 Reading: read_email_attachment (core/tool_registry.py) fetches one attachment of a message in an inbox the person turned
 reading on for (the same mailboxes and daily limit as read_email, core/email_read.py). PDF, Word, Excel, PowerPoint, CSV

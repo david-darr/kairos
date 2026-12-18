@@ -301,7 +301,7 @@ def resolve_calendar_account(user: str, account_id: str | None = None) -> str:
 def owns(user: str | None, ident: str, admin: bool = False) -> bool:
     """Whether this Kairos user's work may use the account: their own, or one from before ownership only for an admin
     (an admin's chat, or a run whose user is an admin or the single local user), as the email tools rule it
-    (core/email_read.py). Chris's list item 2, 2026-12-02."""
+    (core/email_read.py). field-report list item 2, 2026-12-02."""
     from core.email_read import _is_admin
     owner = ((_state().get("accounts") or {}).get(ident) or {}).get("owner")
     return bool(user) and (owner == user or (owner is None and (admin or _is_admin(user))))

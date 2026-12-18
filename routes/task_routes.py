@@ -75,7 +75,7 @@ class UpdateTaskRequest(BaseModel):
     endpoint_id: Optional[str] = None
     time_zone: Optional[str] = None
     weekdays: Optional[list[int]] = None
-    # The Claude connectors (claude.ai Gmail, say) a plain task may use; none by default (core/brain.py, Chris item 41).
+    # The Claude connectors (claude.ai Gmail, say) a plain task may use; none by default (core/brain.py, field report item 41).
     allowed_connectors: Optional[list[str]] = None
 
 

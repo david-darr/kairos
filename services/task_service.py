@@ -366,7 +366,7 @@ class TaskService:
                 task["next_run_at"] = _iso_in(task["interval_seconds"])
         if "allowed_connectors" in fields:
             # Which Claude connectors an unattended run may load (core/brain.py). Only the person's own edit sets it:
-            # a tool or a model can never widen what its own runs reach (Chris item 41, 2026-12-02).
+            # a tool or a model can never widen what its own runs reach (field report item 41, 2026-12-02).
             if not as_person:
                 raise ValueError("only the task's owner chooses its connectors")
             if task.get("agent_id") or task["schedule_kind"] == "card":

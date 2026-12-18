@@ -92,7 +92,7 @@ def _task_brain(task: dict, *, session_id: Optional[str] = None):
             return Brain(session_id=session_id, agent_id=agent["id"], integration_ids=agent.get("integration_ids"),
                          reply_style=reply_style)
         brain = Brain(reply_style=reply_style)
-        # Only the connectors the owner named on this task (core/brain.py; none by default, Chris item 41).
+        # Only the connectors the owner named on this task (core/brain.py; none by default, field report item 41).
         brain.allowed_connectors = list(task.get("allowed_connectors") or [])
         return brain
     from core import model_endpoints
@@ -307,7 +307,7 @@ async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
         from core import safety_controls
         held = safety_controls.halted()
         if held:
-            # The kill switch (Chris item 41): nothing starts while it is on, whoever asks.
+            # The kill switch (field report item 41): nothing starts while it is on, whoever asks.
             raise AdmissionDenied(held)
         if task.get("agent_id"):
             from services.bot_spend import check

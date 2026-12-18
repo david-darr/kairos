@@ -214,7 +214,7 @@ class Brain:
     # sets the OWNER's account on a shared connection (core/cli_env.py).
     cli_account: str | None = None
     # The claude.ai connectors (or other Claude Code MCP servers) the owner named for this unattended task. A run
-    # nobody watches loads none unless named here (Chris item 41); task_scheduler sets it from the task record.
+    # nobody watches loads none unless named here (field report item 41); task_scheduler sets it from the task record.
     allowed_connectors: list[str] | None = None
     # The MCP servers Kairos itself handed this connection (_options), which a fenced run may always use.
     _explicit_servers: frozenset = frozenset()
@@ -301,7 +301,7 @@ class Brain:
         # the natural handle: the chat that asked is the chat that answers. A
         # turn with no session (a scheduled task, say) has no one watching, so
         # the broker denies rather than hanging - see core/permissions.py.
-        # A plain scheduled task asks as itself ("task:<id>"), in its owner's Inbox (Chris item 41, 2026-12-02).
+        # A plain scheduled task asks as itself ("task:<id>"), in its owner's Inbox (field report item 41, 2026-12-02).
         self.surface = (f"chat:{session_id}" if session_id
                         else f"agent:{agent_id}" if agent_id else permissions.resolve_surface("none"))
         # The Claude Code CLI session to reopen on connect, when this chat has
@@ -574,7 +574,7 @@ class Brain:
             mcp_servers=mcp_servers,
             # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
             # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
-            # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
+            # approvals (field report item 41). A task whose owner named connectors runs unfenced, and the tool hook
             # (_unattended_refusal) admits only those, never their send or forward. A chat the person is in keeps
             # their claude.ai connectors even after they tick Kairos connectors in + > Connectors (review S2): that
             # list chooses Kairos's servers, it never silently drops the person's own.
@@ -690,7 +690,7 @@ class Brain:
         return None
 
     def _unattended_refusal(self, tool_name: str) -> Optional[str]:
-        """Checked on every Claude tool call, pre-approved or not (Chris item 41, 2026-12-02): the kill switch holds
+        """Checked on every Claude tool call, pre-approved or not (field report item 41, 2026-12-02): the kill switch holds
         outside actions (and everything but reading in a run nobody watches), and a plain task reaches only the MCP
         servers Kairos handed it plus the connectors its owner named, never a connector's send or forward."""
         from core import safety_controls
@@ -744,7 +744,7 @@ class Brain:
         prompt useful when no suggestion arrives.
         """
         # A background turn (the CLI's own, after a background job ended) no longer denies everything: its requests
-        # and questions wait in the owner's Inbox (permissions.begin_background, Chris item 8, 2026-12-02).
+        # and questions wait in the owner's Inbox (permissions.begin_background, field report item 8, 2026-12-02).
         refusal = self._unattended_refusal(tool_name)
         if refusal:
             return PermissionResultDeny(message=refusal, interrupt=False)

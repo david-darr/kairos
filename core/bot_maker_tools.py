@@ -4,7 +4,7 @@ chat sessions, without creating it manually within the bots tab").
 create_bot: Kairos's own chat (classic or Bots mode) or Kip makes the bot the person asked for in this message, through
 the same one-call creation the Bots tab uses (services/bot_record.py create_configured, with the saved new-bot defaults).
 update_bot: changes the name, job, instructions, look or model of a bot this same conversation made.
-Routines (Chris's list item 11, 2026-12-02): as many as creation and the routine engine allow (MAX_ROUTINES), daily
+Routines (field-report list item 11, 2026-12-02): as many as creation and the routine engine allow (MAX_ROUTINES), daily
 ones optionally on chosen weekdays and in a time zone, checked by the engine's own core/bot_schedules.normalize.
 A model (item 12) is one of the account's own model connections, by name, only when the person asks for it.
 
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 NAMES = frozenset({"create_bot", "update_bot", "draft_bot_team"})
 CAP_PER_HOUR = 5
 LOG_KEEP = 200
-# Chris's list item 11 (2026-12-02): the routine engine's own limit, capped by what one-step creation
+# field-report list item 11 (2026-12-02): the routine engine's own limit, capped by what one-step creation
 # (services/bot_record.py create_configured) accepts, so the model is never told a number creation then refuses.
 MAX_ROUTINES = min(MAX_ROUTINES_PER_BOT, MAX_ROUTINE_TEMPLATES)
 UPDATE_WINDOW = 24 * 3600

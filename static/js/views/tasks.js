@@ -366,7 +366,7 @@ async function refresh(list, poll = false) {
     // but nothing in this view ever displayed it. Fixed by showing the
     // most recent run's output/error directly in the card.
     const runsHost = el("div", { style: "margin-top:8px;" });
-    // The Claude connectors this task may use when nobody is watching (Chris item 41, 2026-12-02): none by default, so a
+    // The Claude connectors this task may use when nobody is watching (field report item 41, 2026-12-02): none by default, so a
     // run cannot reach claude.ai Gmail and the like; named ones load, but never their send or forward (core/brain.py).
     if (!task.builtin_action && task.schedule_kind !== "card" && !task.agent_id) {
       const names = (task.allowed_connectors || []).join(", ");

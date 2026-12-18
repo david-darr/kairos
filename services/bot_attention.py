@@ -233,7 +233,7 @@ def inbox(user):
     return {"rows": rows, "counts": counts, "count": counts["needs-you"], "unread_reports": unread}
 
 
-# Work nobody was watching (a plain scheduled task, a chat's background turn) asks here too (Chris items 8 and 41,
+# Work nobody was watching (a plain scheduled task, a chat's background turn) asks here too (field report items 8 and 41,
 # 2026-12-02). Kairos itself is the sender: these are not a bot's requests.
 KAIROS_SENDER = {"id": "kairos", "name": "Kairos"}
 

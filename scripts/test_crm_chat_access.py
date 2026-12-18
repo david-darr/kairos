@@ -67,7 +67,7 @@ class ChatTaskAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("save it to make it yours", text, "the refusal says how to fix it")
 
     async def test_ownerless_agent_chat_or_routine_on_a_one_account_install_is_that_account(self):
-        # Chris, 2026-10-27: a channel chat with an agent, an older agent chat and an old daily
+        # Riley, 2026-10-27: a channel chat with an agent, an older agent chat and an old daily
         # routine have no owner, so every CRM call failed under accounts.
         with patch("core.auth.auth_enabled", return_value=True), \
              patch.object(auth_manager, "sole_user", return_value="bob"), \

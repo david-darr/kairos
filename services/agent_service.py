@@ -1036,7 +1036,7 @@ class AgentService:
         enforcing entry point; can_run is an informative snapshot.
         Attribute inbox items during the run; on exit, fill its questions.
         """
-        # The kill switch (core/safety_controls.py, Chris item 41) holds every background start while it is on.
+        # The kill switch (core/safety_controls.py, field report item 41) holds every background start while it is on.
         from core import safety_controls
         held = safety_controls.halted()
         if held:

@@ -1,4 +1,4 @@
-// The kill switch on Home (Chris's list, item 41, 2026-12-02; core/safety_controls.py): while it is on, a plain line
+// The kill switch on Home (field-report list, item 41, 2026-12-02; core/safety_controls.py): while it is on, a plain line
 // over the cards says so, with one button that turns it off. Hidden whenever nothing is held. Text only, no markup.
 import { api, el, toast } from './api.js';
 

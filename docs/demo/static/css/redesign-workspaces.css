@@ -1205,7 +1205,7 @@
   .kairos-redesign [data-view="calendar"].cal-calendars-dialog .cal-sync-status { flex: none; white-space: nowrap; }
 }
 
-/* A task's Claude connectors (tasks.js, Chris item 41): a plain field that wraps under its label on a phone. */
+/* A task's Claude connectors (tasks.js, field report item 41): a plain field that wraps under its label on a phone. */
 .task-connectors { flex: 1 1 160px; min-width: 0; max-width: 320px; }
 @media (max-width: 768px) { .task-connectors { min-height: 44px; max-width: none; } }
 

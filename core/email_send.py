@@ -79,7 +79,7 @@ def validate(args: dict, user: str) -> dict:
     if len(to) + len(cc) > MAX_RECIPIENTS:
         raise ValueError(f"Send to at most {MAX_RECIPIENTS} addresses at once")
     from core import safety_controls
-    safety_controls.check_recipients(to + cc, user=user)   # the blocked-recipient list, for every model (Chris item 41)
+    safety_controls.check_recipients(to + cc, user=user)   # the blocked-recipient list, for every model (field report item 41)
     reply = args.get("in_reply_to") or None
     for value in (subject, reply or ""):
         if not isinstance(value, str) or _HEADER_UNSAFE.search(value):

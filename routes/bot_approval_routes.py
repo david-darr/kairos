@@ -112,7 +112,7 @@ async def prepare_elevation(bot_id: str, body: ElevateBody, user: str = Depends(
 
 # The desktop shell's steps carry the desktop secret and no sign-in, but approval state lives inside each account
 # (core/account_migration.py), so they run in the account the request was prepared in. Kept here in memory, keyed by
-# the server-issued request id, never by anything the page or the shell says (Chris, 2.3.0-beta.5: every raise failed
+# the server-issued request id, never by anything the page or the shell says (a field report, 2.3.0-beta.5: every raise failed
 # with "authentication required", 2026-11-16).
 _ELEVATION_ACCOUNTS: dict[str, tuple[str, float]] = {}
 

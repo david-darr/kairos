@@ -112,7 +112,7 @@ def _owner_user() -> Optional[str]:
 
 
 def _owner_name(user: Optional[str]) -> str:
-    """What the greeting calls the person (Chris, 2026-11-16: it said "David" on every account). The name they gave for
+    """What the greeting calls the person (a field report, 2026-11-16: it said "David" on every account). The name they gave for
     calls on their behalf, else their user name when accounts are on; else no name at all."""
     try:
         from core import phone_connection

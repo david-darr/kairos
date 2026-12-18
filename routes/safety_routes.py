@@ -1,4 +1,4 @@
-"""Settings > Safety (Chris's list, item 41, 2026-12-02): the kill switch and the blocked-recipient list
+"""Settings > Safety (field-report list, item 41, 2026-12-02): the kill switch and the blocked-recipient list
 (core/safety_controls.py). The caller's own account by default; "all" (every account on this install) is an admin's.
 
     GET  /api/safety                    both switches, both lists, and whether the caller may change "all"

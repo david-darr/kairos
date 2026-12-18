@@ -537,7 +537,7 @@ class GoogleFixture(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # The pre-existing single-account layout, as installs store it today.
         self.data = {"client_id": "fixture.apps.googleusercontent.com", "refresh_token": encrypt("first-refresh"),
-                     "email": "chris@school.org", "granted_scopes": NO_SEND, "calendar_ids": ["primary"]}
+                     "email": "riley@school.org", "granted_scopes": NO_SEND, "calendar_ids": ["primary"]}
         self.sign_in_as = None
         self.calls = []
         def save(data):
@@ -575,28 +575,28 @@ class AccountsTests(GoogleFixture):
     def test_existing_single_account_carries_over_unchanged(self):
         status = google.status("fixture")
         self.assertTrue(status["connected"])
-        self.assertEqual(status["email"], "chris@school.org")
-        self.assertEqual([a["email"] for a in status["accounts"]], ["chris@school.org"])
+        self.assertEqual(status["email"], "riley@school.org")
+        self.assertEqual([a["email"] for a in status["accounts"]], ["riley@school.org"])
         self.assertEqual(status["calendar_ids"], ["primary"])
         self.assertTrue(status["calendar_connected"])
         self.assertFalse(status["accounts"][0]["can_send_email"])
-        google.set_default("chris@school.org", user="fixture")  # first write persists the new layout
+        google.set_default("riley@school.org", user="fixture")  # first write persists the new layout
         self.assertNotIn("refresh_token", self.data)
         self.assertEqual(len(self.data["accounts"]), 1)
 
     async def test_second_account_is_added_without_replacing_the_first(self):
-        await self.sign_in("chris.coach@gmail.com")
+        await self.sign_in("riley.coach@gmail.com")
         status = google.status("fixture")
-        self.assertEqual({a["email"] for a in status["accounts"]}, {"chris@school.org", "chris.coach@gmail.com"})
-        self.assertEqual(status["email"], "chris@school.org")  # Library stays on the account it was on
-        await self.sign_in("Chris.Coach@gmail.com")  # same account again: updated, not duplicated
+        self.assertEqual({a["email"] for a in status["accounts"]}, {"riley@school.org", "riley.coach@gmail.com"})
+        self.assertEqual(status["email"], "riley@school.org")  # Library stays on the account it was on
+        await self.sign_in("Riley.Coach@gmail.com")  # same account again: updated, not duplicated
         self.assertEqual(len(google.status("fixture")["accounts"]), 2)
         self.assertNotIn("new-refresh", json.dumps(self.data))  # tokens stay encrypted
 
     async def test_each_account_uses_its_own_token(self):
-        await self.sign_in("chris.coach@gmail.com")
+        await self.sign_in("riley.coach@gmail.com")
         await google.list_files()
-        with google.use_account("chris.coach@gmail.com", "fixture"):
+        with google.use_account("riley.coach@gmail.com", "fixture"):
             await google.list_files()
         self.assertEqual(self.calls[0][1], "Bearer refreshed-first-refresh")
         self.assertEqual(self.calls[1][1], "Bearer new-access")
@@ -605,32 +605,32 @@ class AccountsTests(GoogleFixture):
         self.assertEqual(missing.exception.status, 404)
 
     async def test_library_and_calendar_defaults_are_separate_and_disconnect_is_per_account(self):
-        await self.sign_in("chris.coach@gmail.com")
-        coach = next(a["id"] for a in google.status("fixture")["accounts"] if a["email"] == "chris.coach@gmail.com")
+        await self.sign_in("riley.coach@gmail.com")
+        coach = next(a["id"] for a in google.status("fixture")["accounts"] if a["email"] == "riley.coach@gmail.com")
         google.set_default(coach, user="fixture")
         status = google.status("fixture")
-        self.assertEqual(status["email"], "chris.coach@gmail.com")
+        self.assertEqual(status["email"], "riley.coach@gmail.com")
         self.assertEqual(status["calendar_ids"], ["primary"])  # Calendar still on the school account
         google.disconnect(coach, "fixture")
         status = google.status("fixture")
-        self.assertEqual([a["email"] for a in status["accounts"]], ["chris@school.org"])
-        self.assertEqual(status["email"], "chris@school.org")
+        self.assertEqual([a["email"] for a in status["accounts"]], ["riley@school.org"])
+        self.assertEqual(status["email"], "riley@school.org")
         google.disconnect(user="fixture")
         self.assertFalse(google.status("fixture")["connected"])
 
     async def test_gmail_send_needs_the_send_permission_and_uses_the_chosen_account(self):
         with self.assertRaises(google.GoogleError) as old:
-            await google.send_gmail("chris@school.org", ["parent@example.com"], "Hi", "Body", user="fixture")
+            await google.send_gmail("riley@school.org", ["parent@example.com"], "Hi", "Body", user="fixture")
         self.assertEqual(old.exception.status, 409)
-        await self.sign_in("chris.coach@gmail.com")
-        result = await google.send_gmail("chris.coach@gmail.com", ["parent@example.com", "aide@example.com"],
+        await self.sign_in("riley.coach@gmail.com")
+        result = await google.send_gmail("riley.coach@gmail.com", ["parent@example.com", "aide@example.com"],
                                          "Practice moved", "See you Thursday.", cc=["ad@school.org"], in_reply_to="<m1@x>", user="fixture")
-        self.assertEqual(result, {"id": "gmail-1", "thread_id": "thread-1", "from": "chris.coach@gmail.com"})
+        self.assertEqual(result, {"id": "gmail-1", "thread_id": "thread-1", "from": "riley.coach@gmail.com"})
         url, auth, content = self.calls[-1]
         self.assertTrue(url.endswith("/gmail/v1/users/me/messages/send"))
         self.assertEqual(auth, "Bearer new-access")
         sent = email.message_from_bytes(base64.urlsafe_b64decode(json.loads(content)["raw"]))
-        self.assertEqual(sent["From"], "chris.coach@gmail.com")
+        self.assertEqual(sent["From"], "riley.coach@gmail.com")
         self.assertEqual(sent["To"], "parent@example.com, aide@example.com")
         self.assertEqual(sent["Cc"], "ad@school.org")
         self.assertEqual(sent["In-Reply-To"], "<m1@x>")
@@ -642,7 +642,7 @@ class SendToolTests(GoogleFixture):
         from services.agent_service import agent_service
         self.bot = agent_service.create("Mail fixture bot")
         self.addCleanup(agent_service.delete, self.bot["id"])
-        await self.sign_in("chris.coach@gmail.com")
+        await self.sign_in("riley.coach@gmail.com")
         self.smtp = []
         for change in (patch("core.email_read._is_admin", lambda user: True),   # the fixture user is the install's admin
                        patch.object(email_service, "list_accounts",
@@ -659,15 +659,15 @@ class SendToolTests(GoogleFixture):
 
     async def test_lists_every_sending_address(self):
         text, _ = await self.call("list_email_accounts", {})
-        self.assertIn("chris.coach@gmail.com (Google)", text)
+        self.assertIn("riley.coach@gmail.com (Google)", text)
         self.assertIn("office@club.org (Email tab)", text)
-        self.assertIn("chris@school.org (Google; reconnect it in Library", text)
+        self.assertIn("riley@school.org (Google; reconnect it in Library", text)
 
     async def test_sends_from_the_named_google_account_after_approval(self):
-        args = {"from_account": "chris.coach@gmail.com", "to": "parent@example.com", "subject": "Practice", "body": "Moved to 5pm."}
+        args = {"from_account": "riley.coach@gmail.com", "to": "parent@example.com", "subject": "Practice", "body": "Moved to 5pm."}
         text, decide = await self.call("send_email", args)
-        self.assertIn("Sent from chris.coach@gmail.com to parent@example.com", text)
-        self.assertEqual(decide.await_args.kwargs["target"], "chris.coach@gmail.com")
+        self.assertIn("Sent from riley.coach@gmail.com to parent@example.com", text)
+        self.assertEqual(decide.await_args.kwargs["target"], "riley.coach@gmail.com")
         self.assertIn("parent@example.com", decide.await_args.kwargs["description"])
         self.assertTrue(self.calls[-1][0].endswith("/messages/send"))
 
@@ -680,12 +680,12 @@ class SendToolTests(GoogleFixture):
         self.assertEqual((account_id, to, kw["cc"]), ("smtp1", "a@example.com, b@example.com", "c@example.com"))
 
     async def test_rejected_unknown_unready_or_unsafe_sends_never_go_out(self):
-        base = {"from_account": "chris.coach@gmail.com", "to": "parent@example.com", "subject": "Hi", "body": "Body"}
+        base = {"from_account": "riley.coach@gmail.com", "to": "parent@example.com", "subject": "Hi", "body": "Body"}
         before = len(self.calls)
         text, _ = await self.call("send_email", base, behavior="deny")
         self.assertIn("Not sent", text)
         for change, reason in (({"from_account": "someone@else.com"}, "not a connected account"),
-                               ({"from_account": "chris@school.org"}, "cannot send yet"),
+                               ({"from_account": "riley@school.org"}, "cannot send yet"),
                                ({"to": "x@example.com\r\nBcc: all@example.com"}, "Invalid"),
                                ({"subject": "Hi\r\nBcc: all@example.com"}, "Invalid"),
                                ({"to": "not-an-address"}, "not a valid"),
@@ -721,13 +721,13 @@ class SendToolTests(GoogleFixture):
         result = (await get(True)).json()
         self.assertTrue(result["google_configured"])
         self.assertEqual({(a["email"], a["via"], a["can_send"]) for a in result["accounts"]},
-                         {("chris@school.org", "Google", False), ("chris.coach@gmail.com", "Google", True),
+                         {("riley@school.org", "Google", False), ("riley.coach@gmail.com", "Google", True),
                           ("office@club.org", "Email tab", True)})
         self.assertNotIn("refresh_token", json.dumps(result))
         self.assertEqual((await get(False)).status_code, 401)
 
     async def test_google_chat_tools_accept_an_account(self):
-        await self.call("google_drive", {"action": "list", "account": "chris.coach@gmail.com"})
+        await self.call("google_drive", {"action": "list", "account": "riley.coach@gmail.com"})
         self.assertEqual(self.calls[-1][1], "Bearer new-access")
         text, _ = await self.call("google_drive", {"action": "list", "account": "stranger@example.com"})
         self.assertIn("Unknown Google account", text)
@@ -741,19 +741,19 @@ class SendToolTests(GoogleFixture):
             return await tool_registry.call(name, args, ctx, tool_registry.CODEX)
         with patch.object(auth, "auth_enabled", return_value=True), patch.object(permissions, "decide", decide):
             listed = await call("list_email_accounts", {})
-            self.assertIn("chris.coach@gmail.com", listed)
+            self.assertIn("riley.coach@gmail.com", listed)
             self.assertNotIn("alice@example.com", listed)
             args = {"from_account": "alice@example.com", "to": "to@example.com", "subject": "Hi", "body": "Body", "owner": "alice"}
             before = len(self.calls)
             self.assertIn("not a connected account", await call("send_email", args))
             self.assertEqual(decide.await_count, 1, "the outer policy gate runs before account validation")
             self.assertEqual(len(self.calls), before)
-            self.assertIn("Sent from chris.coach@gmail.com", await call("send_email", {**args, "from_account": "chris.coach@gmail.com"}))
+            self.assertIn("Sent from riley.coach@gmail.com", await call("send_email", {**args, "from_account": "riley.coach@gmail.com"}))
             self.assertEqual(decide.await_args.kwargs["surface"], f"agent:{self.bot['id']}")
-            self.assertEqual(decide.await_args.kwargs["target"], "chris.coach@gmail.com")
+            self.assertEqual(decide.await_args.kwargs["target"], "riley.coach@gmail.com")
             unknown = tool_registry.ToolContext(agent_id=self.bot["id"], is_admin=True)
             self.assertIn("must belong", await tool_registry.call("send_email", args, unknown, tool_registry.CODEX))
-            self.assertNotIn("chris.coach@gmail.com", await tool_registry.call("list_email_accounts", {}, unknown, tool_registry.CODEX))
+            self.assertNotIn("riley.coach@gmail.com", await tool_registry.call("list_email_accounts", {}, unknown, tool_registry.CODEX))
 
     async def test_real_chat_owner_overrides_model_and_context_owner_claims(self):
         from core import auth
@@ -761,7 +761,7 @@ class SendToolTests(GoogleFixture):
         ctx = tool_registry.ToolContext(session_id="owned-chat", owner_user="alice", is_admin=True)
         with patch.object(auth, "auth_enabled", return_value=True), patch.object(session_manager, "get_session", return_value={"owner_user": "fixture"}):
             listed = await tool_registry.call("list_email_accounts", {"owner": "alice"}, ctx, tool_registry.CODEX)
-        self.assertIn("chris.coach@gmail.com", listed)
+        self.assertIn("riley.coach@gmail.com", listed)
 
     async def test_send_rechecks_ownership_after_approval_and_preserves_taint_gate(self):
         from core import auth
@@ -771,12 +771,12 @@ class SendToolTests(GoogleFixture):
         async def approve(**kwargs):
             self.assertTrue(kwargs["force_prompt"])
             self.assertEqual(kwargs["surface"], f"agent:{self.bot['id']}")
-            account = next(a for a in self.data["accounts"].values() if a["email"] == "chris.coach@gmail.com")
+            account = next(a for a in self.data["accounts"].values() if a["email"] == "riley.coach@gmail.com")
             account["owner"] = "alice"
             return SimpleNamespace(behavior="allow")
         before = len(self.calls)
         with patch.object(auth, "auth_enabled", return_value=True), patch.object(permissions, "decide", side_effect=approve):
-            text = await tool_registry.call("send_email", {"from_account": "chris.coach@gmail.com", "to": "to@example.com", "subject": "Hi", "body": "Body"}, ctx, tool_registry.CODEX)
+            text = await tool_registry.call("send_email", {"from_account": "riley.coach@gmail.com", "to": "to@example.com", "subject": "Hi", "body": "Body"}, ctx, tool_registry.CODEX)
         self.assertTrue(text.startswith("Not sent:"), text)
         self.assertIn("not a connected account", text)
         self.assertEqual(len(self.calls), before)
@@ -796,7 +796,7 @@ class SendToolTests(GoogleFixture):
         from core import auth
         from routes import calendar_routes
         await self.sign_in("alice@example.com", user="alice")
-        mine = google.resolve_account("fixture", "chris.coach@gmail.com")
+        mine = google.resolve_account("fixture", "riley.coach@gmail.com")
         google.set_default(mine, "calendar", "fixture")
         seen = []
         async def selected(start, end):

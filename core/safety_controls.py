@@ -1,4 +1,4 @@
-"""Safety controls an account owner holds over unattended work (Chris's list, item 41, 2026-12-02).
+"""Safety controls an account owner holds over unattended work (field-report list, item 41, 2026-12-02).
 
 Two controls, both checked in code, never left to a model:
 

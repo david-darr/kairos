@@ -1,4 +1,4 @@
-"""Safety controls and background approvals (Chris's list, items 8 and 41, 2026-12-02).
+"""Safety controls and background approvals (the field-report list, items 8 and 41, 2026-12-02).
 
 - Every run nobody watches loads no claude.ai connector unless its owner named one, and never a connector's send.
 - The blocked-recipient list: exact addresses and whole domains, checked in code for sends and drafts.

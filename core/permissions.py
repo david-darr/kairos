@@ -62,7 +62,7 @@ class Request:
     # Set for a bot's request (core/bot_policy.py): bot_id, thread_id, run_id, owner, command, cwd, provider.
     bot: dict | None = None
     # A request from work nobody is watching (a plain scheduled task, a chat's background turn): it waits in its
-    # owner's Inbox instead of being denied (Chris items 8 and 41, 2026-12-02). `origin` says where it came from.
+    # owner's Inbox instead of being denied (field report items 8 and 41, 2026-12-02). `origin` says where it came from.
     background: bool = False
     owner: str | None = None
     origin: str = ""
@@ -365,7 +365,7 @@ def drop_session(surface: str) -> None:
     _session_rules.pop(surface, None)
 
 
-# -- work nobody is watching (Chris items 8 and 41, 2026-12-02) ---------------------------------------------------
+# -- work nobody is watching (field report items 8 and 41, 2026-12-02) ---------------------------------------------------
 # A plain scheduled task ("task:<id>") and a chat's background turn (the CLI's own turn after a background job ends)
 # used to have every request denied: nobody could be asked. Now such a request waits in its owner's Bots Inbox for up
 # to bot_policy.UNATTENDED_WAIT_SECONDS while the run pauses, and the run carries on with the answer. Unanswered, it
@@ -706,7 +706,7 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
             _save(data)
             return Decision("allow", "Allowed by this chat's Auto mode.")
     if outcome is None and surface.startswith("task:") and not force_prompt:
-        # A plain task's send or other outside action always waits for the owner's OK in the Inbox (Chris item 41,
+        # A plain task's send or other outside action always waits for the owner's OK in the Inbox (field report item 41,
         # the approval queue for outbound email from tasks): no saved "always" lets unattended work send on its own.
         # The one exception reaches only the task's own owner, as a bot's self-only tools do (bot_policy.SELF_ONLY_TOOLS),
         # bounded by Reach me's daily limit, quiet hours and STOP; a turn that read outside content still asks (2.3.3).
@@ -966,7 +966,7 @@ def _card_service_ready() -> bool:
 
 
 def _expired(outcome, tool: str, timeout: float, choices: list | None = None) -> str:
-    """A request nobody answered in time, with the setting that lets this step go ahead next time (Chris's list item 2,
+    """A request nobody answered in time, with the setting that lets this step go ahead next time (field-report list item 2,
     2026-12-02: a routine's note save "timed out waiting for approval" and said nothing about why or what to change)."""
     wait = f"{int(timeout) // 60} minutes" if timeout >= 120 else f"{int(timeout)} seconds"
     said = f"Nobody answered the request to use {tool} within {wait}, so it was not allowed."
@@ -1042,7 +1042,7 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")
     if name in ("send_email", "draft_email"):
-        # The card says who it goes to and names every attachment with its size (Chris's list item 4, 2026-12-02;
+        # The card says who it goes to and names every attachment with its size (field-report list item 4, 2026-12-02;
         # a draft's card too, review S4).
         from core import email_attachments
         title, description = await email_attachments.describe_send(ctx, arguments, draft=name == "draft_email")

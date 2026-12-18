@@ -43,7 +43,7 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
     if not body.strip() and not subject.strip():
         raise ReadRefused("A draft needs a subject or a body.")
     from core import safety_controls
-    try:   # the blocked-recipient list holds drafts too (Chris item 41)
+    try:   # the blocked-recipient list holds drafts too (field report item 41)
         safety_controls.check_recipients(to_list + cc_list, user=user, what="draft")
     except safety_controls.Blocked as problem:
         raise ReadRefused(str(problem))

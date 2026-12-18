@@ -2,7 +2,7 @@ import { api, el, toast } from '../api.js';
 import { group, row, note, pill, toggle, empty } from '../settingsKit.js';
 import { SAFETY_CHANGED } from '../safetyBanner.js';
 
-// Settings > General > Safety (Chris's list, item 41, 2026-12-02; core/safety_controls.py): the kill switch and the
+// Settings > General > Safety (field-report list, item 41, 2026-12-02; core/safety_controls.py): the kill switch and the
 // blocked-recipient list for this account, and for an admin the same two for every account on this Kairos.
 
 const errorText = (error) => String((error && error.message) || 'That could not be saved.').replace(/^\d+: /, '');

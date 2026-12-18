@@ -82,7 +82,7 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # own inboxes only, a bot gets them only when ticked by name (bot_tool_catalog.OPT_IN, asserted below), everything read
     # is fenced and taints the turn so a later send_email always asks.
     'list_email read_email '
-    # Reviewed 2026-12-02 (Chris's list item 4): one attachment of the owner's own mail, opt-in like read_email; text kinds
+    # Reviewed 2026-12-02 (field-report list item 4): one attachment of the owner's own mail, opt-in like read_email; text kinds
     # come back fenced, anything else is saved to the account's own folder and never opened (core/email_attachments.py).
     'read_email_attachment '
     # Reviewed 2026-11-14 (Flat People build spec, unit 4b): the general style list, any chat's read of the account's style

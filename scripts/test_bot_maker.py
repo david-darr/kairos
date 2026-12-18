@@ -367,7 +367,7 @@ def tasks_of(name):
 
 
 class Routines(Base):
-    """Chris's list item 11 (2026-12-02): more than three routines and weekday schedules, as the engine allows."""
+    """field-report list item 11 (2026-12-02): more than three routines and weekday schedules, as the engine allows."""
 
     def test_the_limit_is_the_engines_and_creations_own(self):
         from services import bot_routines
@@ -422,7 +422,7 @@ class Routines(Base):
 
 
 class Models(Base):
-    """Chris's list item 12: each bot picks its own model, and the bot maker can set it when the person asks."""
+    """field-report list item 12: each bot picks its own model, and the bot maker can set it when the person asks."""
 
     def setUp(self):
         super().setUp()

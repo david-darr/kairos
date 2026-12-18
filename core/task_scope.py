@@ -51,7 +51,7 @@ def bind(task):
 
 
 def current_task():
-    """(task id, owner) of the plain task (no bot) this code runs inside, or None (Chris item 41: its approvals go
+    """(task id, owner) of the plain task (no bot) this code runs inside, or None (field report item 41: its approvals go
     to the owner's Inbox instead of being denied)."""
     scope = _current.get()
     if not scope or not scope["active"] or scope["agent_id"]:

@@ -1,6 +1,6 @@
 """Google Workspace chat actions shared by Claude, API/local models, and Codex.
 
-Chats, scheduled runs and bots alike (Chris's list items 2, 5 and 16, 2026-12-02; admin-only until then). Why it was
+Chats, scheduled runs and bots alike (field-report list items 2, 5 and 16, 2026-12-02; admin-only until then). Why it was
 admin-only, and what still holds that: Google was one install-wide sign-in, and `upload` read any file on the computer.
 Now every call uses only the work's own user's Google account (google_workspace.owns: never a member's use of an
 account from before ownership), a non-admin's or a bot's upload reads only the person's own folders

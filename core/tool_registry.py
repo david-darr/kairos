@@ -93,7 +93,7 @@ class ToolContext:
     # One id per model request, so a tool can tell a repeated call from a new one (Bots Phase 3).
     invocation_id: Optional[str] = None
     # The plain scheduled task this call runs for (trusted run scope, never a model argument): its approvals and
-    # questions wait in the owner's Inbox (core/permissions.py, Chris item 41).
+    # questions wait in the owner's Inbox (core/permissions.py, field report item 41).
     task_id: Optional[str] = None
 
     @property
@@ -336,7 +336,7 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
             _audit(spec, args, ctx, refusal)  # a refused attempt to make a bot is on the record too
         return refusal
     if spec.effect == EXTERNAL:
-        # The kill switch holds every outside action, for every provider (core/safety_controls.py, Chris item 41).
+        # The kill switch holds every outside action, for every provider (core/safety_controls.py, field report item 41).
         from core import safety_controls
         held = safety_controls.halted(ctx.owner_user)
         if held:

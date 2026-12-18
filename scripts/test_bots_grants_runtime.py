@@ -289,7 +289,7 @@ class ClaudeProvider(Base):
 
     def test_other_chats_are_not_judged(self):
         # A chat (it has a session). A run with no chat at all is unattended and fenced to its named connectors
-        # (Chris item 41, scripts/test_safety_approvals.py).
+        # (field report item 41, scripts/test_safety_approvals.py).
         brain = Brain(agent_id=None, session_id="s-other-chat", is_admin=True)
         self.assertEqual(run(brain._hook_before_tool({"tool_name": "mcp__claude_ai_Canva__export-design", "tool_input": {}}, "id", None)), {})
 

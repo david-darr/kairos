@@ -254,7 +254,7 @@
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) .ms-intro { flex-shrink: 0; }
 }
 
-/* The kill switch's line over the cards (safetyBanner.js, Chris item 41): only while it is on. */
+/* The kill switch's line over the cards (safetyBanner.js, field report item 41): only while it is on. */
 .nc-safety { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 10px 12px 10px 14px; border-radius: 14px;
   border: 1px solid rgba(var(--danger-rgb, 220, 80, 60), .45); background: rgba(var(--danger-rgb, 220, 80, 60), .1); color: var(--rd-ink, var(--text)); font: 500 13px var(--rd-font-ui, inherit); }
 .nc-safety[hidden] { display: none; }

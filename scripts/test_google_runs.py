@@ -1,4 +1,4 @@
-"""Google tools for runs and bots, and email attachments (Chris's list items 2, 4, 5 and 16, 2026-12-02).
+"""Google tools for runs and bots, and email attachments (field-report list items 2, 4, 5 and 16, 2026-12-02).
 
 Part A: google_drive, google_sheets, google_forms and google_calendar reach non-admin scheduled runs and bots, on the
 work's own user's Google account only; bots only when ticked by name; deletes, shares, publishes and invitations always
@@ -77,9 +77,9 @@ def google_account(ident, address, owner, extra=(), **flags):
 class Fixture(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.data = {"client_id": "123-abc.apps.googleusercontent.com", "default_account": "g0", "accounts": {
-            "g0": google_account("g0", "legacy@psa.com", None),
-            "g1": google_account("g1", "chris@psa.com", "chris", (google.GMAIL_READ_SCOPE, google.GMAIL_MODIFY_SCOPE)),
-            "g2": google_account("g2", "sam@psa.com", "sam", (google.GMAIL_READ_SCOPE,))}}
+            "g0": google_account("g0", "legacy@club.example", None),
+            "g1": google_account("g1", "riley@club.example", "riley", (google.GMAIL_READ_SCOPE, google.GMAIL_MODIFY_SCOPE)),
+            "g2": google_account("g2", "sam@club.example", "sam", (google.GMAIL_READ_SCOPE,))}}
         self.requests = []
         self.own = tempfile.mkdtemp(dir=_OWN.name)   # stands for the chat's workspace (outside Kairos's data)
 
@@ -91,7 +91,7 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
                                     lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(self.http), **kw)),
                        patch.object(email_module, "email_service", self.store),
                        patch.object(email_read, "_usage_file", lambda: os.path.join(_DATA.name, f"use-{id(self)}.json")),
-                       patch.object(email_read, "_is_admin", lambda user: user == "chris"),
+                       patch.object(email_read, "_is_admin", lambda user: user == "riley"),
                        patch.object(email_attachments, "own_roots", lambda *a: [self.own, email_attachments.saved_dir()])):
             change.start()
             self.addCleanup(change.stop)
@@ -151,7 +151,7 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
 # -- Part A: the Google tools for runs and bots -----------------------------------------------------------------------
 
 class GoogleTools(Fixture):
-    async def run_tool(self, area, args, owner="chris", is_admin=False, agent_id=None, decide=None, taint=None):
+    async def run_tool(self, area, args, owner="riley", is_admin=False, agent_id=None, decide=None, taint=None):
         ctx = tool_registry.ToolContext(is_admin=is_admin, agent_id=agent_id, owner_user=owner, turn_taint=taint)
         decide = decide or AsyncMock(return_value=SimpleNamespace(behavior="allow", reason=""))
         with patch.object(google_chat_tools, "chat_owner", lambda _ctx: owner), \
@@ -167,12 +167,12 @@ class GoogleTools(Fixture):
         self.assertTrue(catalog.GOOGLE_TOOLS | {"read_email_attachment"} <= catalog.OPT_IN)
         for name in catalog.GOOGLE_TOOLS | {"read_email_attachment"}:
             self.assertFalse(tool_registry.helper_tool(tool_registry._REGISTRY[name]), name)
-        google_app = next(a for a in catalog.catalogue("chris", False)["apps"] if a["id"] == "google")
+        google_app = next(a for a in catalog.catalogue("riley", False)["apps"] if a["id"] == "google")
         self.assertTrue(all(t["opt_in"] and t["available"] for t in google_app["tools"]))
 
     def test_a_bot_gets_them_only_when_ticked_and_names_its_account_by_address(self):
         from services import bot_grants
-        scope = SimpleNamespace(owner="chris", is_admin=False)
+        scope = SimpleNamespace(owner="riley", is_admin=False)
         everything = {"connector_tools": {"google": {"tools": "*"}}, "connector_scopes": {"google": "write"},
                       "tool_scope": {"allow": [], "deny": []}}
         ticked = {"connector_tools": {"google": {"tools": ["google_sheets"], "accounts": ["g1"]}},
@@ -181,8 +181,8 @@ class GoogleTools(Fixture):
             ident = bot_grants.identify("google_sheets")
             self.assertEqual(bot_grants._evaluate(scope, everything, ident, {"action": "get"}, 1).code, "not_selected",
                              '"all tools" from before never brings them')
-            self.assertTrue(bot_grants._evaluate(scope, ticked, ident, {"action": "get", "account": "chris@psa.com"}, 1).allowed)
-            self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "get", "account": "sam@psa.com"}, 1).allowed)
+            self.assertTrue(bot_grants._evaluate(scope, ticked, ident, {"action": "get", "account": "riley@club.example"}, 1).allowed)
+            self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "get", "account": "sam@club.example"}, 1).allowed)
             self.assertFalse(bot_grants._evaluate(scope, ticked, bot_grants.identify("google_drive"), {"action": "list"}, 1).allowed)
 
     def test_an_all_tools_bot_keeps_google_in_admin_chats_and_needs_ticks_unattended(self):
@@ -196,26 +196,26 @@ class GoogleTools(Fixture):
         with patch.object(bot_grants, "_cat", lambda owner, admin: catalog.catalogue(owner, admin)):
             for record in (everything, legacy):
                 for tool, args in cases:
-                    admin_chat = bot_grants._evaluate(SimpleNamespace(owner="chris", is_admin=True), record,
+                    admin_chat = bot_grants._evaluate(SimpleNamespace(owner="riley", is_admin=True), record,
                                                       bot_grants.identify(tool), args, 1)
                     self.assertTrue(admin_chat.allowed, ("before = after in an admin's chat", tool, record))
-                    run = bot_grants._evaluate(SimpleNamespace(owner="chris", is_admin=False), record,
+                    run = bot_grants._evaluate(SimpleNamespace(owner="riley", is_admin=False), record,
                                                bot_grants.identify(tool), args, 1)
                     self.assertFalse(run.allowed, ("an unattended run needs the tick", tool))
-            run = SimpleNamespace(owner="chris", is_admin=False)
+            run = SimpleNamespace(owner="riley", is_admin=False)
             self.assertTrue(bot_grants._evaluate(run, ticked, bot_grants.identify("google_drive"), {"action": "list"}, 1).allowed)
             self.assertFalse(bot_grants._evaluate(run, ticked, bot_grants.identify("google_sheets"), {"action": "get"}, 1).allowed)
         self.assertEqual(everything["connector_tools"], {"google": {"tools": "*"}}, "nothing is migrated or widened")
 
     async def test_a_run_uses_only_its_own_users_google_account(self):
-        await self.run_tool("drive", {"action": "list"}, owner="chris")
+        await self.run_tool("drive", {"action": "list"}, owner="riley")
         self.assertEqual(self.bearer(), "Bearer a-g0", "an admin's run keeps the account from before ownership")
         await self.run_tool("drive", {"action": "list"}, owner="sam")
         self.assertEqual(self.bearer(), "Bearer a-g2", "a member's run falls back to their own, never the legacy default")
         self.requests.clear()
-        text, _ = await self.run_tool("drive", {"action": "list", "account": "chris@psa.com"}, owner="sam")
+        text, _ = await self.run_tool("drive", {"action": "list", "account": "riley@club.example"}, owner="sam")
         self.assertIn("Unknown Google account", text)
-        text, _ = await self.run_tool("drive", {"action": "list", "account": "legacy@psa.com"}, owner="sam")
+        text, _ = await self.run_tool("drive", {"action": "list", "account": "legacy@club.example"}, owner="sam")
         self.assertIn("Unknown Google account", text)
         del self.data["accounts"]["g2"]
         text, _ = await self.run_tool("drive", {"action": "list"}, owner="sam")
@@ -318,17 +318,17 @@ class GoogleTools(Fixture):
 
 class ReadingAttachments(Fixture):
     async def test_text_kinds_come_back_as_text(self):
-        csv = await email_attachments.read("chris", "g.m1", "notes.csv", account="chris@psa.com")
+        csv = await email_attachments.read("riley", "g.m1", "notes.csv", account="riley@club.example")
         self.assertEqual(csv["text"], "a,b\n1,2\n")
-        pdf = await email_attachments.read("chris", "g.m1", "5", account="chris@psa.com")
+        pdf = await email_attachments.read("riley", "g.m1", "5", account="riley@club.example")
         self.assertIn("Coach cheat sheet", pdf["text"])
         self.assertNotIn("saved_to", pdf)
 
     async def test_others_are_saved_never_run(self):
-        image = await email_attachments.read("chris", "g.m1", "photo.png", account="chris@psa.com")
+        image = await email_attachments.read("riley", "g.m1", "photo.png", account="riley@club.example")
         self.assertTrue(image["saved_to"].startswith(email_attachments.saved_dir()))
         self.assertEqual(Path(image["saved_to"]).read_bytes(), PNG)
-        program = await email_attachments.read("chris", "g.m1", "setup.exe", account="chris@psa.com")
+        program = await email_attachments.read("riley", "g.m1", "setup.exe", account="riley@club.example")
         self.assertTrue(program["saved_to"].endswith("setup.exe.blocked"), "it no longer opens with a double-click")
         self.assertFalse(image["saved_to"].endswith(".blocked"), "a picture keeps its name")
         if os.name == "nt":
@@ -347,18 +347,18 @@ class ReadingAttachments(Fixture):
 
     async def test_size_cap_owner_and_reading_switch(self):
         with self.assertRaises(email_read.ReadRefused) as caught:
-            await email_attachments.read("chris", "g.m1", "huge.zip", account="chris@psa.com")
+            await email_attachments.read("riley", "g.m1", "huge.zip", account="riley@club.example")
         self.assertIn("larger than", str(caught.exception))
         self.assertFalse(any("att4" in r.url.path for r in self.requests), "refused before downloading")
         with self.assertRaises(email_read.ReadRefused):
-            await email_attachments.read("sam", "g.m1", "1", account="chris@psa.com")
+            await email_attachments.read("sam", "g.m1", "1", account="riley@club.example")
         with self.assertRaises(email_read.ReadRefused):
-            await email_attachments.read("chris", "g.m1", "nope.txt", account="chris@psa.com")
+            await email_attachments.read("riley", "g.m1", "nope.txt", account="riley@club.example")
 
     async def test_the_tool_taints_and_fences(self):
         taint = TurnTaint()
-        ctx = tool_registry.ToolContext(owner_user="chris", turn_taint=taint)
-        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+        ctx = tool_registry.ToolContext(owner_user="riley", turn_taint=taint)
+        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
             text = await tool_registry._read_email_attachment({"id": "g.m1", "attachment": "1"}, ctx)
         self.assertTrue(taint.tainted)
         self.assertIn("UNTRUSTED", text)
@@ -391,38 +391,38 @@ class ReadingAttachments(Fixture):
                 if "RFC822.SIZE" in query:
                     return "OK", [f"9 (UID 9 RFC822.SIZE {s.size})".encode()]
                 return "OK", [(b"9 (BODY[] {%d}" % len(raw), raw), b")"]
-        box = self.store.create_account("box@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner="chris")
+        box = self.store.create_account("box@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner="riley")
         self.store.set_switch(box["id"], "read", True)
         ref = email_read._ref_imap({"mailbox": "INBOX", "uidvalidity": "3", "uid": "9"})
         Imap.size = len(raw)
         with patch("services.email_service.imaplib.IMAP4_SSL", lambda *a, **k: Imap()):
-            got = await email_attachments.read("chris", ref, "list.csv", account="box@psa.com")
+            got = await email_attachments.read("riley", ref, "list.csv", account="box@club.example")
             self.assertEqual(got["text"], "col\n1\n")
             Imap.size = 99 * 1024 * 1024
             with self.assertRaises(email_read.ReadRefused):
-                await email_attachments.read("chris", ref, "1", account="box@psa.com")
+                await email_attachments.read("riley", ref, "1", account="box@club.example")
 
 
 class SendingAttachments(Fixture):
-    async def send(self, args, owner="chris", agent_id=None, decide=None):
+    async def send(self, args, owner="riley", agent_id=None, decide=None):
         ctx = tool_registry.ToolContext(owner_user=owner, agent_id=agent_id)
         decide = decide or AsyncMock(return_value=SimpleNamespace(behavior="allow", reason=""))
         with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: owner), patch.object(permissions, "decide", decide):
             return await tool_registry._send_email(args, ctx), decide
 
     def base(self, **extra):
-        return {"from_account": "chris@psa.com", "to": "coach@team.org", "subject": "Cheat sheets", "body": "Attached.",
+        return {"from_account": "riley@club.example", "to": "coach@team.org", "subject": "Cheat sheets", "body": "Attached.",
                 **extra}
 
     async def test_gmail_send_with_a_local_file_and_drive_files_shows_them_on_the_card(self):
         path = self.own_file("Roster.xlsx", b"PK-fake-roster")
         text, decide = await self.send(self.base(attachments=[{"path": path}, {"drive_file_id": "doc1"},
                                                                {"drive_file_id": "vid1"}]))
-        self.assertIn("Sent from chris@psa.com", text)
+        self.assertIn("Sent from riley@club.example", text)
         card = decide.call_args.kwargs["description"]
         self.assertIn("Attachments (3", card)
         for line in ("Roster.xlsx (1 KB, from your files)", "Cheat sheet.pdf (exported when sent, from Google Drive",
-                     "Drill.mp4 (1 KB, from Google Drive legacy@psa.com, id vid1)"):
+                     "Drill.mp4 (1 KB, from Google Drive legacy@club.example, id vid1)"):
             self.assertIn(line, card)
         message = self.sent_message()
         names = [part.get_filename() for part in message.iter_attachments()]
@@ -472,11 +472,11 @@ class SendingAttachments(Fixture):
         path = self.own_file("Plan.txt", b"plan")
         session = session_manager.create_session(title="Background")
         surface = f"chat:{session['id']}"
-        ctx = tool_registry.ToolContext(session_id=session["id"], owner_user="chris")
+        ctx = tool_registry.ToolContext(session_id=session["id"], owner_user="riley")
         rules = os.path.join(tempfile.mkdtemp(dir=_DATA.name), "p.json")
         permissions.begin_background(surface)
         try:
-            with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+            with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"), \
                     patch.object(permissions, "PERMISSIONS_FILE", rules):
                 sending = asyncio.create_task(tool_registry._send_email(
                     self.base(attachments=[{"path": path}, {"drive_file_id": "vid1"}]), ctx))
@@ -508,7 +508,7 @@ class SendingAttachments(Fixture):
         outside = os.path.join(_OUTSIDE.name, "passwords.txt")
         Path(outside).write_text("secret")
         cases = [[{"path": outside}], [{"path": "x", "drive_file_id": "doc1"}], ["x"] * 11,
-                 [{"drive_file_id": "doc1", "drive_account": "sam@psa.com"}]]
+                 [{"drive_file_id": "doc1", "drive_account": "sam@club.example"}]]
         for attachments in cases:
             self.requests.clear()
             text, decide = await self.send(self.base(attachments=attachments))
@@ -528,11 +528,11 @@ class SendingAttachments(Fixture):
         self.assertFalse(any(r.url.path.endswith("/send") for r in self.requests))
 
     async def test_smtp_send_and_imap_draft_carry_the_files(self):
-        box = self.store.create_account("box@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner="chris")
+        box = self.store.create_account("box@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner="riley")
         self.store.set_switch(box["id"], "write", True)
         path = self.own_file("notes.txt", b"hello")
         with patch("services.email_service.smtplib.SMTP_SSL") as smtp:
-            text, _ = await self.send(self.base(from_account="box@psa.com", attachments=[path]))
+            text, _ = await self.send(self.base(from_account="box@club.example", attachments=[path]))
         self.assertIn("with notes.txt", text)
         sent = email.message_from_string(smtp.return_value.sendmail.call_args.args[2], policy=email.policy.default)
         self.assertEqual([p.get_filename() for p in sent.iter_attachments()], ["notes.txt"])
@@ -554,19 +554,19 @@ class SendingAttachments(Fixture):
             def append(s, box, flags, when, raw):
                 appended.append(raw)
                 return "OK", []
-        ctx = tool_registry.ToolContext(owner_user="chris")
-        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+        ctx = tool_registry.ToolContext(owner_user="riley")
+        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"), \
                 patch("services.email_service.imaplib.IMAP4_SSL", lambda *a, **k: Imap()):
-            text = await tool_registry._draft_email({"account": "box@psa.com", "subject": "s", "body": "b",
+            text = await tool_registry._draft_email({"account": "box@club.example", "subject": "s", "body": "b",
                                                      "attachments": [{"path": path}]}, ctx)
         self.assertIn("notes.txt", text)
         draft = email.message_from_bytes(appended[0], policy=email.policy.default)
         self.assertEqual([p.get_filename() for p in draft.iter_attachments()], ["notes.txt"])
 
     async def test_gmail_draft_with_a_drive_file(self):
-        ctx = tool_registry.ToolContext(owner_user="chris")
-        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
-            text = await tool_registry._draft_email({"account": "chris@psa.com", "subject": "s", "body": "b",
+        ctx = tool_registry.ToolContext(owner_user="riley")
+        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
+            text = await tool_registry._draft_email({"account": "riley@club.example", "subject": "s", "body": "b",
                                                      "attachments": [{"drive_file_id": "doc1"}]}, ctx)
         self.assertIn("Cheat sheet.pdf", text)
         create = next(r for r in self.requests if r.method == "POST" and r.url.path.endswith("/drafts"))
@@ -578,66 +578,66 @@ class SendingAttachments(Fixture):
         from services import bot_grants
         judged = []
 
-        def verdict(scope, tool, args=None, **kw):   # this bot may use google_drive on chris@psa.com only
+        def verdict(scope, tool, args=None, **kw):   # this bot may use google_drive on riley@club.example only
             judged.append((scope.bot_id, tool, dict(args or {})))
-            ok = tool == "google_drive" and (args or {}).get("account") == "chris@psa.com"
+            ok = tool == "google_drive" and (args or {}).get("account") == "riley@club.example"
             return SimpleNamespace(allowed=ok, code="ok" if ok else "account", reason="" if ok else "Not allowed: name one.")
         with patch.object(bot_grants, "verdict", verdict):
-            for attachment in ({"drive_file_id": "vid1"}, {"drive_file_id": "vid1", "drive_account": "legacy@psa.com"}):
+            for attachment in ({"drive_file_id": "vid1"}, {"drive_file_id": "vid1", "drive_account": "legacy@club.example"}):
                 self.requests.clear()
                 text, decide = await self.send(self.base(attachments=[attachment]), agent_id="b1")
                 self.assertIn("google_drive", text, attachment)
                 decide.assert_not_awaited()
                 self.assertFalse(self.requests, "nothing read from Drive for a bot without that access")
-            text, _ = await self.send(self.base(attachments=[{"drive_file_id": "vid1", "drive_account": "chris@psa.com"}]),
+            text, _ = await self.send(self.base(attachments=[{"drive_file_id": "vid1", "drive_account": "riley@club.example"}]),
                                       agent_id="b1")
             self.assertIn("with Drill.mp4", text)
             ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
-                                  is_admin=False, invocation_id=None, owner_user="chris")
+                                  is_admin=False, invocation_id=None, owner_user="riley")
             self.requests.clear()
             seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
             with patch.object(permissions, "decide", seen), \
-                    patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+                    patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
                 await permissions.gate_bot_call(ctx, "send_email", self.base(attachments=[{"drive_file_id": "vid1"}]))
             self.assertIn("refused: this bot has no access", seen.call_args.kwargs["description"])
             self.assertFalse(self.requests, "the card reads no Drive details for a bot without that access")
         self.assertEqual(judged[0][:2], ("b1", "google_drive"))
         # Not a bot: no grant to check.
-        self.assertIsNone(email_attachments.bot_drive_refusal("chris", None, False, None))
+        self.assertIsNone(email_attachments.bot_drive_refusal("riley", None, False, None))
 
     async def test_a_bots_draft_card_lists_the_files(self):
         path = self.own_file("Agenda.txt", b"agenda")
         ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
-                              is_admin=False, invocation_id=None, owner_user="chris")
+                              is_admin=False, invocation_id=None, owner_user="riley")
         seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
-        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
-            await permissions.gate_bot_call(ctx, "draft_email", {"account": "chris@psa.com", "to": "a@b.c", "subject": "s",
+        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
+            await permissions.gate_bot_call(ctx, "draft_email", {"account": "riley@club.example", "to": "a@b.c", "subject": "s",
                                                                  "body": "b", "attachments": [{"path": path}]})
-        self.assertIn("save an email draft in chris@psa.com", seen.call_args.kwargs["title"])
+        self.assertIn("save an email draft in riley@club.example", seen.call_args.kwargs["title"])
         self.assertIn("Agenda.txt (1 KB, from your files)", seen.call_args.kwargs["description"])
 
     async def test_a_bots_send_card_lists_the_files(self):
         path = self.own_file("Plan.pdf", PDF)
         ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
-                              is_admin=False, invocation_id=None, owner_user="chris")
+                              is_admin=False, invocation_id=None, owner_user="riley")
         seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
         from services import bot_grants
         granted = lambda *a, **k: SimpleNamespace(allowed=True, code="ok", reason="")  # noqa: E731 - it has google_drive
-        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"), \
                 patch.object(bot_grants, "verdict", granted):
             await permissions.gate_bot_call(ctx, "send_email", self.base(attachments=[{"path": path},
                                                                                      {"drive_file_id": "vid1"}]))
         card = seen.call_args.kwargs["description"]
         self.assertIn("Plan.pdf (1 KB, from your files)", card)
-        self.assertIn("Drill.mp4 (1 KB, from Google Drive legacy@psa.com, id vid1)", card)
+        self.assertIn("Drill.mp4 (1 KB, from Google Drive legacy@club.example, id vid1)", card)
         self.assertIn("To: coach@team.org", card)
 
     async def test_a_file_that_changed_after_a_bots_card_is_refused(self):
         path = self.own_file("Plan.txt", b"plan")
         args = self.base(attachments=[{"path": path}])
-        ctx = tool_registry.ToolContext(agent_id="b1", owner_user="chris")
+        ctx = tool_registry.ToolContext(agent_id="b1", owner_user="riley")
         allow = AsyncMock(return_value=SimpleNamespace(behavior="allow", reason=""))
-        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
             await permissions.gate_bot_call(ctx, "send_email", args)        # the bot's card, approved
             self.assertIn("Plan.txt (1 KB, from your files)", allow.call_args.kwargs["description"])
             Path(path).write_bytes(b"a much longer plan than the card showed" * 50)
@@ -646,7 +646,7 @@ class SendingAttachments(Fixture):
         self.assertFalse(any(r.url.path.endswith("/send") for r in self.requests), "nothing was sent")
         # Unchanged after the card: it sends what the card showed.
         Path(path).write_bytes(b"plan")
-        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"):
             await permissions.gate_bot_call(ctx, "send_email", args)
             text = await tool_registry._send_email(args, ctx)
         self.assertIn("with Plan.txt", text)

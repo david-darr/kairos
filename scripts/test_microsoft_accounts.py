@@ -232,7 +232,7 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
                    patch.object(graph, "ACCOUNTS_FILE", os.path.join(folder, "microsoft_accounts.json")),
                    patch.object(email_module, "email_service", self.store),
                    patch.object(email_read, "_usage_file", lambda: os.path.join(folder, "use.json")),
-                   patch.object(email_read, "_is_admin", lambda user: user == "chris"),
+                   patch.object(email_read, "_is_admin", lambda user: user == "riley"),
                    patch.object(email_attachments, "own_roots", lambda *a: [self.own, email_attachments.saved_dir()])]
         for change in changes:
             change.start()
@@ -254,7 +254,7 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
     def bearers(self):
         return [r.headers["authorization"] for r in self.ms.requests if r.url.host == "graph.microsoft.com"]
 
-    async def tool(self, area, args, owner="chris", is_admin=False, agent_id=None, decide=None, taint=None):
+    async def tool(self, area, args, owner="riley", is_admin=False, agent_id=None, decide=None, taint=None):
         ctx = tool_registry.ToolContext(is_admin=is_admin, agent_id=agent_id, owner_user=owner, turn_taint=taint)
         decide = decide or AsyncMock(return_value=ALLOW)
         with patch.object(tools, "chat_owner", lambda _ctx: owner), patch.object(tools.permissions, "decide", decide):
@@ -266,13 +266,13 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
 class SignIn(Fixture):
     async def test_kip_contacts_only_keeps_admin_consented_writes_off(self):
         then = []
-        url = graph.start_sign_in(REDIRECT, "chris", ["contacts_read"], then=then.append)
+        url = graph.start_sign_in(REDIRECT, "riley", ["contacts_read"], then=then.append)
         query = parse_qs(urlsplit(url).query)
         self.assertEqual(set(query["scope"][0].split()), {*graph.BASE_SCOPES, "Contacts.Read"})
         self.ms.code_tokens["kip"] = ("kip@work.example", WORK_TENANT)
         self.ms.extra = " Mail.Send Mail.ReadWrite Files.ReadWrite.All"
         await graph.finish_sign_in(query["state"][0], "kip")
-        row, = graph.status("chris")["accounts"]
+        row, = graph.status("riley")["accounts"]
         self.assertEqual(then, [row["id"]])
         self.assertEqual({k for k, v in row["switches"].items() if v["on"]}, {"contacts_read"})
 
@@ -282,12 +282,12 @@ class SignIn(Fixture):
         with self.assertRaises(graph.MicrosoftError):
             graph.configure(CLIENT, "bad tenant!")
         self.assertEqual(graph.configure(CLIENT, "example.edu")["tenant"], "example.edu")
-        self.add("m1", "a@company.example", "chris")
+        self.add("m1", "a@company.example", "riley")
         graph.configure("99999999-2222-4333-8444-555555555555")
-        self.assertEqual(graph.status("chris")["accounts"], [], "a new client id forgets tokens made for the old one")
+        self.assertEqual(graph.status("riley")["accounts"], [], "a new client id forgets tokens made for the old one")
 
     def test_first_sign_in_asks_least_privilege_with_pkce(self):
-        url = graph.start_sign_in(REDIRECT, "chris", login_hint="david@example.edu")
+        url = graph.start_sign_in(REDIRECT, "riley", login_hint="david@example.edu")
         parts = urlsplit(url)
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
         self.assertEqual(parts.netloc, "login.microsoftonline.com")
@@ -299,17 +299,17 @@ class SignIn(Fixture):
         self.assertFalse({"Mail.Send", "Mail.ReadWrite", "Calendars.ReadWrite", "Files.ReadWrite.All"} & scopes, "nothing wider at first")
         self.assertNotIn("client_secret", query)
         with self.assertRaises(graph.MicrosoftError):
-            graph.start_sign_in("https://evil.example/api/microsoft/oauth/callback", "chris")
+            graph.start_sign_in("https://evil.example/api/microsoft/oauth/callback", "riley")
 
     async def test_finish_saves_encrypted_tokens_for_the_owner_and_never_shows_them(self):
-        url = graph.start_sign_in(REDIRECT, "chris")
+        url = graph.start_sign_in(REDIRECT, "riley")
         state = parse_qs(urlsplit(url).query)["state"][0]
         self.ms.code_tokens["good"] = ("david@work.example", WORK_TENANT)
         self.assertEqual(await graph.finish_sign_in(state, "good"), "david@work.example")
         raw = json.dumps(graph._load())
         self.assertNotIn("acc-david", raw)
         self.assertNotIn("refresh:david", raw)
-        status = graph.status("chris")
+        status = graph.status("riley")
         self.assertNotIn("acc-david", json.dumps(status))
         account = status["accounts"][0]
         self.assertEqual((account["email"], account["kind"]), ("david@work.example", "work"))
@@ -320,69 +320,69 @@ class SignIn(Fixture):
 
     async def test_two_accounts_and_incremental_consent_keeps_what_was_granted(self):
         for address, code in (("david@school.example", "c1"), ("david@work.example", "c2")):
-            state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "chris")).query)["state"][0]
+            state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "riley")).query)["state"][0]
             self.ms.code_tokens[code] = (address, WORK_TENANT)
             await graph.finish_sign_in(state, code)
-        rows = graph.status("chris")["accounts"]
+        rows = graph.status("riley")["accounts"]
         self.assertEqual([r["email"] for r in rows], ["david@school.example", "david@work.example"])
         ident = rows[1]["id"]
         with self.assertRaises(graph.MicrosoftError):
-            graph.set_switch(ident, "mail_send", True, "chris")   # not granted: the route starts a sign-in instead
-        url = graph.start_sign_in(REDIRECT, "chris", ["mail_send"], ident)
+            graph.set_switch(ident, "mail_send", True, "riley")   # not granted: the route starts a sign-in instead
+        url = graph.start_sign_in(REDIRECT, "riley", ["mail_send"], ident)
         scopes = set(parse_qs(urlsplit(url).query)["scope"][0].split())
         self.assertTrue({"Mail.Send", "Mail.Read", "Calendars.Read", "Files.Read.All"} <= scopes, "a reconnect never drops a grant")
         state = parse_qs(urlsplit(url).query)["state"][0]
         self.ms.code_tokens["c3"] = ("david@school.example", WORK_TENANT)
         with self.assertRaises(graph.MicrosoftError):
             await graph.finish_sign_in(state, "c3")   # signed in as the other address
-        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "chris", ["mail_send"], ident)).query)["state"][0]
+        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "riley", ["mail_send"], ident)).query)["state"][0]
         self.ms.code_tokens["c4"] = ("david@work.example", WORK_TENANT)
         await graph.finish_sign_in(state, "c4")
-        switches = graph.status("chris")["accounts"][1]["switches"]
+        switches = graph.status("riley")["accounts"][1]["switches"]
         self.assertTrue(switches["mail_send"]["on"] and switches["mail_read"]["on"])
-        graph.set_switch(ident, "mail_send", False, "chris")
-        self.assertFalse(graph.status("chris")["accounts"][1]["switches"]["mail_send"]["on"])
-        self.assertEqual(len(graph.status("chris")["accounts"]), 2, "reconnecting updates in place")
+        graph.set_switch(ident, "mail_send", False, "riley")
+        self.assertFalse(graph.status("riley")["accounts"][1]["switches"]["mail_send"]["on"])
+        self.assertEqual(len(graph.status("riley")["accounts"]), 2, "reconnecting updates in place")
 
     async def test_a_tenant_that_blocks_consent_shows_needs_admin_approval_naming_the_account(self):
-        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "chris", login_hint="david@example.edu")).query)["state"][0]
+        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "riley", login_hint="david@example.edu")).query)["state"][0]
         with self.assertRaises(graph.MicrosoftError) as caught:
             await graph.finish_sign_in(state, None, "consent_required",
                                        "AADSTS65001: The user or administrator has not consented to use the application")
         self.assertEqual(caught.exception.reason, "admin_consent")
         self.assertIn("Needs admin approval: david@example.edu", str(caught.exception))
-        notes = graph.status("chris")["blocked"]
+        notes = graph.status("riley")["blocked"]
         self.assertEqual((len(notes), notes[0]["who"], notes[0]["code"]), (1, "david@example.edu", "AADSTS65001"))
         self.assertEqual(graph.status("sam")["blocked"], [], "only its owner sees the note")
         # The same at the token step (AADSTS90094), and on an existing account it lands on that account.
-        self.add("m1", "david@example.edu", "chris", READS)
-        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "chris", ["calendar_write"], "m1")).query)["state"][0]
+        self.add("m1", "david@example.edu", "riley", READS)
+        state = parse_qs(urlsplit(graph.start_sign_in(REDIRECT, "riley", ["calendar_write"], "m1")).query)["state"][0]
         with self.assertRaises(graph.MicrosoftError):
             await graph.finish_sign_in(state, "admin")
-        account = graph.status("chris")["accounts"][0]
+        account = graph.status("riley")["accounts"][0]
         self.assertEqual(account["needs_admin"]["code"], "AADSTS90094")
         self.assertIn("david@example.edu", account["needs_admin"]["message"])
         with self.assertRaises(graph.MicrosoftError):
             graph.dismiss_blocked(notes[0]["id"], "sam")   # someone else's note is unknown
-        graph.dismiss_blocked(notes[0]["id"], "chris")
-        self.assertEqual(graph.status("chris")["blocked"], [])
+        graph.dismiss_blocked(notes[0]["id"], "riley")
+        self.assertEqual(graph.status("riley")["blocked"], [])
         self.assertIsNone(graph.admin_code("access_denied", "AADSTS65004: User declined"), "a person's own No is not admin")
 
     async def test_device_code_sign_in_waits_then_saves_and_only_its_owner_may_poll(self):
-        started = await graph.start_device_code("chris", ["mail_read"])
+        started = await graph.start_device_code("riley", ["mail_read"])
         self.assertEqual(started["user_code"], "ABCD-EFGH")
         self.assertNotIn("DEVICE-SECRET", json.dumps(started), "the device code itself never leaves the server")
         with self.assertRaises(graph.MicrosoftError):
             await graph.poll_device_code(started["id"], "sam")
         self.ms.device_answers = ["pending", "david@personal.example"]
-        self.assertEqual((await graph.poll_device_code(started["id"], "chris"))["state"], "waiting")
+        self.assertEqual((await graph.poll_device_code(started["id"], "riley"))["state"], "waiting")
         graph._devices[started["id"]]["next"] = 0
-        done = await graph.poll_device_code(started["id"], "chris")
+        done = await graph.poll_device_code(started["id"], "riley")
         self.assertEqual(done, {"state": "done", "email": "david@personal.example"})
-        started = await graph.start_device_code("chris", ["mail_read"], login_hint="x@school.example")
+        started = await graph.start_device_code("riley", ["mail_read"], login_hint="x@school.example")
         self.ms.device_answers = ["admin"]
         with self.assertRaises(graph.MicrosoftError) as caught:
-            await graph.poll_device_code(started["id"], "chris")
+            await graph.poll_device_code(started["id"], "riley")
         self.assertIn("x@school.example", str(caught.exception))
 
 
@@ -392,45 +392,45 @@ class ChosenSwitches(Fixture):
     EXTRA = "Mail.Send Mail.ReadWrite Calendars.ReadWrite Files.ReadWrite.All"
 
     async def sign_in(self, address, capabilities=None, account=None, code="c"):
-        url = graph.start_sign_in(REDIRECT, "chris", capabilities, account)
+        url = graph.start_sign_in(REDIRECT, "riley", capabilities, account)
         state = parse_qs(urlsplit(url).query)["state"][0]
         self.ms.code_tokens[code] = (address, WORK_TENANT)
         await graph.finish_sign_in(state, code)
 
     def on(self, index=0):
-        return {k for k, v in graph.status("chris")["accounts"][index]["switches"].items() if v["on"]}
+        return {k for k, v in graph.status("riley")["accounts"][index]["switches"].items() if v["on"]}
 
     async def test_extra_admin_consented_permissions_never_switch_anything_on(self):
         self.ms.extra = self.EXTRA
-        await self.sign_in("chris@school.example")
+        await self.sign_in("riley@school.example")
         self.assertEqual(self.on(), {"mail_read", "calendar_read", "files_read"})
-        switches = graph.status("chris")["accounts"][0]["switches"]
+        switches = graph.status("riley")["accounts"][0]["switches"]
         self.assertTrue(switches["mail_send"]["granted"] and not switches["mail_send"]["on"], "granted is not chosen")
-        self.assertEqual([a for a in email_send.accounts("chris") if a["can_send"]], [], "not a sender")
-        self.assertEqual(email_read.mailboxes("chris", "write"), [], "not writable")
+        self.assertEqual([a for a in email_send.accounts("riley") if a["can_send"]], [], "not a sender")
+        self.assertEqual(email_read.mailboxes("riley", "write"), [], "not writable")
         with self.assertRaises(graph.MicrosoftError):
-            graph.require("chris", None, "files_write")
+            graph.require("riley", None, "files_write")
         # A refresh that reports even more never adds a switch either.
-        ident = graph.status("chris")["accounts"][0]["id"]
+        ident = graph.status("riley")["accounts"][0]["id"]
         graph._mark(ident, expires_at=0)
         await graph.calendar_list(ident)
         self.assertEqual(self.on(), {"mail_read", "calendar_read", "files_read"})
         # Asking for Send turns on Send alone; Write stays off though granted.
-        await self.sign_in("chris@school.example", ["mail_send"], ident, code="c2")
+        await self.sign_in("riley@school.example", ["mail_send"], ident, code="c2")
         self.assertEqual(self.on(), {"mail_read", "calendar_read", "files_read", "mail_send"})
         # Already granted: the switch turns on here without Microsoft, and off again.
-        graph.set_switch(ident, "files_write", True, "chris")
+        graph.set_switch(ident, "files_write", True, "riley")
         self.assertIn("files_write", self.on())
-        graph.set_switch(ident, "files_write", False, "chris")
+        graph.set_switch(ident, "files_write", False, "riley")
         self.assertNotIn("files_write", self.on())
 
     async def test_a_sign_in_that_asked_only_for_mail_turns_on_only_mail(self):
         self.ms.extra = self.EXTRA + " Calendars.Read Files.Read.All"
-        await self.sign_in("chris@fed.example", ["mail_read"])
+        await self.sign_in("riley@fed.example", ["mail_read"])
         self.assertEqual(self.on(), {"mail_read"})
 
     def test_an_older_record_keeps_only_its_reading_switches(self):
-        self.add("m1", "chris@company.example", "chris", ALL, off=["files_read"])
+        self.add("m1", "riley@company.example", "riley", ALL, off=["files_read"])
         data = graph._load()
         del data["accounts"]["m1"]["chosen"]
         graph._save(data)
@@ -439,7 +439,7 @@ class ChosenSwitches(Fixture):
 
 class Tokens(Fixture):
     async def test_refresh_rotates_the_refresh_token_and_a_revoked_one_asks_to_reconnect(self):
-        self.add("m1", "a@company.example", "chris", expires_at=0)
+        self.add("m1", "a@company.example", "riley", expires_at=0)
         rows = await graph.mail_list("m1")
         self.assertEqual(self.bearers()[-1], "Bearer fresh-a@company.example")
         self.assertEqual(rows[0]["subject"], "Invoice")
@@ -451,19 +451,19 @@ class Tokens(Fixture):
         with self.assertRaises(graph.MicrosoftError) as caught:
             await graph.mail_list("m1")
         self.assertEqual(caught.exception.status, 401)
-        self.assertIn("Reconnect", graph.status("chris")["accounts"][0]["error"])
+        self.assertIn("Reconnect", graph.status("riley")["accounts"][0]["error"])
 
     async def test_a_refresh_refused_for_consent_marks_needs_admin(self):
-        self.add("m1", "a@school.example", "chris", READS, expires_at=0)
+        self.add("m1", "a@school.example", "riley", READS, expires_at=0)
         self.ms.refresh_mode = "admin"
         with self.assertRaises(graph.MicrosoftError):
             await graph.calendar_list("m1")
         with self.assertRaises(graph.MicrosoftError) as caught:
-            graph.require("chris", None, "calendar_read")
+            graph.require("riley", None, "calendar_read")
         self.assertIn("Needs admin approval: a@school.example", str(caught.exception))
 
     async def test_a_401_retries_once_with_a_forced_refresh(self):
-        self.add("m1", "a@company.example", "chris")
+        self.add("m1", "a@company.example", "riley")
         calls = []
         real = self.ms.graph
 
@@ -489,15 +489,15 @@ class Tokens(Fixture):
 
 class Isolation(Fixture):
     def test_another_users_account_is_unknown_by_id_and_by_address(self):
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         self.add("m2", "sam@company.example", "sam")
-        self.assertEqual(graph.resolve_account("chris"), "m1")
+        self.assertEqual(graph.resolve_account("riley"), "m1")
         for wanted in ("m2", "sam@company.example"):
             with self.assertRaises(graph.MicrosoftError) as caught:
-                graph.resolve_account("chris", wanted)
+                graph.resolve_account("riley", wanted)
             self.assertEqual(caught.exception.status, 404)
         with self.assertRaises(graph.MicrosoftError):
-            graph.disconnect("m2", "chris")
+            graph.disconnect("m2", "riley")
         with self.assertRaises(graph.MicrosoftError):
             graph.resolve_account(None)
         self.assertEqual([a["email"] for a in graph.status("sam")["accounts"]], ["sam@company.example"])
@@ -505,17 +505,17 @@ class Isolation(Fixture):
     def test_each_profile_keeps_its_own_accounts(self):
         with patch.object(graph, "ACCOUNTS_FILE", None):
             with accounts.as_account("profileone"):
-                self.add("m1", "one@company.example", "chris")
-                self.assertEqual(len(graph.status("chris")["accounts"]), 1)
+                self.add("m1", "one@company.example", "riley")
+                self.assertEqual(len(graph.status("riley")["accounts"]), 1)
                 path = graph._accounts_file()
             with accounts.as_account("profiletwo"):
                 self.assertNotEqual(graph._accounts_file(), path)
-                self.assertEqual(graph.status("chris")["accounts"], [], "another profile never sees them")
+                self.assertEqual(graph.status("riley")["accounts"], [], "another profile never sees them")
                 with self.assertRaises(graph.MicrosoftError):
-                    graph.resolve_account("chris", "m1")
+                    graph.resolve_account("riley", "m1")
 
     async def test_the_tools_use_only_the_callers_own_account(self):
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         self.add("m2", "sam@company.example", "sam")
         text, _ = await self.tool("calendar", {"action": "list_calendars", "account": "sam@company.example"})
         self.assertIn("Unknown Microsoft account", text)
@@ -527,7 +527,7 @@ class Isolation(Fixture):
 
 class CalendarAndFiles(Fixture):
     async def test_kip_uses_own_file_access_events_and_fetches_only_metadata(self):
-        self.add("m1", "a@example.com", "chris", graph_user_id="me")
+        self.add("m1", "a@example.com", "riley", graph_user_id="me")
 
         def transport(req):
             self.assertEqual(req.method, "GET")
@@ -554,7 +554,7 @@ class CalendarAndFiles(Fixture):
     async def test_kip_revocation_stops_graph_file_follow_up_requests(self):
         from core import front_desk_read_scope as scope
 
-        self.add("m1", "a@example.com", "chris", graph_user_id="me")
+        self.add("m1", "a@example.com", "riley", graph_user_id="me")
         calls = []
         allowed = True
 
@@ -578,7 +578,7 @@ class CalendarAndFiles(Fixture):
 
     def setUp(self):
         super().setUp()
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
 
     async def test_reads_are_fenced_taint_the_turn_and_never_ask(self):
         taint = TurnTaint()
@@ -620,11 +620,11 @@ class CalendarAndFiles(Fixture):
         self.assertTrue(tools.ALWAYS_ASK <= permissions.EXPLICIT_REVIEW_TOOLS)
 
     async def test_switches_hold_writes_and_reads(self):
-        self.add("m1", "chris@company.example", "chris", READS)
+        self.add("m1", "riley@company.example", "riley", READS)
         text, decide = await self.tool("files", {"action": "create_folder", "name": "New"})
         self.assertIn("has not been allowed yet", text)
         decide.assert_not_awaited()
-        graph.set_switch("m1", "calendar_read", False, "chris")
+        graph.set_switch("m1", "calendar_read", False, "riley")
         text, _ = await self.tool("calendar", {"action": "list_calendars"})
         self.assertIn("switched off", text)
 
@@ -649,10 +649,10 @@ class CalendarAndFiles(Fixture):
         self.assertIn("/me/drive/root:/notes.txt:/content", self.ms.sent[-1][1])
 
     async def test_the_blocked_list_and_the_kill_switch_hold_microsoft_too(self):
-        safety_controls.set_blocked(["@rival.example"], by="chris")
-        self.addCleanup(safety_controls.set_blocked, [], by="chris")
-        ctx = tool_registry.ToolContext(owner_user="chris", is_admin=True)
-        with patch.object(tools, "chat_owner", lambda _ctx: "chris"), patch.object(permissions, "decide", AsyncMock(return_value=ALLOW)):
+        safety_controls.set_blocked(["@rival.example"], by="riley")
+        self.addCleanup(safety_controls.set_blocked, [], by="riley")
+        ctx = tool_registry.ToolContext(owner_user="riley", is_admin=True)
+        with patch.object(tools, "chat_owner", lambda _ctx: "riley"), patch.object(permissions, "decide", AsyncMock(return_value=ALLOW)):
             text = await tool_registry.call("microsoft_files", {"action": "share", "item_id": "csv1", "email": "spy@rival.example",
                                                                 "role": "read"}, ctx, surface=tool_registry.CLAUDE)
             self.assertIn("blocked-recipient list", text)
@@ -660,8 +660,8 @@ class CalendarAndFiles(Fixture):
                                             "end": "2026-12-03T16:00:00", "attendees": [{"emailAddress": {"address": "a@rival.example"}}]}},
                                             ctx, surface=tool_registry.CLAUDE)
             self.assertIn("blocked-recipient list", text)
-            safety_controls.set_halt(True, by="chris")
-            self.addCleanup(safety_controls.set_halt, False, by="chris")
+            safety_controls.set_halt(True, by="riley")
+            self.addCleanup(safety_controls.set_halt, False, by="riley")
             text = await tool_registry.call("microsoft_files", {"action": "list"}, ctx, surface=tool_registry.CLAUDE)
             self.assertIn("Not run", text)
         self.assertFalse([s for s in self.ms.sent if s[0] in ("invite", "event")])
@@ -672,41 +672,41 @@ class CalendarAndFiles(Fixture):
 class OutlookMail(Fixture):
     def setUp(self):
         super().setUp()
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
 
     async def test_list_read_and_attachments(self):
-        boxes = email_read.mailboxes("chris", "read")
-        self.assertEqual(boxes, [{"email": "chris@company.example", "via": "Microsoft", "id": "m1"}])
+        boxes = email_read.mailboxes("riley", "read")
+        self.assertEqual(boxes, [{"email": "riley@company.example", "via": "Microsoft", "id": "m1"}])
         self.assertEqual(email_read.mailboxes("sam", "read"), [], "another user's Outlook is not theirs")
-        listed = await email_read.list_messages("chris", query='invoice"', since="2026-12-01")
+        listed = await email_read.list_messages("riley", query='invoice"', since="2026-12-01")
         self.assertEqual([r["ref"] for r in listed["rows"]], ["m.AAMk+abc/1="], "drafts are left out")
         search = [r for r in self.ms.requests if r.url.path.endswith("/inbox/messages")][-1]
         self.assertEqual(search.url.params["$search"], '"invoice"')
-        read = await email_read.read_message("chris", "m.AAMk+abc/1=")
+        read = await email_read.read_message("riley", "m.AAMk+abc/1=")
         message = read["messages"][0]
         self.assertEqual(message["body"].strip(), "Pay now")
         self.assertEqual(message["attachments"], ["notes.csv", "setup.exe", "Fwd meeting"])
         self.assertIn("UNTRUSTED", email_read.fenced(read))
-        got = await email_attachments.read("chris", "m.AAMk+abc/1=", "notes.csv")
+        got = await email_attachments.read("riley", "m.AAMk+abc/1=", "notes.csv")
         self.assertIn("1,2", got["text"])
-        got = await email_attachments.read("chris", "m.AAMk+abc/1=", 2)
+        got = await email_attachments.read("riley", "m.AAMk+abc/1=", 2)
         self.assertTrue(got["saved_to"].endswith(".blocked"), "a program is saved renamed, never opened")
         with self.assertRaises(email_read.ReadRefused):
-            await email_attachments.read("chris", "m.AAMk+abc/1=", "Fwd meeting")
+            await email_attachments.read("riley", "m.AAMk+abc/1=", "Fwd meeting")
 
     async def test_drafts_and_organizing_need_the_write_switch(self):
-        self.add("m1", "chris@company.example", "chris", READS)
+        self.add("m1", "riley@company.example", "riley", READS)
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.draft("chris", to="ann@x.example", subject="Hi", body="Draft")
-        self.add("m1", "chris@company.example", "chris")
-        saved = await email_write.draft("chris", to="ann@x.example", subject="Hi", body="Draft", reply_to="m.AAMk+abc/1=")
+            await email_write.draft("riley", to="ann@x.example", subject="Hi", body="Draft")
+        self.add("m1", "riley@company.example", "riley")
+        saved = await email_write.draft("riley", to="ann@x.example", subject="Hi", body="Draft", reply_to="m.AAMk+abc/1=")
         self.assertEqual(saved["saved_in"], "Outlook Drafts")
         self.assertEqual(self.ms.sent[-1][1]["toRecipients"], [{"emailAddress": {"address": "ann@x.example"}}])
-        await email_write.organize("chris", "m.AAMk+abc/1=", "archive")
+        await email_write.organize("riley", "m.AAMk+abc/1=", "archive")
         self.assertEqual(self.ms.sent[-1], ("move", {"destinationId": "archive"}))
         self.assertFalse([s for s in self.ms.sent if s[0] in ("send", "sendMail")], "nothing was sent")
 
-    async def send(self, args, owner="chris", decide=None, taint=None):
+    async def send(self, args, owner="riley", decide=None, taint=None):
         ctx = tool_registry.ToolContext(owner_user=owner, turn_taint=taint)
         decide = decide or AsyncMock(return_value=ALLOW)
         with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: owner), patch.object(permissions, "decide", decide):
@@ -721,9 +721,9 @@ class OutlookMail(Fixture):
             seen.append(([s for s in self.ms.sent], kwargs["description"]))
             Path(small).write_text("agenda")   # unchanged
             return ALLOW
-        text, decide = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "Agenda",
+        text, decide = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "Agenda",
                                         "body": "Attached", "attachments": [small]}, decide=AsyncMock(side_effect=card))
-        self.assertIn("Sent from chris@company.example", text)
+        self.assertIn("Sent from riley@company.example", text)
         self.assertIn("agenda.txt", seen[0][1])
         self.assertEqual(seen[0][0], [], "nothing went to Microsoft before the OK")
         kind, body = self.ms.sent[-1]
@@ -734,56 +734,56 @@ class OutlookMail(Fixture):
     async def test_a_large_attachment_goes_up_in_chunks_on_a_draft_then_sends(self):
         big = os.path.join(self.own, "big.bin")
         Path(big).write_bytes(b"z" * (graph.INLINE_ATTACHMENTS + 10))
-        text, _ = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "Big",
+        text, _ = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "Big",
                                    "body": "Here", "attachments": [big]})
         self.assertIn("Sent", text)
         self.assertEqual([s[0] for s in self.ms.sent], ["draft", "send"])
         self.assertTrue(self.ms.uploads and self.ms.uploads[-1][1].endswith(f"/{graph.INLINE_ATTACHMENTS + 10}"))
 
     async def test_a_reply_goes_in_its_thread(self):
-        await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "Re: Invoice", "body": "Paid",
+        await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "Re: Invoice", "body": "Paid",
                          "in_reply_to": "<m1@x>"})
         self.assertEqual([s[0] for s in self.ms.sent], ["patch", "send"])
 
     async def test_the_send_switch_the_blocked_list_and_the_kill_switch(self):
-        self.add("m1", "chris@company.example", "chris", READS + ["mail.send"], chosen=graph.FIRST_SIGN_IN)
-        text, decide = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "x", "body": "y"})
+        self.add("m1", "riley@company.example", "riley", READS + ["mail.send"], chosen=graph.FIRST_SIGN_IN)
+        text, decide = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "x", "body": "y"})
         self.assertIn("cannot send yet", text)
         decide.assert_not_awaited()
-        self.add("m1", "chris@company.example", "chris")
-        safety_controls.set_blocked(["@rival.example"], by="chris")
-        self.addCleanup(safety_controls.set_blocked, [], by="chris")
-        text, _ = await self.send({"from_account": "chris@company.example", "to": "spy@rival.example", "subject": "x", "body": "y"})
+        self.add("m1", "riley@company.example", "riley")
+        safety_controls.set_blocked(["@rival.example"], by="riley")
+        self.addCleanup(safety_controls.set_blocked, [], by="riley")
+        text, _ = await self.send({"from_account": "riley@company.example", "to": "spy@rival.example", "subject": "x", "body": "y"})
         self.assertIn("blocked-recipient list", text)
 
         async def halt_then_allow(**kwargs):
-            safety_controls.set_halt(True, by="chris")
+            safety_controls.set_halt(True, by="riley")
             return ALLOW
-        self.addCleanup(safety_controls.set_halt, False, by="chris")
-        text, _ = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "x", "body": "y"},
+        self.addCleanup(safety_controls.set_halt, False, by="riley")
+        text, _ = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "x", "body": "y"},
                                   decide=AsyncMock(side_effect=halt_then_allow))
         self.assertIn("Not sent", text)
         self.assertFalse([s for s in self.ms.sent if s[0] in ("sendMail", "send")], "nothing was sent")
-        rows = email_send.accounts("chris")
+        rows = email_send.accounts("riley")
         self.assertEqual(rows[0]["via"], "Microsoft")
 
     async def test_a_tainted_turn_always_asks_before_sending(self):
         taint = TurnTaint()
         taint.mark("email content")
-        _, decide = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "x", "body": "y"},
+        _, decide = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "x", "body": "y"},
                                     taint=taint)
         self.assertTrue(decide.call_args.kwargs["force_prompt"])
 
     async def test_a_onedrive_file_can_be_attached_and_is_checked_after_the_approval(self):
-        text, decide = await self.send({"from_account": "chris@company.example", "to": "ann@x.example", "subject": "Scores",
+        text, decide = await self.send({"from_account": "riley@company.example", "to": "ann@x.example", "subject": "Scores",
                                         "body": "See", "attachments": [{"onedrive_item_id": "csv1"}]})
         self.assertIn("scores.csv", decide.call_args.kwargs["description"])
-        self.assertIn("OneDrive chris@company.example", decide.call_args.kwargs["description"])
+        self.assertIn("OneDrive riley@company.example", decide.call_args.kwargs["description"])
         self.assertEqual(self.ms.sent[-1][1]["message"]["attachments"][0]["name"], "scores.csv")
-        planned = await email_attachments.plan("chris", [{"onedrive_item_id": "csv1"}])
+        planned = await email_attachments.plan("riley", [{"onedrive_item_id": "csv1"}])
         planned[0]["size"] = 1   # as if it changed while the card waited
         with self.assertRaises(email_attachments.AttachmentRefused):
-            await email_attachments.fetch("chris", planned)
+            await email_attachments.fetch("riley", planned)
 
 
 # -- bots, catalogue, connector hook, routes --------------------------------------------------------------------------
@@ -791,8 +791,8 @@ class OutlookMail(Fixture):
 class BotsAndHooks(Fixture):
     def test_the_tools_are_opt_in_for_every_bot_and_need_the_account_named(self):
         from services import bot_grants
-        self.add("m1", "chris@company.example", "chris")
-        self.add("m2", "chris@school.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
+        self.add("m2", "riley@school.example", "riley")
         self.assertTrue({"microsoft_calendar", "microsoft_files"} <= catalog.OPT_IN)
         self.assertEqual(catalog.native_effect("microsoft_files", {"action": "read"}), catalog.READ)
         self.assertEqual(catalog.native_effect("microsoft_files", {"action": "share"}), catalog.WRITE)
@@ -803,15 +803,15 @@ class BotsAndHooks(Fixture):
         with patch.object(bot_grants, "_cat", lambda owner, admin: catalog.catalogue(owner, admin)):
             ident = bot_grants.identify("microsoft_calendar")
             for admin in (True, False):
-                self.assertFalse(bot_grants._evaluate(SimpleNamespace(owner="chris", is_admin=admin), everything, ident,
+                self.assertFalse(bot_grants._evaluate(SimpleNamespace(owner="riley", is_admin=admin), everything, ident,
                                                       {"action": "list_events"}, 1).allowed, "all tools never brings them")
-            scope = SimpleNamespace(owner="chris", is_admin=False)
-            self.assertTrue(bot_grants._evaluate(scope, ticked, ident, {"action": "list_events", "account": "chris@company.example"}, 1).allowed)
-            self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "list_events", "account": "chris@school.example"}, 1).allowed)
+            scope = SimpleNamespace(owner="riley", is_admin=False)
+            self.assertTrue(bot_grants._evaluate(scope, ticked, ident, {"action": "list_events", "account": "riley@company.example"}, 1).allowed)
+            self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "list_events", "account": "riley@school.example"}, 1).allowed)
             self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "list_events"}, 1).allowed, "a pinned bot names it")
             self.assertFalse(bot_grants._evaluate(scope, ticked, bot_grants.identify("microsoft_files"), {"action": "list"}, 1).allowed)
-        app = next(a for a in catalog.catalogue("chris", False)["apps"] if a["id"] == "microsoft")
-        self.assertEqual({a["label"] for a in app["accounts"]}, {"chris@company.example", "chris@school.example"})
+        app = next(a for a in catalog.catalogue("riley", False)["apps"] if a["id"] == "microsoft")
+        self.assertEqual({a["label"] for a in app["accounts"]}, {"riley@company.example", "riley@school.example"})
 
     async def test_a_bot_gets_one_card_for_an_always_ask_call(self):
         ctx = SimpleNamespace(agent_id="b1", turn_taint=None, permission_surface="agent:b1", is_admin=False, invocation_id=None)
@@ -820,14 +820,14 @@ class BotsAndHooks(Fixture):
         self.assertEqual(outer.behavior, "allow")
 
     async def test_a_bot_needs_its_files_grant_to_attach_a_onedrive_file(self):
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         with patch("services.bot_grants.verdict", lambda *a, **k: SimpleNamespace(allowed=False, code="not_selected", reason="Not ticked.")):
             with self.assertRaises(email_attachments.AttachmentRefused) as caught:
-                await email_attachments.plan("chris", [{"onedrive_item_id": "csv1"}], agent_id="b1")
+                await email_attachments.plan("riley", [{"onedrive_item_id": "csv1"}], agent_id="b1")
         self.assertIn("microsoft_files", str(caught.exception))
 
     async def test_a_bots_meeting_update_gets_exactly_one_card(self):
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         ctx = SimpleNamespace(agent_id="b1", turn_taint=None, permission_surface="agent:b1", is_admin=False, invocation_id=None)
         with patch.object(permissions, "decide", AsyncMock(side_effect=AssertionError("the gate asked"))):
             outer = await permissions.gate_bot_call(ctx, "microsoft_calendar", {"action": "update", "event_id": "meeting",
@@ -844,28 +844,28 @@ class BotsAndHooks(Fixture):
         self.assertEqual(seen.await_count, 1, "a plain create keeps the bot's usual gate")
 
     async def test_a_bots_send_card_names_each_onedrive_file_with_its_size(self):
-        self.add("m1", "chris@company.example", "chris")
-        ctx = SimpleNamespace(agent_id="b1", session_id=None, is_admin=False, owner_user="chris")
-        args = {"from_account": "chris@company.example", "to": "ann@x.example", "subject": "s", "body": "b",
+        self.add("m1", "riley@company.example", "riley")
+        ctx = SimpleNamespace(agent_id="b1", session_id=None, is_admin=False, owner_user="riley")
+        args = {"from_account": "riley@company.example", "to": "ann@x.example", "subject": "s", "body": "b",
                 "attachments": [{"onedrive_item_id": "csv1"}]}
         allowed = SimpleNamespace(allowed=True, code="ok", reason="")
-        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"), \
                 patch("services.bot_grants.verdict", lambda *a, **k: allowed):
             _, card = await email_attachments.describe_send(ctx, args)
-            self.assertIn("scores.csv (1 KB, from OneDrive chris@company.example", card)
+            self.assertIn("scores.csv (1 KB, from OneDrive riley@company.example", card)
             self.assertIsNotNone(email_attachments.card_plan("b1", args["attachments"]), "the send compares against it")
             with patch.object(email_attachments, "plan", AsyncMock(side_effect=RuntimeError("x"))):
                 _, card = await email_attachments.describe_send(ctx, args)
             self.assertIn("- scores.csv (1 KB, from OneDrive", card, "the fallback looks it up too")
         refused = SimpleNamespace(allowed=False, code="not_selected", reason="no")
-        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+        with patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "riley"), \
                 patch("services.bot_grants.verdict", lambda *a, **k: refused):
             _, card = await email_attachments.describe_send(ctx, args)
         self.assertIn("refused: this bot has no access", card)
         self.assertNotIn("scores.csv", card, "nothing is read for a bot without the grant")
 
     async def test_downloads_are_marked_and_programs_renamed(self):
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         real = self.ms.graph
 
         def exe(request, path, method):
@@ -881,11 +881,11 @@ class BotsAndHooks(Fixture):
             self.assertIn("ZoneId=3", Path(saved + ":Zone.Identifier").read_text())
 
     async def test_an_invite_is_checked_against_the_blocked_list_again_after_its_card(self):
-        self.add("m1", "chris@company.example", "chris")
-        self.addCleanup(safety_controls.set_blocked, [], by="chris")
+        self.add("m1", "riley@company.example", "riley")
+        self.addCleanup(safety_controls.set_blocked, [], by="riley")
 
         async def block_while_waiting(**kwargs):
-            safety_controls.set_blocked(["@rival.example"], by="chris")
+            safety_controls.set_blocked(["@rival.example"], by="riley")
             return ALLOW
         text, _ = await self.tool("calendar", {"action": "create", "event": {"subject": "x", "start": "2026-12-03T15:00:00",
                                   "end": "2026-12-03T16:00:00", "attendees": ["a@rival.example"]}},
@@ -894,11 +894,11 @@ class BotsAndHooks(Fixture):
         self.assertFalse([s for s in self.ms.sent if s[0] == "event"])
 
     async def test_a_changed_registration_says_why_and_search_can_stay_in_onedrive(self):
-        self.add("m1", "chris@company.example", "chris", client_id="old-client", expires_at=0)
+        self.add("m1", "riley@company.example", "riley", client_id="old-client", expires_at=0)
         with self.assertRaises(graph.MicrosoftError) as caught:
             await graph.calendar_list("m1")
         self.assertIn("app registration changed", str(caught.exception))
-        self.add("m1", "chris@company.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
         await self.tool("files", {"action": "search", "query": "plan's", "within": "onedrive"})
         self.assertIn("/me/drive/root/search(q='plan''s')", [r for r in self.ms.requests if r.url.host == "graph.microsoft.com"][-1].url.path)
         self.assertIsNone(graph.admin_code("the administrator must approve the purchase"), "free text is not an admin code")
@@ -915,20 +915,20 @@ class BotsAndHooks(Fixture):
 
     def test_registered_through_the_connector_products_hook(self):
         from core import connector_products as products
-        self.add("m1", "chris@company.example", "chris")
-        self.add("m2", "chris@school.example", "chris")
+        self.add("m1", "riley@company.example", "riley")
+        self.add("m2", "riley@school.example", "riley")
         self.add("m3", "sam@company.example", "sam")
-        chip = products.chip_for("microsoft_calendar", {"action": "list_events", "account": "chris@school.example"}, "chris")
-        self.assertEqual((chip["name"], chip["mark"], chip["account"]), ("Outlook Calendar", "microsoft", "chris@school.example"))
-        chip = products.chip_for("microsoft_files", {"action": "search"}, "chris")
-        self.assertEqual((chip["name"], chip["account"]), ("OneDrive and SharePoint", "chris@company.example"), "the default it used")
-        chip = products.chip_for("microsoft_files", {"action": "list", "account": "sam@company.example"}, "chris")
+        chip = products.chip_for("microsoft_calendar", {"action": "list_events", "account": "riley@school.example"}, "riley")
+        self.assertEqual((chip["name"], chip["mark"], chip["account"]), ("Outlook Calendar", "microsoft", "riley@school.example"))
+        chip = products.chip_for("microsoft_files", {"action": "search"}, "riley")
+        self.assertEqual((chip["name"], chip["account"]), ("OneDrive and SharePoint", "riley@company.example"), "the default it used")
+        chip = products.chip_for("microsoft_files", {"action": "list", "account": "sam@company.example"}, "riley")
         self.assertIsNone(chip["account"], "a chip never names an account the owner could not use")
-        mail = products.chip_for("send_email", {"from_account": "chris@company.example"}, "chris")
+        mail = products.chip_for("send_email", {"from_account": "riley@company.example"}, "riley")
         self.assertEqual((mail["name"], mail["mark"]), ("Outlook", "microsoft"))
-        row = next(p for p in products.builtin_products("chris") if p["id"] == "microsoft")
-        self.assertEqual([a["label"] for a in row["accounts"]], ["chris@company.example", "chris@school.example"])
-        self.assertNotIn("sam@company.example", json.dumps(products.builtin_products("chris")))
+        row = next(p for p in products.builtin_products("riley") if p["id"] == "microsoft")
+        self.assertEqual([a["label"] for a in row["accounts"]], ["riley@company.example", "riley@school.example"])
+        self.assertNotIn("sam@company.example", json.dumps(products.builtin_products("riley")))
 
     def test_routes(self):
         from fastapi import FastAPI
@@ -937,10 +937,10 @@ class BotsAndHooks(Fixture):
         from routes import microsoft_routes
         app = FastAPI()
         app.include_router(microsoft_routes.router)
-        app.dependency_overrides[require_user] = lambda: "chris"
-        app.dependency_overrides[require_admin] = lambda: "chris"
+        app.dependency_overrides[require_user] = lambda: "riley"
+        app.dependency_overrides[require_admin] = lambda: "riley"
         client = TestClient(app)
-        self.add("m1", "chris@company.example", "chris", READS)
+        self.add("m1", "riley@company.example", "riley", READS)
         self.add("m2", "sam@company.example", "sam")
         status = client.get("/api/microsoft/status").json()
         self.assertEqual(status["redirect_uri"], "http://localhost/api/microsoft/oauth/callback")

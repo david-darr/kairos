@@ -69,7 +69,7 @@ class Imap(unittest.TestCase):
             def __exit__(s, *a):
                 return False
         store = EmailService(os.path.join(tempfile.mkdtemp(dir=_DATA.name), "a.json"))
-        box = store.create_account("box@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner="chris")
+        box = store.create_account("box@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner="riley")
         imap.login = lambda *a: ("OK", [])
         imap.select = lambda *a, **k: ("OK", [])
         imap.response = lambda name: ("UIDVALIDITY", [b"3"])
@@ -95,10 +95,10 @@ class Imap(unittest.TestCase):
 class Mail(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.data = {"client_id": "123-abc.apps.googleusercontent.com", "default_account": "g1", "accounts": {
-            "g1": google_account("g1", "chris@psa.com", "chris", (google.GMAIL_READ_SCOPE, google.GMAIL_MODIFY_SCOPE)),
+            "g1": google_account("g1", "riley@club.example", "riley", (google.GMAIL_READ_SCOPE, google.GMAIL_MODIFY_SCOPE)),
             "g2": google_account("g2", "sam@northwind.com", "sam", (google.GMAIL_MODIFY_SCOPE,)),
-            "g3": google_account("g3", "noperm@psa.com", "chris"),
-            "g4": google_account("g4", "off@psa.com", "chris", (google.GMAIL_MODIFY_SCOPE,), email_write_off=True,
+            "g3": google_account("g3", "noperm@club.example", "riley"),
+            "g4": google_account("g4", "off@club.example", "riley", (google.GMAIL_MODIFY_SCOPE,), email_write_off=True,
                                  email_send_off=True)}}
         self.requests = []
 
@@ -110,7 +110,7 @@ class Mail(unittest.IsolatedAsyncioTestCase):
                                     lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(self.http), **kw)),
                        patch.object(email_module, "email_service", self.store),
                        patch.object(email_read, "_usage_file", lambda: os.path.join(_DATA.name, f"use-{id(self)}.json")),
-                       patch.object(email_read, "_is_admin", lambda user: user == "chris")):
+                       patch.object(email_read, "_is_admin", lambda user: user == "riley")):
             change.start()
             self.addCleanup(change.stop)
 
@@ -134,85 +134,85 @@ class Mail(unittest.IsolatedAsyncioTestCase):
     # -- switches -------------------------------------------------------------------------------
 
     def test_write_and_send_switches(self):
-        self.assertEqual([r["email"] for r in email_read.mailboxes("chris", "write")], ["chris@psa.com"])
-        self.assertEqual([r["email"] for r in email_read.mailboxes("chris", "send")], ["chris@psa.com", "noperm@psa.com"],
+        self.assertEqual([r["email"] for r in email_read.mailboxes("riley", "write")], ["riley@club.example"])
+        self.assertEqual([r["email"] for r in email_read.mailboxes("riley", "send")], ["riley@club.example", "noperm@club.example"],
                          "sending stays on where it always was; switched off is off")
-        google.set_email_switch("g1", "send", False, "chris")
-        self.assertNotIn("chris@psa.com", [r["email"] for r in email_read.mailboxes("chris", "send")])
-        row = next(a for a in google.status("chris")["accounts"] if a["id"] == "g1")
+        google.set_email_switch("g1", "send", False, "riley")
+        self.assertNotIn("riley@club.example", [r["email"] for r in email_read.mailboxes("riley", "send")])
+        row = next(a for a in google.status("riley")["accounts"] if a["id"] == "g1")
         self.assertFalse(row["can_send_email"])
         self.assertTrue(row["email_granted"]["send"], "Library can tell switched off from never granted")
         with self.assertRaises(google.GoogleError):
-            google.set_email_switch("g3", "write", True, "chris")   # never granted: the route asks Google instead
-        url = google.start_sign_in("http://127.0.0.1:8420/api/google/oauth/callback", "chris", add=True, account_id="g1")
+            google.set_email_switch("g3", "write", True, "riley")   # never granted: the route asks Google instead
+        url = google.start_sign_in("http://127.0.0.1:8420/api/google/oauth/callback", "riley", add=True, account_id="g1")
         self.assertIn("gmail.modify", url, "a reconnect keeps writing on")
         self.assertIn("gmail.readonly", url)
 
     async def test_switched_off_sending_refuses_at_send_time(self):
         with self.assertRaises(google.GoogleError) as caught:
-            await google.send_gmail("g4", ["a@b.c"], "s", "b", user="chris")
+            await google.send_gmail("g4", ["a@b.c"], "s", "b", user="riley")
         self.assertIn("turned off", str(caught.exception))
-        rows = {r["email"]: r for r in email_send.accounts("chris")}
-        self.assertFalse(rows["off@psa.com"]["can_send"])
-        self.assertIn("turned off", rows["off@psa.com"]["note"])
-        imap = self.store.create_account("box@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner="chris")
+        rows = {r["email"]: r for r in email_send.accounts("riley")}
+        self.assertFalse(rows["off@club.example"]["can_send"])
+        self.assertIn("turned off", rows["off@club.example"]["note"])
+        imap = self.store.create_account("box@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner="riley")
         self.store.set_switch(imap["id"], "send", False)
-        message = {"via": "Email tab", "account_id": imap["id"], "from": "box@psa.com", "to": ["a@b.c"], "cc": [],
+        message = {"via": "Email tab", "account_id": imap["id"], "from": "box@club.example", "to": ["a@b.c"], "cc": [],
                    "subject": "s", "body": "b", "in_reply_to": None}
         with patch.object(self.store, "send_message", lambda *a, **k: self.fail("sent while switched off")):
             with self.assertRaises(ValueError):
-                await email_send.send(message, "chris")   # switched off while an approval waited
+                await email_send.send(message, "riley")   # switched off while an approval waited
         # The switch is about Kairos sending: a person's own Send button and password resets still go out.
         with patch("services.email_service.smtplib.SMTP_SSL") as smtp:
             self.store.send_message(imap["id"], "a@b.c", "s", "b")
         self.assertTrue(smtp.return_value.sendmail.called)
 
     def test_sending_accounts_are_the_owners_own(self):
-        self.store.create_account("legacy@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner=None)
-        self.assertNotIn("legacy@psa.com", [r["email"] for r in email_send.accounts("sam")],
+        self.store.create_account("legacy@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner=None)
+        self.assertNotIn("legacy@club.example", [r["email"] for r in email_send.accounts("sam")],
                          "a member never sends from an account from before ownership")
-        self.assertNotIn("sam@northwind.com", [r["email"] for r in email_send.accounts("chris")])
-        self.assertIn("legacy@psa.com", [r["email"] for r in email_send.accounts("chris")])
+        self.assertNotIn("sam@northwind.com", [r["email"] for r in email_send.accounts("riley")])
+        self.assertIn("legacy@club.example", [r["email"] for r in email_send.accounts("riley")])
 
     # -- Gmail writing --------------------------------------------------------------------------
 
     async def test_gmail_reply_draft_joins_the_thread(self):
-        result = await email_write.draft("chris", to="sam@x.com", subject="Re: build", body="Thanks", reply_to="g.m1")
+        result = await email_write.draft("riley", to="sam@x.com", subject="Re: build", body="Thanks", reply_to="g.m1")
         self.assertEqual(result["draft_id"], "d1")
         create = next(r for r in self.requests if r.method == "POST")
         message = json.loads(create.content)["message"]
         self.assertEqual(message["threadId"], "t1")
         raw = email.message_from_bytes(base64.urlsafe_b64decode(message["raw"] + "=="))
         self.assertEqual(raw["In-Reply-To"], "<m1@x>")
-        self.assertEqual(raw["From"], "chris@psa.com")
-        again = await email_write.draft("chris", subject="Re: build", body="Thanks again", draft_id="d1")
+        self.assertEqual(raw["From"], "riley@club.example")
+        again = await email_write.draft("riley", subject="Re: build", body="Thanks again", draft_id="d1")
         self.assertEqual(again["draft_id"], "d1")
         self.assertTrue(any(r.method == "PUT" for r in self.requests))
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.draft("chris", subject="x", body="y", draft_id="persons-own-draft")
+            await email_write.draft("riley", subject="x", body="y", draft_id="persons-own-draft")
         self.assertFalse(any("send" in r.url.path for r in self.requests), "drafting never sends")
 
     async def test_gmail_organize(self):
-        await email_write.organize("chris", "g.m1", "archive")
-        await email_write.organize("chris", "g.m1", "label", label="clients")
+        await email_write.organize("riley", "g.m1", "archive")
+        await email_write.organize("riley", "g.m1", "label", label="clients")
         bodies = [json.loads(r.content) for r in self.requests if r.url.path.endswith("/modify")]
         self.assertEqual(bodies[0], {"addLabelIds": [], "removeLabelIds": ["INBOX"]})
         self.assertEqual(bodies[1], {"addLabelIds": ["Label_7"], "removeLabelIds": []})
         for bad in (("label", "TRASH"), ("label", "Nope")):
             with self.assertRaises(email_read.ReadRefused):
-                await email_write.organize("chris", "g.m1", bad[0], label=bad[1])
+                await email_write.organize("riley", "g.m1", bad[0], label=bad[1])
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.organize("chris", "g.m1", "delete")
+            await email_write.organize("riley", "g.m1", "delete")
         with self.assertRaises(google.GoogleError):
-            await google.gmail_modify("g1", "m1", add=["TRASH"], user="chris")
+            await google.gmail_modify("g1", "m1", add=["TRASH"], user="riley")
 
     async def test_writing_needs_the_switch_and_the_owner(self):
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.draft("chris", account="off@psa.com", subject="x", body="y")
+            await email_write.draft("riley", account="off@club.example", subject="x", body="y")
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.draft("chris", account="sam@northwind.com", subject="x", body="y")
+            await email_write.draft("riley", account="sam@northwind.com", subject="x", body="y")
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.draft("chris", subject="a\r\nBcc: x@y.z", body="y")
+            await email_write.draft("riley", subject="a\r\nBcc: x@y.z", body="y")
         self.assertEqual(self.requests, [])
 
     def test_a_bots_gmail_draft_or_label_change_is_not_a_send(self):
@@ -224,18 +224,18 @@ class Mail(unittest.IsolatedAsyncioTestCase):
     # -- IMAP writing ---------------------------------------------------------------------------
 
     async def test_imap_draft_and_organize(self):
-        box = self.store.create_account("box@psa.com", "pw", "imap.x", 993, "smtp.x", 465, owner="chris")
+        box = self.store.create_account("box@club.example", "pw", "imap.x", 993, "smtp.x", 465, owner="riley")
         self.store.set_switch(box["id"], "write", True)
         calls = []
         with patch.object(self.store, "append_draft", lambda *a: calls.append(("draft", a)) or {"mailbox": "Drafts"}), \
                 patch.object(self.store, "modify_message", lambda *a: calls.append(("modify", a)) or {"done": a[4]}):
-            saved = await email_write.draft("chris", account="box@psa.com", to="a@b.c", subject="s", body="b")
+            saved = await email_write.draft("riley", account="box@club.example", to="a@b.c", subject="s", body="b")
             ref = email_read._ref_imap({"mailbox": "INBOX", "uidvalidity": "3", "uid": "9"})
-            await email_write.organize("chris", ref, "mark_read")
+            await email_write.organize("riley", ref, "mark_read")
         self.assertEqual(saved["saved_in"], "Drafts")
         self.assertEqual(calls[1][1], (box["id"], "INBOX", "9", "3", "mark_read", None))
         with self.assertRaises(email_read.ReadRefused):
-            await email_write.organize("chris", ref, "unlabel", label="x")
+            await email_write.organize("riley", ref, "unlabel", label="x")
 
     # -- tools and approval ---------------------------------------------------------------------
 
@@ -252,7 +252,7 @@ class Mail(unittest.IsolatedAsyncioTestCase):
         from fastapi.testclient import TestClient
         from core.middleware import require_user
         from routes import google_routes
-        self.data["accounts"]["g0"] = google_account("g0", "shared@psa.com", None, (google.GMAIL_MODIFY_SCOPE,),
+        self.data["accounts"]["g0"] = google_account("g0", "shared@club.example", None, (google.GMAIL_MODIFY_SCOPE,),
                                                      email_send_off=True)
         app = FastAPI()
         app.include_router(google_routes.router)
@@ -261,7 +261,7 @@ class Mail(unittest.IsolatedAsyncioTestCase):
         refused = web.post("/api/google/accounts/g0/email-switch", json={"kind": "send", "enabled": True})
         self.assertEqual(refused.status_code, 404)
         self.assertTrue(self.data["accounts"]["g0"]["email_send_off"], "a member cannot turn the admin's sending back on")
-        app.dependency_overrides[require_user] = lambda: "chris"     # the admin
+        app.dependency_overrides[require_user] = lambda: "riley"     # the admin
         allowed = web.post("/api/google/accounts/g0/email-switch", json={"kind": "send", "enabled": True})
         self.assertEqual(allowed.status_code, 200, allowed.text)
         self.assertNotIn("email_send_off", self.data["accounts"]["g0"])

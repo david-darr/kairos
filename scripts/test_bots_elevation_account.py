@@ -1,6 +1,6 @@
 """Raising a bot's level in a packaged build, where approval state lives inside each account (2026-11-16).
 
-Chris (2.3.0-beta.5): every raise failed with "authentication required". The page's prepare step carries the
+Riley (2.3.0-beta.5): every raise failed with "authentication required". The page's prepare step carries the
 sign-in, but the desktop shell's confirm, activate and commit calls carry only the desktop secret, so the
 request had no account and reading the per-account approval state raised NoAccount (401). The desktop steps
 now run in the account the request was prepared in. This test uses the real account middleware, a UI secret
