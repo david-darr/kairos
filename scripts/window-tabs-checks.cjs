@@ -304,7 +304,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
     const sampleSwitch = (route, ms = 520) => js(`new Promise(done => {
       const left = ${NOTCH_X}, out = [], t0 = performance.now(), from = left();
       import('/static/js/tabSwitcher.js').then(m => m.switchToTab(m.tabs().find(t => t.route === ${JSON.stringify(route)}).id));
-      const step = () => { const t = performance.now() - t0; out.push({ t: Math.round(t), x: left(), fade: document.documentElement.classList.contains('tab-fade') });
+      const step = () => { const t = performance.now() - t0; out.push({ t: Math.round(t), x: left(), fade: document.documentElement.classList.contains('tab-fade'),
+          host: document.querySelector('.wt-strip')?.parentElement?.className || '', sliding: [...document.querySelectorAll('.wt-tab')].filter(n => n.getAnimations().length).length });
         if (t < ${ms}) requestAnimationFrame(step); else done({ from, out, to: Math.round(document.querySelector('.wt-tab.is-active').getBoundingClientRect().left) }); };
       requestAnimationFrame(step); })`);
     for (const [label, route] of [['a chat to Calendar', '/calendar'], ['Calendar to another chat', '/chats/s2'], ['a chat to another chat', savedActive]]) {
@@ -330,7 +331,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
       const moves = label !== 'a chat to another chat';
       const firstOff = s.out.find(o => o.x !== null && Math.abs(o.x - s.from) > 1)?.t ?? 0;
       assert.ok(lastOff <= (moves ? 460 : 360), `${label}: the notch lands on the new tab in time (still moving at ${lastOff} ms) ` + JSON.stringify(s));
-      if (!moves) assert.ok(firstOff <= 90, `${label}: the notch sets off at once (${firstOff} ms)`);
+      // David 2026-12-17 ("isnt switching smooth ... especially ones where there isnt the chat history button to tab
+      // where there is that button"): a switch that moves the strip sets off at once too, and lands sooner.
+      assert.ok(firstOff <= 90, `${label}: the notch sets off at once (${firstOff} ms)`);
+      if (moves) {
+        assert.ok(lastOff <= 360, `${label}: the notch lands within 360 ms (${lastOff} ms)`);
+        // Moving house, the tabs slide over (they used to snap 14 px in one frame): a frame after the move has them sliding.
+        const first = s.out.find(o => o.host)?.host, moved = s.out.findIndex(o => o.host && o.host !== first);
+        assert.ok(moved > 0, `${label}: the strip moved bars during the switch ` + JSON.stringify(s.out.map(o => o.host)));
+        assert.ok(s.out.slice(moved, moved + 3).some(o => o.sliding > 0), `${label}: the tabs slide when the strip moves bars ` + JSON.stringify(s.out.slice(moved - 1, moved + 4)));
+      }
       const xs = s.out.map(o => o.x).filter(x => x !== null), dir = Math.sign(s.to - s.from);
       assert.ok(xs.every((x, i) => i === 0 || (x - xs[i - 1]) * dir >= -2), `${label}: the notch moves one way only, no swing back ` + JSON.stringify(xs));
       assert.ok(s.out.some(o => o.fade), `${label}: the page cross-fades`);

@@ -86,10 +86,8 @@
   .wt-frame { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .wt-frame-fill { fill: var(--wt-wash); }
   .wt-frame-line { fill: none; stroke: var(--wt-tab-active-line); stroke-width: 1px; }
-  /* Switching tabs: the notch glides to the new tab (windowTabStrip.js glide). Short, and only while switching, so a
-     resize or a scroll never lags behind. Reduced motion: it moves at once. */
-  .wt-wash.is-gliding :is(.wt-frame-fill, .wt-frame-line) { transition: d var(--rd-dur-tab) var(--rd-ease); }
-  @media (prefers-reduced-motion: reduce) { .wt-wash.is-gliding :is(.wt-frame-fill, .wt-frame-line) { transition: none; } }
+  /* Switching tabs, the notch glides to the new tab by script (windowTabStrip.js glide, syncCut), on the motion tokens,
+     carried along by a tab that slides; never a transition on the paths, which lagged behind a moving bar. */
   /* Where the container starts (the bar's left edge and the gutter beside the sidebar card) and the two radii, for the script. */
   .wt-cut-probe { position: fixed; top: 0; left: 0; width: 1px; height: 1px; visibility: hidden; pointer-events: none; }
   .wt-bar-probe { position: fixed; top: 0; left: 0; width: 0; height: var(--top-bar-h); visibility: hidden; }

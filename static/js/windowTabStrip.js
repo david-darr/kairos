@@ -487,11 +487,15 @@ export function paintStrip() {
   if (painting || !installed) return;
   // Repainting rebuilds the tabs, which would drop the one being dragged: wait for the drop.
   if (drag?.started) { paintHeld = true; return; }
-  // While the page fades out for a switch that moves the strip (into a chat's header, or out of one: app.js tabFade) the
-  // strip waits for the new page: a glide started before the move aimed at the wrong place and swung back (2026-12-11).
-  // The root's class changing again repaints it (the observer in installTabStrip). Between two pages that hold it in the
-  // same place it repaints at once, and the notch glides from the first frame.
-  if (html.classList.contains('wt-fade-out') && !!chatLead() !== leadPage(activeTab()?.route)) return;
+  // A switch that moves the strip (into a chat's header, or out of one) no longer waits for the new page (David
+  // 2026-12-17, "isnt switching smooth"): while the old page fades out only the open tab's mark moves (no reads, so the
+  // half-built page is never worked out early) and the notch sets off at once; once the new page is drawn the strip moves
+  // house, the tabs slide to their new places and the notch lands with them. Under reduced
+  // motion nothing slides, so the strip still waits for the new page and the notch moves once, straight to the new tab.
+  if (html.classList.contains('wt-fade-out') && !!chatLead() !== leadPage(activeTab()?.route)) {
+    if (!reducedMotion.matches) markOpenTab();
+    return;
+  }
   painting = true;
   try {
     ensureNodes();
@@ -506,23 +510,43 @@ export function paintStrip() {
       return;
     }
     const lead = chatLead();
-    if (lead) markFadeParts();
-    setClass('wt-in-chat', !!lead);
-    if (lead) {
-      const toggle = lead.querySelector(':scope > #chat-history-toggle');
-      if (style === 't1') { if (strip.previousElementSibling !== toggle || strip.parentElement !== lead) (toggle ? toggle.after(strip) : lead.prepend(strip)); }
-      else if (strip.parentElement !== lead || strip.nextElementSibling) lead.append(strip);
-      bar.hidden = true;
-    } else {
-      if (strip.parentElement !== bar) bar.append(strip);
-      bar.hidden = false;
-    }
-    watchHost(strip.parentElement);
+    place(style, lead);
     strip.dataset.style = style;
     if (style === 't1') paintT1(); else paintT3(!lead);
     wash.hidden = style !== 't1';
     cutSoon();
   } finally { painting = false; }
+}
+// The open tab's mark only, on the tabs already drawn: the class, its selected state and its place in the Tab order.
+function markOpenTab() {
+  const id = activeTab()?.id;
+  const open = id && strip?.dataset.style === 't1' && tablist?.querySelector(`.wt-tab[data-tab-id="${CSS.escape(id)}"]`);
+  if (!open || open.classList.contains('is-active')) return;
+  for (const node of tablist.querySelectorAll('.wt-tab')) {
+    const on = node === open;
+    node.classList.toggle('is-active', on); node.setAttribute('aria-selected', String(on)); node.tabIndex = on ? 0 : -1;
+  }
+  slidePending = true;
+  cutSoon();
+  follow();
+}
+// Puts the strip in the bar the page on screen has: a chat's (or Kip's) header, or the window's own.
+function place(style, lead) {
+  const before = strip.parentElement;
+  if (lead) markFadeParts();
+  setClass('wt-in-chat', !!lead);
+  if (lead) {
+    const toggle = lead.querySelector(':scope > #chat-history-toggle');
+    if (style === 't1') { if (strip.previousElementSibling !== toggle || strip.parentElement !== lead) (toggle ? toggle.after(strip) : lead.prepend(strip)); }
+    else if (strip.parentElement !== lead || strip.nextElementSibling) lead.append(strip);
+    bar.hidden = true;
+  } else {
+    if (strip.parentElement !== bar) bar.append(strip);
+    bar.hidden = false;
+  }
+  // Moved house: the tabs slide from where they were drawn in the old bar (slideTabs), and the notch is carried along.
+  if (before && strip.parentElement !== before) { movedHouse = true; slidePending = true; }
+  watchHost(strip.parentElement);
 }
 // The room the tabs have changes whenever their bar does (the window, the sidebar collapsing, a panel docking beside it):
 // the strip is laid out again then.
@@ -544,11 +568,33 @@ function watchHost(host) {
 }
 // The wash leaves the open tab's shape clear (below the tab's top), so the page shows through it.
 let notchId = '', glideTimer = 0, missingSince = 0;
+// The notch glides by script, not by a transition on the paths (2026-12-17): it starts where it was drawn and closes in
+// on the open tab as drawn, by an offset that shrinks on the motion tokens. A tab that slides (moving house, a new tab)
+// carries the notch with it, and a new switch mid-glide starts from where the notch is: never a jump or a swing back.
+let movedHouse = false, drawn = null, glideFrom = null, glideRun = null;
+const tabMs = () => parseFloat(getComputedStyle(html).getPropertyValue('--rd-dur-tab')) || 240;
+const easeName = () => getComputedStyle(html).getPropertyValue('--rd-ease').trim() || 'cubic-bezier(.2,.8,.2,1)';
+// cubic-bezier(x1,y1,x2,y2) as a function of progress, the same curve the tabs' own slides use.
+function easing(name) {
+  const m = /cubic-bezier\(([^)]+)\)/.exec(name);
+  const [x1, y1, x2, y2] = m ? m[1].split(',').map(Number) : [.2, .8, .2, 1];
+  const at = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
+  return x => {
+    if (x <= 0) return 0; if (x >= 1) return 1;
+    let lo = 0, hi = 1, s = x;
+    for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (at(x1, x2, s) < x) lo = s; else hi = s; }
+    return at(y1, y2, s);
+  };
+}
 function glide() {
-  const ms = parseFloat(getComputedStyle(html).getPropertyValue('--rd-dur-tab')) || 240;
+  if (reducedMotion.matches) return;
+  const ms = tabMs();
+  glideFrom = drawn ? { ...drawn } : null;   // the offset is taken against the tab on the next draw
+  glideRun = null;
   wash.classList.add('is-gliding');
   clearTimeout(glideTimer);
-  glideTimer = setTimeout(() => wash.classList.remove('is-gliding'), ms + 80);
+  glideTimer = setTimeout(() => { wash.classList.remove('is-gliding'); glideRun = null; glideFrom = null; }, ms + 80);
+  follow();
 }
 // Draws the cut once this frame's layout is done (2026-12-11): a ResizeObserver hears its probe change size right after
 // the browser lays the page out, when reading positions costs nothing. Reading them straight after a repaint, and every
@@ -564,7 +610,12 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 // Where each tab and the "+" are: as drawn (a slide under way included), or as laid out (`laidOut`, without it).
 function tabSpots(laidOut = false) {
   const map = new Map();
-  const at = n => n.getBoundingClientRect().left - (laidOut && n.getAnimations().length ? new DOMMatrixReadOnly(getComputedStyle(n).transform).m41 : 0);
+  map.host = strip?.parentElement || null;
+  // Measured from the row's own left edge: when the whole bar moves (the sidebar, a docked list) no tab has moved in its
+  // row, and none glides. Measured from the window, each of them started a glide of its own behind the moving bar.
+  const origin = tablist?.getBoundingClientRect().left || 0;
+  map.origin = origin;
+  const at = n => n.getBoundingClientRect().left - origin - (laidOut && n.getAnimations().length ? new DOMMatrixReadOnly(getComputedStyle(n).transform).m41 : 0);
   tablist?.querySelectorAll('.wt-tab').forEach(n => map.set(n.dataset.tabId, at(n)));
   if (add?.isConnected && add.getClientRects().length) map.set('+', at(add));
   return map;
@@ -576,6 +627,9 @@ function slideTabs() {
   const before = spots, now = tabSpots(true);
   spots = now;
   if (!before?.size || reducedMotion.matches || drag) return;
+  // Within one bar, places are measured from the row (the whole bar moving is no slide); after moving house, from the
+  // window, so the tabs slide from where they were drawn in the old bar to the new one (2026-12-17: they snapped 14 px).
+  const shift = before.host && now.host && before.host !== now.host ? before.origin - now.origin : 0;
   const ms = parseFloat(getComputedStyle(html).getPropertyValue('--rd-dur-tab')) || 240;
   const ease = getComputedStyle(html).getPropertyValue('--rd-ease').trim() || 'ease-out';
   const grow = [{ transform: 'scaleX(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }];
@@ -590,7 +644,7 @@ function slideTabs() {
       continue;
     }
     if (before.has(id)) {
-      const dx = before.get(id) - left;
+      const dx = before.get(id) + shift - left;
       if (Math.abs(dx) > .5) { node.getAnimations().forEach(a => a.cancel()); node.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: ms, easing: ease }); }
     } else if (id !== '+') {
       grownAt.set(id, t);
@@ -619,13 +673,29 @@ function syncCut() {
     if (performance.now() - missingSince < 250) return;
   } else missingSince = 0;
   const p = probe.getBoundingClientRect(), ps = getComputedStyle(probe);
-  const geometry = frameGeometry({ width: innerWidth, height: innerHeight, bar: barHeight(), left: p.left + p.width,
-    radius: p.height, tabRadius: parseFloat(ps.borderTopLeftRadius) || 0, tab: r && r.width ? { left: r.left, right: r.left + node.offsetWidth, top: r.top } : null });
-  // Switching tabs, the notch glides from the old tab to the new one (window-tabs.css .is-gliding: a transition on the
-  // paths' d, on the motion tokens, none under reduced motion). A quick run of switches retargets the one glide in flight.
+  // Switching tabs, the notch glides from where it was drawn to the new tab (glide); a quick run of switches starts each
+  // glide from where the notch is. Moving house restarts the glide with the tabs' slide, so both land together.
   const activeId = node?.dataset.tabId || '';
   if (activeId && notchId && activeId !== notchId) glide();
   if (activeId) notchId = activeId;
+  let tab = r && r.width ? { left: r.left, right: r.left + node.offsetWidth, top: r.top } : null;
+  if (tab && movedHouse) { movedHouse = false; if (!reducedMotion.matches && drawn) glide(); }
+  // A glide aims at where the tab is laid out, not where a slide has it this frame: the tabs' slides start in the same
+  // frame with the same length and curve, so tab and notch land together, and the notch only ever closes in.
+  if (tab && (glideFrom || glideRun)) {
+    const shift = node.getAnimations().length ? new DOMMatrixReadOnly(getComputedStyle(node).transform).m41 : 0;
+    const laid = { left: tab.left - shift, right: tab.right - shift, top: tab.top };
+    if (glideFrom) {
+      glideRun = { t0: performance.now(), ms: tabMs(), ease: easing(easeName()), dl: glideFrom.left - laid.left, dr: glideFrom.right - laid.right };
+      glideFrom = null;
+    }
+    const k = 1 - glideRun.ease((performance.now() - glideRun.t0) / glideRun.ms);
+    if (k <= 0) glideRun = null;
+    else tab = { left: laid.left + glideRun.dl * k, right: laid.right + glideRun.dr * k, top: tab.top };
+  }
+  if (tab) drawn = { left: tab.left, right: tab.right };
+  const geometry = frameGeometry({ width: innerWidth, height: innerHeight, bar: barHeight(), left: p.left + p.width,
+    radius: p.height, tabRadius: parseFloat(ps.borderTopLeftRadius) || 0, tab });
   // The paths are written only when the outline changed (the cut is followed every frame for a while: most frames change nothing).
   for (const [path, d] of [[frameFill, geometry.fill], [frameLine, geometry.line]]) {
     if (path.getAttribute('d') === d) continue;
@@ -669,7 +739,7 @@ function follow() {
   const until = performance.now() + 700;
   if (following) { following = until; return; }
   following = until;
-  const step = () => { cutSoon(); if (performance.now() < following) requestAnimationFrame(step); else following = 0; };
+  const step = () => { cutSoon(); if (performance.now() < following || glideRun) requestAnimationFrame(step); else following = 0; };
   requestAnimationFrame(step);
 }
 // Root classes whose changes never move the strip: a tab's fade along its way, and the strip's own (paintStrip sets them).
