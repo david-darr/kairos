@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "f40ed59c98e5172ac8304b4df33e96ab332a8fd7e7395a57551aaa01504009c6",
+  "app.js": "e67c599c4a37f06cec6d813139a75ca954e939f35c6aa33c5661ea6877da058b",
   "fixtures.js": "8c0eb28d2f8f6d700b3498d172da755d63e3ef0d4f10f8a3cbd7fb3046dc0c2b",
   "index.html": "ea64f4440983e41c408fc2e52e5380a0bb5deddc9df9800a1a7ba8d60b6f3bfb",
   "shim.js": "1c3d3c2abf7d7462053c7f327b4928ba81847507ab35047da5a40e139b36e3b2",
@@ -2051,7 +2051,7 @@
   "static/js/views/botsTeamMap.js": "4568709d075e7c98c448c0f459fc341bbc5baacbfbc19376fbd96854c38910c7",
   "static/js/views/browse.js": "d3af6d94303c3746b8b51d0ef05756d81103b8b412857545d76fc3113bb0e609",
   "static/js/views/calendar.js": "01340484baee8a39f90487cc0af0d4d2cab1ed8f119d1c0d6528bc94685041e8",
-  "static/js/views/chat.js": "67bbda3b7add55853fc9d9ae8ab00bb1a2686a4a553f010ec2bcb51a79d34b51",
+  "static/js/views/chat.js": "cda81f17c404d9cf7e8c90eae1106a5b12a38211e13579aab59b767f58841a58",
   "static/js/views/cookbook.js": "568b9b8d620b3b992377731b555c88a97e0fa903f3f5d06154aeb4500430bb7f",
   "static/js/views/design.js": "e86fb9037301494e9478297df41d0bfa31193e2a19bd04c49edede0bd9f30e9d",
   "static/js/views/email.js": "8cda8d9f38a0aa794a304602a17607424983c0ed22d31a4135312ebcae0338b2",
