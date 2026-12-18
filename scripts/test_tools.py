@@ -242,6 +242,87 @@ class RouteTests(unittest.TestCase):
         self.assertFalse(hasattr(core.middleware, "_INTERNAL_TOOL_ROUTES"))
 
 
+class LateApprovalTests(unittest.IsolatedAsyncioTestCase):
+    """A real Codex turn (2.3.2, 2026-12-17): its model stopped waiting on a tool command after about ten minutes and
+    ended the turn while the approval card still waited, and approving the card afterwards still ran the call. A card
+    left behind by an ended turn now closes, and a late Approve runs nothing."""
+
+    async def asyncSetUp(self):
+        import dataclasses
+        app = FastAPI()
+        app.include_router(tool_routes.router)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+                                        base_url="http://test")
+        self.sid = session_manager.create_session("late approval")["id"]
+        self.queue = permissions.open_channel(f"chat:{self.sid}")
+        self.ran = []
+        self.release = asyncio.Event()
+
+        async def probe(args, ctx):
+            decision = await permissions.decide(surface=ctx.permission_surface, tool="probe_send", arguments={},
+                                                title="Probe", force_prompt=True, is_admin=ctx.is_admin)
+            if decision.behavior != "allow":
+                return f"Not run: {decision.reason}"
+            await self.release.wait()          # past its approval, still running
+            self.ran.append(True)
+            return "probe ran"
+        spec = tool_registry._REGISTRY["list_notes"]
+        self.patch = patch.dict(tool_registry._REGISTRY, {"list_notes": dataclasses.replace(spec, handler=probe)})
+        self.patch.start()
+        self.token = tool_access.issue(self.sid, is_admin=False)
+
+    async def asyncTearDown(self):
+        self.patch.stop()
+        permissions.close_channel(f"chat:{self.sid}")
+        tool_access.revoke(self.token)
+        await self.client.aclose()
+
+    def post(self):
+        return asyncio.create_task(self.client.post("/api/tools/list_notes", json={"arguments": {}},
+                                                    headers={"X-JARVIS-Tool-Token": self.token}))
+
+    async def card(self):
+        request = await asyncio.wait_for(self.queue.get(), timeout=5)
+        self.assertEqual(request["tool"], "probe_send")
+        return request
+
+    async def test_a_card_left_by_an_ended_turn_closes_and_a_late_approve_runs_nothing(self):
+        calling = self.post()
+        request = await self.card()
+        tool_access.revoke(self.token)                     # what CodexBrain does when the turn ends
+        response = await asyncio.wait_for(calling, timeout=10)
+        self.assertEqual(response.json()["result"], tool_routes.ENDED)
+        self.assertFalse(permissions.pending_request(request["id"]), "the card is closed")
+        closed = await asyncio.wait_for(self.queue.get(), timeout=5)
+        self.assertEqual(closed, {"permission_closed": request["id"]}, "the window is told to take it down")
+        self.assertFalse(permissions.answer(request["id"], "once", "alice"), "a late Approve finds nothing")
+        self.release.set()
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.ran, [])
+
+    async def test_while_the_turn_lasts_an_approval_runs_the_call(self):
+        calling = self.post()
+        request = await self.card()
+        await asyncio.sleep(tool_routes.WATCH_SECONDS * 1.5)
+        self.assertTrue(permissions.answer(request["id"], "once", "alice"))
+        self.release.set()
+        response = await asyncio.wait_for(calling, timeout=10)
+        self.assertEqual(response.json()["result"], "probe ran")
+        self.assertEqual(self.ran, [True])
+
+    async def test_a_call_already_approved_is_left_to_finish_when_the_turn_ends(self):
+        calling = self.post()
+        request = await self.card()
+        self.assertTrue(permissions.answer(request["id"], "once", "alice"))
+        await asyncio.sleep(0.1)
+        tool_access.revoke(self.token)
+        await asyncio.sleep(tool_routes.WATCH_SECONDS * 1.5)
+        self.release.set()
+        response = await asyncio.wait_for(calling, timeout=10)
+        self.assertEqual(response.json()["result"], "probe ran", "not cut off half way through")
+        self.assertEqual(self.ran, [True])
+
+
 class SmallWindowTests(unittest.IsolatedAsyncioTestCase):
     """A small window shows only the core tools; the rest are found through
     the bridge and run exactly as before (2026-10-06, vault note "Local

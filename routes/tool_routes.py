@@ -7,10 +7,13 @@ The only credential is the turn's own token (core/tool_access.py), sent as
 X-JARVIS-Tool-Token, and only from this computer. Who is calling - chat,
 admin or not, agent - comes from that token, never from the request.
 """
-from fastapi import APIRouter, Body, HTTPException, Request
+import asyncio
+import contextlib
 import uuid
 
-from core import bot_tool_catalog, mcp_bridge, tool_access, tool_registry, tool_search
+from fastapi import APIRouter, Body, HTTPException, Request
+
+from core import bot_tool_catalog, mcp_bridge, permissions, tool_access, tool_registry, tool_search
 from services import bot_grants
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -150,15 +153,46 @@ async def proxy_renew(request: Request) -> dict:
     return {"token": token, "expires_in": PROXY_TOKEN_SECONDS}
 
 
+WATCH_SECONDS = 1.0
+ENDED = ("Not run: this turn ended (or stopped waiting for the result) while the call still waited for the person's "
+         "approval, so the request was closed and nothing ran.")
+
+
+async def _while_turn_waits(work, request: Request, ctx) -> str | tool_registry.ToolResult:
+    """Run one Codex tool call, and close its approval card when nobody is left to hear the answer (2.3.2, a real
+    Codex turn: its model stopped waiting after about ten minutes and ended the turn while the card waited, and a later
+    Approve still ran the call). Once the turn's token is revoked or the tool command has gone away, a call still
+    waiting on a card in this chat is cancelled: permissions.decide closes the card, and a late answer finds nothing.
+    A call that is already running past its approval is left to finish."""
+    token = request.headers.get("X-JARVIS-Tool-Token", "")
+    grant = tool_access.resolve(token)
+    task = asyncio.ensure_future(work)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=WATCH_SECONDS)
+            if done:
+                return task.result()
+            gone = tool_access.resolve(token) is not grant or await request.is_disconnected()
+            if gone and permissions.waiting(ctx.permission_surface):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                return ENDED
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 @router.post("/{name}")
 async def call_tool(name: str, request: Request, body: dict = Body(default={})) -> dict:
     ctx = _context(request)
     arguments = body.get("arguments") if isinstance(body, dict) else None
     bridge_name = tool_search.LEGACY.get(name, name)
     if bridge_name in (tool_search.SEARCH, tool_search.DESCRIBE, tool_search.CALL):
-        return {"result": await _mcp_tool(bridge_name, arguments if isinstance(arguments, dict) else {}, request, ctx)}
-    result = await tool_registry.dispatch(name, arguments if isinstance(arguments, dict) else {},
-                                          ctx, tool_registry.CODEX)
+        return {"result": await _while_turn_waits(
+            _mcp_tool(bridge_name, arguments if isinstance(arguments, dict) else {}, request, ctx), request, ctx)}
+    result = await _while_turn_waits(tool_registry.dispatch(name, arguments if isinstance(arguments, dict) else {},
+                                                            ctx, tool_registry.CODEX), request, ctx)
     if isinstance(result, tool_registry.ToolResult):
         text = result.text
         grant = tool_access.resolve(request.headers.get("X-JARVIS-Tool-Token", ""))
