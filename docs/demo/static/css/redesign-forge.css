@@ -215,7 +215,6 @@
 }
 .kairos-redesign .forge-turn-review .forge-small-button, .kairos-redesign .forge-turn-review .btn { height: 28px; padding: 0 12px; }
 .kairos-redesign .forge-turn-review .forge-small-button:nth-last-child(2) { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
-.kairos-redesign .forge-jump.btn { border-radius: var(--rd-radius-pill); border-color: var(--rd-line-strong); }
 .kairos-redesign .forge-transcript-composer {
   border-radius: 16px; border-color: var(--rd-line-strong); background: color-mix(in srgb, var(--rd-surface-solid) 92%, transparent);
 }

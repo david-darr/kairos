@@ -601,7 +601,7 @@
 /* Sharp chrome around a desktop chat: the header's controls and the stacked side panes. */
 @media (min-width: 769px) {
   .kairos-redesign:is([data-view=chat], [data-view=home]) :is(.rd-chat-header #chat-history-toggle, .chat-pane-toolbar, .chat-pane-icon, .chat-new-window, .chat-phone-tools > button,
-    .chat-jump, .chat-question-host .question-card, .bg-tasks-pill, .chat-queue) { border-radius: 0; }
+    .chat-question-host .question-card, .bg-tasks-pill, .chat-queue) { border-radius: 0; }
   .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-pane-icon[aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 }
 

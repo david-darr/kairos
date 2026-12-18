@@ -24,9 +24,15 @@
 .chat-family-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .rd-chat-family { display: flex; align-items: center; min-width: 0; }
 .rd-chat-family > .rd-chat-row { flex: 1 1 auto; min-width: 0; }
-/* In the sidebar a child lines up past its parent's fold (22 px), not under it. */
-.rd-chat-list .rd-chat-row.is-nested-chat { margin-inline-start: calc(24px + (var(--family-level, 1) - 1) * var(--family-step)); max-width: calc(100% - 24px - (var(--family-level, 1) - 1) * var(--family-step)); }
-.rd-history-row > .chat-family-fold { align-self: center; }
+/* A chat with children lines up with every other row (David 2026-12-17): its fold takes no room of its own. It sits in
+   the row's left gutter, over the status dot's place, in the sidebar and in the history list. The parent's dot gives way
+   to it, and while that chat works the fold takes the working colour. A child is one step in, as everywhere. */
+.rd-chat-family, #rd-history .rd-history-row { position: relative; }
+:is(.rd-chat-family, #rd-history .rd-history-row) > .chat-family-fold { position: absolute; inset-inline-start: 3px; top: 50%; translate: 0 -50%;
+  width: 22px; height: 22px; min-width: 22px; margin: 0; z-index: 1; }
+.rd-chat-family > .rd-chat-row .rd-chat-dot, #rd-history .rd-history-row:has(> .chat-family-fold) .rd-history-dot { visibility: hidden; }
+.rd-chat-family:has(.rd-chat-dot.is-running) > .chat-family-fold,
+#rd-history .rd-history-row:has(> .chat-family-fold):has(.rd-history-dot:is(.is-working, .is-needs)) > .chat-family-fold { color: var(--rd-working); }
 @media (max-width: 768px) {
   .chat-family-fold { width: 44px; height: 44px; min-width: 44px; margin-inline-end: 0; }
   /* The phone's Chats list draws a row separator in ::before (and one rule hides it) and clips overflow; a child's elbow replaces it. */
