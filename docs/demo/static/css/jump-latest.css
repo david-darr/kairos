@@ -15,7 +15,7 @@
   position: absolute; z-index: 3; left: var(--jl-x, 50%); bottom: calc(var(--jl-bottom, 12px) - 4px);
   box-sizing: border-box; min-width: 44px; height: 44px; margin: 0; padding: 4px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: 0; border-radius: var(--k-r); color: var(--text);
+  background: transparent; border: 0; border-radius: var(--k-r, 12px); color: var(--text);
   font: 500 13px/1 var(--k-font-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   opacity: 0; visibility: hidden; transform: translate(-50%, 6px);
@@ -34,7 +34,7 @@
 .jump-latest-face {
   box-sizing: border-box; display: flex; align-items: center; gap: 8px; flex: none;
   width: 36px; height: 36px; padding: 0 0 0 9px; overflow: hidden;
-  background: var(--bg-panel-solid); border: 1px solid var(--jl-line); border-radius: var(--k-r); box-shadow: var(--jl-shadow);
+  background: var(--bg-panel-solid); border: 1px solid var(--jl-line); border-radius: var(--k-r, 12px); box-shadow: var(--jl-shadow);
   transition: width 160ms ease, padding 160ms ease, border-color 160ms ease, background-color 120ms ease;
 }
 .jump-latest.has-extra .jump-latest-face { padding: 0 12px 0 10px; }
