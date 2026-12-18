@@ -42,16 +42,14 @@
 [data-app-mode="bots"] .bots-pinned-text { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 4px 0; text-align: left; font: inherit; font-size: var(--bots-text-hint-lg); color: var(--bots-ink); background: transparent; border: 0; cursor: pointer; }
 [data-app-mode="bots"] .bots-pinned-text span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bots-ink-secondary); }
 
-[data-app-mode="bots"] .bots-jump, [data-app-mode="bots"] .bots-later {
+[data-app-mode="bots"] .bots-later {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; min-height: 34px; padding: 0 14px;
   font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-menu);
   border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-pill); box-shadow: var(--bots-shadow-float); cursor: pointer;
 }
-[data-app-mode="bots"] .bots-jump { bottom: 12px; }
 [data-app-mode="bots"] .bots-later { bottom: 52px; }
-[data-app-mode="bots"] .bots-jump[hidden], [data-app-mode="bots"] .bots-later[hidden] { display: none; }
-[data-app-mode="bots"] .bots-jump.new-reply { border-color: var(--bots-accent); }
-[data-app-mode="bots"] :is(.bots-jump, .bots-later):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .bots-later[hidden] { display: none; }
+[data-app-mode="bots"] .bots-later:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
 
 /* -- Messages ------------------------------------------------------------------------ */
 

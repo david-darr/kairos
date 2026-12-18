@@ -55,6 +55,7 @@ import { mountMobileChat, clearMobileDraft, isPhoneShell } from '../mobileShell.
 import { createMascot } from '../mascot.js';
 import { openChatHistory, closeChatHistory } from '../chatHistoryPopout.js';
 import { attachmentMedia } from '../mediaInline.js';
+import { mountJumpLatest } from '../jumpLatest.js';
 import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
 import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
 import { motionMs, motionCurve } from '../motionTokens.js';
@@ -455,6 +456,7 @@ async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId =
 
 let activeSessionId = null;
 let activeTimeline = null;
+let activeJump = null;   // this view's Jump to latest (jumpLatest.js): replies that finish while you read above count on it
 function syncPermissionMode(mode = 'base') {
   const select = document.getElementById('chat-permission-mode');
   if (!select) return;
@@ -828,6 +830,12 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     if (current) {
       if (follow) messages.scrollTop = messages.scrollHeight;
       messages.dispatchEvent(new Event('scroll'));
+      // Jump to latest: faint dots while it works, gold while the reply arrives; a reply that finishes while you read
+      // above counts as new (a header line typed in words or a handoff is not a reply).
+      const running = entry.status === 'processing';
+      activeJump?.setStreaming(running && drewText);
+      activeJump?.setWorking(running && !drewText);
+      if (entry.status === 'done' && !entry.textControl && !entry.handoffs && replyCard.isConnected) activeJump?.addNew(replyCard);
       if (entry.status === "done" || entry.status === "failed" || entry.status === "stopped") {
         const sessionsList = document.getElementById("sessions-list");
         if (sessionsList) refreshSessions(sessionsList, messages);
@@ -1067,10 +1075,13 @@ export async function render(container, tabId, options = {}) {
   mountSubscriptions.push(chatStream.subscribeAll((sessionId, entry) => {
     if (!entry || entry.status !== 'processing' || entry.local || sessionId !== activeSessionId ||
         messages.dataset.sessionId !== sessionId || messages.querySelector('[data-live-turn]')) return;
+    // A reader at the end stays there as the turn arrives (Jump to latest, 2026-12-17: it is not "new" to them).
+    const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     messages.appendChild(messageCard('user', entry.prompt));
     const replyCard = messageCard('assistant', '');
     replyCard.dataset.liveTurn = 'true';
     messages.appendChild(replyCard);
+    if (atEnd) messages.scrollTop = messages.scrollHeight;
     activeUnsubscribers.push(attachToInFlight(sessionId, messages, replyCard, replyCard.querySelector('.msg-body'),
       document.getElementById('chat-send')));
   }));
@@ -1486,9 +1497,9 @@ export async function render(container, tabId, options = {}) {
   // other observers watch; written inline it made chat-smoke's "ResizeObserver loop" when the Makes pane opened a PDF).
   // The height comes from the observer's own report (round 5): reading offsetHeight in the frame made the browser lay
   // the page out again in the middle of a chat opening.
-  // The composer's height is written on the two parts that read it, "Latest" and the timeline rail (chat.css), not on
-  // #chat-main: there every message took it on, and the first reading of each chat page made the browser work the whole
-  // chat out again (380 elements, 10 ms) in the middle of a switch (2026-12-11).
+  // The composer's height is written on the one part that reads it, the timeline rail (chat.css), not on #chat-main:
+  // there every message took it on, and the first reading of each chat page made the browser work the whole chat out
+  // again (380 elements, 10 ms) in the middle of a switch (2026-12-11). Jump to latest measures the prompt bar itself.
   let dockFrame = 0, dockShown = '', dockSize = 0;
   const dockObserver = new ResizeObserver(entries => {
     dockSize = Math.round(entries.at(-1).borderBoxSize?.[0]?.blockSize ?? dock.offsetHeight);
@@ -1498,7 +1509,7 @@ export async function render(container, tabId, options = {}) {
       const height = `${dockSize}px`;
       if (height === dockShown) return;
       dockShown = height;
-      for (const node of main.querySelectorAll(':scope > :is(.chat-jump, .chat-timeline)')) node.style.setProperty('--composer-height', height);
+      for (const node of main.querySelectorAll(':scope > .chat-timeline')) node.style.setProperty('--composer-height', height);
     });
   });
   dockObserver.observe(dock);
@@ -1521,9 +1532,13 @@ export async function render(container, tabId, options = {}) {
     });
   });
   headObserver.observe(mobileHeader);
-  const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
-  main.append(jump);
-  messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
+  // Jump to latest (jumpLatest.js, 2026-12-17): 12 px above whatever the dock shows on top (the background-tasks pill, a
+  // question card, the queue, else the prompt bar), so it never covers any of them; centred on the prompt bar; the last
+  // stop before the dock in the Tab order. A keyboard jump hands focus to the prompt.
+  const dockTop = () => [bgHost, questionHost, queueHost].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
+  const jump = activeJump = mountJumpLatest({ scroller: messages, host: main, before: dock, bar: dockTop, column: () => composer,
+    keyScope: main, ownsPage: () => main.isConnected, focusTarget: () => input,
+    topInset: () => parseFloat(main.style.getPropertyValue('--chat-head-h')) || 0 });
   // Messages run to the top and dissolve under the header (David, 2026-12-01): the shared top blur (topBlur.js, top-blur.css),
   // one blur layer behind the header and one mask on the transcript. A chat read from its top shows its first message whole.
   const topBlur = mountTopBlur({ scroller: messages, host: main, layerHost: mobileHeader });
@@ -1568,7 +1583,7 @@ export async function render(container, tabId, options = {}) {
     input.value = '';
     resetDraft();
     input.style.height = 'auto';
-    jump.hidden = true;
+    jump.reset();
     timeline.reset();
     renderWelcome(messages);
     closeSessionsDrawer();
@@ -1726,6 +1741,8 @@ export async function render(container, tabId, options = {}) {
     if (activeCommandActions === commandActions) activeCommandActions = null;
     timeline.dispose();
     if (activeTimeline === timeline) activeTimeline = null;
+    jump.dispose();
+    if (activeJump === jump) activeJump = null;
     chatReferences?.dispose();
     chatReferences = null;
     document.removeEventListener("click", dismissMenus);
@@ -3273,6 +3290,7 @@ async function createSession({ preserveAttachments = false } = {}) {
 
 async function openSession(sessionId, sessionsList, messages) {
   activeTimeline?.reset();
+  activeJump?.reset();
   closeMediaViewer();
   activeWebCapture?.();
   closeChatFiles();

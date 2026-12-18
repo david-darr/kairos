@@ -97,6 +97,8 @@ const chatRailBackend = chatRail.backend({ state: demoState });
 // The work strip under a reply (chat-work-checks.cjs): its saved and live chats answer only while demoState.chatWork is set.
 const chatWork = require('./chat-work-checks.cjs');
 const chatWorkBackend = chatWork.backend({ state: demoState, liveRuns, liveBroadcast });
+const jumpLatest = require('./jump-latest-checks.cjs');
+const jumpLatestBackend = jumpLatest.backend({ state: demoState, liveRuns, liveBroadcast, liveChunk, liveFinish });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -119,6 +121,7 @@ const server = http.createServer(async (req, res) => {
     if (sidebarRecentBackend.serve(url, req, res)) return;  // The sidebar's Recent chats (sidebar-recent-checks.cjs), only while it runs.
     if (chatTrashBackend.serve(url, req, res)) return;  // Recently deleted chats (chat-trash-checks.cjs), only while it runs.
     if (chatWorkBackend.serve(url, req, res)) return;  // The work strip's chats (chat-work-checks.cjs), only while it runs.
+    if (jumpLatestBackend.serve(url, req, res)) return;  // The long chats of jump-latest-checks.cjs, only while it runs.
     if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
@@ -961,6 +964,13 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--jump-latest-only')) {  // Jump to latest, the one scroll-down control of every chat (jump-latest-checks.cjs).
+      await jumpLatest({ js, win, waitFor, delay, navigate, demoState, root });
+      assert.deepEqual(errors, [], 'No jump to latest renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['jump to latest'], errors }, null, 2));
+      console.log('PASS: jump to latest (states, press, count, keys, motion, place, side and Studio chats; Night and Parchment at 1440, 900, 600, 380 px).');
+      return;
+    }
     if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       assert.deepEqual(errors, [], 'No chat workspace renderer errors');
@@ -1032,6 +1042,7 @@ app.whenReady().then(async () => {
       await chatTrash({ js, win, waitFor, delay, navigate, trash: chatTrashBackend, root });   // the same run as --chat-trash-only
       await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
       await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
+      await jumpLatest({ js, win, waitFor, delay, navigate, demoState, root });   // and --jump-latest-only
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
       await require('./window-controls-checks.cjs')({ js, win, waitFor, delay, navigate, root });  // the same run as --window-controls-only
       await require('./top-bar-checks.cjs')({ js, win, waitFor, delay, navigate, root });  // the same run as --top-bar-only

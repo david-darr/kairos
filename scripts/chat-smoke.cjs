@@ -732,7 +732,9 @@ app.whenReady().then(async () => {
     pending.res.write('data: ' + JSON.stringify({ chunk: '\nFinal detail.' }) + '\n\n');
     await delay(150);
     assert.equal(await js("document.querySelector('#chat-messages').scrollTop"), 0);
-    assert.equal(await js("document.querySelector('.chat-jump').hidden"), false);
+    await waitFor("document.querySelector('#chat-main > .jump-latest')?.dataset.shown === 'true'");  // the one Jump to latest control (jumpLatest.js)
+    assert.equal(await js("document.querySelector('#chat-main > .jump-latest').dataset.dots"), 'streaming', 'a reply arriving while scrolled up: gold dots');
+    assert.equal(await js("document.querySelectorAll('.chat-jump').length"), 0, 'the old control is gone');
     const finalText = pending.text + '\nFinal detail.';
     chats.s2.messages.push({ role: 'assistant', content: finalText });
     pending.res.end('data: {"done":true}\n\n'); pending = null;

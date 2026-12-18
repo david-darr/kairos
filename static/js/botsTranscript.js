@@ -15,6 +15,7 @@ import { h, messageTray, touchTray, reactionBar, versionSwitcher, replyQuote, ci
 import { attachmentGallery } from './botsChatAttachments.js';
 import { callSummaryParts, callDetailsNode } from './callSummaryDetails.js';
 import { mountTopBlur } from './topBlur.js';
+import { mountJumpLatest } from './jumpLatest.js';
 
 export const WINDOW_SIZE = 120, TOP_REVEAL_PX = 250, FOLLOW_PX = 80, QUIET_GAP = 900, JOIN_GAP = 300;
 export const COLLAPSE_CHARS = 600, COLLAPSE_LINES = 8;
@@ -278,11 +279,32 @@ export function mountTranscript(host, opts) {
   const log = h('div', { class: 'bots-log', role: 'log', 'aria-live': 'off', 'aria-label': `Conversation with ${opts.agent.name}` });
   const scroller = h('div', { class: 'bots-transcript', tabindex: '-1' }, [log]);
   const pinned = h('div', { class: 'bots-pinned', hidden: true });
-  const jump = h('button', { type: 'button', class: 'bots-jump', hidden: true, onclick: () => jumpToLatest() }, [h('span', { text: 'Jump to latest' })]);
   const later = h('button', { type: 'button', class: 'bots-later', hidden: true, onclick: () => { win.revealNewer(60); if (win.atLatest()) opts.onNeedNewer?.(); draw({ keep: true }); } });
   const announcer = h('div', { class: 'bots-announcer', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
-  const root = h('div', { class: 'bots-transcript-wrap' }, [pinned, scroller, later, jump, announcer]);
+  const root = h('div', { class: 'bots-transcript-wrap' }, [pinned, scroller, later, announcer]);
   host.append(root);
+  // Jump to latest (jumpLatest.js, 2026-12-17), the one control every chat has: 12 px above the bottom of the conversation
+  // (the prompt bar is right under it), the last stop before the prompt bar in the Tab order. It also shows while newer
+  // messages are not drawn (the 120-message window). A press with new replies lands on the first of them and leaves
+  // "follow" off; with none it goes to the end and follows again.
+  const keyScope = opts.keyScope || host.parentElement || host;
+  const jump = mountJumpLatest({ scroller, host: root, before: announcer, behind: () => !win.atLatest(), keyScope, ownsPage: () => true,
+    focusTarget: () => keyScope.querySelector('#chat-input') || keyScope.querySelector('.bots-composer textarea'),
+    prepare: ({ toEnd, ref }) => {
+      if (toEnd) { follow.jump(); if (!win.atLatest()) { win.latest(); draw(); } return; }
+      follow.gesture();
+      if (!nodes.has(ref)) { win.latest(); draw({ keep: true }); }
+    },
+    resolve: id => nodes.get(id) || null });
+  // A reply counts when it lands while the reader is up the page: assistant messages after the last one shown before,
+  // never a summary, a quiet row or a call's card.
+  const countable = message => message && message.role !== 'user' && (!message.kind || message.kind === 'message') && !message.call_summary_id;
+  const noteNew = (before, list) => {
+    if (!before) return;
+    const from = list.findIndex(m => m.id === before);
+    if (from < 0) return;
+    for (const message of list.slice(from + 1)) if (countable(message)) jump.addNew(message.id);
+  };
   // The shared top blur (topBlur.js): messages dissolve at the top of the pane. A page whose header floats over the conversation (Kip's)
   // hands over that header and the node that holds both (opts.topBlur); otherwise it is a short fade on the pane's own top edge.
   const topBlur = mountTopBlur(opts.topBlur ? { scroller, ...opts.topBlur } : { scroller, host: root, layerHost: root, edge: true });
@@ -405,9 +427,7 @@ export function mountTranscript(host, opts) {
   function pills() {
     const below = win.hiddenBelow();
     later.hidden = below === 0; later.textContent = below ? `Show ${below} later` : '';
-    const away = !follow.following();
-    jump.hidden = !away && win.atLatest();
-    jump.classList.toggle('new-reply', away && !!live);
+    jump.refresh();
   }
   const toggleRaw = id => { if (raw.has(id)) raw.delete(id); else raw.add(id); patchRow(id); };
 
@@ -429,9 +449,8 @@ export function mountTranscript(host, opts) {
   }, { passive: true });
 
   function jumpToLatest() {
-    follow.jump();
-    if (!win.atLatest()) { win.latest(); draw(); }
-    scroller.scrollTo?.({ top: scroller.scrollHeight, behavior: reduced() ? 'auto' : 'smooth' }) ?? (scroller.scrollTop = scroller.scrollHeight);
+    jump.clear();
+    jump.jump();
     pills();
   }
   function scrollToMessage(id, { flash = true } = {}) {
@@ -491,6 +510,8 @@ export function mountTranscript(host, opts) {
     live.tail.hidden = !tail; live.tail.textContent = tail ? String(tail).split('\n').slice(-2).join('\n').slice(0, 320) : '';
     live.steps.hidden = !state.steps.length;
     if (follow.following()) scroller.scrollTop = scroller.scrollHeight;
+    const running = entry.status === 'processing';
+    jump.setStreaming(running && !!text); jump.setWorking(running && !text);
     pills();
   }
   function setLive(entry) {
@@ -514,7 +535,7 @@ export function mountTranscript(host, opts) {
   }
   function clearLive() {
     clearInterval(liveTimer); liveTimer = null;
-    live?.node.remove(); live = null; pills();
+    live?.node.remove(); live = null; jump.setWorking(false); jump.setStreaming(false); pills();
   }
 
   function renderPinned(message) {
@@ -527,8 +548,17 @@ export function mountTranscript(host, opts) {
 
   return {
     root, scroller, log,
-    setMessages(list, { read = null, keepPosition = false } = {}) { readId = read; win.set(list); if (!keepPosition) follow.jump(); draw({ keep: keepPosition }); },
-    append(message) { const showing = win.append(message); if (showing) { draw(); } else pills(); return showing; },
+    setMessages(list, { read = null, keepPosition = false } = {}) {
+      const before = win.all().at(-1)?.id;
+      readId = read; win.set(list); if (!keepPosition) follow.jump(); draw({ keep: keepPosition });
+      noteNew(before, list);
+    },
+    append(message) {
+      const before = win.all().at(-1)?.id, fresh = !win.has(message.id);
+      const showing = win.append(message); if (showing) { draw(); } else pills();
+      if (fresh) noteNew(before, win.all());
+      return showing;
+    },
     patch(id, fields) { if (win.patch(id, fields)) patchRow(id); },
     remove(id) { if (win.remove(id)) draw({ keep: true }); },
     // An older page lands above the window; if the reader is still at the top, the first rows of it come into view too.
@@ -542,6 +572,6 @@ export function mountTranscript(host, opts) {
     isFollowing: () => follow.following(),
     announce(text) { announcer.textContent = ''; setTimeout(() => { if (!disposed) announcer.textContent = text; }, 30); },
     redraw: () => draw({ keep: true }),
-    dispose() { disposed = true; topBlur.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
+    dispose() { disposed = true; topBlur.dispose(); jump.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
   };
 }

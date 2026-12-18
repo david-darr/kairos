@@ -388,7 +388,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-log')).includes('Long message 399'), 'it opens at the latest message');
     await js("(() => { const s = document.querySelector('.bots-transcript'); s.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, bubbles: true })); s.scrollTop = 0; })()");
     await waitFor("document.querySelector('.bots-log').textContent.includes('Long message 349')", 8000); // the older page loaded and its newest rows came into view
-    assert.ok(await js("!document.querySelector('.bots-jump').hidden"), 'a jump-to-latest control shows when you are away from the end');
+    // The one Jump to latest control (jumpLatest.js, 2026-12-17) sits beside the transcript it serves.
+    await js(`(window.__botsJump = () => [...document.querySelectorAll('.jump-latest')].find(n => n.parentElement?.querySelector(':scope > .bots-transcript')), true)`);
+    await waitFor("window.__botsJump()?.dataset.shown === 'true'");
+    assert.equal(await js("window.__botsJump().getAttribute('aria-label')"), 'Jump to latest', 'a jump-to-latest control shows when you are away from the end');
+    assert.equal(await count('.bots-jump'), 0, 'the old bots control is gone');
     // Streaming must not move a reader who scrolled up.
     await js("(() => { const s = document.querySelector('.bots-transcript'); s.scrollTop = 600; })()");
     await delay(200);
@@ -399,10 +403,18 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     for (let i = 0; i < 5; i++) { liveChunk(sid2, 'Long streamed line. '); await delay(60); }
     await delay(200);
     assert.ok(Math.abs((await js("document.querySelector('.bots-transcript').scrollTop")) - top) < 40, 'streaming leaves the reader where they were');
+    assert.equal(await js("window.__botsJump().dataset.dots"), 'streaming', 'while the reply arrives the control shows gold dots');
     reply(sid2, 'End.');
     await waitFor("!document.querySelector('.bots-live')");
-    await click('.bots-jump');
-    await waitFor("document.querySelector('.bots-jump')?.hidden === true || document.querySelector('.bots-transcript').scrollHeight - document.querySelector('.bots-transcript').scrollTop - document.querySelector('.bots-transcript').clientHeight < 120");
+    await waitFor("window.__botsJump().dataset.count === '1'");
+    assert.equal(await js("window.__botsJump().getAttribute('aria-label')"), 'Jump to latest, 1 new reply', 'the reply that finished while away is counted');
+    assert.equal(await js("window.__botsJump().querySelector('.jump-latest-count').textContent"), '1 new');
+    await js("window.__botsJump().click(), true");
+    await waitFor("window.__botsJump().dataset.count === '0'");
+    // It lands on the start of the new reply (the last message here, so at or near the end).
+    await waitFor("(() => { const s = document.querySelector('.bots-transcript'), n = [...document.querySelectorAll('.bots-log .bots-msg')].at(-1); if (!n) return false; const t = n.getBoundingClientRect().top - s.getBoundingClientRect().top; return t >= -2 && t < s.clientHeight; })()");
+    if (await js("window.__botsJump().dataset.shown === 'true'")) await js("window.__botsJump().click(), true");
+    await waitFor("window.__botsJump().dataset.shown === 'false' && document.querySelector('.bots-transcript').scrollHeight - document.querySelector('.bots-transcript').scrollTop - document.querySelector('.bots-transcript').clientHeight < 120");
   } finally {
     try { win.setContentSize(originalSize[0], originalSize[1]); } catch { /* The window may be closing. */ }
     live.live = null;

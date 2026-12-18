@@ -1,5 +1,6 @@
 import { keepReadingPosition } from './chatScrollAnchor.js';
 import { mountTopBlur } from './topBlur.js';
+import { mountJumpLatest } from './jumpLatest.js';
 // Side-by-side chats (David's ask 2026-09-25, after Hermes Desktop's split
 // panes): a second chat open next to the main one. Drag a chat from the list
 // onto the right half of the chat area, or pick "Open side by side" from its
@@ -124,7 +125,10 @@ function build(session) {
   disposeHandoffs = () => handoffs.dispose();
   layout.append(pane);
   const anchor = keepReadingPosition(messages), blur = mountTopBlur({ scroller: messages, host: messagesWrap, layerHost: messagesWrap, edge: true });
-  disposeAnchor = () => { anchor(); blur.dispose(); };
+  // Jump to latest (jumpLatest.js), as every chat has it: 12 px above this pane's prompt bar, which follows the messages.
+  // End and Ctrl+End belong to this pane only while focus is in it; on the page itself they are the main chat's.
+  const jump = mountJumpLatest({ scroller: messages, host: messagesWrap, keyScope: pane, focusTarget: () => input });
+  disposeAnchor = () => { anchor(); blur.dispose(); jump.dispose(); };
   layout.classList.add('has-side-chat');
   applyWidth();
   messages.scrollTop = messages.scrollHeight;
@@ -167,6 +171,7 @@ function build(session) {
       // A newer turn must never paint into this reply.
       if (bound && entry !== bound) return;
       if (!pane?.isConnected || sessionId !== id) return;
+      const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
       renderMessageBody(replyBody, entry.text || (entry.status === 'processing' ? '' : '(no reply)'), id, true,
         { live: entry.status === 'processing' });
       if (entry.permission && entry.permission.id !== shownPermission) {
@@ -187,7 +192,12 @@ function build(session) {
       }
       replyBody.closest('.msg')?.setAttribute('aria-busy', String(entry.status === 'processing'));
       syncSend();
-      messages.scrollTop = messages.scrollHeight;
+      // Follow the reply only from the end; a reader who scrolled up stays put and sees it on Jump to latest.
+      if (follow) messages.scrollTop = messages.scrollHeight;
+      const running = entry.status === 'processing';
+      jump.setStreaming(running && !!entry.text); jump.setWorking(running && !entry.text);
+      if (entry.status === 'done' && !entry.handoffs && !entry.textControl && replyCard?.isConnected) jump.addNew(replyCard);
+      jump.refresh();
     });
   };
   // Reattach to a reply still being written, as the main chat does.

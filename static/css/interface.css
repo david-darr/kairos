@@ -169,7 +169,6 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 .chat-author-mark svg { width: 28px; height: 28px; }
 .chat-activity { border: 0; border-radius: 16px; background: var(--ui-wash); padding: 10px 14px; margin-bottom: 16px; max-width: 100%; }
 .chat-activity summary { font-size: 12px; }
-.chat-jump.btn { border-radius: var(--ui-control); background: var(--ui-surface); box-shadow: var(--ui-shadow); min-height: 40px; }
 
 /* One stable, growing input. Overflow houses mode and Open Mic, while
    attachments, context, queued messages and permission notices stay live. */

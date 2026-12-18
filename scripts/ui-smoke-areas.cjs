@@ -27,6 +27,9 @@ const SHARED = [
 ];
 
 const AREAS = [
+  // Jump to latest (2026-12-17): one control in every chat, so its own check and the other chats it sits in.
+  { name: 'Jump to latest', runs: [['ui-smoke', '--jump-latest-only'], ['ui-smoke', '--bots-only'], ['chat-smoke'], ['chat-scroll-checks']],
+    files: [/^static\/js\/jumpLatest\.js$/, /^static\/css\/jump-latest\.css$/, /^scripts\/jump-latest-checks\.cjs$/] },
   { name: 'Browse', runs: [['ui-smoke', '--browse-only']],
     files: [/^static\/js\/(views\/browse|browseHome|browseLook|browseWindow|browserPane)\.js$/, /^static\/css\/browse\.css$/, /^scripts\/(browse-(ui|media)-checks\.cjs|fixtures\/browse-)/] },
   { name: 'Bots', runs: [['ui-smoke', '--bots-only']],

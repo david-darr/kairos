@@ -13,6 +13,7 @@ import { clearPermission, getInFlight, subscribeAll } from './chatStream.js';
 import { diffView } from './forgeSurfaces.js';
 import { changeTotals, diffCounts } from './forgeUi.js';
 import { mountChatBackdrop } from './chatBackdrop.js';
+import { mountJumpLatest } from './jumpLatest.js';
 
 // Re-created for Kairos from the layout brief. No Monocode source is copied.
 const duration = seconds => {
@@ -59,13 +60,11 @@ function createTranscript(options) {
   let backgroundTasks;
   let backdrop, disposeMobileComposer = () => {}, disposePhoneControls = () => {};
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const jump = el('button', { class: 'forge-jump btn', text: 'Jump to latest', hidden: true, onclick: () => {
-    following = true; heldUntil = 0; follow();
-  } });
+  let jump = null;   // Jump to latest (jumpLatest.js), mounted with the layout
   messages.append(documentBody);
   let intentUntil = 0, shown = false;
   const intent = () => { intentUntil = performance.now() + 700; };
-  const release = () => { following = false; heldUntil = performance.now() + 150; jump.hidden = false; };
+  const release = () => { following = false; heldUntil = performance.now() + 150; jump?.refresh(); };
   messages.addEventListener('wheel', event => { intent(); if (event.deltaY < 0) release(); }, { passive: true });
   let touchY;
   messages.addEventListener('touchstart', event => { intent(); touchY = event.touches[0]?.clientY; }, { passive: true });
@@ -76,11 +75,10 @@ function createTranscript(options) {
     const near = messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 16;
     if (near && performance.now() >= heldUntil) following = true;
     else if (!near && performance.now() < intentUntil) following = false;
-    jump.hidden = following;
   });
   function follow() {
     if (!disposed && following && performance.now() >= heldUntil) messages.scrollTop = messages.scrollHeight;
-    jump.hidden = following;
+    jump?.refresh();
   }
   const observer = new ResizeObserver(() => {
     const visible = messages.clientHeight > 0 && messages.isConnected;
@@ -111,9 +109,13 @@ function createTranscript(options) {
       el('div', { class: 'forge-transcript-footer' }, [chips, queueButton, send])]);
     const bgHost = el('div', { class: 'bg-tasks', hidden: true });
     backgroundTasks = mountBackgroundTasks({ host: bgHost, messages: documentBody, getSessionId: () => id, onOpenComputer: async () => { const rows = await api('/api/computer'); const info = rows.find(row => row.owner === `chat:${id}`); if (!info) return; const body = el('div'); const view = mountComputerPanel(body, `chat:${id}`, info); openPanelDialog({ title: 'Computer', body, onClose: () => view.dispose() }); } });
-    root.replaceChildren(el('div', { class: 'forge-transcript-layout' }, [
-      el('div', { class: 'forge-transcript-scroll' }, [messages, jump]), bgHost, queueList, composer,
-    ]));
+    const scrollBox = el('div', { class: 'forge-transcript-scroll' }, [messages]);
+    root.replaceChildren(el('div', { class: 'forge-transcript-layout' }, [scrollBox, bgHost, queueList, composer]));
+    // 12 px above the bottom of the transcript (the queue and the prompt bar are right under it), centred on it. A press
+    // with new replies lands on the first and leaves "follow" off; with none it goes to the end and follows again.
+    jump?.dispose();
+    jump = mountJumpLatest({ scroller: messages, host: scrollBox, keyScope: root, ownsPage: () => true, focusTarget: () => input,
+      prepare: ({ toEnd }) => { following = toEnd; heldUntil = 0; } });
     const footer = composer.querySelector('.forge-transcript-footer');
     let toolsSheet;
     const add = button('+', () => {
@@ -241,6 +243,7 @@ function createTranscript(options) {
     if (state.lastEvents !== state.events.length || state.lastPermission !== state.permission?.id) {
       state.lastEvents = state.events.length; state.lastPermission = state.permission?.id; drawSteps(state);
     }
+    jump?.setStreaming(state.busy && !!entry.text); jump?.setWorking(state.busy && !entry.text);
     if (!state.busy) {
       state.error.hidden = !entry.error && entry.status !== 'stopped'; state.error.textContent = entry.error || 'Stopped';
       if (wasBusy) { state.fold.open = false; refresh(true); }
@@ -248,6 +251,8 @@ function createTranscript(options) {
       state.diffEvents = state.events.length; refresh(true);
     }
     follow();
+    // A reply that finished while the reader was up the page counts on Jump to latest.
+    if (wasBusy && entry.status === 'done') jump?.addNew(state.turn);
   }
   async function refresh(fresh = false) {
     if (disposed) return;
@@ -355,7 +360,7 @@ function createTranscript(options) {
   return {
     messages: documentBody, mount, card, paint, history, follow, setBusy,
     dispose() {
-      backgroundTasks?.dispose(); document.removeEventListener('kairos:bg-followup', followup);
+      backgroundTasks?.dispose(); jump?.dispose(); document.removeEventListener('kairos:bg-followup', followup);
       disposeAnchor(); disposePhoneControls(); disposeMobileComposer(); backdrop?.dispose();
       disposed = true; ++refreshVersion; clearInterval(ticker); observer.disconnect(); unsubscribe();
       documentBody.querySelectorAll('.forge-prompt').forEach(node => node._observer?.disconnect());
