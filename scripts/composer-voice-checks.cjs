@@ -46,12 +46,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
   // -- The stand-ins: the speech routes, the microphone and the recorder (the same ones g2-chat-checks installs) ----------
   const installStubs = () => js(`(() => {
     if (window.__cv) { window.__cv.transcribes.length = 0; window.__cv.stopped = 0; window.__cv.gum.length = 0; window.__cv.transcribeDelay = 0; return true; }
-    const g = window.__cv = { transcribes: [], gum: [], stopped: 0, transcript: 'hello world', transcribeDelay: 0 };
+    const g = window.__cv = { transcribes: [], gum: [], stopped: 0, transcript: 'hello world', transcribeDelay: 0, live: false, partials: [], heard: [], prepared: [] };
     const real = window.fetch.bind(window);
     const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     window.fetch = async (input, init = {}) => {
       const url = new URL(typeof input === 'string' ? input : input.url, location.href), method = (init.method || 'GET').toUpperCase();
-      if (url.pathname === '/api/speech/status') return json({ engine_available: true, active_model: 'base.en', models: [] });
+      // g.live: a warm GPU recognizer is ready, so Dictate shows the words while you talk (David, 2026-12-17).
+      if (url.pathname === '/api/speech/status') return json(g.live ? { engine_available: true, active_model: 'base.en', call_model: 'small.en', acceleration: { configured: true }, models: [{ name: 'small.en', downloaded: true }] } : { engine_available: true, active_model: 'base.en', models: [] });
+      if (url.pathname === '/api/speech/prepare' && method === 'POST') { g.prepared.push(JSON.parse(init.body)); return json({ engine: 'cuda', model: 'small.en' }); }
+      if (url.pathname === '/api/speech/partial' && method === 'POST') { const text = g.heard[Math.min(g.partials.length, g.heard.length - 1)] || ''; g.partials.push({ model: init.body.get('model'), backend: init.body.get('backend'), text });
+        return json({ text, segments: text ? [{ text, end_ms: 300 }] : [], engine: 'cuda', timings: { recognition_ms: 40 } }); }
       if (url.pathname === '/api/speech/transcribe' && method === 'POST') { g.transcribes.push(init.body.get('audio').size); if (g.transcribeDelay) await new Promise(r => setTimeout(r, g.transcribeDelay)); return json({ text: g.transcript }); }
       return real(input, init);
     };
@@ -378,6 +382,98 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
         noErrors(label);
       }
     }
+  }
+
+  // ==== 1b. Dictate, live (David, 2026-12-17): the words show in the box while you talk ===============================
+  // With a warm GPU recognizer, the microphone's audio goes to /api/speech/partial about once a second and the words
+  // land where the caret was, replaced as they firm up; Stop's full pass has the last word. Escape puts the box back.
+  // Sending sends the box as it is and writes nothing into it afterwards.
+  {
+    // Live words need the warm GPU recognizer (Open Mic's rule): a first round without one shows none.
+    await setLook('night'); await size(1440, 900); await openChat('s1');
+    const live = (extra = '') => js(`(async () => { const g = window.__cv; g.live = true; g.partials.length = 0; g.prepared.length = 0; g.transcribes.length = 0; g.stopped = 0; g.transcribeDelay = 0;
+      g.heard = ['Fix the', 'Fix the product page']; ${extra}
+      (await import('/static/js/voiceInput.js')).refreshSpeechStatus(); return true; })()`);
+    const typeIn = (value, caret) => js(`(() => { const i = document.querySelector('#chat-input'); i.value = ${q(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); i.setSelectionRange(${caret}, ${caret}); return true; })()`);
+    const box = () => js("document.querySelector('#chat-input').value");
+    const recording = () => js("document.querySelector('#chat-mic').classList.contains('recording')");
+    const idle = "!document.querySelector('#chat-mic').classList.contains('recording') && !document.querySelector('#chat-mic').classList.contains('busy')";
+
+    await live("g.transcript = 'hello world'; g.live = false;");
+    await typeIn('Draft', 5);
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+    await delay(2200);
+    assert.equal(await box(), 'Draft', 'no warm GPU recognizer: no live words while recording');
+    assert.equal(await js('window.__cv.partials.length'), 0, 'no warm GPU recognizer: nothing is sent for live words');
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor(idle);
+    assert.equal(await box(), 'Draft hello world', 'no warm GPU recognizer: the words land on Stop, as before');
+
+    // The words appear as they are heard, between what was typed before and after the caret, and grow in place.
+    await live("g.transcript = 'fix the product page, please';");
+    await typeIn('Please now', 7);
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+    await waitFor("document.querySelector('#chat-input').value === 'Please Fix the now'", 8000);
+    assert.equal(await recording(), true, 'live dictation: the words show while still recording');
+    await waitFor("document.querySelector('#chat-input').value === 'Please Fix the product page now'", 8000);
+    const asked = await js('window.__cv.partials[0]');
+    assert.deepEqual([asked.model, asked.backend], ['small.en', 'auto'], 'live dictation: the call\'s recognizer, on the GPU');
+    assert.deepEqual(await js('window.__cv.prepared'), [{ model: 'small.en', backend: 'auto' }], 'live dictation: the recognizer is warmed once');
+    assert.equal(await js("document.querySelector('#chat-input').selectionStart"), 'Please Fix the product page'.length, 'live dictation: the caret follows the words');
+    await picture('chat-dictate-live-night', '.chat-composer-dock', 40);
+    // Stop: the full pass replaces the words heard so far, in the same place.
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor(idle);
+    assert.equal(await box(), 'Please fix the product page, please now', 'live dictation: the full pass replaces the live words');
+    assert.equal(await js('window.__cv.transcribes.length'), 1, 'live dictation: one full pass');
+    assert.ok((await js('window.__cv.stopped')) >= 1, 'live dictation: the microphone was released');
+
+    // Escape while recording: the box as it was, the caret where it was, nothing transcribed.
+    await live();
+    await typeIn('Keep this', 4);
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor("document.querySelector('#chat-input').value.includes('Fix the')", 8000);
+    await js("document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), true");
+    await waitFor(idle);
+    assert.equal(await box(), 'Keep this', 'Escape: the box as it was before dictating');
+    assert.equal(await js("document.querySelector('#chat-input').selectionStart"), 4, 'Escape: the caret back where it was');
+    assert.equal(await js('window.__cv.transcribes.length'), 0, 'Escape: nothing is transcribed');
+    assert.ok((await js('window.__cv.stopped')) >= 1, 'Escape: the microphone was released');
+    assert.match(await js("document.querySelector('#chat-mic').getAttribute('aria-label')"), /^Dictate/, 'Escape: back to Dictate');
+
+    // Typing over the live words: the person's text wins and the full pass does not overwrite it.
+    await live("g.transcript = 'should not land';");
+    await typeIn('', 0);
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor("document.querySelector('#chat-input').value === 'Fix the'", 8000);
+    await js("(() => { const i = document.querySelector('#chat-input'); i.value = 'Fix the header instead'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    await delay(1600);
+    assert.equal(await box(), 'Fix the header instead', 'typed over: no live words are written over the person\'s text');
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor(idle);
+    assert.equal(await box(), 'Fix the header instead', 'typed over: the full pass leaves the person\'s text alone');
+
+    // Sending while dictating: what the box holds is sent, the microphone stops, and nothing lands in the box later.
+    await live("g.transcript = 'late words';");
+    await typeIn('', 0);
+    const sentBefore = writes.filter(w => /\/api\/(chat|sessions\/s1\/messages)/.test(w.path)).length;
+    await js("document.querySelector('#chat-mic').click(), true");
+    await waitFor("document.querySelector('#chat-input').value === 'Fix the'", 8000);
+    await js("document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })), true");
+    await waitFor(idle);
+    await waitFor("document.querySelector('#chat-input').value === ''", 8000);
+    await delay(1600);
+    assert.equal(await box(), '', 'sent while dictating: nothing is written into the box afterwards');
+    assert.equal(await js('window.__cv.transcribes.length'), 0, 'sent while dictating: no full pass runs');
+    assert.ok((await js('window.__cv.stopped')) >= 1, 'sent while dictating: the microphone was released');
+    assert.ok(writes.filter(w => /\/api\/(chat|sessions\/s1\/messages)/.test(w.path)).length > sentBefore || await js("[...document.querySelectorAll('#chat-messages .msg.user')].some(n => n.textContent.includes('Fix the'))"),
+      'sent while dictating: the words in the box were sent');
+    // Leave the stand-ins as the later checks expect them.
+    await js("(async () => { window.__cv.live = false; window.__cv.transcript = 'hello world'; window.__cv.transcribes.length = 0; (await import('/static/js/voiceInput.js')).refreshSpeechStatus(); return true; })()");
+    noErrors('live dictation');
+    console.log('PASS: Dictate shows the words in the box while you talk; Stop, Escape, typing over and sending behave.');
   }
 
   // ==== 2. A refused microphone still says so, and the state does not stick ===========================================

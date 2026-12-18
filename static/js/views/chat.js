@@ -29,6 +29,7 @@ import { openChatComputer, closeChatComputer, updateChatComputer } from "../chat
 import { openChatWorkspace, closeChatWorkspace, hasWorkspace, workspaceTotals } from "../chatWorkspacePane.js";
 import { mountComputerHistory, computerDetail } from '../runTimeline.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from "../voiceInput.js";
+import { dictationDraft, liveDictation, liveRecognition } from "../dictationLive.js";
 import { createOpenMic } from "../openMic.js";
 import { createRealtimeOpenMic } from "../openMicRealtime.js";
 import { createChatActivity } from '../chatActivity.js';
@@ -2149,10 +2150,13 @@ function syncWorkspacePill(path) {
 // Click to start, click again to stop and transcribe. Toggle rather than
 // press-and-hold: hold is fiddly with a mouse, impossible to discover, and
 // awkward on a phone where the same button has to work by touch.
+// Live (David, 2026-12-17; dictationLive.js): while you talk the words appear in the box where the caret was, and
+// the full pass replaces them when you stop. Escape stops and puts the box back as it was; sending stops it and
+// sends what the box holds, and nothing is written into the box after that.
 function wireMic(micBtn, input) {
-  let recorder = null;
+  let recorder = null, draft = null, live = null, turn = 0;
   const reset = () => {
-    recorder = null;
+    recorder = null; draft = null;
     micBtn.classList.remove('recording', 'busy');
     micBtn.style.removeProperty('--mic-level');
     micBtn.title = 'Dictate';
@@ -2160,15 +2164,28 @@ function wireMic(micBtn, input) {
     micBtn.setAttribute('aria-pressed', 'false');
     micBtn.disabled = false;
   };
-
-  const cancel = () => { recorder?.cancel(); reset(); };
+  const dictating = () => !!recorder || micBtn.classList.contains('busy');
+  // Stops listening and drops any full pass still on its way; the box keeps what it holds.
+  const stop = () => { turn++; live?.close(); live = null; recorder?.cancel(); reset(); };
+  const cancel = () => stop();
   micBtn.addEventListener('kairos:cancel-dictation', cancel);
+  // Escape: stop, and the box as it was before dictating.
+  const onKey = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !dictating()) return;
+    event.preventDefault(); event.stopPropagation();
+    const was = draft; stop(); was?.restore(); input.focus();
+  };
+  input.addEventListener('keydown', onKey);
+  micBtn.addEventListener('keydown', onKey);
+  // Sending while dictating (sendMessage): stop, and send the box as it is.
+  input._stopDictation = () => { if (dictating()) stop(); };
   let disposed = false;
   micBtn.addEventListener('click', async () => {
     if (recorder) {
       // Stop and transcribe.
-      const active = recorder;
+      const active = recorder, words = draft, mine = turn;
       recorder = null;
+      live?.close(); live = null;
       micBtn.classList.remove('recording');
       micBtn.classList.add('busy');
       micBtn.setAttribute('aria-pressed', 'false');
@@ -2176,20 +2193,18 @@ function wireMic(micBtn, input) {
       micBtn.title = 'Transcribing…';
       try {
         const blob = await active.stop();
+        if (mine !== turn || disposed) return;
         if (!blob) { reset(); return; }
         const text = await transcribeBlob(blob);
-        if (disposed) return;
+        if (disposed || mine !== turn) return;
         if (!text) {
+          words?.restore();
           toast('No speech was picked up.', 'error');
-        } else {
-          // Appended rather than replacing: dictation is often used to finish
-          // a sentence someone already started typing.
-          const existing = input.value.trim();
-          input.value = existing ? `${existing} ${text}` : text;
-          input.dispatchEvent(new Event('input'));
+        } else if (words?.final(text)) {
           input.focus();
         }
       } catch (error) {
+        if (mine !== turn) return;
         toast(error.message || 'Transcription failed.', 'error');
       }
       reset();
@@ -2208,10 +2223,16 @@ function wireMic(micBtn, input) {
       toast('No speech model downloaded yet. Add one in Settings > Models and voice > Speech and voice.', 'error');
       return;
     }
-    const active = createRecorder({ onLevel: level => micBtn.style.setProperty('--mic-level', level.toFixed(2)) });
+    const mine = ++turn;
+    const words = dictationDraft(input);
+    // Live words only on the warm GPU recognizer (liveRecognition, Open Mic's rule); elsewhere nothing shows until Stop.
+    const listening = liveDictation({ onWords: text => { if (mine === turn) words.interim(text); },
+      recognize: liveRecognition });
+    const active = createRecorder({ onLevel: level => micBtn.style.setProperty('--mic-level', level.toFixed(2)), onPcm: pcm => listening.push(pcm) });
     try {
       await active.start();
     } catch (error) {
+      listening.close();
       // Denied permission and no device look the same to the caller, so the
       // message covers both rather than guessing.
       toast(error && error.name === 'NotAllowedError'
@@ -2219,14 +2240,19 @@ function wireMic(micBtn, input) {
         : 'No microphone is available.', 'error');
       return;
     }
-    if (disposed) { active.cancel(); return; }
-    recorder = active;
+    if (disposed || mine !== turn) { listening.close(); active.cancel(); return; }
+    recorder = active; draft = words; live = listening;
     micBtn.classList.add('recording');
     micBtn.title = 'Stop and transcribe';
     micBtn.setAttribute('aria-label', 'Stop recording and transcribe');
     micBtn.setAttribute('aria-pressed', 'true');
   });
-  return () => { disposed = true; cancel(); micBtn.removeEventListener('kairos:cancel-dictation', cancel); };
+  return () => {
+    disposed = true; cancel();
+    micBtn.removeEventListener('kairos:cancel-dictation', cancel);
+    input.removeEventListener('keydown', onKey); micBtn.removeEventListener('keydown', onKey);
+    if (input._stopDictation) delete input._stopDictation;
+  };
 }
 
 // -- Open Mic ----------------------------------------------------------------
@@ -3391,6 +3417,8 @@ export async function acceptQuickEntryDraft(draft) {
 
 async function sendMessage(messages, input, sendBtn, attachStrip) {
   if (sendBtn.disabled) return;
+  // Dictating: stop listening first; the box is sent as it is and nothing more is written into it.
+  input._stopDictation?.();
   const draft = input.value.trim();
   const references = chatReferences?.getSelected() || [];
   const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');

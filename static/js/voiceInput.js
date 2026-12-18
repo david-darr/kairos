@@ -198,17 +198,23 @@ export async function transcribePartial(wav, { signal, model, backend } = {}) {
 // only audio from the moment speech is detected is ever recorded. The cost is
 // the ~100ms before the level crosses the threshold, which lands in the attack
 // of the first word rather than in its middle.
-export function createRecorder({ onLevel, gated = false } = {}) {
+//
+// `onPcm` (live dictation, 2026-12-17) also hands over the microphone as 16 kHz mono samples (Float32Array, 40 ms
+// blocks) while it records, for words shown as they are said. Best effort: where the browser cannot capture at
+// 16 kHz it simply never calls, and the recording itself is unchanged.
+export function createRecorder({ onLevel, onPcm, gated = false } = {}) {
   let stream = null;
   let recorder = null;
   let chunks = [];
   let levelTimer = null;
   let audioContext = null;
+  let pcmContext = null;
 
   const release = () => {
     clearInterval(levelTimer);
     levelTimer = null;
     if (audioContext) { audioContext.close().catch(() => {}); audioContext = null; }
+    if (pcmContext) { pcmContext.close().catch(() => {}); pcmContext = null; }
     if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
     recorder = null;
   };
@@ -221,6 +227,23 @@ export function createRecorder({ onLevel, gated = false } = {}) {
       if (event.data && event.data.size) chunks.push(event.data);
     });
     recorder.start();
+  };
+
+  // The microphone as 16 kHz samples, through the same capture worklet realtime voice uses.
+  const tapPcm = async from => {
+    const context = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    if (context.sampleRate !== 16000 || !context.audioWorklet) { context.close().catch(() => {}); return; }
+    pcmContext = context;
+    await context.audioWorklet.addModule('/static/js/realtimeCapture.js');
+    if (pcmContext !== context || stream !== from) return;
+    const node = new AudioWorkletNode(context, 'kairos-realtime-capture', { channelCount: 1, numberOfInputs: 1, numberOfOutputs: 0 });
+    node.port.onmessage = ({ data }) => {
+      if (pcmContext !== context || data?.type !== 'pcm') return;
+      const block = new Int16Array(data.pcm), out = new Float32Array(block.length);
+      for (let i = 0; i < block.length; i++) out[i] = block[i] / 0x8000;
+      onPcm(out);
+    };
+    context.createMediaStreamSource(from).connect(node);
   };
 
   // Ends the MediaRecorder and hands back what it captured, without touching
@@ -266,6 +289,7 @@ export function createRecorder({ onLevel, gated = false } = {}) {
         stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
       }
       if (!gated) beginRecording();
+      if (onPcm) tapPcm(stream).catch(() => {});
 
       if (onLevel) {
         // A live level meter, so it is obvious the mic is actually hearing
