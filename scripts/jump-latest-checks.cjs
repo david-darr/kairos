@@ -119,7 +119,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await delay(80);
   };
   const reduced = on => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: on ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
-  const barBox = () => js("(() => { const r = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(); return { top: r.top, cx: r.x + r.width / 2, w: r.width }; })()");
+  // "The prompt bar" is its top edge as the dock draws it: in 2.3.x the desktop dock keeps an attachment strip and the
+  // "where this chat runs" tab right on top of the prompt bar, and the control sits 12 px above whichever of them shows.
+  const barBox = () => js("(() => { const r = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(); const over = [...document.querySelectorAll('#chat-main .chat-composer-dock > :is(.attach-strip, .chat-prompt-context)')].filter(n => !n.hidden && n.offsetHeight > 0); const top = over.length ? over[0].getBoundingClientRect().top : r.top; return { top, cx: r.x + r.width / 2, w: r.width }; })()");
 
   try { win.webContents.debugger.attach('1.3'); } catch { /* attached by an earlier check */ }
   demoState.jumpLatest = true;

@@ -1533,9 +1533,10 @@ export async function render(container, tabId, options = {}) {
   });
   headObserver.observe(mobileHeader);
   // Jump to latest (jumpLatest.js, 2026-12-17): 12 px above whatever the dock shows on top (the background-tasks pill, a
-  // question card, the queue, else the prompt bar), so it never covers any of them; centred on the prompt bar; the last
-  // stop before the dock in the Tab order. A keyboard jump hands focus to the prompt.
-  const dockTop = () => [bgHost, questionHost, queueHost].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
+  // question card, the queue, an attachment strip, the "where this chat runs" tab, else the prompt bar), so it never covers
+  // any of them; centred on the prompt bar; the last stop before the dock in the Tab order. A keyboard jump hands focus to
+  // the prompt.
+  const dockTop = () => [bgHost, questionHost, queueHost, attachStrip, promptContext].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
   const jump = activeJump = mountJumpLatest({ scroller: messages, host: main, before: dock, bar: dockTop, column: () => composer,
     keyScope: main, ownsPage: () => main.isConnected, focusTarget: () => input,
     topInset: () => parseFloat(main.style.getPropertyValue('--chat-head-h')) || 0 });
