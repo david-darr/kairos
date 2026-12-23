@@ -296,9 +296,15 @@ class ProcessTests(unittest.TestCase):
             self.assertNotIn("TUNNEL_ORIGIN_CERT", cloudflared.child_env("x"))
 
     def test_its_output_is_logged_with_token_shaped_text_masked(self):
+        # Logging is off for this file (above), so turn it on here. Only what is written from now on counts: the crash test's
+        # own Kairos writes to the same log, and used to be the only reason this passed.
+        logging.disable(logging.NOTSET)
+        self.addCleanup(logging.disable, logging.CRITICAL)
+        log = Path(cloudflared.LOG_FILE)
+        before = len(log.read_text()) if log.exists() else 0
         self.assertTrue(cloudflared.spawn(STAND_IN, FAKE_TOKEN)["ok"])
-        self.assertTrue(wait_for(lambda: os.path.exists(cloudflared.LOG_FILE) and "seen" in Path(cloudflared.LOG_FILE).read_text()))
-        text = Path(cloudflared.LOG_FILE).read_text()
+        self.assertTrue(wait_for(lambda: log.exists() and "seen" in log.read_text()[before:], 30))
+        text = log.read_text()[before:]
         self.assertIn("[hidden] seen", text)
         self.assertNotIn("eyJhIjoi", text)
         self.assertNotIn(FAKE_TOKEN, text)
@@ -433,6 +439,7 @@ class FakeWorker:
         self.calls = []
         self.public_key = None
         self.verified = False
+        self.verified_after = None   # say so from this many polls on
         self.seen = set()
         self.revoked = False
         self.issued = []
@@ -449,6 +456,9 @@ class FakeWorker:
         if method == "POST" and path == "/v1/claims":
             return 201, {"claim_id": "C" * 22, "verify_url": f"https://{self.HOST}/v1/claims/{'C' * 22}/verify", "expires_at": int(time.time()) + 900}
         if method == "GET" and path.startswith("/v1/claims/"):
+            polls = sum(c[0] == "GET" and c[1].startswith("/v1/claims/") for c in self.calls)
+            if self.verified_after is not None and polls >= self.verified_after:
+                self.verified = True
             return 200, {"verified": self.verified, "expires_at": int(time.time()) + 600}
         if method == "POST" and path == "/v1/installs":
             if payload["name"] == "taken-name":
@@ -695,7 +705,7 @@ class RouteTests(unittest.TestCase):
 
     def test_it_waits_for_the_worker_to_say_the_check_passed(self):
         client = self.admin()
-        threading.Timer(0.3, lambda: setattr(self.worker, "verified", True)).start()
+        self.worker.verified_after = 3
         done = self.create(client)
         self.assertEqual(done.status_code, 200, done.text)
         polls = [c for c in self.worker.calls if c[0] == "GET" and c[1].startswith("/v1/claims/")]
