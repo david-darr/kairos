@@ -10,7 +10,8 @@ door itself, so it can be tested before anything is public:
      and with accounts off every request would be the local admin, core/middleware.py get_current_user);
   2. refuses a request without exactly one valid `CF-Connecting-IP` (Cloudflare sets it to the caller's address);
   3. refuses what the public address never serves: `refused_path` (internal routes, 404) and any route
-     core/route_access.py does not class as public or remote (desktop only or unclassified, 403). Internal:
+     core/route_access.py does not class as public or remote (desktop only or unclassified, 403). A tab a person made
+     is judged by the tab, never by the address (`_tab_may_answer`). Internal:
      model tool callbacks, render workers, desktop internals, "open on this computer", the accounts-off and terminal-pairing routes, first-run setup, telephone
      provider webhooks, the API schema pages, anything outside the app's own top-level paths, and any request
      carrying a model's tool token;
@@ -117,6 +118,32 @@ def _session_of(cookie: Optional[bytes]) -> str:
         if name == SESSION_COOKIE_NAME:
             return value
     return ""
+
+
+async def _caller_sees_tab(app, slug: str, headers) -> bool:
+    """Is this request a signed-in account's that can see the tab now: on, approved, unchanged and not another's?"""
+    from core import accounts, custom_tabs, phone_devices
+    if _device_token(headers):   # judged by the token alone, as the app does (core/middleware.py get_current_user)
+        device = phone_devices.resolve((_header(headers, b"authorization") or "").partition(" ")[2].strip())
+        user = device["username"] if device else None
+    else:
+        session = _session_of(_admins_need_two_step(_inbound_cookies([v for n, v in headers if n.lower() == b"cookie"])))
+        user = auth_manager.validate_session(session) if session else None
+    account = accounts.account_for_user(user)
+    if account is None:
+        return False
+    with accounts.as_account(account):
+        return await asyncio.to_thread(custom_tabs.active_mounted_entry, app, slug) is not None
+
+
+async def _tab_may_answer(app, slug: str, path: str, method: str, headers) -> bool:
+    """May the tab a person made (`slug`, the one that would answer) serve this request here? Its routes carry no sign-in
+    check of Kairos's own, so the class of the address is not enough (2.3.4: a tab's route outside /api/, or under a
+    broad account prefix, answered with nobody signed in). Only its own /api/tab-<slug>/ where the table already serves
+    that prefix (a person's version of a tab Kairos ships), and only for a signed-in account that can see the tab. The
+    tab's own checks (an admin-only route, say) still run behind this."""
+    return (path.startswith(f"/api/tab-{slug}/") and route_access.classify(path, method) == route_access.REMOTE_ACCOUNT
+            and await _caller_sees_tab(app, slug, headers))
 
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -343,7 +370,10 @@ class TunnelGate:
         if refused_path(path):
             logger.info("remote_tunnel: refused %s from %s", _shown(path), address)
             return await refuse(404, "Not Found", address, "refused path")
-        if not route_access.allowed_on_tunnel(path, method):
+        from core import phone_tab_routing
+        tab = phone_tab_routing.user_tab_answering(self.app, scope)
+        if not (route_access.allowed_on_tunnel(path, method) if tab is None
+                else await _tab_may_answer(self.app, tab, path, method, headers)):
             # Desktop only, or a route nobody classified (core/route_access.py): never served here.
             logger.warning("remote_tunnel: refused desktop-only %s %s from %s", method, _shown(path), address)
             return await refuse(403, route_access.DESKTOP_ONLY_MESSAGE, address, "desktop only")

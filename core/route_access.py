@@ -36,6 +36,9 @@ rule that fits, ahead of any broader one for its prefix.
 Patterns are matched with `fullmatch` against the request path (a route template's `{name}` parts are any one
 segment in the test). Only the path and method matter here: what each route then demands of the caller (sign-in,
 admin, machine access) is still decided by its own dependencies.
+
+A tab a person made is not in this table: its routes are not Kairos's own. One under an address this table does serve is
+judged by the tab, never by the address (core/remote_tunnel.py `_tab_may_answer`).
 """
 import re
 from typing import Optional

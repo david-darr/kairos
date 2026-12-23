@@ -1,4 +1,5 @@
-"""Allow a phone tab to reach only its own unambiguous HTTP handlers."""
+"""Allow a phone tab to reach only its own unambiguous HTTP handlers, and tell the public address which tab a person
+made would answer a request (user_tab_answering; core/remote_tunnel.py)."""
 import asyncio
 from dataclasses import dataclass
 import re
@@ -41,15 +42,18 @@ def _segments(route, path):
     return tuple(segments), False
 
 
-def route_catalog(app) -> list[_Route]:
+def route_catalog(app, sockets: bool = False, only=None) -> list[_Route]:
+    """Every route in the order the app tries them. `sockets` adds websocket routes; `only` keeps these slugs' routes."""
     owners = {id(route): slug for slug, routes in getattr(app.state, "custom_tab_routes", {}).items()
               for route in routes}
     catalog = []
     for top in app.router.routes:
+        if only is not None and owners.get(id(top)) not in only:
+            continue
         contexts = getattr(top, "effective_route_contexts", None)
         for candidate in contexts() if contexts else (top,):
             original = getattr(candidate, "original_route", candidate)
-            if isinstance(original, WebSocketRoute):
+            if isinstance(original, WebSocketRoute) and not sockets:
                 continue
             route = getattr(candidate, "starlette_route", None) or candidate
             path = getattr(route, "path", "")
@@ -105,6 +109,25 @@ def _permitted(scope, catalog: list[_Route], slug: str) -> bool:
         if route.matcher.matches(scope)[0] == Match.FULL:
             return route.slug == slug and route.api and _unambiguous(catalog, route, scope["method"])
     return False
+
+
+def user_tab_answering(app, scope) -> str | None:
+    """The tab a person made that would answer this request (HTTP or websocket), or None. Its routes run no sign-in check
+    of Kairos's own, wherever they sit, so the public address asks this about every request before it trusts
+    core/route_access.py's word on the address. Cheap when no such tab matches; only then is the app's order worked out."""
+    state = getattr(app, "state", None)
+    entries = getattr(state, "custom_tab_entries", {})
+    made = {slug for slug in getattr(state, "custom_tab_routes", {}) if (entries.get(slug) or {}).get("kind") != "prebuilt"}
+    if not made or not any(r.matcher.matches(scope)[0] != Match.NONE for r in route_catalog(app, sockets=True, only=made)):
+        return None
+    partial = None   # as the app does: the first full match answers, else the first that has the path but not the method
+    for route in route_catalog(app, sockets=True):
+        match = route.matcher.matches(scope)[0]
+        if match == Match.FULL:
+            return route.slug if route.slug in made else None
+        if match == Match.PARTIAL and partial is None:
+            partial = route
+    return partial.slug if partial and partial.slug in made else None
 
 
 def _redirect_scope(scope, location: str, status: int) -> dict | None:
