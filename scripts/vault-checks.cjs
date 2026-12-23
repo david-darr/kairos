@@ -35,6 +35,8 @@ async function run(ctx) {
   const marked = await js("[document.querySelectorAll('.vault-month-day.has-note').length, Math.min(15, new Date().getDate() - 1)]");
   ok(marked[0] >= marked[1], `the month strip marks the days with a note (${marked[0]} marked, at least ${marked[1]} expected)`);
   ok(await js("[...document.querySelectorAll('.vault-home-card')].find(c => c.textContent.startsWith('Pinned')).textContent.includes('Projects')"), 'Pinned shows the pinned note');
+  // The card says Loading... until the vault's activity arrives.
+  await waitFor("[...document.querySelectorAll('.vault-home-card')].find(c => c.textContent.startsWith('Recently changed'))?.textContent.includes('Chat: ')");
   ok(await js("[...document.querySelectorAll('.vault-home-card')].find(c => c.textContent.startsWith('Recently changed')).textContent.includes('Chat: Connecting ideas across the vault')"), 'Recently changed names the chat that changed a note');
   if (phone) {
     ok(await js("document.querySelector('.vault-home-host').parentElement.classList.contains('library-vault-sidebar')"), 'phone: Home sits on the list page above the folders');
@@ -138,13 +140,15 @@ async function run(ctx) {
   start = writes.length;
   await clickText('.vault-change-dialog .btn', 'Restore before this change');
   await waitFor("!!document.querySelector('.confirm-panel, .panel-dialog:not(.vault-change-dialog)')");
+  await js("document.querySelector('.library-vault-reader .vault-note').dataset.beforeRestore = '1'");
   await js("[...document.querySelectorAll('.panel-dialog .btn')].find(b => b.textContent === 'Restore note').click()");
   await delay(400);
   const restore = since(start).find(w => w.path === '/api/file-checkpoints/vault-cp1/restore');
   ok(restore && JSON.parse(restore.body).files[0].path === 'Projects/Projects.md', 'restore goes through the existing checkpoint restore, for this note only');
   await waitFor("!document.querySelector('.vault-change-dialog')");
   if (phone) await js("document.querySelectorAll('dialog.ms-sheet[open]').forEach(d => d.querySelector('.ms-sheet-header button')?.click())");
-  await waitFor("!!document.querySelector('.vault-note-body')");
+  // A restore reloads the vault and draws the note again: wait for that note, not the one from before (whose redraw took the editor away).
+  await waitFor("!!document.querySelector('.library-vault-reader .vault-note:not([data-before-restore]) .vault-note-body')");
 
   // -- The editor: CodeMirror, preview, version-checked save, 409 ------------------------
   await clickText('.library-vault-reader-actions .btn', 'Edit');
@@ -342,6 +346,7 @@ async function run(ctx) {
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await clickText('.vault-focus-bar .btn', 'Whole vault');
   await delay(100);
+  await waitFor(`${map}.settled()`);   // the settling run goes in slices of a few milliseconds; nothing may move after it
   const first = await js(`${map}.positions()`);
   await delay(500);
   eq(await js(`${map}.positions()`), first, 'reduced motion: the layout is already settled and does not move');
@@ -379,7 +384,10 @@ async function run(ctx) {
     // Map stays a whole circle.
     const [w0, h0] = win.getContentSize();
     win.setContentSize(960, 820); await delay(500);
+    await js("document.querySelector('.library-vault-browser').dataset.beforeNarrow = '1'");
     await navigate('library', { section: 'vault' });
+    // Type in the new page's search once its vault has loaded, not in the page being replaced.
+    await waitFor("!!document.querySelector('.library-vault-browser:not([data-before-narrow]) .library-vault-folder-summary')");
     await js("(() => { const i = document.querySelector('.library-vault-search'); i.value = 'Projects note 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     const hit = "[...document.querySelectorAll('.library-vault-sidebar .library-vault-note')].find(b => b.querySelector('.vault-row-name')?.textContent === 'Projects note 4')";
     await waitFor(`!!${hit}`);

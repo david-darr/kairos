@@ -167,7 +167,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
     await js("document.querySelector('.vault-search').value = 'Note 1499'; document.querySelector('.vault-search').dispatchEvent(new Event('input', { bubbles: true }))");
     await waitFor("document.querySelectorAll('.vault-search-results button, .vault-search-results [role=option], .vault-search-results > *').length > 0");
   } finally {
-    await js("(window.fetch = window.__realFetch || window.fetch, true)");
+    // The app shares identical GETs for a second (api.js): without this a quick run opened the next vault from the 1,500-note one.
+    await js("(window.fetch = window.__realFetch || window.fetch, import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; }))");
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     await navigate('home');
   }
