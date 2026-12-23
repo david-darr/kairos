@@ -156,13 +156,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     const popout = await js(`[...document.querySelectorAll('#rd-history .rd-history-row')].map(r => r.querySelector('.rd-history-open')?.dataset.sessionId).filter(id => ['f1','f2','f3','f4'].includes(id))`);
     assert.deepEqual(popout, ['f1', 'f2', 'f4', 'f3'], 'the history popout nests them too');
     assert.ok(await js("document.querySelector('#rd-history .rd-history-open[data-session-id=\"f4\"]').closest('.rd-history-row').classList.contains('is-nested-chat')"), 'a nested row is marked');
-    // David 2026-12-17: in the history list too, a parent's mark and title line up with every top-level row's.
+    // David 2026-12-17: in the history list too, a parent's mark and title line up with every top-level row's. The rows
+    // slide in one after another when the list opens (rd-tile-in), so measure once they have arrived.
+    await js("Promise.all(document.getElementById('rd-history').getAnimations({ subtree: true }).filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))).then(() => true)");
     const histLine = await js(`(() => { const rows = [...document.querySelectorAll('#rd-history .rd-history-row:not(.is-nested-chat)')];
-      const mark = r => Math.round(r.querySelector('.model-mark').getBoundingClientRect().left), name = r => Math.round(r.querySelector('.rd-history-name').getBoundingClientRect().left);
+      const mark = r => r.querySelector('.model-mark').getBoundingClientRect().left, name = r => r.querySelector('.rd-history-name').getBoundingClientRect().left;
       const parent = rows.find(r => r.querySelector('.chat-family-fold')), plain = rows.find(r => !r.querySelector('.chat-family-fold'));
       return { parent: [mark(parent), name(parent)], plain: plain ? [mark(plain), name(plain)] : null }; })()`);
     assert.ok(histLine.plain, 'the fixture has a plain top-level chat: ' + JSON.stringify(histLine));
-    assert.deepEqual(histLine.parent, histLine.plain, 'a parent chat lines up with a plain one in the history list: ' + JSON.stringify(histLine));
+    // Measured unrounded, once the rows have arrived (mid-slide they differed by under a pixel and failed now and then).
+    assert.ok(histLine.parent.every((v, i) => Math.abs(v - histLine.plain[i]) < 0.05), 'a parent chat lines up with a plain one in the history list: ' + JSON.stringify(histLine));
     await shot('desktop-history-nested');
     // S1: the Conversations list's rows (#sessions-list, behind the history button) nest the same way.
     const drawer = await js(`(() => Object.fromEntries([...document.querySelectorAll('#sessions-list .session-item')].filter(r => ['f1','f2','f3','f4'].includes(r.dataset.sessionId)).map(r => [r.dataset.sessionId, { margin: parseFloat(getComputedStyle(r).marginLeft), next: r.classList.contains('has-next-sibling'), overflow: getComputedStyle(r).overflow, elbow: getComputedStyle(r, '::before').content }])))()`);
