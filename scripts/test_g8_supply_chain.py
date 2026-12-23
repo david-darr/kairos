@@ -112,7 +112,10 @@ class NodeAndPackagingTests(unittest.TestCase):
         backend = next(r for r in build["extraResources"] if r["to"] == "backend")
         filters = set(backend["filter"])
         for rule in ("!data/**", "!.env", "!.env.*", "!.git/**", "!.venv/**", "!electron/**", "!dist/**",
-                     "!evals/**", "!scripts/*.key", "!scripts/*.pem", "!scripts/*.crt", "!**/*.log"):
+                     "!evals/**", "!scripts/*.key", "!scripts/*.pem", "!scripts/*.crt", "!**/*.log",
+                     # a working copy's own leftovers: betas up to 2.4.0-beta.1 shipped a few
+                     "!.kairos-notes/**", "!.claude/**", "!AGENTS.local.md", "!.computer-test-*/**", "!.ask-any-model-*/**",
+                     "!scripts/.tab-test-*/**", "!.test-tmp/**", "!.cli-venv/**"):
             self.assertIn(rule, filters)
         self.assertEqual(build["win"]["target"][0]["target"], "nsis")
         self.assertEqual([t["arch"] for t in build["win"]["target"]], [["x64"]])  # no unbuilt Intel Mac / Linux
