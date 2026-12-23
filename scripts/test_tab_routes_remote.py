@@ -56,6 +56,16 @@ async def outside_live(socket: WebSocket):
 async def account_live(socket: WebSocket):
     await socket.accept()
     await socket.close()
+
+# Whole folders of pages, which FastAPI keeps apart from the routes and tries last:
+from pathlib import Path
+UI = Path(__file__).resolve().parent / "ui"
+router.frontend("/garden-ui", directory=UI)
+router.frontend("/api/documents/garden-ui", directory=UI)
+inner = APIRouter()
+inner.frontend("/garden-inner", directory=UI)
+inner.frontend("/api/documents/garden-inner", directory=UI)
+router.include_router(inner)
 '''
 
 # A person's own version of a tab Kairos ships: its /api/tab-crm/ is served over the web address.
@@ -70,13 +80,19 @@ def mine():
 @router.get("/api/tab-crm/admin", dependencies=[Depends(require_admin)])
 def admin():
     return {"admin": True}
+
+from pathlib import Path
+router.frontend("/api/tab-crm/ui", directory=Path(__file__).resolve().parent / "ui")
 '''
 
 
 def setUpModule():
     base.setUpModule()
     for slug, source in (("garden", GARDEN), ("crm", CRM)):
-        (base.folder_tab(slug) / "routes.py").write_text(source, encoding="utf-8")
+        folder = base.folder_tab(slug)
+        (folder / "routes.py").write_text(source, encoding="utf-8")
+        (folder / "ui").mkdir()
+        (folder / "ui" / "index.html").write_text("<p>opened: a folder of pages</p>", encoding="utf-8")
         base.approve_and_mount(slug)
 
 
@@ -129,6 +145,30 @@ class TabRoutesOverTheWebAddress(unittest.TestCase):
                     # The full address: a bare path goes to "testserver", which the gate refuses whatever the route.
                     with client.websocket_connect(f"wss://{PUBLIC}{path}"):
                         pass
+
+    def test_a_tabs_folder_of_pages_answers_nobody(self):
+        """router.frontend(): the gate did not see these folders, so it went by the address."""
+        paths = ("/garden-ui", "/garden-ui/index.html", "/garden-ui/deep/page", "/api/documents/garden-ui/index.html",
+                 "/garden-inner/index.html", "/garden-inner/deep/page", "/api/documents/garden-inner/index.html")
+        for path in ("/garden-ui/index.html", "/api/documents/garden-ui/index.html", "/garden-inner/index.html"):
+            self.assertEqual(base.BROWSERS["ana"].get(path).status_code, 200, f"{path} still answers on this computer")
+        for who, client in self.callers().items():
+            for path in paths:
+                for method in ("GET", "HEAD", "POST"):
+                    with self.subTest(who=who, path=path, method=method):
+                        reply = client.request(method, path)
+                        # 404 is the gate's own answer for an address it never serves to anyone, tab or not.
+                        self.assertEqual(reply.status_code, 404 if remote_tunnel.refused_path(path) else 403)
+                        self.assertNotIn("opened", reply.text)
+
+    def test_a_folder_in_a_persons_version_of_a_shipped_tab_opens_only_signed_in(self):
+        for who, client in self.callers().items():
+            with self.subTest(who=who):
+                reply = client.get("/api/tab-crm/ui/index.html")
+                if who == "signed out":
+                    self.refused(reply, who)
+                else:
+                    self.assertEqual((reply.status_code, "opened" in reply.text), (200, True), who)
 
     def test_kairos_own_pages_and_routes_are_untouched(self):
         web = self.web()

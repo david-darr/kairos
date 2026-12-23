@@ -111,6 +111,17 @@ def _permitted(scope, catalog: list[_Route], slug: str) -> bool:
     return False
 
 
+def _tab_folder_answering(app, scope, made: set[str]) -> str | None:
+    """The tab in `made` whose folder of pages (router.frontend) matches. FastAPI keeps these apart from the routes, tries
+    them last, and lets the longest one win; Kairos declares none, so any match here is a tab's."""
+    owners = {id(route): slug for slug, routes in getattr(app.state, "custom_tab_routes", {}).items() for route in routes}
+    for top in app.router.routes:
+        folders = getattr(top, "effective_low_priority_routes", None)
+        if owners.get(id(top)) in made and folders and any(f.matches(dict(scope))[0] != Match.NONE for f in folders()):
+            return owners[id(top)]
+    return None
+
+
 def user_tab_answering(app, scope) -> str | None:
     """The tab a person made that would answer this request (HTTP or websocket), or None. Its routes run no sign-in check
     of Kairos's own, wherever they sit, so the public address asks this about every request before it trusts
@@ -118,7 +129,10 @@ def user_tab_answering(app, scope) -> str | None:
     state = getattr(app, "state", None)
     entries = getattr(state, "custom_tab_entries", {})
     made = {slug for slug in getattr(state, "custom_tab_routes", {}) if (entries.get(slug) or {}).get("kind") != "prebuilt"}
-    if not made or not any(r.matcher.matches(scope)[0] != Match.NONE for r in route_catalog(app, sockets=True, only=made)):
+    if not made:
+        return None
+    folder = _tab_folder_answering(app, scope, made)
+    if not folder and not any(r.matcher.matches(scope)[0] != Match.NONE for r in route_catalog(app, sockets=True, only=made)):
         return None
     partial = None   # as the app does: the first full match answers, else the first that has the path but not the method
     for route in route_catalog(app, sockets=True):
@@ -127,7 +141,9 @@ def user_tab_answering(app, scope) -> str | None:
             return route.slug if route.slug in made else None
         if match == Match.PARTIAL and partial is None:
             partial = route
-    return partial.slug if partial and partial.slug in made else None
+    if partial:
+        return partial.slug if partial.slug in made else None
+    return folder
 
 
 def _redirect_scope(scope, location: str, status: int) -> dict | None:
