@@ -58,6 +58,24 @@ class DefaultModeTests(unittest.TestCase):
         self.addCleanup(session_manager.delete_session, sid)
         self.assertEqual(session_manager.get_session(sid)["permission_mode"], "auto")
 
+    def test_a_fork_keeps_the_mark_for_outside_text(self):
+        """2026-12-23: a copy of a chat holding outside text no longer asked before an email, a share or a deletion."""
+        def fork_of(sid):
+            session_manager.append_message(sid, "user", "hello")
+            self.addCleanup(session_manager.delete_session, sid)
+            fork = session_manager.fork_session(sid, 0)["id"]
+            self.addCleanup(session_manager.delete_session, fork)
+            return session_manager.get_session(fork).get("untrusted_context"), fork
+        plain, marked = session_manager.create_session("Plain")["id"], session_manager.create_session("Course")["id"]
+        session_manager.set_untrusted_context(marked, "school tab: course material")
+        self.assertIsNone(fork_of(plain)[0])
+        kept, copy_id = fork_of(marked)
+        self.assertEqual(kept, "school tab: course material")
+        self.assertEqual(fork_of(copy_id)[0], kept, "a copy of the copy too")
+        for key in ("discord:b1", "conn:c1:room"):
+            self.assertEqual(fork_of(session_manager.get_or_create_channel_session(key, "Room"))[0], "messages from people outside Kairos")
+        self.assertIsNone(fork_of(session_manager.get_or_create_channel_session("school:c1", "Course chat"))[0], "a tab marks its own")
+
     def test_forks_start_like_new_chats_not_like_the_source(self):
         for owner, source_mode, expected in ((ADMIN, "base", "auto"), (ADMIN, "auto", "auto"),
                                              (MEMBER, "auto", "base"), (MEMBER, "base", "base")):

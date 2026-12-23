@@ -202,6 +202,12 @@ class SessionManager:
             "enabled_integration_ids": copy.deepcopy(source.get("enabled_integration_ids")),
             "forked_from": {"session_id": session_id, "message_index": through_index},
         }
+        # Outside text copied with the messages is still outside text: at Full, the copy asks before an email, a share, an
+        # invitation, a deletion or a hand-off to a bot, as its source does.
+        marked = source.get("untrusted_context") or (
+            "messages from people outside Kairos" if store.outsiders_write_here(session_id) else None)
+        if marked:
+            fork["untrusted_context"] = marked
         compactions = [copy.deepcopy(item) for item in source.get("compactions", [])
                        if item.get("through_index", len(messages) + 1) <= len(kept)]
         if compactions:

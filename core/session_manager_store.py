@@ -1602,6 +1602,14 @@ def get_channel_session(channel_key: str) -> Optional[str]:
     return row["session_id"] if row else None
 
 
+def outsiders_write_here(session_id: str) -> bool:
+    """Whether people outside Kairos reach this session: Discord or a messaging connector. A tab's own chat, which has a
+    channel key too, is not one (core/tab_api.py marks it itself when it holds outside text)."""
+    with _LOCK:
+        rows = _connect().execute("SELECT channel_key FROM channel_sessions WHERE session_id = ?", (session_id,)).fetchall()
+    return any(str(row["channel_key"]).startswith(("discord:", "conn:")) for row in rows)
+
+
 def set_channel_session(channel_key: str, session_id: str) -> None:
     with _LOCK:
         conn = _connect()
