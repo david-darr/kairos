@@ -453,6 +453,27 @@ class EmailTests(ConnectorTestCase):
         self.assertFalse(self.verdict(["Authentication-Results: bimi.icloud.com; bimi=none", "Received: from evil by icloud.com; Tue",
                                        "Authentication-Results: dmarc.icloud.com; dmarc=pass"], "imap.mail.me.com"), "below the line where it came in")
 
+    def test_the_servers_name_is_a_whole_name(self):
+        fields = type(self.adapter).fields
+        for value in ("com", ".com", "mx"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "whole name"):
+                store.update(self.adapter.record["id"], fields, values={"results_name": value})
+        for value in ("mx.example.com", ""):
+            store.update(self.adapter.record["id"], fields, values={"results_name": value})
+
+    def test_mail_of_the_persons_that_was_ignored_is_said_on_the_connectors_page(self):
+        store.update(self.adapter.record["id"], type(self.adapter).fields, allowed_senders=[WRITER])
+        self.adapter.record = store.get_record(self.adapter.record["id"])
+        ident = self.adapter.record["id"]
+
+        def note(sender):
+            with patch.object(self.hub, "_reply", AsyncMock(return_value="")):
+                asyncio.run(self.hub.receive(self.adapter, Inbound(conversation="c", sender=sender, sender_name="", text="hi")))
+            return self.hub.status.get(ident, {}).get("ignored", "")
+        self.assertEqual(note("unverified:somebody@evil.test"), "")
+        self.assertIn(WRITER, note(f"unverified:{WRITER}"))
+        self.assertEqual(note(WRITER), "", "gone once their mail arrives")
+
     def test_only_dmarc_verified_mail_counts_and_quotes_become_replying_to(self):
         mails = [self.message(f"David <{WRITER}>", True), self.message(f"Forger <{WRITER}>", False)]
 

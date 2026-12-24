@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "03adfcfc66b76236c4e75255adef5d85722c684524cd3e001b86304b31ed742d",
+  "app.js": "f4ae3b8f46c08dbb5b9a4f52ddd713189eba15aa829822319cff0294866472d9",
   "fixtures.js": "8c0eb28d2f8f6d700b3498d172da755d63e3ef0d4f10f8a3cbd7fb3046dc0c2b",
   "index.html": "ea64f4440983e41c408fc2e52e5380a0bb5deddc9df9800a1a7ba8d60b6f3bfb",
   "shim.js": "1c3d3c2abf7d7462053c7f327b4928ba81847507ab35047da5a40e139b36e3b2",
@@ -2066,7 +2066,7 @@
   "static/js/views/notes.js": "be7298a9fe3c3d4e7227a405c745d4adb3b02d622ef581abf6cc6bceca4221ce",
   "static/js/views/phonePanel.js": "459a4fd3a6ce2e0a4094f3a018f3e6e469b1497009bc83520b73e3ccefcfb143",
   "static/js/views/settings.js": "eed7fa103973c2102f8c748c25d9f93fdb66d00c6e86f616e0e19eb113d3fd84",
-  "static/js/views/settingsChannels.js": "dfa3fbc551df9290e0af6b0c6d44a11f68ffa52b264cc307ad3d925c51653f2a",
+  "static/js/views/settingsChannels.js": "f2c3fe356aff558491a78413208800d4c504acd63698d058a467bce72909ffda",
   "static/js/views/settingsHooks.js": "aff3d447199c55e266cbc4f20dbe734c6cf526d9dc3bd750ef5e60da645293a8",
   "static/js/views/settingsNotifications.js": "18df61204a29010921e1f528c18af53b669f3b0fb102cfb6aecfb1415806d1a4",
   "static/js/views/settingsReachMe.js": "ca953137ccb7fecbdda6cc065710432e61e0c11bedc20a1f31a46ee84c998879",

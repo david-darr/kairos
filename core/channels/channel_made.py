@@ -102,14 +102,17 @@ def first_start() -> None:
     text (deleted ones too: they can be restored), and the Inbox starts to show `notice`. Never raises; a place that failed
     is tried again at the next start."""
     from core import accounts
-    for account in accounts.all_accounts():
-        with accounts.as_account(account):
-            for place in places():
-                try:
-                    if not place["at"]:
-                        _settle(place)
-                except Exception:
-                    logger.exception("channels: the first start could not look through the old chats of %s", place["name"])
+    try:
+        for account in accounts.all_accounts():
+            with accounts.as_account(account):
+                for place in places():
+                    try:
+                        if not place["at"]:
+                            _settle(place)
+                    except Exception:
+                        logger.exception("channels: the first start could not look through the old chats of %s", place["name"])
+    except Exception:
+        logger.exception("channels: the first start could not read the channels")
 
 
 def _settle(place: dict) -> None:
@@ -144,5 +147,6 @@ def notice() -> Optional[dict]:
     links = links[:LINKS] + ([{"label": "All automations", "target": {"tab": "tasks", "taskId": "all"}}] if len(links) > LINKS else [])
     links += [{"label": f"Open {place['name']}"[:80], "target": {"tab": "settings", "section": "channels", "channel": place["id"]}}
               for place in told]
-    return {"id": "notice:channels", "title": "Look through what was made from your channels", "body": "\n\n".join(lines),
+    # Named after the newest place: one that a later start adds shows even when the person has filed the item before.
+    return {"id": f"notice:channels-{int(max(place['at'] for place in told) * 1000)}", "title": "Look through what was made from your channels", "body": "\n\n".join(lines),
             "created_at": min(place["at"] for place in told), "links": links}

@@ -278,6 +278,7 @@ async def create_discord_bot(body: CreateDiscordBotRequest, user: str = Depends(
 @router.patch("/discord-bots/{bot_id}")
 async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: str = Depends(require_user)) -> dict:
     _own_discord_bot(bot_id)
+    before = (discord_bots_store.get_bot(bot_id) or {}).get("model_endpoint_id")
     try:
         bot = discord_bots_store.update_bot(
             bot_id, name=body.name, token=body.token,
@@ -293,10 +294,11 @@ async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: s
     # he'd already messaged the bot before a model was ever configured)
     # kept no model forever, silently ignoring this exact Settings change.
     # Push it onto the existing pinned session too, not just future ones.
-    for key in (f"discord:{bot_id}", f"discord:{bot_id}|person"):
+    # Only a changed default: a save of something else (the allowed user) keeps the model picked in the chat.
+    for key in (f"discord:{bot_id}", f"discord:{bot_id}|person") if bot["model_endpoint_id"] != before else ():
         existing_session_id = session_manager.get_channel_session_id(key)
         if existing_session_id:
-            session_manager.set_model_endpoint(existing_session_id, body.model_endpoint_id)
+            session_manager.set_model_endpoint(existing_session_id, bot["model_endpoint_id"])
     await discord_channel.restart()
     return bot
 

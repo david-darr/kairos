@@ -154,7 +154,7 @@ class Email(Connector):
               help="465 for SSL, 587 for STARTTLS."),
         Field("poll_seconds", "Check every (seconds)", kind="number", default="60", required=False),
         Field("default_to", "Send notifications to", required=False, placeholder="you@example.com"),
-        Field("results_name", "Your mail server's name in Authentication-Results", required=False, placeholder="mx.example.com",
+        Field("results_name", "Your mail server's name in Authentication-Results", required=False, placeholder="mx.example.com", host=True,
               help="Only if mail from an allowed sender is ignored: the first word of the topmost Authentication-Results header."),
     )
 

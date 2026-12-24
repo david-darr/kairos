@@ -295,7 +295,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
 
   // The one Inbox item after guests got chats of their own: its links open the bot's own page and the task.
   await js(`(() => { const old = window.fetch; const json = x => Promise.resolve(new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } }));
-    const row = { id: 'notice:channels', source_id: 'notice:channels', kind: 'message', sender: { id: 'kairos', name: 'Kairos' }, subject: 'Look through what was made from your channels',
+    const row = { id: 'notice:channels-1', source_id: 'notice:channels-1', kind: 'message', sender: { id: 'kairos', name: 'Kairos' }, subject: 'Look through what was made from your channels',
       snippet: 'Other people could write to Home', body: 'Other people could write to Home in the same chat as you.\\n\\nHome does not know which Discord user you are.', at: Date.now() / 1000, status: 'open', target: null, actions: [],
       revision: 'r1', answer: null, questions: [], runs: null, read: false, done: false, bucket: 'needs-you',
       links: [{ label: 'Task: Every hour', target: { tab: 'tasks', taskId: 'task-linked' } }, { label: 'Open Home', target: { tab: 'settings', section: 'channels', channel: 'b1' } }] };
@@ -306,7 +306,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
         schedule_kind: 'interval', interval_seconds: 3600, next_run_at: '2026-12-24T00:00:00+00:00', created_at: '2026-12-01T00:00:00+00:00' })));
       return old(u, o); }; })()`);
   await navigate('home');
-  const waiting = `document.querySelector('#rd-flyout:not([hidden]) .rd-item[data-key="notice:channels"] .rd-item-main')`;
+  const waiting = `document.querySelector('#rd-flyout:not([hidden]) .rd-item[data-key="notice:channels-1"] .rd-item-main')`;
   const notice = async (label, picture) => {   // from the sidebar's "need you" card, as a person gets there without opening Bots
     await delay(1200);   // identical reads are shared for a second (api.js): an older answer is over then
     await js("document.dispatchEvent(new Event('visibilitychange'))");   // it reads what waits for the person at once

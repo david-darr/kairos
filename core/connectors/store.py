@@ -1,6 +1,7 @@
 """Configured connectors (data/connectors.json). Secrets are stored
 encrypted (core/secret_storage) and never returned by the API; the person
 sees only whether each one is set."""
+import logging
 import os
 import time
 import uuid
@@ -9,6 +10,8 @@ from typing import Optional
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.secret_storage import decrypt_for, encrypt_for
+
+logger = logging.getLogger(__name__)
 
 CONNECTORS_FILE = os.path.join(DATA_DIR, "connectors.json")
 
@@ -20,7 +23,10 @@ def _load() -> dict:
     for record in older:
         record["was_open"] = bool(record.get("open"))
     if older:
-        _save(data)
+        try:
+            _save(data)
+        except OSError:   # a busy file: noted again at the next read, and never a reason not to start
+            logger.warning("connectors: could not save the file; trying again at the next read")
     return data
 
 
@@ -55,7 +61,10 @@ def _split(values: dict, fields: tuple) -> tuple[dict, dict]:
     for key, value in values.items():
         if key not in known:
             raise ValueError(f"unknown setting: {key}")
-        (secrets if known[key].secret else settings)[key] = "" if value is None else str(value).strip()
+        text = "" if value is None else str(value).strip()
+        if known[key].host and text and "." not in text.strip("."):
+            raise ValueError(f"{known[key].label}: give the whole name, such as {known[key].placeholder}")
+        (secrets if known[key].secret else settings)[key] = text
     return settings, secrets
 
 

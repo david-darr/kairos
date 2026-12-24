@@ -6,6 +6,7 @@ gets its own token, optional allowed-user-id lock, and optional default
 model endpoint (so messaging it doesn't hit chat_service's "no model added"
 message — a session-per-channel has no model unless one is actually set).
 """
+import logging
 import os
 import time
 import uuid
@@ -14,6 +15,8 @@ from typing import Optional
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.secret_storage import decrypt_for, encrypt_for
+
+logger = logging.getLogger(__name__)
 
 BOTS_FILE = os.path.join(DATA_DIR, "discord_bots.json")
 
@@ -62,7 +65,10 @@ def _load() -> dict:
     for bot in older:
         bot["was_open"] = not bot.get("allowed_user_id") or any(c.get("mode") == "open" for c in bot.get("channels", []))
     if older:
-        write_json_atomic(BOTS_FILE, data)
+        try:
+            write_json_atomic(BOTS_FILE, data)
+        except OSError:   # a busy file: noted again at the next read, and never a reason not to start
+            logger.warning("discord bots: could not save the file; trying again at the next read")
     return data
 
 

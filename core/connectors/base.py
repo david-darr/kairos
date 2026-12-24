@@ -33,6 +33,7 @@ class Field:
     placeholder: str = ""
     kind: str = "text"  # text | number | bool | textarea
     default: str = ""
+    host: bool = False  # a server's whole name: one word is refused
 
     def describe(self) -> dict:
         return {"key": self.key, "label": self.label, "secret": self.secret, "required": self.required,

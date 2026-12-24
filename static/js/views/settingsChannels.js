@@ -213,7 +213,7 @@ export async function renderChannelsPanel(body, _status, page) {
     const statusRows = [
       row({ title: "On", description: record.enabled ? "Running now." : "Switched off; nothing is received or sent.",
         control: toggle({ checked: record.enabled, label: "On", onChange: (on) => save({ enabled: on }) }) }),
-      row({ title: "Status", description: status.detail || "", control: pill(label, tone), cls: "connector-status" }),
+      row({ title: "Status", description: [status.detail, status.ignored].filter(Boolean).join(" "), control: pill(label, tone), cls: "connector-status" }),
     ];
     if (webhookUrl) {
       statusRows.push(row({ title: "Webhook address", description: [el("div", { class: "set-mono", text: webhookUrl }),

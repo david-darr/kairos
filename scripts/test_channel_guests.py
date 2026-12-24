@@ -491,7 +491,7 @@ class MadeBefore(GuestCase):
 
     def notices(self):
         from services import bot_attention
-        return [row for row in bot_attention.inbox(bot_attention.legacy_owner())["rows"] if row["id"] == "notice:channels"]
+        return [row for row in bot_attention.inbox(bot_attention.legacy_owner())["rows"] if row["id"].startswith("notice:channels")]
 
     async def test_the_first_start_marks_the_old_chats_and_says_once_what_to_look_through(self):
         from core.channels import channel_made
@@ -542,6 +542,11 @@ class MadeBefore(GuestCase):
         self.assertEqual((await whole_inbox(me))["notices"], [])
         channel_made.first_start()
         self.assertTrue(self.notices()[0]["done"], "it does not come back at the next start")
+        late, _ = self.discord()
+        self.from_before(late)
+        channel_made.first_start()
+        self.assertEqual([(note["id"] != row["id"], note["done"]) for note in self.notices()], [(True, False)], "a place found later shows again")
+        self.assertEqual(len((await whole_inbox(me))["notices"]), 1)
 
     async def test_a_deleted_old_chat_is_marked_too_and_a_place_that_fails_stops_no_other(self):
         from core import chat_trash, session_manager_store as saved
@@ -568,6 +573,47 @@ class MadeBefore(GuestCase):
         self.assertEqual(marks(), {"deleted": True, "fails": False, "last": True})
         channel_made.first_start()
         self.assertEqual(marks(), {"deleted": True, "fails": True, "last": True}, "tried again at the next start")
+
+    def test_a_file_that_cannot_be_read_or_written_never_stops_the_start(self):
+        from core import accounts
+        from core.channels import channel_made
+        key, _ = self.discord()
+        self.from_before(key)
+        for owner, name in ((accounts, "all_accounts"), (channel_made, "places")):
+            with self.subTest(name=name), patch.object(owner, name, side_effect=OSError("busy")):
+                channel_made.first_start()
+        with patch.object(bots, "write_json_atomic", side_effect=OSError("busy")):
+            self.assertTrue(bots.get_bot(key.partition(":")[2])["was_open"])
+            channel_made.first_start()
+        self.assertEqual(self.notices(), [])
+        connector_key, _ = self.connector([ME])
+        self.from_before(connector_key)
+        with patch.object(store, "write_json_atomic", side_effect=OSError("busy")):
+            self.assertTrue(store.get_record(connector_key.partition(":")[2])["was_open"])
+        channel_made.first_start()
+        self.assertEqual(len(self.notices()), 1, "done at the next start")
+
+    async def test_adding_the_id_keeps_the_model_picked_in_the_chat(self):
+        """First-run setup makes a bot without a default model; the person picks one in its chat."""
+        from routes import settings_routes as routes
+        with patch.object(routes, "_own_discord_bot"), patch.object(routes.discord_channel, "restart", AsyncMock()):
+            made = await routes.create_discord_bot(routes.CreateDiscordBotRequest(name="Discord Bot", token="made-up", allowed_user_id=None), "me")
+            key = f"discord:{made['id']}"
+            old = session_manager.get_or_create_channel_session(key, "Discord Bot")
+            session_manager.set_model_endpoint(old, self.endpoint["id"])
+            self.from_before(key)
+
+            async def save(ident, model=None):
+                await routes.update_discord_bot(made["id"], routes.UpdateDiscordBotRequest(name="Discord Bot", allowed_user_id=ident, model_endpoint_id=model), "me")
+            await save(ME)
+            self.assertEqual(await self.speaker(made["id"])(ME, "SAY it works"), "it works")
+            await save(GUEST)
+            await save(ME)
+            self.assertEqual(await self.speaker(made["id"])(ME, "SAY still"), "still")
+            other = model_endpoints.create_endpoint("Other", "http://127.0.0.1:9/v1", "other", api_key="made-up")
+            await save(ME, other["id"])
+            for chat in (old, session_manager.get_channel_session_id(f"{key}|person")):
+                self.assertEqual(session_manager.get_session(chat)["model_endpoint_id"], other["id"], "a changed default still reaches the chats")
 
     async def test_settings_adds_changes_and_clears_the_allowed_user(self):
         from fastapi import HTTPException

@@ -130,6 +130,13 @@ class Hub:
         record = adapter.record
         allowed = {sender for sender in record.get("allowed_senders") or [] if sender}   # a message can come without a sender
         open_to_anyone = bool(record.get("open"))
+        unconfirmed = inbound.sender.removeprefix("unverified:") if inbound.sender.startswith("unverified:") else ""
+        if unconfirmed in allowed:   # shown on the connector's page: it may have been the person's own mail
+            self.status.setdefault(record["id"], {})["ignored"] = (
+                f"A message from {unconfirmed} did not count as yours: your mail server did not confirm the sender. If you wrote it, "
+                "fill in your mail server's name in this page's settings and send it again.")
+        elif inbound.sender in allowed:
+            self.status.get(record["id"], {}).pop("ignored", None)
         if inbound.sender not in allowed and not open_to_anyone:
             logger.info("connector %s: ignored a message from %s (not on the allow list)", record["name"], inbound.sender)
             return
