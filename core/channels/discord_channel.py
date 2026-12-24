@@ -288,7 +288,7 @@ def _build_client(discord, bot: dict):
 
         attachment_ids = await _stage_attachments(message, bot)
         session_id = guest_chat.person_chat(channel_key, bot["name"], model_endpoint_id,
-                                            others_could_write=bool(bot.get("was_open")))
+                                            others_could_write=bool((discord_bots_store.get_bot(bot["id"]) or {}).get("was_open")))
         async with message.channel.typing():
             try:
                 reply = await chat_service.send_message(session_id, message.content, attachment_ids)

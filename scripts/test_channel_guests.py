@@ -129,7 +129,7 @@ class GuestCase(unittest.IsolatedAsyncioTestCase):
         return f"discord:{bot['id']}", self.speaker(bot["id"])
 
     def speaker(self, bot_id):
-        client = dc._build_client(FakeDiscord, bots.get_bot(bot_id))
+        client = dc._build_client(FakeDiscord, next(bot for bot in bots.list_bots() if bot["id"] == bot_id))   # as dc.start does
 
         async def say(sender, text, room=ROOM, files=(), author=None, **extra):
             channel = Room(room)
