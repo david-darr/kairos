@@ -66,6 +66,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.equal(await text('.set-title'), 'Connectors');
     assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', 'the old Channels id lands on Connectors');
     assert.ok(!await has('.settings-nav-item[data-section=channels]'), 'no second page for the channels');
+    // The list is drawn before its rows arrive (connectorsMessaging.js loads the channels after it), so wait for them.
+    await waitFor("document.querySelectorAll('.conn-messaging .channel-row').length >= 1", 5000).catch(() => {});
     assert.ok(await count('.conn-messaging .channel-row') >= 1, 'Messaging lists the channels on the same page');
     assert.match(await text('.conn-messaging-actions'), /Add a channel/, 'with its own Add a channel');
 
