@@ -23,7 +23,7 @@ from rich.console import Console
 from rich.text import Text
 
 from . import __version__, chat, forge as forge_api, models, render
-from .connection import Connection, KairosError, attach
+from .connection import Connection, KairosError, attach, programs_from_path_only
 from .mascot import Kip
 from .palette import choose
 from .sanitize import one_line
@@ -271,6 +271,7 @@ def _interrupt(_signum, _frame) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    programs_from_path_only()
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--complete-models"]:
         # Shell tab completion: names from the local cache, no pairing.

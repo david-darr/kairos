@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from core import git_read
+
 logger = logging.getLogger(__name__)
 
 # Pinned by digest, so what runs is exactly what was tested.
@@ -136,8 +138,8 @@ def _git_listing(root: Path) -> Optional[list[str]]:
     walked). None when the folder is not a repo."""
     import subprocess
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, timeout=30)
+        out = subprocess.run(["git", *git_read.FLAGS, "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                              "--exclude-standard"], env=git_read.environment(), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:

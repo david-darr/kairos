@@ -251,19 +251,41 @@ def plan_window(quotas: dict | None, endpoint_kind: str | None) -> dict | None:
     return None
 
 
+# As core/git_read.py (this client does not import core): looking at a folder starts no program its Git settings name.
+GIT = ("git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull)
+GIT_LFS = {"git-lfs clean -- %f", "git-lfs smudge -- %f", "git-lfs smudge --skip -- %f",
+           "git-lfs filter-process", "git-lfs filter-process --skip"}
+
+
+def _own_filters(folder: str, env: dict) -> bool:
+    """Whether the folder's own Git settings name a filter other than git-lfs. Not known counts as yes."""
+    asked = subprocess.run([*GIT, "-C", folder, "config", "--show-scope", "--includes", "-z", "--get-regexp",
+                            r"^(filter\..*\.(clean|smudge|process)|lfs\.extension\..*)$"], capture_output=True, timeout=3, env=env)
+    if asked.returncode not in (0, 1):
+        return True
+    fields = asked.stdout.split(b"\0")
+    return any(scope in (b"local", b"worktree") and entry.partition(b"\n")[2] not in {v.encode() for v in GIT_LFS}
+               for scope, entry in zip(fields[::2], fields[1::2]))
+
+
 def git_branch(folder: str | None) -> str | None:
-    """The branch of the chat's folder, with * when it has changes. Local
-    and read-only; None outside a repository."""
+    """The branch of the chat's folder, with * when it has changes (not
+    looked for when the folder brings its own filter). Local and read-only;
+    None outside a repository."""
     if not folder or not os.path.isdir(folder):
         return None
     try:
-        branch = subprocess.run(["git", "-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True,
-                                text=True, timeout=3)
+        env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
+        branch = subprocess.run([*GIT, "-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True,
+                                text=True, timeout=3, env=env)
         if branch.returncode != 0:
             return None
-        dirty = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--untracked-files=no"],
-                               capture_output=True, text=True, timeout=3)
-        return one_line(branch.stdout.strip(), 40) + ("*" if dirty.stdout.strip() else "")
+        name = one_line(branch.stdout.strip(), 40)
+        if _own_filters(folder, env):
+            return name
+        dirty = subprocess.run([*GIT, "-C", folder, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"],
+                               capture_output=True, text=True, timeout=3, env=env)
+        return name + ("*" if dirty.stdout.strip() else "")
     except (OSError, subprocess.SubprocessError):
         return None
 

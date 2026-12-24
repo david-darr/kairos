@@ -81,9 +81,9 @@ class ForgeSessionGit:
         branch = forge_git.run_git(root, 'branch', check=False)[1].strip()
         if not branch or branch == details['base_branch']:
             raise ValueError('Choose a session branch different from the base branch before merging back.')
-        if forge_git.run_git(root, 'status')[1]:
+        if forge_git.run_git(root, 'status', pressed=True)[1]:
             raise ValueError('Commit your session changes before merging back.')
-        if forge_git.run_git(repo, 'status')[1]:
+        if forge_git.run_git(repo, 'status', pressed=True)[1]:
             raise ValueError('The main project folder has uncommitted changes. Commit or discard them before merging back.')
         if forge_git.run_git(repo, 'branch', check=False)[1].strip() != details['base_branch']:
             raise ValueError(f"Open {details['base_branch']} in the main project folder before merging back.")

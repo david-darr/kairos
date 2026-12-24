@@ -25,6 +25,7 @@ from contextlib import ExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 
+from core import git_read
 from core.constants import BASE_DIR, DATA_DIR
 from core.vault import resolve_vault_dir
 from services import confined_files
@@ -338,8 +339,8 @@ def _git_paths(root: Path) -> list[str] | None:
     # The wait is in short slices so a stop (shutdown, a turn taking over the warmup) ends Git at once.
     stopped = _interrupt.get()
     try:
-        process = subprocess.Popen(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                                   cwd=root, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(["git", *git_read.FLAGS, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                   cwd=root, env=git_read.environment(), stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError:
         return None

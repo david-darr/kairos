@@ -19,7 +19,7 @@ The engine handles turns, model tools, permissions and state. Routes and service
   `try_limits.py` (limits on wrong sign-in and pairing tries), `remote_tunnel.py` (the public address's listener
   and its gate; `specs/auth-security.md`),
   `task_scope.py` (trusted owner of a background run), `workspace.py`,
-  `secret_storage.py`, and the contained runtimes `sandbox.py` and `computer.py`.
+  `secret_storage.py`, and the contained runtimes `sandbox.py` and `computer.py`. `git_read.py`: how Kairos asks Git about a folder it did not make (Kairos's own settings and the person's, never the folder's; `scripts/test_git_read.py`); a new read with Git goes through it.
   `text_controls.py` reads a typed header command ("switch to supervised", "use Opus", "yes" to an
   approval) from the person's own message; it changes nothing itself. `safety_controls.py`: the kill switch and the
   blocked-recipient list; a plain task or a chat's background turn asks in the owner's Bots Inbox (`permissions.py`).

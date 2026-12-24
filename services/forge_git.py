@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from core import git_read
 from core.workspace import vet_workspace
 
 TIMEOUT = 20
@@ -40,13 +41,35 @@ def git_env():
     return env
 
 
-def _run(cwd, args, timeout=TIMEOUT, output_cap=OUTPUT_CAP, check=True, input_data=None, worktree=False, hooks=False):
+# What only a person's press leads to. Every other command is a read and goes by core/git_read.py.
+PRESSED = {'init', 'clone', 'add', 'rm', 'clean', 'commit', 'apply', 'checkout', 'restore', 'switch', 'branch', 'merge', 'pull', 'push'}
+
+
+def _is_read(args):
+    rest = list(args)
+    while rest[:1] == ['-c']:
+        rest = rest[2:]
+    return rest[0] not in PRESSED and rest[:2] not in (['worktree', 'add'], ['worktree', 'remove'])
+
+
+def _run(cwd, args, timeout=TIMEOUT, output_cap=OUTPUT_CAP, check=True, input_data=None, worktree=False, hooks=False, pressed=False):
+    """`pressed`: this status or diff belongs to something the person pressed (commit, switch, pull, merge, discard), so the project's own
+    filters decide what counts as changed, as they do in the command that follows."""
     from core import accounts
     accounts.require_machine_access('Forge')
     folder = vet_workspace(str(cwd))
     if not folder:
         raise GitError('Project folder is unavailable or unusable.')
-    command = ['git', '--no-pager', '--literal-pathspecs',
+    env, reading = git_env(), not pressed and _is_read(args)
+    if reading:
+        env = git_read.environment(env)
+        if args[0] in git_read.COMPARING:
+            try:
+                env = git_read.without_filters(folder, env, timeout)
+            except git_read.Unreadable as error:
+                raise GitError(str(error)) from None
+            args = [args[0], git_read.SHALLOW, *args[1:]]
+    command = ['git', '--no-pager', '--literal-pathspecs', *(git_read.FLAGS if reading else []),
                *([] if hooks else ['-c', 'core.hooksPath=' + os.devnull]),
                '-c', 'credential.interactive=false', '-c', 'core.askPass=' + os.devnull,
                '-c', 'core.fsmonitor=false',
@@ -54,7 +77,7 @@ def _run(cwd, args, timeout=TIMEOUT, output_cap=OUTPUT_CAP, check=True, input_da
     output = bytearray()
     overflow = threading.Event()
     try:
-        with subprocess.Popen(command, cwd=folder, env=git_env(), stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+        with subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
             def consume():
@@ -100,6 +123,9 @@ def _run(cwd, args, timeout=TIMEOUT, output_cap=OUTPUT_CAP, check=True, input_da
                 raise GitError('Git output exceeded the dashboard limit.')
             value = output.decode('utf-8', errors='replace')
             if check and process.returncode:
+                if reading and 'lazy fetching disabled' in value:
+                    raise GitError('Some of this project\'s files are only on its server, and looking does not fetch them. '
+                                   'Fetch them with Git, then try again.')
                 raise GitError(value.strip()[:1000] or 'Git failed.')
             return process.returncode, value
     except OSError as error:
@@ -118,6 +144,7 @@ READS = {
     'worktrees': ['worktree', 'list', '--porcelain', '-z'],
     'branches': ['for-each-ref', '--format=%(refname:short)', 'refs/heads/'],
     'status': ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--'],
+    'subjects': ['log', '--no-renames', '--format=%x00COMMIT%x00%H%x00%at%x00%aN%x00%aE%x00%s%x00', '-z', 'HEAD', '--'],
     'log': ['log', '--no-ext-diff', '--no-textconv', '--no-renames', '--format=%x00COMMIT%x00%H%x00%at%x00%aN%x00%aE%x00%s%x00', '--numstat', '-z', 'HEAD', '--'],
 }
 
@@ -142,7 +169,7 @@ def initial_commit(path, files=None):
     """Internal first commit, with a one-command identity fallback and no hooks."""
     if has_commits(path, any_branch=True):
         raise GitError('This project already has commits.')
-    if not status_files(run_git(path, 'status')[1]):
+    if not status_files(run_git(path, 'status', pressed=True)[1]):
         raise GitError('There are no files to commit.')
     identity = []
     for key in ('user.name', 'user.email'):
@@ -191,11 +218,11 @@ def _commit(path, ref):
     return ref if isinstance(ref, str) and re.fullmatch(r'[0-9a-f]{40}', ref) else rev_parse(path, ref)
 
 
-def diff_names(path, commit):
+def diff_names(path, commit, filename=None, pressed=False):
     commit = _commit(path, commit)
     names = []
-    for name in _run(path, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', commit, '--'],
-                     worktree=True)[1].split('\0'):
+    for name in _run(path, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', commit, '--',
+                            *([filename] if filename else [])], worktree=True, pressed=pressed)[1].split('\0'):
         while name.startswith('warning: ') and '\n' in name:  # git's stderr is merged into the output
             name = name.split('\n', 1)[1]
         if name:
@@ -295,7 +322,7 @@ def status_files(text):
     return rows
 
 
-def session_status(path):
+def session_status(path, pressed=False):
     branch = run_git(path, 'branch', check=False)[1].strip()
     code, upstream = _run(path, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], check=False)
     ahead = behind = 0
@@ -303,7 +330,7 @@ def session_status(path):
         counts = _run(path, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'])[1].split()
         ahead, behind = map(int, counts)
     return dict(branch=branch or 'Detached HEAD', upstream=upstream.strip() if not code else None,
-                ahead=ahead, behind=behind, files=status_files(run_git(path, 'status')[1]),
+                ahead=ahead, behind=behind, files=status_files(run_git(path, 'status', **({'pressed': True} if pressed else {}))[1]),
                 branches=run_git(path, 'branches')[1].splitlines())
 
 
@@ -315,7 +342,7 @@ def stage(path, filename=None, unstage=False):
 def commit(path, message):
     if not isinstance(message, str) or not message.strip() or len(message) > 4000 or '\0' in message:
         raise GitError('Enter a commit message, up to 4,000 characters.')
-    rows = session_status(path)['files']
+    rows = session_status(path, pressed=True)['files']
     if not rows:
         raise GitError('There are no changes to commit.')
     if not any(row['staged'] for row in rows):
@@ -325,7 +352,7 @@ def commit(path, message):
 
 def switch_branch(path, branch, create=False):
     validate_branch(path, branch)
-    if run_git(path, 'status')[1]:
+    if run_git(path, 'status', pressed=True)[1]:
         raise GitError('Commit or discard your worktree changes before switching branches.')
     return _run(path, ['switch', *(['-c'] if create else []), branch], hooks=True)
 
@@ -361,7 +388,7 @@ def push(path, target):
 
 
 def pull(path):
-    if run_git(path, 'status')[1]:
+    if run_git(path, 'status', pressed=True)[1]:
         raise GitError('Commit or discard your changes before pulling.')
     if not session_status(path)['upstream']:
         raise GitError('Push this branch once to set its upstream before pulling.')
@@ -388,7 +415,7 @@ def merge_back(repo, branch, base):
     validate_branch(repo, branch); validate_branch(repo, base)
     if run_git(repo, 'branch', check=False)[1].strip() != base:
         raise GitError(f'Open {base} in the main project folder before merging back.')
-    if run_git(repo, 'status')[1]:
+    if run_git(repo, 'status', pressed=True)[1]:
         raise GitError('The main project folder has uncommitted changes. Commit or discard them before merging back.')
     # Refuse an existing operation; never abort a merge belonging to the person.
     if _run(repo, ['rev-parse', '--verify', 'MERGE_HEAD'], check=False)[0] == 0:
@@ -425,6 +452,16 @@ def activity_days(now=None):
     today = (now or datetime.now().astimezone()).date()
     return [dict(date=(today - timedelta(days=i)).isoformat(), commits=0, added=0, removed=0)
             for i in range(13, -1, -1)]
+
+
+def _history(path):
+    try:
+        return _commits(run_git(path, 'log')[1])
+    except GitError:
+        # A clone that left old files on the server: looking does not fetch them, so the commits come without line counts.
+        if _run(path, ['config', '--get-regexp', r'^remote\..*\.promisor$'], check=False)[0]:
+            raise
+        return _commits(run_git(path, 'subjects')[1])
 
 
 def _summarize(path, commits, now):
@@ -515,7 +552,7 @@ def summary(project, now=None):
         if result is not None:
             _cache.move_to_end(key)
             return copy.deepcopy(result)
-    commits = _commits(run_git(path, 'log')[1]) if head else []
+    commits = _history(path) if head else []
     result = _summarize(path, commits, now)
     result.update(state='ok' if commits else 'empty', head=head or None,
                   branch=run_git(path, 'branch', check=False)[1].strip() or 'Detached HEAD',

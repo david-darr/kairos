@@ -111,13 +111,26 @@ def app_command(instance: str | None, background: bool = True) -> list[str] | No
     return None
 
 
+_NO_FOLDER_PROGRAMS = "NoDefaultCurrentDirectoryInExePath"
+_set_here = False
+
+
+def programs_from_path_only() -> None:
+    """Windows looks for a program in the folder the person stands in before PATH. Not for what this client starts."""
+    global _set_here
+    if sys.platform == "win32" and _NO_FOLDER_PROGRAMS not in os.environ:
+        os.environ[_NO_FOLDER_PROGRAMS] = "1"
+        _set_here = True
+
+
 def launch_app(instance: str | None, background: bool = True) -> bool:
     command = app_command(instance, background)
     if not command:
         return False
     # The child gets this process's environment as it was at start: there is
     # no token in it, because pairing happens after the app is up.
-    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("KAIROS_CLI_")}
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("KAIROS_CLI_")
+                   and not (_set_here and k.upper() == _NO_FOLDER_PROGRAMS.upper())}
     options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    env=environment, close_fds=True)
     if sys.platform == "win32":

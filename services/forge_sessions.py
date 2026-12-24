@@ -273,6 +273,10 @@ class ForgeSessions:
             else:
                 base = self.get(session_id)['forge']['base_commit']
                 forge_git.require_tracked(root, base, name)
+                if (name not in forge_git.diff_names(root, base, name, pressed=True)
+                        and name in forge_git.diff_names(root, base, name)):
+                    # Listed only because looking leaves the project's filter out: putting it back would lose what the filter hides.
+                    raise ValueError('This file has no changes to discard. This project\'s own Git filter makes it look changed.')
                 forge_git.restore_file(root, base, name)
             return {'ok': True}
 
@@ -316,7 +320,7 @@ class ForgeSessions:
             session = self.get(session_id)
             details = session['forge']
             if details['isolation'] != 'in_place':
-                if not discard and forge_git.run_git(root, 'status')[1]:
+                if not discard and forge_git.run_git(root, 'status', pressed=True)[1]:
                     raise ReviewConflict('Worktree has uncommitted changes. Confirm discarding them to remove it.')
                 forge_apps.stop(session_id)
                 forge_terminals.stop_session(session_id)
