@@ -235,6 +235,8 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   const frameOf = id => allContents.getAllWebContents().filter(wc => !wc.isDestroyed())
     .flatMap(wc => { try { return wc.mainFrame.framesInSubtree; } catch { return []; } })
     .find(f => f.url.includes(`/api/makes/${id}/frame`));
+  const allFrames = () => JSON.stringify(allContents.getAllWebContents().filter(wc => !wc.isDestroyed())
+    .flatMap(wc => { try { return wc.mainFrame.framesInSubtree.map(f => f.url || '(no address yet)'); } catch { return ['(unreadable)']; } }));
   const inFrame = async (id, code) => { const frame = frameOf(id); if (!frame) throw new Error('no frame for ' + id); return frame.executeJavaScript(code); };
   const ready = () => waitFor(`document.querySelector('${active} .makes-view')?.dataset.ready === 'true'`, 15000);
   const label = () => js(`document.querySelector('${active} .makes-step-label')?.textContent || ''`);
@@ -401,7 +403,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
           await ready();
           await delay(700);
           const frame = frameOf(id);
-          assert.ok(frame && /\/api\/makes\/[a-f0-9]{12}\/frame\?/.test(frame.url) && frame.url.includes(id), `the ${how} escape left the frame on its own route (${where}): ${frame?.url}`);
+          assert.ok(frame && /\/api\/makes\/[a-f0-9]{12}\/frame\?/.test(frame.url) && frame.url.includes(id), `the ${how} escape left the frame on its own route (${where}): ${frame?.url || `not found; every frame: ${allFrames()}`}`);
           assert.equal(await inFrame(id, "document.getElementById('alive')?.textContent"), 'alive', `the ${how} escape did not replace the page (${where})`);
           await close();
         }
