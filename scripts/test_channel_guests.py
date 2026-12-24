@@ -615,6 +615,17 @@ class MadeBefore(GuestCase):
             for chat in (old, session_manager.get_channel_session_id(f"{key}|person")):
                 self.assertEqual(session_manager.get_session(chat)["model_endpoint_id"], other["id"], "a changed default still reaches the chats")
 
+    async def test_a_bot_whose_record_cannot_be_read_counts_as_open_before(self):
+        for answer in ({"return_value": None}, {"side_effect": OSError("busy")}):
+            with self.subTest(answer=answer):
+                key, _ = self.discord(ME)
+                old = session_manager.get_or_create_channel_session(key, "Home", self.endpoint["id"])
+                session_manager.append_message(old, "user", "planted-before")
+                say = self.speaker(key.partition(":")[2])
+                with patch.object(bots, "get_bot", **answer):
+                    self.assertEqual(await say(ME, "SAY hello"), "hello")
+                self.assertNotIn("planted-before", json.dumps(self.model.last()))
+
     async def test_settings_adds_changes_and_clears_the_allowed_user(self):
         from fastapi import HTTPException
         from routes import settings_routes as routes
