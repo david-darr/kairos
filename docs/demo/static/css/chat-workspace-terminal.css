@@ -1,0 +1,43 @@
+/* The Terminal section of the chat's Workspace card (2.4.0, Designs/Chats "Terminal"; static/js/chatWorkspaceTerminal.js).
+   A 34 px line of tabs (your terminals, then the Kairos tab with Kip's mark, then +, and Clear at the right; a tab's name is
+   typed in the tab itself when it is renamed), the screen on the
+   page ground in the mono face at 12.5/20, and a 28 px foot line. Colours are the Workspace card's (chat-workspace.css, David
+   2026-12-16): the tab line sits on the side panel's own surface, the open tab on the page ground with the gold underline the
+   open file's tab has, lines are --rd-line. Night and Parchment both follow the tokens. The open-files strip lives inside Code
+   and Document, so it is not here. */
+
+.cwt { display: flex; flex-direction: column; }
+.cwt[hidden], .cwt [hidden] { display: none; }
+.cwt-bar { display: flex; align-items: stretch; flex: none; height: 34px; overflow: hidden; border-bottom: 1px solid var(--rd-line, var(--border)); }
+.cwt-tabs { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cwt-tabs::-webkit-scrollbar { display: none; }
+.cwt-tab { display: inline-flex; align-items: center; flex: none; box-sizing: border-box; height: 34px; padding: 0 6px 0 0; border-right: 1px solid var(--rd-line, var(--border)); color: var(--rd-ink-dim, var(--text-dim)); }
+.cwt-tab.on { background: var(--rd-ground, var(--bg)); color: var(--rd-ink, var(--text)); box-shadow: inset 0 -2px 0 var(--rd-gold, var(--accent)); }
+.cwt-tab-kairos { padding-right: 0; }
+.cwt-tab-main { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 12px; border: 0; background: transparent; color: inherit; font: 13px/1.2 var(--rd-font-ui, inherit); white-space: nowrap; cursor: pointer; }
+.cwt-tab-kairos .cwt-tab-main { padding-right: 12px; }
+/* The name being typed: the app's own field look (redesign.css), at the tab's size. */
+.cwt .cwt-bar .cwt-tabs .cwt-tab input.cwt-tab-name { box-sizing: border-box; flex: none; width: auto; height: 24px; min-height: 0; margin: 0 4px 0 6px; padding: 0 8px; border-width: 1px; border-style: solid; box-shadow: none; font-size: 13px; line-height: 1.2; }
+.cwt-tab-x { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--rd-ink-faint, var(--text-faint)); cursor: pointer; }
+.cwt-new { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 34px; padding: 0; border: 0; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); cursor: pointer; }
+.cwt-gap { flex: 1 1 0; }
+.cwt-clear { align-self: center; flex: none; height: 26px; margin-right: 6px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); font: 400 12.5px/1 var(--rd-font-ui, inherit); cursor: pointer; }
+.cwt-tab-x:hover, .cwt-new:hover:not(:disabled), .cwt-clear:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); }
+.cwt-new:disabled { opacity: .5; cursor: default; }
+.cwt :is(.cwt-tab-main, .cwt-tab-x, .cwt-tab-name, .cwt-new, .cwt-clear, .cwt-ran):focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
+/* Kip's mark: the ink round with its two eyes. */
+.cwt-kip { display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--rd-ink, var(--text)); }
+.cwt-kip > span { width: 2.5px; height: 6px; border-radius: 2px; background: var(--rd-ground, var(--bg)); }
+
+.cwt-body { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; background: var(--rd-ground, var(--bg)); }
+.cwt-screens, .cwt-screen { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
+.cwt-screen > .meta { flex: none; margin: 0; padding: 8px 14px 0; font-size: 12px; color: var(--rd-ink-faint, var(--text-faint)); }
+.cwt-screen > .meta:empty { display: none; }
+.cwt-screen > .forge-terminal-host { padding: 12px 14px; }
+.cwt-ran { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 12px 14px; font: 12.5px/20px var(--font-mono, ui-monospace, Consolas, monospace); overscroll-behavior: contain; }
+.cwt-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--rd-ink, var(--text)); }
+.cwt-line.is-request, .cwt-line.is-note { color: var(--rd-ink-faint, var(--text-faint)); }
+.cwt-line.is-result { color: var(--rd-ink-dim, var(--text-dim)); }
+.cwt-line.is-failed { color: var(--accent); }
+.cwt-foot { display: flex; align-items: center; gap: 12px; flex: none; box-sizing: border-box; height: 28px; padding: 0 12px; border-top: 1px solid var(--rd-line, var(--border)); font-size: 12px; color: var(--rd-ink-faint, var(--text-faint)); white-space: nowrap; overflow: hidden; }
+.cwt-foot > span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

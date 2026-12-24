@@ -1,0 +1,15 @@
+{
+  "about": "Electron test slots (2026-12-10). Read by scripts/electron-slots.cjs and scripts/test_changed.py: the one place for the default slot count, the stale age and the serial-only list. Set KAIROS_ELECTRON_SLOTS to change the count. ui-smoke is serial-only for its full run and a --part run, not for an --<area>-only run.",
+  "defaultSlots": 2,
+  "staleMinutes": 35,
+  "serialOnly": [
+    "usage-overlay-smoke",
+    "electron-main-checks",
+    "call-float-electron-checks",
+    "chat-speed-checks",
+    "chat-typing-latency-checks",
+    "motion-engine-checks",
+    "video-render-smoke",
+    "ui-smoke"
+  ]
+}

@@ -1,0 +1,71 @@
+/* One card for each thing Kairos makes (2.4.0 Chats item 5A; static/js/chatDeliverableCard.js; host feature
+   chat_deliverable_cards, off). A 12 px card on the surface, 1 px line, up to 560 px: the first view, then
+   "KIND · REVISION" in small gold capitals with the status, then the name, the kind's action and gold Open. */
+.dv-card { box-sizing: border-box; width: 100%; max-width: 560px; margin: 12px 0; border-radius: var(--k-r, 12px); border: 1px solid var(--rd-line-strong);
+  background: var(--rd-surface-solid, var(--bg-panel-solid)); display: flex; flex-direction: column; overflow: hidden; color: var(--rd-ink); }
+.dv-card + .dv-card { margin-top: 0; }
+.dv-view { position: relative; height: 190px; flex: none; overflow: hidden; border-radius: 11px 11px 0 0;
+  background: color-mix(in srgb, var(--rd-line-strong) 60%, var(--rd-bg, var(--bg-main))); display: flex; justify-content: center; box-sizing: border-box; }
+.dv-placeholder { align-self: center; width: 62%; display: flex; flex-direction: column; gap: 9px; }
+.dv-bar { height: 8px; border-radius: 4px; background: rgba(var(--ink-rgb), .12); }
+.dv-bar.is-short { width: 60%; }
+.dv-picture { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dv-picture.is-diagram { object-fit: contain; background: var(--k-surface); }
+.dv-view video { width: 100%; height: 100%; background: rgb(var(--on-image-shade)); }
+/* Document: the first page, a light sheet rising from the bottom. */
+.dv-view.is-document { padding-top: 16px; }
+.dv-page { width: 62%; background: var(--k-surface); color: var(--k-night-surface); border-radius: 4px 4px 0 0; box-shadow: 0 4px 16px rgba(var(--on-image-shade), .25); padding: 16px 18px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
+.dv-page-title { font-size: 13px; font-weight: 600; }
+.dv-page-head { font-size: 10px; font-weight: 600; margin-top: 3px; }
+.dv-page-line { font-size: 8.5px; line-height: 1.45; color: color-mix(in srgb, var(--k-night-surface) 62%, transparent); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Code: the app in a small window frame. */
+.dv-view.is-code { padding: 14px 18px 0; }
+.dv-window { flex: 1 1 0; border-radius: 8px 8px 0 0; overflow: hidden; background: var(--k-night-ground-deep); display: flex; flex-direction: column; }
+.dv-window-bar { height: 18px; flex: none; background: var(--k-on-gold); display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.dv-window-bar i { width: 6px; height: 6px; border-radius: 50%; background: var(--k-ink-dim); }
+.dv-window-body { flex: 1 1 0; min-height: 0; display: flex; overflow: hidden; }
+.dv-shot { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.dv-window-empty { margin: auto; font-size: 13px; color: var(--k-night-ink-faint); }
+.dv-source { margin: 0; padding: 10px 12px; font: 11px/1.55 var(--font-mono, ui-monospace, monospace); color: var(--k-night-ink-dim); white-space: pre; overflow: hidden; }
+/* Video: the frame, a play button in the middle, the length at the bottom right. */
+.dv-play { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(var(--on-image-shade), .55);
+  color: var(--on-image); display: inline-flex; align-items: center; justify-content: center; }
+.dv-length { position: absolute; right: 10px; bottom: 10px; padding: 2px 7px; border-radius: 8px; background: rgba(var(--on-image-shade), .6); color: var(--on-image); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dv-text { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.dv-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dv-gap { flex: 1 1 0; }
+.dv-kind { font-size: 11.5px; letter-spacing: .08em; color: var(--wf-pen, var(--rd-gold)); white-space: nowrap; }
+.dv-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--rd-ink-dim); white-space: nowrap; }
+.dv-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.dv-actions { display: inline-flex; gap: 6px; flex: none; }
+.dv-btn { height: 30px; padding: 0 12px; border-radius: var(--k-r, 12px); display: inline-flex; align-items: center; font: inherit; font-size: 13px; white-space: nowrap;
+  border: 1px solid var(--rd-line-strong); background: none; color: var(--rd-ink); cursor: pointer; text-decoration: none; box-sizing: border-box; }
+.dv-btn:hover { background: rgba(var(--ink-rgb), .07); }
+.dv-btn:disabled { opacity: .5; cursor: default; background: none; }
+.dv-btn.is-gold { border-color: transparent; background: var(--rd-gold); color: var(--on-accent, var(--k-on-gold)); font-weight: 600; }
+.dv-btn.is-gold:hover { background: var(--rd-gold-hi); }
+.dv-btn:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+@container (max-width: 420px) { .dv-view { height: 150px; } .dv-page { width: 78%; } }
+/* Export is a download link: it looks like its neighbour, not like a link in the reply's text. */
+.dv-card a.dv-btn, .dv-card a.dv-btn:visited, .dv-card a.dv-btn:hover { color: var(--rd-ink); text-decoration: none; }
+
+/* Starting, Draft and a revision that would not render (Designs/Chats 5A). */
+.dv-view { position: relative; }
+.dv-label { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: var(--rd-radius, 12px); font-size: 11px; background: color-mix(in srgb, var(--rd-surface-solid, var(--bg-panel-solid)) 88%, transparent); color: var(--rd-ink, var(--text)); }
+.dv-failed { display: block; padding-top: 4px; font-size: 12.5px; color: var(--rd-ink-soft, var(--text-dim)); }
+.dv-card[data-state="starting"] .dv-placeholder { opacity: .9; }
+
+/* The Makes side card as drawn (makesSideCard.js). */
+.makes-side-card { display: grid; gap: 8px; padding: 8px 12px 12px; }
+.makes-side-card[hidden] { display: none; }
+.msc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.msc-title { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-go { font: inherit; font-size: 12.5px; border: 0; background: transparent; color: var(--rd-ink-soft, var(--text-dim)); cursor: pointer; text-decoration: underline; }
+.msc-box { display: grid; gap: 4px; padding: 8px; border-radius: var(--rd-radius, 12px); border: 1px solid var(--rd-line, var(--border)); }
+.msc-row { display: flex; align-items: center; gap: 8px; }
+.msc-input { flex: 1; min-width: 0; font: inherit; border: 0; background: transparent; color: inherit; outline: none; }
+.msc-chip { padding: 1px 8px; border-radius: var(--rd-radius, 12px); font-size: 12px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.msc-chip[hidden] { display: none; }
+.msc-note { font-size: 12px; color: var(--rd-ink-soft, var(--text-dim)); }
+.msc-send { font: inherit; font-size: 12.5px; border: 0; border-radius: var(--rd-radius, 12px); padding: 3px 10px; background: var(--accent); color: var(--rd-on-accent, var(--on-image)); cursor: pointer; }

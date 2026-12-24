@@ -1,0 +1,29 @@
+/* "While you read" (2.4.0 Chats, desktop states, peek A; static/js/chatPeek.js; host feature chat_peek, off).
+   A 380 px card 12 px above the jump control, centred on the messages. Colours are the app's tokens. */
+.cp-card { position: absolute; z-index: 7; width: 380px; max-width: calc(100% - 24px); transform: translateX(-50%); box-sizing: border-box;
+  border-radius: var(--k-r, 12px); border: 1px solid var(--rd-line-strong); background: var(--rd-surface-solid, var(--bg-panel-solid));
+  box-shadow: var(--wf-shadow, 0 1px 2px rgba(var(--on-image-shade), .12), 0 14px 40px rgba(var(--on-image-shade), .16)); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; color: var(--rd-ink); }
+.cp-card[hidden] { display: none; }
+.cp-head { display: flex; align-items: center; }
+.cp-title { flex: 1 1 0; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--wf-pen, var(--rd-gold)); white-space: nowrap; }
+.cp-close { width: 32px; height: 32px; margin: -8px -8px -8px 0; border: 0; border-radius: var(--k-r, 12px); background: none; color: var(--rd-ink-dim);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.cp-close:hover, .cp-close:focus-visible { background: rgba(var(--ink-rgb), .07); color: var(--rd-ink); outline: none; }
+.cp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cp-row { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.cp-mark { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--rd-line-strong); display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; }
+.cp-words { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.cp-step { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-detail { font-size: 12px; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-time { font-size: 13px; color: var(--wf-pen, var(--rd-gold)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cp-empty { font-size: 13px; color: var(--rd-ink-dim); padding: 10px 0; }
+.cp-foot { display: flex; align-items: center; gap: 8px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--rd-line); }
+.cp-gap { flex: 1 1 0; }
+.cp-failure { height: 26px; padding: 0 8px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 12.5px; color: var(--rd-ink-dim); cursor: pointer; }
+.cp-failure[hidden] { display: none; }
+.cp-latest { height: 30px; padding: 0 12px; border-radius: var(--k-r, 12px); border: 1px solid var(--rd-line-strong); background: none; font: inherit; font-size: 13px;
+  color: var(--rd-ink); white-space: nowrap; cursor: pointer; flex: none; }
+.cp-failure:hover, .cp-latest:hover { background: rgba(var(--ink-rgb), .07); color: var(--rd-ink); }
+.cp-failure:focus-visible, .cp-latest:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) { .cp-card:not([hidden]) { animation: cp-in .16s var(--rd-ease, ease-out); } }
+@keyframes cp-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }

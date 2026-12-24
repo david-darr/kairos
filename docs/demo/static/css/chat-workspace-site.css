@@ -1,0 +1,75 @@
+/* The Website section of the chat's Workspace card (2.4.0, Designs/Chats "Website"; static/js/chatWorkspaceSite.js, host
+   feature workspace_website). A 44 px line (Reload, the address with a running dot, Desktop / Phone, Open in the browser,
+   Stop while it runs), the site in a framed view 12 px clear of the card, or "Nothing is running yet" with the command that
+   was found and a gold Start, and a 28 px foot line. Colours are the Workspace card's (chat-workspace.css, David 2026-12-16):
+   the card is the side panel's surface, the address and the output box sit on the page ground, washes are an ink mix, lines
+   are --rd-line, gold is --accent. Night and Parchment both follow the tokens. */
+
+.cws { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; background: var(--rd-surface-solid, var(--rd-surface)); }
+.cws[hidden], .cws [hidden] { display: none; }
+/* Drawn, the older parts of the view are not shown (chatWorkspacePreview.js keeps them for a Kairos with the feature off). */
+.cw-app.is-drawn { background: transparent; }
+
+/* The line */
+.cws-line, .cw-site-drawn .cw-web-bar { display: flex; align-items: center; gap: 4px; flex: none; flex-wrap: nowrap; box-sizing: border-box; height: 44px; padding: 0 8px; border-bottom: 1px solid var(--rd-line, var(--border)); }
+.cws .cw-icon-btn, .cw-site-drawn .cw-web-bar .cw-icon-btn { width: 32px; height: 32px; border-radius: var(--k-r); color: var(--rd-ink-dim, var(--text-dim)); }
+.cws-addr, .cw-site-drawn .cw-addr { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r);
+  background: var(--rd-ground, var(--bg)); color: var(--rd-ink-faint, var(--text-faint)); font: 13px/1.2 var(--rd-font-ui, inherit); white-space: nowrap; overflow: hidden; }
+.cws-addr[data-state="running"], .cw-site-drawn .cw-addr { color: var(--rd-ink, var(--text)); }
+.cws-addr-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cws-dot, .cw-site-drawn .cw-addr::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--rd-ink, var(--text)) 18%, transparent); }
+.cws-addr[data-state="running"] .cws-dot { background: var(--success); }
+.cws-sizes, .cw-site-drawn .cw-devices { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid transparent; border-radius: var(--k-r); background: var(--rd-ground, var(--bg)); }
+.cws-sizes button, .cw-site-drawn .cw-devices button { height: 26px; min-height: 0; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); font: 400 13px/1 var(--rd-font-ui, inherit); white-space: nowrap; cursor: pointer; }
+.cws-sizes button:hover, .cw-site-drawn .cw-devices button:hover { color: var(--rd-ink, var(--text)); }
+.cws-sizes button[aria-pressed="true"], .cw-site-drawn .cw-devices button[aria-pressed="true"] { background: var(--rd-surface-2); color: var(--rd-ink, var(--text)); font-weight: 400; }
+.cw-site-drawn .cw-devices [data-id="tablet"] { display: none; }
+
+/* Worded buttons: Stop and "Open a file instead" are outlined; Start is gold. */
+.cws-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; box-sizing: border-box; height: 30px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: transparent;
+  color: var(--rd-ink, var(--text)); font: 400 12.5px/1 var(--rd-font-ui, inherit); white-space: nowrap; cursor: pointer; }
+.cws-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); }
+.cws-btn:disabled { opacity: .45; cursor: default; }
+.cws-btn-icon { display: inline-flex; flex: none; }
+.cws-btn.cws-start { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.cws-btn.cws-start:hover:not(:disabled) { background: var(--accent); filter: brightness(1.05); }
+.cws :is(.cws-btn, .cw-icon-btn, .cws-sizes button):focus-visible, .cw-site-drawn .cw-devices button:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+
+/* The framed view */
+.cws-stage { display: flex; justify-content: center; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; padding: 12px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); }
+.cws-frame { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; height: 100%; box-sizing: border-box; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r); overflow: hidden; background: #fff; }
+.cws-stage[data-size="phone"] .cws-frame { flex: 0 1 392px; width: 392px; }   /* 390 px of page inside the 1 px line */
+.cws-host { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
+.cws-host .forge-preview-viewport { flex: 1 1 0; min-height: 0; margin: 0; background: transparent; }
+.cws-host .forge-preview-viewport iframe { max-width: none; }
+.cws-host .forge-preview-status { color: #5b5148; background: #fff; }
+.cw-site-drawn .cw-viewport { box-sizing: border-box; padding: 12px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); }
+.cw-site-drawn .cw-site-frame { min-height: 0; box-sizing: border-box; border: 1px solid var(--rd-line, var(--border)); }
+.cw-site-drawn .cw-viewport[data-dev="phone"] .cw-site-frame { width: 392px; max-width: 100%; height: 100%; box-shadow: none; }
+
+/* Nothing is running yet */
+.cws-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex: 1 1 0; min-height: 0; overflow: auto; padding: 20px; text-align: center; }
+.cws-title { font-size: 15px; font-weight: 600; color: var(--rd-ink, var(--text)); }
+.cws-command { max-width: 100%; font-size: 13px; color: var(--rd-ink-faint, var(--text-faint)); overflow-wrap: anywhere; }
+.cws-hint { max-width: 420px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-faint, var(--text-faint)); overflow-wrap: anywhere; }
+.cws-hint[data-kind="unpinned"], .cws-hint[data-kind="member"] { font-size: 15px; font-weight: 600; color: var(--rd-ink, var(--text)); }
+.cws-actions { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.cws-output { width: 100%; max-width: 460px; box-sizing: border-box; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r); background: var(--rd-ground, var(--bg)); text-align: left;
+  font: 12.5px/20px var(--font-mono, ui-monospace, Consolas, monospace); }
+.cws-output-head, .cws-output-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cws-output-head { color: var(--rd-ink-faint, var(--text-faint)); }
+.cws-output-line { padding-left: 2ch; color: var(--rd-ink-dim, var(--text-dim)); }
+
+/* The foot line: the command and how long it has run; the view's size. */
+.cws-foot { display: flex; align-items: center; flex: none; flex-wrap: nowrap; gap: 12px; box-sizing: border-box; height: 28px; padding: 0 12px; border-top: 1px solid var(--rd-line, var(--border)); font-size: 12px; color: var(--rd-ink-faint, var(--text-faint)); white-space: nowrap; overflow: hidden; }
+.cws-foot-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cws-foot-size { flex: none; font-variant-numeric: tabular-nums; }
+.cws-foot-size:empty { display: none; }
+
+/* A phone: 44 px targets; the address takes its own row when the line is too short for it. */
+@media (max-width: 768px) {
+  .cws-line { height: auto; min-height: 52px; flex-wrap: wrap; padding: 4px 8px; }
+  .cws .cw-icon-btn { width: 44px; height: 44px; }
+  .cws-btn, .cws-sizes button { height: 44px; }
+  .cws-addr { flex-basis: 120px; height: 36px; }
+}

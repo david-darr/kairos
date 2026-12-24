@@ -1,0 +1,342 @@
+/* The Library's frame and pages (Library Redesign build spec 2.1 to 2.3 and 2.5 to 2.7, phase 2, 2026-12-10).
+   The flat header, the section tabs, the Library tab strip, the Overview, Files & sources, the Makes toolbar and the
+   narrow window. Theme tokens only (Night and Light), corners from the theme's radius roles, motion from
+   redesign-motion.css. The parts themselves (kc-*) are library-controls.css. Loaded after redesign-library.css and
+   vault.css, and scanned by scripts/library-controls-checks.cjs. Desktop only (min-width 769px): the phone keeps
+   its own Library layout and section chips. */
+
+/* -- One side margin for every section (spec 2.1) ------------------------------------------------------------------
+   The page's own padding is the gutter; no section (the Vault included) sets its own. */
+:root { --library-gutter: 32px; }
+@media (max-width: 1200px) { :root { --library-gutter: 20px; } }
+@media (max-width: 960px) { :root { --library-gutter: 12px; } }
+
+@media (min-width: 769px) {
+  .kairos-redesign #view-content[data-view="library"] { padding-left: var(--library-gutter); padding-right: var(--library-gutter);
+    /* The title line starts --rd-page-head-top below the page container's top edge, as on every page (redesign-shell.css
+       "Page title line"): the edge is the bar's bottom in the desktop app (--top-bar-h; 0 on the web). It is the page's own
+       padding, so every section (Overview, Vault, Makes, Files & sources) and the narrow layout share it. */
+    padding-top: calc(var(--top-bar-h) + var(--rd-page-head-top, 44px)); }
+  .kairos-redesign #view-content[data-view="library"] > :is(.library-page, .view-constrained, .library-vault-page) { max-width: none; width: 100%; margin: 0; padding-left: 0; padding-right: 0; }
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser { margin-left: 0; margin-right: 0; }
+  .library-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .library-section-host, .library-item-host { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-top: 22px; }
+  .library-item-host > .makes-page, .library-item-host > .design-page { flex: 1; min-height: 0; }
+
+  /* -- The flat header (spec 2.1): no box, a serif title, search and Create on the right -------------------------- */
+  .kairos-redesign #view-content[data-view="library"] .view-header.library-head {
+    display: flex; align-items: center; gap: 16px; margin: 0 0 8px; padding: 0; border: 0; background: none; box-shadow: none;
+  }
+  .kairos-redesign #view-content[data-view="library"] .library-head h2 {
+    margin: 0; font-family: var(--rd-font-title); font-style: italic; font-weight: 500; font-size: var(--rd-page-title-size, clamp(32px, 3vw, 42px)); line-height: 1.05; letter-spacing: 0; color: var(--rd-ink);
+  }
+  .kairos-redesign #view-content[data-view="library"] .library-head .sub { display: none; }
+  .library-head-title { flex: 1; min-width: 0; }
+  .library-head-actions { display: flex; align-items: center; gap: 8px; }
+  .library-head-actions .kc-icon-btn { width: 36px; height: 36px; }
+
+  /* -- Section tabs and the Library tab strip (spec 2.1 and 2.2) ------------------------------------------------- */
+  .library-frame-nav { display: flex; flex-direction: column; gap: 0; }
+  .library-frame-nav > .library-phone-sections { display: none; }
+  .library-sections { gap: 22px; padding-bottom: 0; border-bottom: 1px solid var(--rd-line); }
+  .library-sections .kc-tab { padding-left: 2px; padding-right: 2px; font-size: 14px; }
+  .library-tabstrip {
+    /* The top bar's tab shape: height, corner, padding and type (kc-libtab). Its corner follows the theme's control role. */
+    margin-top: 10px;
+  }
+  .library-tabstrip[hidden] { display: none; }
+  .library-tabstrip + * { margin-top: 10px; }
+  .library-crumb { align-self: flex-start; margin: 14px 0 -6px -10px; }
+}
+
+/* -- Page titles inside a section ------------------------------------------------------------------------------------ */
+.lib-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 18px; }
+.lib-page-title { margin: 0; font-family: var(--rd-font-title); font-style: italic; font-weight: 500; font-size: clamp(26px, 2.4vw, 34px); line-height: 1.1; color: var(--rd-ink); }
+.lib-page-sub { margin: 4px 0 0; font-size: 13px; color: var(--rd-ink-dim); }
+.lib-spacer { flex: 1; }
+.lib-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.lib-icon svg, .lib-row-icon svg, .lib-tile-icon svg, .lib-card-icon svg, .lib-tile-arrow svg, .lib-row-chevron svg { width: 100%; height: 100%; }
+.lib-hidden-link { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.lib-file-input { display: none; }
+.lib-ov-loading { padding: 40px 0; color: var(--rd-ink-dim); font-size: 13px; }
+
+/* Shared reset for the Library's own buttons: no browser look, no tap flash. */
+.lib-tile, .lib-row, .lib-source-card, .lib-mosaic-tile, .lib-search-row, .library-chip, .library-round, .library-vault-card,
+.library-file-row, .library-document-card, .library-recent-row, .library-editor-back, .library-editor-save, .library-editor-delete,
+.library-title-input, .library-editor-text {
+  -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent; font: inherit; color: inherit;
+}
+.lib-tile, .lib-row, .lib-source-card, .lib-mosaic-tile, .lib-search-row { cursor: pointer; text-align: left; }
+.lib-tile:disabled, .lib-row:disabled { cursor: default; opacity: .55; }
+
+/* -- Overview (spec 2.3) ------------------------------------------------------------------------------------------- */
+.lib-overview { display: flex; flex-direction: column; gap: 28px; padding-bottom: 40px; }
+.lib-hero {
+  position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
+  background: linear-gradient(135deg, var(--rd-surface-solid), var(--rd-surface)); box-shadow: var(--rd-shadow);
+}
+.lib-hero-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 38%); align-items: center; gap: 24px; min-height: 300px; padding: 30px 34px 18px; }
+.lib-hero-eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--rd-ink-dim); font-size: 13px; }
+.lib-hero-title { margin: 12px 0 10px; font-family: var(--rd-font-title); font-style: italic; font-weight: 500; font-size: clamp(30px, 3.2vw, 46px); line-height: 1.05; color: var(--rd-ink); overflow-wrap: anywhere; }
+.lib-hero-line { max-width: 42ch; margin: 0 0 22px; color: var(--rd-ink-dim); font-size: 14px; line-height: 1.55; }
+.lib-hero-visual { display: grid; place-items: center; min-width: 0; }
+.lib-hero-make { display: block; width: 100%; max-width: 360px; aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); background: var(--rd-surface-2); }
+.lib-hero-make .makes-card-preview { width: 100%; height: 100%; }
+/* A make's picture in the Overview (hero and mosaic) is a thumbnail of the real page: the card keeps its own proportion
+   and the picture fills it from the top without stretching (David, 2026-12-11: the pictures came out elongated, the
+   card growing to the picture's own height). A phone-shaped app picture is shown whole instead. */
+.kairos-redesign [data-view="library"] .lib-overview :is(.lib-hero-make, .lib-mosaic-tile) .makes-card-preview {
+  position: relative; height: auto; min-height: 0; border-radius: 0; background: var(--rd-surface-2);
+}
+.kairos-redesign [data-view="library"] .lib-overview .lib-hero-make .makes-card-preview { height: 100%; }
+.kairos-redesign [data-view="library"] .lib-overview :is(.lib-hero-make, .lib-mosaic-tile) .makes-card-preview > img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center;
+}
+.kairos-redesign [data-view="library"] .lib-overview :is(.lib-hero-make, .lib-mosaic-tile) .makes-card-preview[data-kind="app"] > img { object-fit: contain; object-position: center; padding: 8px; }
+.kairos-redesign [data-view="library"] .lib-overview :is(.lib-hero-make, .lib-mosaic-tile) .makes-card-preview.is-diagram > img { inset: 7%; width: 86%; height: 86%; object-fit: contain; }
+.lib-hero-foot { display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px 24px; border-top: 1px solid var(--rd-line); font-size: 13px; color: var(--rd-ink); }
+.lib-hero-stats { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.lib-hero-dots { display: inline-flex; gap: 6px; }
+.lib-hero-dot { width: 6px; height: 6px; border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); transition: width var(--rd-dur-tap) var(--rd-ease), background-color var(--rd-dur-tap) var(--rd-ease); }
+.lib-hero-dot.is-on { width: 18px; background: var(--rd-gold); }
+.lib-fade-in { animation: lib-fade var(--rd-dur-menu) var(--rd-ease); }
+@keyframes lib-fade { from { opacity: 0; transform: translateY(4px); } }
+
+/* The Vault ring: always a circle. */
+.lib-ring { display: block; width: min(100%, 300px); aspect-ratio: 1; }
+.lib-ring svg { width: 100%; height: 100%; overflow: visible; }
+.lib-ring-base { fill: none; stroke: var(--rd-line); stroke-dasharray: 2 5; }
+.lib-ring-arc { fill: none; stroke-width: 2.4; stroke-linecap: round; opacity: .85; }
+.lib-ring-link { fill: none; stroke: var(--rd-ink-faint); stroke-width: .7; opacity: .45; }
+.lib-ring-link.is-lit { stroke: var(--rd-gold); stroke-width: 1.4; opacity: 1; }
+.lib-ring-dot { fill: var(--rd-ink-dim); }
+.lib-ring-dot.is-dim { opacity: .25; }
+.lib-ring-dot.is-focus { fill: var(--rd-gold); stroke: var(--rd-ground); stroke-width: 2; }
+
+/* The mood line: "Show me my ___" with the custom Select as the blank. */
+.lib-mood { display: flex; align-items: baseline; justify-content: center; gap: 12px; margin: 4px 0 -4px; font-family: var(--rd-font-title); font-style: italic; font-size: clamp(30px, 3vw, 42px); color: var(--rd-ink); }
+.lib-mood .kc-select { --kc-select-w: auto; }
+.lib-mood .custom-select-btn {
+  height: auto; min-height: 0; padding: 0 4px 2px; border: 0; border-bottom: 1px solid var(--rd-gold); border-radius: 0; background: none;
+  font-family: var(--rd-font-title); font-style: italic; font-size: inherit; color: var(--rd-gold-hi, var(--rd-gold));
+}
+.lib-mood .custom-select-btn:hover { background: none; color: var(--rd-gold); }
+/* Fading to the mood: the other kinds step back. */
+.lib-ov-block, .lib-source-card, .lib-jump .lib-tile { transition: opacity var(--rd-dur-menu) var(--rd-ease); }
+.lib-overview[data-mood="notes"] :is(.lib-ov-block[data-mood="makes"], .lib-source-card:not([data-mood="notes"]), .lib-jump .lib-tile:not([data-mood="notes"])),
+.lib-overview[data-mood="makes"] :is(.lib-source-card:not([data-mood="makes"]), .lib-jump .lib-tile:not([data-mood="makes"])),
+.lib-overview[data-mood="files"] :is(.lib-ov-block[data-mood="makes"], .lib-source-card:not([data-mood="files"]), .lib-jump .lib-tile:not([data-mood="files"])) { opacity: .3; }
+
+.lib-ov-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.lib-ov-title { margin: 0; font-size: 19px; font-weight: 600; color: var(--rd-ink); letter-spacing: 0; }
+.lib-tile-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
+.lib-jump { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.lib-tile, .lib-source-card {
+  display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile);
+  background: var(--rd-surface); transition: background-color var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease), transform var(--rd-dur-tap) var(--rd-ease);
+}
+.lib-tile:hover, .lib-source-card:hover { border-color: var(--rd-line-strong); background: var(--rd-surface-solid); }
+.lib-tile:active, .lib-source-card:active { transform: translateY(1px); }
+.lib-tile-icon, .lib-row-icon, .lib-card-icon {
+  display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 8px; border-radius: var(--rd-r-tile);
+  background: var(--rd-surface-2); color: var(--rd-ink-dim);
+}
+.lib-tone-design .lib-tile-icon { color: var(--k-rose); }
+.lib-tone-document .lib-tile-icon { color: var(--k-powder); }
+.lib-tone-slides .lib-tile-icon { color: var(--rd-gold); }
+.lib-tone-site .lib-tile-icon { color: var(--k-success); }
+.lib-tone-video .lib-tile-icon { color: var(--k-bloom); }
+.lib-tone-app .lib-tile-icon { color: var(--rd-working); }
+.lib-tile-copy, .lib-row-copy { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.lib-tile-copy strong, .lib-row-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--rd-ink); }
+.lib-tile-copy small, .lib-row-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--rd-ink-dim); }
+.lib-tile-arrow, .lib-row-chevron { flex: none; width: 16px; height: 16px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-tap) var(--rd-ease), color var(--rd-dur-tap) var(--rd-ease); }
+.lib-tile:hover .lib-tile-arrow, .lib-row:hover .lib-row-chevron { color: var(--rd-ink); transform: translateX(2px); }
+
+/* The collection mosaic: one large tile, four small; a small one swaps into the large spot. */
+/* A fixed proportion, as in the mock (its 32:9 plus the captions inside each tile), so pictures cannot grow the rows. */
+.lib-mosaic { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 10px; aspect-ratio: 32 / 11; }
+.lib-mosaic-1 { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); aspect-ratio: 16 / 7; }
+.lib-mosaic-tile {
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0; overflow: hidden; border: 1px solid var(--rd-line);
+  border-radius: var(--rd-r-card); background: var(--rd-surface); transition: border-color var(--rd-dur-tap) var(--rd-ease), transform var(--rd-dur-tap) var(--rd-ease);
+}
+.lib-mosaic-tile.is-large { grid-row: span 2; }
+.lib-mosaic-tile:hover { border-color: var(--rd-line-strong); }
+.lib-mosaic-tile .makes-card-preview { flex: 1; min-height: 0; width: 100%; border-radius: 0; }
+.lib-mosaic-copy { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px 12px; border-top: 1px solid var(--rd-line); }
+.lib-mosaic-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--rd-ink); }
+.lib-mosaic-copy small { font-size: 12px; color: var(--rd-ink-dim); }
+
+.lib-source-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 10px; }
+.lib-state {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 10px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill);
+  font-size: 12px; color: var(--rd-ink-dim); white-space: nowrap;
+}
+.lib-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--rd-ink-faint); }
+.lib-state.is-on::before { background: var(--k-success); }
+
+/* -- Files & sources (spec 2.6) ---------------------------------------------------------------------------------- */
+.lib-sources { display: flex; flex-direction: column; gap: 16px; padding-bottom: 40px; }
+.lib-chips.rd-segmented, .lib-chips {
+  display: flex; flex-wrap: wrap; gap: 8px; width: auto; padding: 0; border: 0; background: none; box-shadow: none;
+}
+.lib-chips .rd-segmented-thumb { display: none; }
+.lib-chips > button {
+  -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent;
+  flex: none; min-height: 32px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: none;
+  font: inherit; font-size: 13px; color: var(--rd-ink-dim); cursor: pointer;
+  transition: background-color var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease), color var(--rd-dur-tap) var(--rd-ease);
+}
+.lib-chips > button:hover { color: var(--rd-ink); border-color: var(--rd-line-strong); }
+.lib-chips > button[aria-checked="true"] { border-color: transparent; background: color-mix(in srgb, var(--rd-gold) 18%, var(--rd-surface-solid)); color: var(--rd-ink); font-weight: 600; }
+.lib-cards { display: flex; flex-direction: column; gap: 14px; }
+.lib-card { border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); background: var(--rd-surface); overflow: hidden; }
+.lib-card[hidden] { display: none; }
+.lib-card-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--rd-line); }
+.lib-card-copy { flex: 1; min-width: 0; }
+.lib-card-copy h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--rd-ink); }
+.lib-card-copy p { margin: 2px 0 0; font-size: 12px; color: var(--rd-ink-dim); }
+.lib-card-count { font-size: 12px; color: var(--rd-ink-dim); white-space: nowrap; }
+.lib-card-actions { display: flex; gap: 4px; }
+.lib-rows { display: flex; flex-direction: column; }
+.lib-rows > .kc-disclosure { border-top: 1px solid var(--rd-line); }
+.lib-rows > .kc-disclosure > .kc-disclosure-btn { padding-left: 16px; }
+.lib-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0; border-top: 1px solid var(--rd-line); background: none;
+  transition: background-color var(--rd-dur-tap) var(--rd-ease);
+}
+.lib-rows > .lib-row:first-child { border-top: 0; }
+.lib-row:not(:disabled):hover { background: color-mix(in srgb, var(--rd-ink) 4%, transparent); }
+.lib-row-meta { flex: none; font-size: 12px; color: var(--rd-ink-dim); white-space: nowrap; }
+.lib-card-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 18px 16px 20px; }
+.lib-card-empty strong { font-size: 14px; color: var(--rd-ink); }
+.lib-card-empty p { max-width: 62ch; margin: 0 0 6px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-dim); }
+.lib-card-note { margin: 0; padding: 12px 16px; border-top: 1px solid var(--rd-line); font-size: 12px; color: var(--rd-ink-dim); }
+.lib-card-loading { display: flex; justify-content: center; padding: 22px; }
+
+/* A Drive file or a chat's file as a Library tab: its head, then its preview on paper. */
+.lib-item { display: flex; flex-direction: column; gap: 18px; flex: 1; min-height: 0; padding-bottom: 32px; }
+.lib-item-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.lib-item-copy { min-width: 0; }
+.lib-item-copy .lib-page-title { overflow-wrap: anywhere; }
+.lib-item-actions { display: flex; gap: 8px; flex: none; }
+.lib-paper {
+  display: flex; flex-direction: column; width: min(100%, 820px); min-height: 360px; margin: 0 auto; overflow: auto; border: 1px solid var(--rd-line);
+  border-radius: var(--rd-r-card); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
+}
+.lib-preview-frame { flex: 1; width: 100%; min-height: 520px; border: 0; background: transparent; }
+.lib-preview-image { display: block; max-width: 100%; margin: auto; padding: 18px; }
+.lib-preview-text { margin: 0; padding: 24px 28px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; color: var(--rd-ink); }
+
+/* -- Search the Library --------------------------------------------------------------------------------------------- */
+.lib-search-pop { width: min(440px, calc(100vw - 24px)); padding: 12px; }
+.lib-search { display: flex; flex-direction: column; gap: 8px; }
+.lib-search-status { margin: 2px 4px 0; font-size: 12px; color: var(--rd-ink-dim); }
+.lib-search-status:empty { display: none; }
+.lib-search-results { display: flex; flex-direction: column; max-height: 360px; overflow-y: auto; }
+.lib-search-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 8px; border: 0; border-radius: var(--rd-r-tile); background: none; }
+.lib-search-row .lib-row-icon { width: 30px; height: 30px; padding: 7px; }
+.lib-search-row:hover, .lib-search-row[aria-selected="true"] { background: color-mix(in srgb, var(--rd-ink) 6%, transparent); }
+
+/* -- Makes (spec 2.5) ------------------------------------------------------------------------------------------------- */
+.makes-gallery .makes-head { margin-bottom: 14px; }
+.makes-gallery .makes-toolbar { display: flex; gap: 8px; margin: 0; }
+.makes-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.makes-controls .makes-search-field { width: min(240px, 100%); }
+.makes-controls .makes-search-field .kc-field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.makes-owner.rd-segmented { width: auto; }
+.makes-filters { margin-bottom: 16px; }
+.makes-filters .makes-filter { margin: 0; }
+.makes-card-owner { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--rd-ink-dim); }
+.makes-purge.danger { color: var(--k-danger); }
+.makes-grid.is-list { grid-template-columns: 1fr; gap: 6px; }
+.makes-grid.is-list .makes-card { flex-direction: row; min-height: 0; }
+.makes-grid.is-list .makes-card-open { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 14px; padding: 8px; }
+.makes-grid.is-list .makes-card-preview { height: 64px; min-height: 0; aspect-ratio: auto; border-radius: var(--rd-r-tile); }
+
+/* -- Keyboard focus: the gold ring, keyboard only ------------------------------------------------------------------ */
+:is(.lib-tile, .lib-row, .lib-source-card, .lib-mosaic-tile, .lib-search-row, .library-chip, .library-round, .library-vault-card,
+  .library-file-row, .library-document-card, .library-recent-row, .library-editor-back, .library-editor-save, .library-editor-delete,
+  .library-title-input, .library-editor-text, .lib-chips > button):focus-visible {
+  outline: 2px solid var(--rd-focus); outline-offset: 2px;
+}
+:is(.lib-row, .lib-search-row, .library-file-row):focus-visible { outline-offset: -2px; }
+/* A make's own page in its Library tab (makesGallery.js openMakePage). */
+:is(.design-back, .makes-step, .makes-page-options, .makes-page-action):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+:is(.lib-tile, .lib-row, .lib-source-card, .lib-mosaic-tile, .lib-search-row, .library-chip, .library-round, .library-vault-card,
+  .library-file-row, .library-document-card, .library-recent-row, .library-title-input, .library-editor-text):focus:not(:focus-visible) { outline: none; }
+
+/* -- The Vault's panes (spec 2.4): resize handles between the notes list, the centre pane and "About this note" ------
+   Widths come from vaultExplorer.js (--vault-left, --vault-right; 0 is collapsed). The handle draws the pane line. */
+@media (min-width: 769px) {
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser.library-vault-browser.has-panes {
+    grid-template-columns: var(--vault-left, 280px) 7px minmax(0, 1fr) 7px var(--vault-right, 300px);
+  }
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser.library-vault-browser.has-panes:is(.vault-at-home, .vault-editing) {
+    grid-template-columns: var(--vault-left, 280px) 7px minmax(0, 1fr) 0 0;
+  }
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser.library-vault-browser.has-panes.vault-rail-closed:not(.vault-at-home):not(.vault-editing) {
+    grid-template-columns: var(--vault-left, 280px) 7px minmax(0, 1fr) 7px 0;
+  }
+  .library-vault-browser.has-panes .library-vault-sidebar { border-right: 0; }
+  .library-vault-browser.has-panes .vault-rail { border-left: 0; }
+  .library-vault-browser.has-panes:is(.vault-at-home, .vault-editing) .vault-pane-handle-right { display: none; }
+  /* A collapsed pane keeps its column at 0 and its handle, so a drag or a double-click brings it back. */
+  .library-vault-browser.vault-left-collapsed .library-vault-sidebar { visibility: hidden; padding: 0; overflow: hidden; }
+  .library-vault-browser.has-panes.vault-rail-closed .vault-rail { display: none; }
+  /* The local graph follows the pane's width as it is resized (it drew at its first width and spilled out). */
+  .library-vault-browser.has-panes .vault-local-graph { contain: inline-size; }
+
+  /* The Map in the centre pane: it fills the pane, the pane's own edges are its frame. */
+  .library-vault-browser.vault-at-map .library-vault-reader { display: flex; padding: 0; overflow: hidden; }
+  .vault-map-host { display: flex; flex: 1; min-width: 0; min-height: 0; }
+  .kairos-redesign .library-vault-host .vault-map-host .vault-graph-wrap { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+}
+@media (max-width: 768px) {
+  .library-vault-browser .vault-pane-handle { display: none; }
+}
+/* The ring's hover card: the note under the pointer, beside its dot. */
+.vault-map-card {
+  position: absolute; top: 0; left: 0; z-index: 3; display: grid; gap: 2px; width: max-content; max-width: min(240px, calc(100% - 16px));
+  padding: 7px 10px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r-control, 10px); background: var(--rd-surface-solid);
+  box-shadow: var(--rd-elev-float, var(--rd-shadow)); pointer-events: none;
+}
+.vault-map-card[hidden] { display: none; }
+.vault-map-card strong { font-size: 13px; font-weight: 600; color: var(--rd-ink); }
+.vault-map-card small { font-size: 11.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .library-vault-host .vault-map-host .vault-graph-wrap.vault-map-ring, .vault-map-ring { background: radial-gradient(ellipse at center, color-mix(in srgb, var(--rd-gold, var(--rd-ink)) 7%, transparent), transparent 70%); }
+
+/* -- Narrow window, about 900px (spec 2.7) ------------------------------------------------------------------------ */
+@media (min-width: 769px) and (max-width: 1100px) {
+  .lib-hero-stage { grid-template-columns: minmax(0, 1fr) minmax(180px, 40%); padding: 22px 22px 14px; min-height: 240px; }
+  .lib-mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; aspect-ratio: auto; }
+  .kairos-redesign [data-view="library"] .lib-overview .lib-mosaic-tile .makes-card-preview { flex: none; aspect-ratio: 16 / 9; }
+  .lib-mosaic-tile.is-large { grid-column: span 2; grid-row: auto; }
+  .kairos-redesign #view-content[data-view="library"] .makes-grid:not(.is-list) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lib-tile-row.lib-new { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .makes-controls .lib-spacer { display: none; }
+  .lib-item-head { flex-wrap: wrap; align-items: flex-start; }
+  /* The Vault's narrow layout (vault.css): the note's side rail floats over the note instead of a third column,
+     which redesign-library.css's desktop columns would otherwise keep and clip. */
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser.library-vault-browser { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr) 0; }
+  /* With panes: the notes list keeps its handle (narrower at most); "About this note" is a button over the note. */
+  .kairos-redesign #view-content[data-view="library"] .library-vault-browser.library-vault-browser.has-panes:is(*, .vault-at-home, .vault-editing, .vault-rail-closed) {
+    grid-template-columns: min(var(--vault-left, 250px), 34%) 7px minmax(0, 1fr) 0 0;
+  }
+  .library-vault-browser.has-panes .vault-pane-handle-right { display: none; }
+}
+
+/* -- Phones: the phone keeps its chips and its own pages --------------------------------------------------------------- */
+@media (max-width: 768px) {
+  .library-frame-nav > :is(.library-sections, .library-tabstrip) { display: none; }
+  .library-head-actions, .library-crumb { display: none; }
+  .lib-mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; aspect-ratio: auto; }
+  .lib-mosaic-tile.is-large { grid-column: span 2; grid-row: auto; }
+  .kairos-redesign [data-view="library"] .lib-overview .lib-mosaic-tile .makes-card-preview { flex: none; aspect-ratio: 16 / 9; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-fade-in { animation: none; }
+  :is(.lib-tile, .lib-row, .lib-source-card, .lib-mosaic-tile, .lib-hero-dot, .lib-ov-block, .lib-tile-arrow, .lib-row-chevron, .lib-chips > button) { transition: none; }
+}

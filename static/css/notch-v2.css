@@ -1,0 +1,266 @@
+/* The notch redesign (David, 2026-12-16; Designs/Notch, the Dark-* and Light-* boards), behind host feature
+   notch_redesign: static/js/notchShell.js puts .n2 on <body> when GET /api/notch/features says so. Every rule here is
+   scoped to body.n2, so with the feature off the 2.3 notch in usage-overlay.css is drawn unchanged.
+
+   The look: 12 px corners, a line border, tiles on the shell, the app font, fewer words. No glow fields and no agent
+   dot rail: a state shows in the border, the badge and Kip. Collapsed stays dark in every theme; expanded follows the
+   theme (body.notch-light). */
+
+body.n2{--n2-shell:var(--k-night-sidebar);--n2-tile:var(--k-night-surface);--n2-ink:var(--k-night-ink);--n2-dim:var(--k-night-ink-dim);
+  --n2-faint:var(--k-night-ink-faint);--n2-gold:var(--k-night-gold);--n2-gold-text:var(--k-night-gold-hi);--n2-danger:var(--k-night-danger);
+  --n2-sage:#9CC3A5;--n2-on-gold:#2A1F14;--n2-line:color-mix(in srgb,var(--n2-ink) 18%,transparent);
+  --n2-line-soft:color-mix(in srgb,var(--n2-ink) 10%,transparent);--n2-hover:color-mix(in srgb,var(--n2-ink) 8%,transparent);
+  --n2-on-danger:#FFFFFF;--n2-shadow:0 1px 2px rgba(0,0,0,.3),0 14px 40px rgba(0,0,0,.5);
+  --n2-shadow-light:0 1px 2px rgba(58,42,32,.12),0 14px 40px rgba(58,42,32,.18)}
+/* Expanded in a light theme: parchment shell, surface tiles, ink text, the light golds */
+body.n2.notch-light :is(#notch-shell.expanded,.n2-menu){--n2-shell:var(--k-parchment);--n2-tile:var(--k-surface);--n2-ink:var(--k-ink);--n2-dim:var(--k-ink-dim);
+  --n2-faint:var(--k-ink-faint);--n2-gold:var(--k-gold);--n2-gold-text:var(--k-gold-text);--n2-danger:var(--k-danger);
+  --n2-shadow:var(--n2-shadow-light);
+  --n-shell:var(--k-parchment);--n-tile:var(--k-surface);--n-text:var(--k-ink)}
+body.n2 #notch-shell{--n-shell:var(--n2-shell);--n-tile:var(--n2-tile);--n-text:var(--n2-ink);--n-watch:var(--n2-gold);--n-crit:var(--n2-danger);--n-ample:var(--n2-sage);
+  font-size:13px;color:var(--n2-ink)}
+
+/* ---- The shell: a line border, no top (or no edge-side) border, 12 px corners ---- */
+body.n2[data-edge="top-centre"] #notch-shell,body.n2[data-edge="top-centre"] #notch-shell.expanded{background:var(--n2-shell);border:1px solid var(--n2-line);border-top:0;
+  border-radius:0 0 var(--k-r) var(--k-r);box-shadow:var(--n2-shadow);transition:border-color 400ms,background-color 400ms}
+body.n2[data-edge="top-centre"] #notch-shell:not(.expanded):is([data-state="thinking"],[data-state="needs"],[data-state="error"],[data-state="success"]){box-shadow:var(--n2-shadow)}
+body.n2 #notch-shell:not(.expanded)[data-state="thinking"]{border-color:color-mix(in srgb,var(--n2-gold) 35%,var(--n2-line))}
+body.n2 #notch-shell:not(.expanded)[data-state="needs"]{border-color:var(--n2-gold)}
+body.n2 #notch-shell:not(.expanded)[data-state="error"]{border-color:var(--n2-danger)}
+body.n2 #notch-shell:not(.expanded)[data-state="success"]{border-color:var(--n2-sage)}
+body.n2[data-edge="left"] #notch-shell,body.n2[data-edge="left"] #notch-shell.expanded{border:1px solid var(--n2-line);border-left:0;border-radius:0 var(--k-r) var(--k-r) 0;box-shadow:var(--n2-shadow)}
+body.n2[data-edge="right"] #notch-shell,body.n2[data-edge="right"] #notch-shell.expanded{border:1px solid var(--n2-line);border-right:0;border-radius:var(--k-r) 0 0 var(--k-r);box-shadow:var(--n2-shadow)}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-shell:not(.expanded):is([data-state="thinking"],[data-state="needs"],[data-state="error"],[data-state="success"]){box-shadow:var(--n2-shadow)}
+body.n2 #rest{background:var(--n2-shell)}
+
+/* No glow fields, and Kip's eyes are cut in the surface behind it */
+body.n2 .n-glow-layer{display:none}
+body.n2 #notch-shell{--kip-eye:var(--n2-shell)}
+body.n2 #notch-shell :is(.n-now,.n-takeover,.nq-kip-tile){--kip-eye:var(--n2-tile)}
+body.n2 #notch-shell kairos-mascot .ajar .aj-body{fill:var(--n2-ink)}
+body.n2 #notch-shell kairos-mascot .ajar .aj-point{fill:var(--n2-gold)}
+body.n2 #notch-shell kairos-mascot .ajar .aj-halo{stroke:var(--n2-gold)}
+
+/* ---- Collapsed (board Main): Kip 26, the rings, +N and the dots; or the status line and its badge ---- */
+body.n2 #notch-bar{gap:14px;padding:0 14px 0 8px}
+body.n2 #notch-shell:is([data-state="thinking"],[data-state="needs"],[data-state="error"]) #notch-bar{gap:14px}
+/* Kip's box is 140 units round a body 88 across, so a board's Kip of N px is a box of 1.59 N, pulled in to N */
+body.n2 .n-halo{width:26px;height:26px;margin:0}
+body.n2 #notch-kip{width:41px!important;height:41px!important;margin:-7.5px}
+body.n2 #notch-usage{gap:14px;font-size:12px;color:var(--n2-ink)}
+body.n2 #notch-usage .n-reading{gap:6px}
+body.n2 .n-models{opacity:1;color:var(--n2-faint);font-size:12px}
+body.n2 #notch-cluster{gap:4px}
+body.n2 #notch-status{font-size:12.5px;color:var(--n2-ink)}
+body.n2 #notch-signal .n-dot{width:8px;height:8px;background:var(--n2-gold)}
+body.n2 #notch-shell[data-state="success"] #notch-signal .n-dot{background:var(--n2-sage)}
+body.n2 #notch-shell[data-state="error"] #notch-signal .n-dot{background:var(--n2-danger)}
+body.n2 .n-count{height:18px;min-width:18px;border-radius:9px;background:var(--n2-gold);color:var(--n2-on-gold);font-size:11px;font-weight:700}
+body.n2 #notch-shell[data-state="error"] .n-count{background:var(--n2-danger);color:var(--n2-on-danger)}
+
+/* ---- Expanded: 820 wide, the nav row and the readings ---- */
+body.n2 #notch-shell.expanded #notch-panel{gap:10px;width:818px;padding:10px 12px 12px}
+body.n2 .n-top{gap:4px}
+body.n2 .n-ic{width:30px;height:30px;border-radius:var(--k-r);background:transparent;color:var(--n2-dim)}
+body.n2 .n-ic:hover,body.n2 .n-ic:focus-visible{background:var(--n2-hover);color:var(--n2-ink)}
+body.n2 .n-ic svg{width:15px;height:15px}
+body.n2 #notch-readings{gap:6px;font-size:12px;color:var(--n2-dim)}
+body.n2 .n-word{height:30px;padding:0 8px;border-radius:var(--k-r);gap:6px}
+body.n2 .n-word:hover{background:var(--n2-hover)}
+
+/* Tiles */
+body.n2 :is(.n-now,.n-chips,.n-takeover,.nq-tile){background:var(--n2-tile);border:1px solid var(--n2-line-soft);border-radius:var(--k-r)}
+
+/* ---- Agents (board Dark-agents): the Kip card with Stop, and the chips; no rail ---- */
+body.n2 .n-row{gap:10px}
+body.n2 .n-rail{display:none}
+body.n2 .n-now{flex:0 0 330px;gap:14px;padding:14px}
+body.n2 #notch-kip-large{width:102px!important;height:102px!important;margin:-19px}
+body.n2 .n-lines{gap:4px;flex:1}
+/* Stop (host feature notch_actions): its own rule outside body.n2 too, since a .n-ic is display:flex and would show */
+#notch-shell .n-stop[hidden]{display:none}
+body.n2 .n-stop{width:32px;height:32px;margin-left:auto;border:1px solid var(--n2-line);color:var(--n2-ink)}
+body.n2 .n-stop:disabled{opacity:.45;cursor:default}
+body.n2 .n-quiet{font-size:12px;opacity:1;color:var(--n2-faint)}
+body.n2 .n-current{font-size:15px;font-weight:500;color:var(--n2-gold-text)}
+body.n2 .n-current.n-shimmer{background-image:linear-gradient(100deg,var(--n2-gold-text) 0 38%,var(--n2-ink) 50%,var(--n2-gold-text) 62% 100%)}
+body.n2 .n-chips{padding:10px;gap:8px;align-content:center}
+body.n2 .n-chip,body.n2 .n-chip[data-tone]{height:36px;padding:0 12px;gap:8px;border-radius:var(--k-r);border:1px solid var(--n2-line-soft);background:transparent;color:var(--n2-ink);font-size:13px}
+body.n2 button.n-chip:hover{background:var(--n2-hover)}
+body.n2 .n-chip-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.n2 .n-chip-state{flex:none;font-size:12px;color:var(--n2-faint)}
+body.n2 .n-chip[data-tone="needs"] .n-chip-state{color:var(--n2-gold-text)}
+body.n2 .n-empty{color:var(--n2-faint)}
+
+/* ---- The panel layout (boards Dark-approve, -question, -error, -done, -upload, -notice): one tile ---- */
+body.n2 .n-row.n-rail-mode .n-chips{display:none}
+body.n2 .n-panel{gap:16px;min-height:120px;padding:14px 16px;align-items:center}
+body.n2 .n-panel-kip{width:89px!important;height:89px!important;margin:-16.5px}
+body.n2 .n-panel-copy{gap:5px}
+body.n2 .n-eyebrow{font-size:12px;letter-spacing:0;text-transform:none;color:var(--n2-gold-text)}
+body.n2 .n-panel-title{font-size:16px;font-weight:500}
+body.n2 .n-panel-target{font-size:12px;color:var(--n2-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.n2 :is(.n-panel-detail,.n-panel-note){font-size:12px;color:var(--n2-faint)}
+body.n2 .n-panel-reason{font-size:12px;color:var(--n2-faint)}
+body.n2 .n-panel-actions{gap:6px}
+body.n2 .n-act{height:34px;padding:0 14px;border-radius:var(--k-r);border:1px solid var(--n2-line);background:transparent;color:var(--n2-ink);font-size:13px}
+body.n2 .n-act:hover:not(:disabled){background:var(--n2-hover)}
+body.n2 .n-act-gold{background:var(--n2-gold);border-color:var(--n2-gold);color:var(--n2-on-gold);font-weight:600}
+body.n2 .n-act-gold:hover:not(:disabled){background:color-mix(in srgb,var(--n2-gold) 88%,var(--n2-ink))}
+body.n2 .n-act-quiet{color:var(--n2-ink)}
+body.n2 .n-act-link{height:34px;border:0;font-size:13px;color:var(--n2-gold-text);text-decoration:none}
+body.n2 .n-act-link:hover:not(:disabled){background:transparent;text-decoration:underline}
+body.n2 .n-act-round{width:34px;height:34px;border-radius:var(--k-r);background:transparent}
+/* A question's options are pills in the copy; the picked one is gold */
+body.n2 .n-options{gap:6px;margin-top:4px}
+body.n2 .n-options .n-act{height:30px;padding:0 12px;background:transparent}
+body.n2 .n-options .n-act[aria-pressed="true"]{background:var(--n2-gold);border-color:var(--n2-gold);color:var(--n2-on-gold)}
+body.n2 .n-options .n-opt-other{border-style:solid}
+body.n2 .n-other{border-radius:var(--k-r);border-color:var(--n2-line);color:var(--n2-ink)}
+/* An error: the danger border and a danger eyebrow */
+body.n2 .n-takeover:has(> .n-takeover-host > .n-panel[data-kind="error"]){border-color:var(--n2-danger)}
+body.n2 .n-panel[data-kind="error"] .n-eyebrow{color:var(--n2-danger)}
+/* The upload's bar */
+body.n2 .n-upload-track{height:6px;margin:4px 0 0;border-radius:3px;background:var(--n2-line-soft)}
+body.n2 .n-upload-fill{border-radius:3px;background:var(--n2-gold)}
+body.n2 .n-upload .n-panel-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The drop slot has no tile of its own: a dashed gold line */
+body.n2 .n-takeover:has(> .n-takeover-host > .n-drop){background:transparent;border:0}
+body.n2 .n-drop{padding:0}
+body.n2 .n-drop-slot{min-height:140px;gap:8px;border:1.5px dashed var(--n2-gold);border-radius:var(--k-r)}
+body.n2 .n-drop-slot kairos-mascot{width:76px!important;height:76px!important;margin:-14px}
+body.n2 .n-drop-slot .n-panel-title{font-size:15px}
+body.n2 :is(.n-act,.n-ic,.n-chip,.nq-pill,.nq-qa):focus-visible{outline:2px solid var(--n2-gold);outline-offset:2px}
+
+/* ---- Quiet (board Dark-quiet): Kip and the counts, Up next and the last chat with usage bars, the actions ---- */
+body.n2 #notch-panel[data-layout="quiet"] .nq-view{grid-template-columns:270px minmax(0,1fr) 124px}
+body.n2 #notch-panel[data-layout="quiet"] .nq-view.nq-no-mid{grid-template-columns:minmax(0,1fr) 124px}
+body.n2 .nq-kip-tile{padding:16px;gap:12px;justify-content:flex-start}
+body.n2 .nq-head{gap:12px}
+body.n2 .nq-kip #notch-kip-large{width:76px!important;height:76px!important;margin:-14px}
+body.n2 .nq-head-copy{gap:2px}
+body.n2 .nq-label{font-size:12px;letter-spacing:0;text-transform:none;color:var(--n2-faint)}
+body.n2 .nq-greeting{font-family:var(--k-font-sans);font-style:normal;font-size:17px;font-weight:500;line-height:1.25}
+body.n2 .nq-counts{display:flex;gap:22px;font-size:11.5px;color:var(--n2-faint)}
+body.n2 .nq-counts span{display:flex;flex-direction:column;gap:1px}
+body.n2 .nq-counts b{font-size:18px;font-weight:500;color:var(--n2-ink)}
+body.n2 .nq-line{background:transparent;border:1px solid var(--n2-line-soft);padding:8px 10px}
+body.n2 .nq-sub{font-size:12px;color:var(--n2-faint)}
+body.n2 .nq-next{padding:12px 14px;gap:12px}
+body.n2 .nq-next-mark{width:36px;height:36px;background:color-mix(in srgb,var(--n2-gold) 18%,transparent);color:var(--n2-gold-text)}
+body.n2 .nq-next-title{font-size:14px;font-weight:500}
+body.n2 .nq-pill{height:34px;padding:0 14px;border-radius:var(--k-r);border:1px solid var(--n2-line);background:transparent;color:var(--n2-ink);font-size:13px}
+body.n2 .nq-pill:hover{background:var(--n2-hover)}
+body.n2 .nq-primary,body.n2 .nq-primary:hover{background:var(--n2-gold);border-color:var(--n2-gold);color:var(--n2-on-gold);font-weight:600;opacity:1}
+body.n2 .nq-lower{padding:12px 14px;gap:10px}
+body.n2 .nq-pick-row{gap:12px}
+body.n2 .nq-pick-words{display:flex;flex-direction:column;gap:2px}
+body.n2 .nq-pick-title{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.n2 .nq-pick-words .nq-sub{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.n2 .nq-usage{gap:8px;padding-top:0;border-top:0}
+body.n2 .nq-usage-row{grid-template-columns:14px minmax(0,1fr) 30px;gap:8px;font-size:12px;color:var(--n2-faint)}
+body.n2 .nq-pct{text-align:right}
+body.n2 .nq-bar{display:block;height:4px;border-radius:2px;background:var(--n2-line-soft);overflow:hidden}
+body.n2 .nq-bar i{display:block;height:100%;border-radius:2px;background:var(--tone)}
+body.n2 .nq-actions{padding:6px;display:flex;flex-direction:column;justify-content:space-between;align-items:stretch}
+body.n2 .nq-qa{flex-direction:row;justify-content:flex-start;gap:8px;height:40px;padding:0 10px;border-radius:var(--k-r);font-size:12.5px;color:var(--n2-dim)}
+body.n2 .nq-qa:hover{background:var(--n2-hover);color:var(--n2-ink)}
+body.n2 .nq-qa-icon,body.n2 .nq-qa:hover .nq-qa-icon,body.n2 .nq-qa:focus-visible .nq-qa-icon{width:16px;height:16px;border-radius:0;background:transparent;color:inherit}
+body.n2 .nq-qa-icon svg{width:16px;height:16px}
+
+/* ---- The side notch (boards Dark-side, Dark-side-open) ---- */
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-shell #notch-bar{width:44px;padding:12px 0;gap:12px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-usage{gap:12px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-usage::before,body.n2:is([data-edge="left"],[data-edge="right"]) #notch-usage::after{display:none}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-shell.expanded > #notch-panel{width:380px;padding:12px;gap:10px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-top{flex-wrap:nowrap}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-new{order:0;margin-left:0}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel #notch-readings{display:none}
+body.n2 .ns-usage{display:none}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-usage:not([hidden]){display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-now{padding:14px;gap:14px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-kip-large{width:76px!important;height:76px!important;margin:-14px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-chips{padding:8px;gap:6px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-chips::before{display:none}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-chip{padding:0 12px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-actions{display:flex;flex-direction:row;justify-content:space-around;padding:6px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-actions .nq-qa{flex:1;justify-content:center;padding:0}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-actions .nq-qa-label{display:none}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-actions .nq-qa-icon,body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-actions .nq-qa-icon svg{width:18px;height:18px}
+body.n2:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-row.n-rail-mode .n-chips{display:grid}
+
+/* ---- The prompt bar (boards Dark-composer, Dark-model, Dark-reply; static/js/notchComposerBar.js) ---- */
+body.n2 .n-takeover:has(> .n-takeover-host > .n-compose2){background:transparent;border:0;overflow:visible}
+body.n2 .n-compose2{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:0;min-height:0}
+body.n2 .n2-bar{position:relative;height:48px;padding:0 6px 0 8px;display:flex;align-items:center;gap:4px;background:var(--n2-tile);border:1px solid var(--n2-line);border-radius:var(--k-r)}
+body.n2 .n2-field{flex:1 1 0;min-width:0;height:22px;padding:0 4px;border:0;background:transparent;color:var(--n2-ink);font:inherit;font-size:14.5px;line-height:22px;resize:none;outline:none;overflow:hidden;white-space:nowrap}
+body.n2 .n2-field::placeholder{color:var(--n2-faint)}
+body.n2 .n2-bar-ic{width:32px;height:32px;flex:none;padding:0;border:0;border-radius:var(--k-r);display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--n2-dim);cursor:pointer}
+body.n2 .n2-bar-ic:hover{background:var(--n2-hover);color:var(--n2-ink)}
+body.n2 .n2-bar-ic.on{background:var(--n2-gold);color:var(--n2-on-gold)}
+body.n2 .n2-send{width:36px;height:36px;flex:none;padding:0;border:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--n2-gold);color:var(--n2-on-gold);cursor:pointer}
+body.n2 .n2-send:disabled{opacity:.45;cursor:default}
+body.n2 .n2-knobs{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:28px;padding:0 4px}
+body.n2 .n2-knobs-start{display:inline-flex;align-items:center;gap:2px;margin-left:-6px}
+body.n2 .n2-knobs-end{display:inline-flex;align-items:center;gap:10px;margin-left:auto}
+body.n2 .n2-knob{height:28px;padding:0 8px;border:0;border-radius:var(--k-r);display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--n2-dim);font:inherit;font-size:12.5px;white-space:nowrap;cursor:pointer}
+body.n2 button.n2-knob:hover:not(:disabled){background:var(--n2-hover);color:var(--n2-ink)}
+body.n2 .n2-knob:disabled,body.n2 .n2-knob-static{cursor:default}
+body.n2 .n2-knob-ic{display:inline-flex;color:var(--n2-faint)}
+body.n2 .n2-knob-text{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+body.n2 .n2-usage{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--n2-faint);white-space:nowrap}
+body.n2 .n2-model{height:28px;padding:0 8px;border:0;border-radius:var(--k-r);display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--n2-ink);font:inherit;font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer}
+body.n2 .n2-model:hover:not(:disabled){background:var(--n2-hover)}
+body.n2 .n2-model-effort{color:var(--n2-faint);font-weight:400}
+body.n2 .n2-attached{display:flex;flex-wrap:wrap;gap:6px;padding:0 4px}
+body.n2 .n2-chip{display:inline-flex;align-items:center;gap:4px;max-width:240px;height:26px;padding:0 4px 0 10px;border:1px solid var(--n2-line-soft);border-radius:var(--k-r);font-size:12px;color:var(--n2-ink)}
+body.n2 .n2-chip > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.n2 .n2-chip button{width:20px;height:20px;flex:none;padding:0;border:0;border-radius:var(--k-r);display:flex;align-items:center;justify-content:center;background:transparent;color:var(--n2-dim);cursor:pointer}
+body.n2 .n2-note{padding:0 4px;font-size:12px;color:var(--n2-faint)}
+body.n2 .n2-note:empty{display:none}
+/* A menu under a knob: outside the shell (it opens below it), 250 wide */
+body.n2 .n2-menu{position:absolute;z-index:3;width:250px;padding:6px;display:flex;flex-direction:column;gap:2px;background:var(--n2-shell);border:1px solid var(--n2-line);border-radius:var(--k-r);box-shadow:var(--n2-shadow)}
+body.n2 .n2-menu-row{height:36px;padding:0 10px;border:0;border-radius:var(--k-r);display:flex;align-items:center;gap:8px;background:transparent;color:var(--n2-ink);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+body.n2 .n2-menu-row:hover,body.n2 .n2-menu-row[aria-checked="true"]{background:color-mix(in srgb,var(--n2-ink) 12%,transparent)}
+body.n2 .n2-menu-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.n2 .n2-menu-note{flex:none;font-size:12px;color:var(--n2-faint)}
+body.n2 :is(.n2-bar-ic,.n2-send,.n2-knob,.n2-model,.n2-menu-row):focus-visible{outline:2px solid var(--n2-gold);outline-offset:2px}
+
+/* ---- Reply to a finished chat (board Dark-reply; host feature notch_actions): the tile, then the prompt bar ---- */
+body.n2 .n-takeover:has(> .n-takeover-host > .n-reply){background:transparent;border:0}
+body.n2 .n-reply{display:flex;flex-direction:column;gap:8px}
+body.n2 .n-reply > .n-panel{background:var(--n2-tile);border:1px solid var(--n2-line-soft);border-radius:var(--k-r)}
+
+/* ---- A call in the notch (boards Dark-call and Dark-call-open; host feature notch_calls) ---- */
+/* Its own rule outside body.n2 too: without the redesign there is never a call here, and the row never shows. */
+#notch-shell:not([data-call]) .n-callbar{display:none}
+body.n2 #notch-shell[data-call]:not(.expanded) #notch-bar > :not(.n-callbar){display:none}
+body.n2 #notch-shell[data-call]:not(.expanded) #notch-bar{padding:0 8px 0 6px;gap:0}
+body.n2 #notch-shell[data-call]:not(.expanded){border-color:var(--n2-line)}
+body.n2 #notch-shell[data-call]:not(.expanded):has(.n-callbar:is([data-state="speaking"],[data-state="working"])){border-color:color-mix(in srgb,var(--n2-gold) 55%,var(--n2-line))}
+body.n2 .n-callbar{display:inline-flex;align-items:center;gap:6px;height:40px}
+body.n2 .n-callbar > kairos-mascot{width:35px!important;height:35px!important;margin:-6.5px -3px -6.5px -6.5px;flex:none}
+body.n2 .n-call-words{font-size:12px;color:var(--n2-dim);margin:0 6px 0 4px}
+body.n2 .n-callbar:is([data-state="speaking"],[data-state="working"]) .n-call-words{color:var(--n2-gold-text)}
+body.n2 .n-call-ic{width:24px;height:24px;border-radius:var(--k-r);color:var(--n2-dim)}
+body.n2 .n-callbar[data-state="muted"] .n-call-ic:first-of-type{color:var(--n2-danger)}
+body.n2 .n-call-end{width:24px;height:24px;border-radius:8px;background:var(--n2-danger);color:var(--n2-on-danger);margin-left:6px}
+body.n2 .n-call-count{margin-left:8px}
+body.n2 .n-call-count[hidden]{display:none}
+body.n2 .n-call{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:0;min-height:0}
+body.n2 .n-call-tile{display:flex;align-items:center;gap:14px;padding:12px 14px;background:var(--n2-tile);border:1px solid var(--n2-line-soft);border-radius:var(--k-r)}
+body.n2 .n-call-kip{padding:2px;border-radius:50%;border:2px solid var(--n2-gold);background:var(--n2-shell);display:inline-flex;flex:none;cursor:pointer;
+  box-shadow:0 0 16px color-mix(in srgb,var(--n2-gold) 65%,transparent)}
+body.n2 .n-call-kip > *{width:70px!important;height:70px!important;margin:-13px;flex:none}
+body.n2 .n-call-kip{overflow:hidden}
+body.n2 .n-call-copy{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px}
+body.n2 .n-call .n-call-copy .n-eyebrow{color:var(--n2-gold-text);margin:0}
+body.n2 .n-call-line{font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.n2 .n-call-tools{display:inline-flex;align-items:center;gap:2px}
+body.n2 .n-call-tools .n-call-ic{width:32px;height:32px}
+body.n2 .n-call-more{width:16px;height:32px;margin-left:-4px;border-radius:8px;color:var(--n2-faint)}
+body.n2 .n-call-end-big{width:40px;height:40px;margin:0;box-shadow:var(--n2-shadow)}
+body.n2 .n-call .n2-menu{position:static;width:250px;align-self:flex-end}
+body.n2 .n-takeover:has(> .n-takeover-host > .n-call){background:transparent;border:0}
+/* The quiet view has its usage as bars (board Dark-quiet): no readings in its top row. */
+body.n2 #notch-panel[data-layout="quiet"] #notch-readings{visibility:hidden}

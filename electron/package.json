@@ -1,0 +1,163 @@
+{
+  "name": "jarvis-app",
+  "version": "2.4.0-beta.1",
+  "description": "Kairos — a self-hosted AI workspace and agent harness.",
+  "//build.files": "build.files uses *.js rather than naming main.js and preload.js individually. It is an ALLOWLIST, so a new main-process module is silently omitted from the package: electron/browser.js was, and 1.9.0 shipped an app whose main process died on require() before starting the backend, so it never opened at all. The glob means the next module added here is packaged automatically. Verify with scripts/verify-packaged-app.cjs, which checks main.js's relative requires against the real asar and then launches the packaged app. This note lives at the top level because electron-builder rejects unknown keys inside build.",
+  "//build.extraResources": "The backend **/* filter includes tabs/** exactly as it includes routes/**. Prebuilt tabs must ship even while disabled; data/** remains excluded so user tabs stay in the user's data folder. scripts/verify-packaged-app.cjs checks the actual School files in the packaged backend. `!.git` and `!.venv` sit beside `!.git/**` and `!.venv/**` because a git worktree's .git is a FILE (it held the build path in 2.3.0-beta.1) and a worktree's .venv can be a junction (2.2.1's first installer packed the whole dev venv through one); the /** forms match only a folder's contents. The Windows installer also carries Microsoft's vc_redist.x64.exe (electron/redist, fetched and pinned by scripts/build_runtime.py, run by vcredist.nsh only when missing); it is not part of the app's files.",
+  "//productName": "Top-level (not just under build) on purpose: Electron's app.getName() prefers productName over name, and that name decides app.getPath('userData') — i.e. where every user's data lives. Without this it resolved to %APPDATA%\\jarvis-app. Since the Kairos rename (2.0.0) electron/instance.js pins the ordinary app's userData to %APPDATA%\\JARVIS, so productName no longer decides where data lives; never remove that pin, or existing installs' data is silently orphaned.",
+  "//electronFuses": "Kairos Browser U0 (vault: Kairos Browser - Phase 1). Electron stores cookies in plain text unless EnableCookieEncryption is flipped; Phase 0 confirmed that on disk. electron-builder flips it right before signing, after afterPack.js, so resetAdHocDarwinSignature re-signs the macOS ad-hoc signature the flip breaks. Cookies saved before the flip are rewritten once by browser-engine.js. The electron dependency is castlabs' ECS build (Widevine for DRM video), from GitHub rather than npm. build.electronDist packages that installed, checksum-verified binary: electron-builder would otherwise fetch its own copy from electron/electron's releases, where castlabs' version does not exist (a 404 on the first build).",
+  "//build.mac": "Signed Mac host (mac-plan-v2 H1, 2026-12-09). Developer ID signing, hardened runtime and notarization happen only when the build has an identity: CSC_LINK and CSC_KEY_PASSWORD (or a keychain identity) for signing, APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER for notarization (.github/workflows/build-macos.yml sets them from secrets). Without them (CSC_IDENTITY_AUTO_DISCOVERY=false, a local or unsigned CI build) electron-builder skips signing and notarization and afterPack.js ad-hoc signs instead, so Apple silicon still loads the app. entitlements.mac.plist is the one list of hardened-runtime exceptions, for the app and every nested program. The zip target exists for electron-updater: macOS updates read latest-mac.yml and install from the zip, never the DMG. arm64 only (decision E6).",
+  "productName": "Kairos",
+  "main": "main.js",
+  "author": "David Darr",
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "install-electron",
+    "start": "electron .",
+    "start:dev": "electron . --instance=dev",
+    "build-runtime": "python ../scripts/build_runtime.py",
+    "predist": "npm run build-runtime",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "https://github.com/castlabs/electron-releases/archive/d71e421213b83384e468e25f1386ead2e28878f5.tar.gz",
+    "electron-builder": "^26.15.3"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "build": {
+    "appId": "com.davidmichael.jarvis",
+    "productName": "Kairos",
+    "copyright": "Copyright © 2026 David Darr",
+    "directories": {
+      "output": "../dist",
+      "buildResources": "."
+    },
+    "files": [
+      "*.js",
+      "screen-grab-*.html",
+      "screen-grab-*.css",
+      "icon.png",
+      "icon.ico",
+      "icon-dark.png",
+      "icon-dark.ico",
+      "icon-mac.png",
+      "icon-mac-dark.png",
+      "node_modules/**/*",
+      "splash.html",
+      "shell-accounts.html",
+      "splash-sky.jpg",
+      "fonts/*"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!electron/**",
+          "!.venv",
+          "!.venv/**",
+          "!data/**",
+          "!dist/**",
+          "!evals/**",
+          "!.git",
+          "!.git/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/*.log",
+          "!.env",
+          "!.env.*",
+          "!scripts/*.crt",
+          "!scripts/*.key",
+          "!scripts/*.pem"
+        ]
+      },
+      {
+        "from": "runtime",
+        "to": "backend/runtime",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "david-darr",
+        "repo": "kairos"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "Kairos-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kairos",
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "Kairos.icon",
+      "artifactName": "Kairos-${version}-${arch}.${ext}",
+      "darkModeSupport": true,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "notarize": true,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Kairos uses your microphone when you allow a site in Kairos Browse to, such as a video call, and for voice features you turn on.",
+        "NSCameraUsageDescription": "Kairos uses your camera when you allow a site in Kairos Browse to, such as a video call.",
+        "NSAudioCaptureUsageDescription": "Kairos shares your computer's sound only when you choose to while sharing your screen in Kairos Browse."
+      }
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility",
+      "icon": "icon.png"
+    },
+    "afterPack": "afterPack.js",
+    "electronDist": "node_modules/electron/dist",
+    "electronFuses": {
+      "enableCookieEncryption": true,
+      "resetAdHocDarwinSignature": true
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9"
+  }
+}

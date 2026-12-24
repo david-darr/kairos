@@ -1,0 +1,162 @@
+/* Front desk, cards and Make. All paint comes from the Bots tokens. */
+[data-app-mode="bots"] .bots-shell.bots-frontdesk { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr); position:relative; width:100%; height:100%; min-width:0; min-height:0; color:var(--bots-ink); font-family:var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-header { display:flex; flex:none; align-items:center; gap:16px; padding:16px 24px; }
+[data-app-mode="bots"] .fd-header-main { display:grid; justify-items:start; min-width:0; }
+/* On a bot's page the front desk is embedded (botsFrontDesk.js embedded): the page's hero and switch carry its name and Chat, Tasks and Make. */
+[data-app-mode="bots"] .bots-shell-main .fd-back { display:none; }
+[data-app-mode="bots"] .fd-float { display:none; }
+[data-app-mode="bots"] .fd-glyph { display:inline-flex; }
+[data-app-mode="bots"] .fd-watching { margin:2px 0 0; font:400 var(--bots-text-hint-lg)/1.4 var(--bots-font-sans); color:var(--bots-ink-secondary); }
+[data-app-mode="bots"] .fd-watching[hidden], [data-app-mode="bots"] .fd-watching-dock { display:none; }
+[data-app-mode="bots"] .fd-watching-link { padding:0; border:0; background:none; font:inherit; color:inherit; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+[data-app-mode="bots"] .fd-watching-link:hover { color:var(--bots-ink); }
+[data-app-mode="bots"] .fd-watching-link:focus-visible { outline:2px solid currentColor; outline-offset:2px; border-radius:2px; }
+[data-app-mode="bots"] .fd-body { grid-column:1 / -1; min-height:0; min-width:0; display:flex; }
+[data-app-mode="bots"] .bots-frontdesk > .fd-tabs { align-self:center; margin-right:24px; }
+[data-app-mode="bots"] .fd-today { flex:none; width:320px; box-sizing:border-box; padding:24px 20px; overflow:auto; border-left:1px solid var(--bots-hairline); display:flex; flex-direction:column; gap:20px; }
+[data-app-mode="bots"] .fd-today[hidden] { display:none; }
+[data-app-mode="bots"] .fd-today-title { margin:0; font:600 20px/1.2 var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-today > .fd-caption { margin:-14px 0 0; }
+[data-app-mode="bots"] .fd-today-section { display:flex; flex-direction:column; gap:8px; }
+[data-app-mode="bots"] .fd-today-section > h3 { margin:0; font:600 11px/1.3 var(--bots-font-sans); letter-spacing:.08em; text-transform:uppercase; color:var(--bots-ink-secondary); }
+[data-app-mode="bots"] .fd-today-section p { margin:0; overflow-wrap:anywhere; }
+[data-app-mode="bots"] .fd-today-row { display:flex; flex-direction:column; gap:2px; font:400 14px/1.4 var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-today-add { margin-top:auto; min-height:44px; border-style:dashed; }
+/* Kip speaks in larger type than a bot chat, as a front desk reads at a glance. */
+[data-app-mode="bots"] .bots-frontdesk .bots-msg[data-role="assistant"] .bots-msg-bubble { font-size:17px; line-height:1.6; }
+[data-app-mode="bots"] .fd-identity { display:flex; align-items:center; gap:8px; color:var(--bots-ink); background:var(--bots-card); border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-pill); padding:2px 16px 2px 4px; font:600 17px var(--bots-font-sans); cursor:pointer; }
+[data-app-mode="bots"] .fd-identity span { overflow-wrap:anywhere; }
+[data-app-mode="bots"] .fd-step { min-height:24px; max-width:240px; font-size:var(--bots-text-hint-lg); color:var(--bots-ink-secondary); text-align:center; }
+[data-app-mode="bots"] .fd-tabs { --fd-tab-index:0; position:relative; display:flex; padding:5px; margin-left:auto; isolation:isolate; border-radius:var(--bots-radius-pill); border:1px solid var(--bots-hairline); background:var(--bots-panel); box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] .fd-tabs::before { content:""; position:absolute; top:5px; bottom:5px; left:5px; width:calc((100% - 10px)/3); border-radius:var(--bots-radius-pill); background:var(--bots-raised); transform:translateX(calc(var(--fd-tab-index)*100%)); transition:transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet); z-index:-1; }
+[data-app-mode="bots"] .fd-tabs > button { display:flex; align-items:center; justify-content:center; gap:6px; position:relative; width:96px; min-height:44px; background:transparent; border:0; border-radius:var(--bots-radius-pill); color:var(--bots-ink-secondary); font:500 15px var(--bots-font-sans); cursor:pointer; }
+[data-app-mode="bots"] .fd-tabs > [aria-selected="true"] { color:var(--bots-ink); font-weight:600; }
+[data-app-mode="bots"] .fd-badge { display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 3px; border-radius:var(--bots-radius-pill); background:var(--bots-accent); color:var(--bots-accent-ink); font-size:var(--bots-text-hint); font-variant-numeric:tabular-nums; }
+[data-app-mode="bots"] .fd-badge[hidden] { display:none; }
+[data-app-mode="bots"] .fd-pop { animation:fd-badge-pop var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+[data-app-mode="bots"] .fd-pages { flex:1; min-height:0; min-width:0; display:flex; }
+[data-app-mode="bots"] .fd-page { flex:1; min-height:0; min-width:0; overflow:auto; }
+[data-app-mode="bots"] .fd-page[hidden] { display:none; }
+[data-app-mode="bots"] .fd-page-chat { display:flex; overflow:hidden; }
+[data-app-mode="bots"] .fd-page-chat > .bots-chat { flex:1; }
+[data-app-mode="bots"] .fd-notice { padding:24px; text-align:center; }
+[data-app-mode="bots"] .fd-card { position:relative; max-width:560px; width:100%; min-width:0; box-sizing:border-box; padding:16px; border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-card); color:var(--bots-ink); background:var(--bots-card); font:400 15px/1.5 var(--bots-font-prose); overflow-wrap:anywhere; }
+[data-app-mode="bots"] .fd-card[hidden] { display:none; }
+[data-app-mode="bots"] .fd-card :is(h2,h3,p) { margin:0 0 8px; }
+[data-app-mode="bots"] .fd-card h2 { font:600 24px/1.2 var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-card h3 { font:600 17px/1.35 var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-caption { font:400 var(--bots-text-hint-lg)/1.5 var(--bots-font-sans); color:var(--bots-ink-secondary); }
+[data-app-mode="bots"] .fd-card-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+[data-app-mode="bots"] :is(.fd-card,.fd-make,.fd-header) .bots-btn { min-height:44px; text-decoration:none; }
+[data-app-mode="bots"] .fd-card-error { color:var(--bots-danger); margin-top:8px; }
+[data-app-mode="bots"] .fd-brief-section { margin-top:20px; }
+[data-app-mode="bots"] .fd-brief-section > h3 { color:var(--bots-ink-secondary); font-size:15px; }
+[data-app-mode="bots"] .fd-brief-row { padding:12px 0; border-bottom:1px solid var(--bots-hairline); }
+[data-app-mode="bots"] .fd-brief-row:last-child { border-bottom:0; }
+[data-app-mode="bots"] .fd-answer { color:var(--bots-success); font-weight:500; }
+/* Kip's setup cards (onboarding): the name field sits above the buttons. */
+[data-app-mode="bots"] .fd-card-onboarding .fd-input { box-sizing:border-box; width:100%; min-height:44px; margin:0 0 10px; padding:0 14px; border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-pill,22px); background:var(--bots-inset,transparent); color:var(--bots-ink); font:inherit; }
+[data-app-mode="bots"] .fd-card-onboarding .fd-input:focus-visible { outline:2px solid var(--bots-accent,currentColor); outline-offset:2px; }
+[data-app-mode="bots"] .fd-card-onboarding[data-answered="true"] { opacity:.85; }
+/* Kip's morning note and nudges (K9): up to three suggestions, each with what, why and where from; buttons, or one quiet line once answered. */
+[data-app-mode="bots"] .fd-proactive-items { display:flex; flex-direction:column; }
+[data-app-mode="bots"] .fd-proactive-item { padding:12px 0; border-bottom:1px solid var(--bots-hairline); }
+[data-app-mode="bots"] .fd-proactive-item:first-child { padding-top:4px; }
+[data-app-mode="bots"] .fd-proactive-item:last-child { border-bottom:0; padding-bottom:0; }
+[data-app-mode="bots"] .fd-proactive-item .fd-item-what { font:500 15px/1.45 var(--bots-font-sans); overflow-wrap:anywhere; }
+[data-app-mode="bots"] .fd-proactive-item .fd-caption { overflow-wrap:anywhere; margin-bottom:4px; }
+[data-app-mode="bots"] .fd-proactive-item .fd-card-actions { margin-top:8px; }
+[data-app-mode="bots"] .fd-proactive-item :is(.fd-item-quiet) { color:var(--bots-ink-tertiary); font-weight:400; margin-top:6px; }
+[data-app-mode="bots"] .fd-proactive-item[data-status="started"] .fd-item-quiet { color:var(--bots-success); }
+[data-app-mode="bots"] .fd-card[data-status="hidden"] .fd-answer { color:var(--bots-ink-tertiary); }
+[data-app-mode="bots"] :is(.fd-card-task_link,.fd-card-route,.fd-card-make) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; background:transparent; border:0; border-left:1px solid var(--bots-hairline); border-radius:0; padding:0 12px; }
+[data-app-mode="bots"] .fd-card-chips { display:flex; gap:8px; flex-wrap:wrap; border:0; padding:0; background:transparent; }
+[data-app-mode="bots"] .fd-card-chips [aria-pressed="true"] { color:var(--bots-accent-text); border-color:var(--bots-accent); background:var(--bots-inset); }
+[data-app-mode="bots"] .fd-card-checkin { text-align:center; border:0; background:transparent; padding:8px; }
+[data-app-mode="bots"] .fd-card-suggestion { touch-action:pan-y; transform:translateX(var(--fd-drag,0px)) rotate(var(--fd-tilt,0deg)); transition:transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+/* While it is dragged (data-swipe is set) the card follows the finger with no spring; the spring plays on release. */
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe] { transition:background var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe="start"] { background:color-mix(in srgb,var(--bots-success) 13%,var(--bots-card)); }
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe="hide"] { background:var(--bots-raised); }
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe]::after { content:"Hide"; position:absolute; top:8px; right:12px; padding:3px 8px; border-radius:var(--bots-radius-pill); background:var(--bots-card); color:var(--bots-ink); }
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe="start"]::after { content:"Start"; color:var(--bots-success); }
+[data-app-mode="bots"] .fd-build { animation:fd-build var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay:var(--fd-delay,0ms); }
+[data-app-mode="bots"] .fd-make { position:relative; max-width:560px; min-height:100%; box-sizing:border-box; margin:0 auto; padding:24px 16px 100px; }
+[data-app-mode="bots"] .fd-make h2 { font-size:24px; margin:0 0 8px; }
+[data-app-mode="bots"] .fd-make-filters { display:flex; gap:8px; overflow:auto; padding:8px 2px; }
+[data-app-mode="bots"] .fd-make-filters button { flex:none; }
+[data-app-mode="bots"] .fd-make-filters [aria-pressed="true"] { background:var(--bots-ink); color:var(--bots-accent-ink); }
+[data-app-mode="bots"] .fd-make-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:16px; }
+[data-app-mode="bots"] :is(.fd-made,.fd-making) { min-width:0; padding:0 0 12px; border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-card); color:var(--bots-ink); background:var(--bots-card); text-align:left; overflow:hidden; font:400 15px var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-made { cursor:pointer; }
+[data-app-mode="bots"] :is(.fd-made,.fd-making) h3 { font-size:15px; margin:12px 12px 4px; overflow-wrap:anywhere; }
+[data-app-mode="bots"] :is(.fd-made,.fd-making) .fd-caption { display:block; margin:0 12px; }
+[data-app-mode="bots"] .fd-make-thumb { display:grid; place-items:center; width:100%; height:116px; object-fit:cover; background:var(--bots-raised); color:var(--bots-ink-secondary); font-size:var(--bots-text-hint-lg); }
+[data-app-mode="bots"] .fd-making .fd-make-thumb { background:linear-gradient(100deg,var(--bots-inset),var(--bots-raised),var(--bots-inset)); background-size:200% 100%; animation:fd-making 1750ms linear infinite; }
+[data-app-mode="bots"] .fd-make-plus { position:fixed; right:24px; bottom:24px; width:56px; height:56px; border-radius:var(--bots-radius-pill); font-size:28px; z-index:8; box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] .fd-make-veil { position:fixed; inset:0; z-index:6; background:color-mix(in srgb,var(--bots-panel) 75%,transparent); backdrop-filter:blur(3px); border:0; }
+[data-app-mode="bots"] .fd-make-fan { position:fixed; right:24px; bottom:94px; z-index:8; display:flex; flex-direction:column; align-items:flex-end; gap:10px; }
+[data-app-mode="bots"] :is(.fd-make-fan,.fd-make-veil)[hidden] { display:none; }
+[data-app-mode="bots"] .fd-make-fan button { animation:fd-build var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay:var(--fd-delay); box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] :is(.fd-newtask,.fd-viewer) { width:min(560px,calc(100% - 32px)); box-sizing:border-box; max-height:calc(100dvh - 32px); padding:20px; color:var(--bots-ink); background:var(--bots-panel); border:1px solid var(--bots-hairline); border-radius:var(--k-r); font-family:var(--bots-font-sans); box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] :is(.fd-newtask,.fd-viewer)::backdrop { background:color-mix(in srgb,var(--bots-ink) 25%,transparent); }
+[data-app-mode="bots"] .fd-newtask textarea { display:block; width:100%; box-sizing:border-box; margin:12px 0; padding:12px; min-height:112px; resize:vertical; color:var(--bots-ink); background:var(--bots-composer); border:1px solid var(--bots-control-line); border-radius:var(--bots-radius-card); font:400 16px/1.5 var(--bots-font-prose); }
+[data-app-mode="bots"] .fd-viewer { width:min(1000px,calc(100% - 24px)); height:calc(100dvh - 24px); }
+[data-app-mode="bots"] .fd-file-tabs { display:flex; overflow:auto; gap:8px; padding:12px 0; }
+[data-app-mode="bots"] .fd-file-tabs [aria-selected="true"] { border-color:var(--bots-accent); }
+[data-app-mode="bots"] .fd-file-panes { min-height:0; overflow:auto; }
+[data-app-mode="bots"] .fd-file-panes [role="tabpanel"][hidden] { display:none; }
+@keyframes fd-making { from { background-position:200% 0; } to { background-position:0 0; } }
+[data-app-mode="bots"] :is(.fd-identity,.fd-tabs button,.fd-card button,.fd-card a,.fd-make button):focus-visible { outline:2px solid var(--bots-focus); outline-offset:2px; }
+@supports (backdrop-filter:blur(1px)) {
+  [data-app-mode="bots"] .fd-tabs { background:color-mix(in srgb,var(--bots-panel) 85%,transparent); backdrop-filter:blur(22px) saturate(180%); }
+}
+@keyframes fd-badge-pop { from { opacity:0; transform:scale(.5) translateY(8px); } to { opacity:1; transform:scale(1) translateY(0); } }
+@keyframes fd-build { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+@media(max-width:767px) {
+  /* Kip on a phone (its own page, not the embedded one, which sits under the bot page hero and has none of these offsets): floating round controls over the chat, and its own Chat / Tasks / Make pill as the only bottom bar
+     (its menu button opens the app's sidebar, mobileSidebar.js). */
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk { display:flex; flex-direction:column; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-body { flex:1; }
+  [data-app-mode="bots"] .bots-frontdesk > .fd-tabs { margin:0; }
+  [data-app-mode="bots"] .fd-header { position:absolute; top:0; left:0; right:0; z-index:6; align-items:flex-start; justify-content:space-between; gap:8px;
+    padding:8px 16px 28px; background:none; pointer-events:none; }
+  /* Kip's pages scroll up under its floating controls, softly blurred, as Duet does (David, 2026-11-02). */
+  [data-app-mode="bots"] .fd-body { position:relative; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-body::before { content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: 3; pointer-events: none; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); background: linear-gradient(to bottom, color-mix(in srgb, var(--bots-app) 50%, transparent), color-mix(in srgb, var(--bots-app) 0%, transparent)); -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink) 0, var(--rd-ink) 40%, transparent 100%); mask-image: linear-gradient(to bottom, var(--rd-ink) 0, var(--rd-ink) 40%, transparent 100%); height:136px; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-page-chat .bots-chat-toolbar { position:absolute; top:96px; left:0; right:0; z-index:5; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-page-chat .bots-log { padding-top:148px; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-page:not(.fd-page-chat) { padding-top:100px; box-sizing:border-box; }
+  [data-app-mode="bots"] .fd-header > * { pointer-events:auto; }
+  [data-app-mode="bots"] .fd-back { display:none; }
+  [data-app-mode="bots"] .fd-float { display:inline-flex; align-items:center; justify-content:center; flex:none; width:52px; height:52px; margin-top:12px; padding:0;
+    border-radius:var(--bots-radius-pill); border:1px solid var(--bots-hairline); background:var(--bots-panel); color:var(--bots-ink); box-shadow:var(--bots-shadow-float); cursor:pointer; }
+  [data-app-mode="bots"] .fd-header-main { justify-items:center; max-width:calc(100% - 136px); }
+  [data-app-mode="bots"] .fd-identity { width:76px; height:76px; justify-content:center; padding:0; border-radius:var(--bots-radius-pill); background:var(--bots-panel);
+    box-shadow:0 0 0 6px color-mix(in srgb, var(--bots-accent) 12%, transparent), var(--bots-shadow-float); }
+  [data-app-mode="bots"] .fd-name { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+  [data-app-mode="bots"] .fd-watching:not(.fd-watching-dock) { display:none; }
+  [data-app-mode="bots"] .fd-watching-dock:not([hidden]) { display:flex; align-items:center; gap:8px; margin:0; padding:6px 12px 2px; font-size:var(--bots-text-hint); }
+  [data-app-mode="bots"] .fd-watching-dock::before { content:""; flex:none; width:6px; height:6px; border-radius:var(--bots-radius-pill); background:var(--bots-ink-tertiary); }
+  [data-app-mode="bots"] .fd-watching-dock[data-on="true"]::before { background:var(--bots-success); }
+  [data-app-mode="bots"] .fd-step { font-size:var(--bots-text-hint); margin-top:4px; }
+  [data-app-mode="bots"] .fd-tabs { position:absolute; bottom:6px; left:50%; transform:translateX(-50%); width:min(310px,calc(100% - 80px)); box-sizing:border-box; height:64px; margin:0; z-index:5; }
+  [data-app-mode="bots"] .fd-tabs > button { flex:1; width:0; min-width:0; flex-direction:column; gap:2px; font-size:12px; }
+  /* The page already keeps the status bar clear (bots-shell.css), so the header only clears Kip and its buttons. */
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-pages { padding:0 0 78px; box-sizing:border-box; }
+  [data-app-mode="bots"] .bots-frontdesk .bots-msg[data-role="assistant"] .bots-msg-bubble { font-size:18px; line-height:1.5; }
+  [data-app-mode="bots"] .fd-card { border-radius:var(--k-r); }
+  [data-app-mode="bots"] .fd-proactive-item .fd-card-actions { display:grid; grid-template-columns:1fr; }
+  [data-app-mode="bots"] .fd-proactive-item .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
+  [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-make-plus { bottom:calc(110px + env(safe-area-inset-bottom,0px)); right:16px; }
+  [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-make-fan { bottom:calc(180px + env(safe-area-inset-bottom,0px)); right:16px; }
+  /* Embedded under the bot page (no floating tab pill below): the button sits at the corner, clear of the home indicator. */
+  [data-app-mode="bots"] .fd-embedded .fd-make-plus { bottom:calc(24px + env(safe-area-inset-bottom,0px)); right:16px; }
+  [data-app-mode="bots"] .fd-embedded .fd-make-fan { bottom:calc(94px + env(safe-area-inset-bottom,0px)); right:16px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  [data-app-mode="bots"] :is(.fd-build,.fd-pop,.fd-tabs::before,.fd-card-suggestion,.fd-make-fan button,.fd-making .fd-make-thumb) { animation:none; transition:none; }
+  [data-app-mode="bots"] .fd-card-suggestion { transform:none; }
+}

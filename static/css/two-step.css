@@ -1,0 +1,155 @@
+/* Two-step sign-in (Designs/Two-factor/spec.md, host feature two_step_signin): the sign-in second step, the code
+   boxes, the Settings notice and rows, and the set-up, new codes and turn-off cards. One 12 px corner; theme
+   variables only, so Night and Parchment both follow. */
+
+/* -- sign-in page: a centred 420 px card on the ground with a faint gold glow at the top -- */
+.two-step-page {
+  position: fixed; inset: 0; z-index: 10000; overflow: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px 16px;
+  background: radial-gradient(ellipse 60% 40% at 50% 0%, rgba(var(--accent-rgb), .14), transparent 70%), var(--bg);
+  color: var(--text);
+}
+.two-step-card {
+  width: min(420px, 100%); box-sizing: border-box; padding: 28px;
+  background: var(--bg-panel-solid); border: 1px solid var(--hairline-soft); border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(var(--shade-rgb), .06), 0 14px 36px rgba(var(--shade-rgb), .12);
+}
+.two-step-mark { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; color: var(--text); }
+.two-step-mark-face {
+  width: 28px; height: 28px; border-radius: 50%; background: var(--text); display: flex; gap: 4px;
+  align-items: center; justify-content: center;
+}
+.two-step-mark-face i { width: 3px; height: 8px; border-radius: 2px; background: var(--bg); }
+.two-step-mark-name { font-size: 13px; font-weight: 700; letter-spacing: .28em; }
+.two-step-title { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+.two-step-line { margin: 0 0 12px; color: var(--text-dim); font-size: 13.5px; line-height: 1.5; }
+.two-step-hint { margin: 10px 0 0; color: var(--text-dim); font-size: 13px; line-height: 1.5; }
+.two-step-under { margin: 0; color: var(--text-faint); font-size: 12.5px; text-align: center; }
+.two-step-strong { font-weight: 600; margin-bottom: 6px; }
+
+.two-step-who {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px; margin: 4px 0 18px;
+  background: var(--surface-2); border-radius: 12px;
+}
+.two-step-who-initial {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: rgba(var(--ink-rgb), .1); font-size: 12px; font-weight: 600;
+}
+.two-step-who-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.two-step-who-name { font-size: 14px; }
+.two-step-who-host { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.two-step-form { display: flex; flex-direction: column; gap: 12px; }
+.two-step-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.two-step-link {
+  background: none; border: 0; padding: 6px 8px; color: var(--text-dim); font: inherit; font-size: 13px; cursor: pointer;
+  border-radius: 12px;
+}
+.two-step-link:hover { color: var(--text); background: rgba(var(--ink-rgb), .06); }
+.two-step-primary { min-width: 80px; }
+.two-step-check { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--text-dim); cursor: pointer; }
+.two-step-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+
+/* -- the six boxes, 3 · 3 -- */
+.two-step-boxes { display: flex; align-items: center; gap: 8px; }
+.two-step-box {
+  width: 46px; height: 54px; box-sizing: border-box; padding: 0; text-align: center;
+  font: 500 22px/1 var(--k-font-sans, inherit); color: var(--text);
+  background: var(--bg-panel-solid); border: 1.5px solid rgba(var(--accent-rgb), .55); border-radius: 12px; outline: none;
+}
+.two-step-box:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .18); }
+.two-step-box-gap { width: 10px; height: 1.5px; background: var(--hairline); margin: 0 2px; }
+.two-step-boxes.is-wrong .two-step-box, .two-step-recovery.is-wrong { border-color: var(--danger); }
+.two-step-error { display: flex; gap: 8px; align-items: flex-start; color: var(--danger); font-size: 13px; line-height: 1.5; }
+.two-step-error[hidden] { display: none; }
+.two-step-error-dot {
+  flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--danger); color: var(--bg-panel-solid); font-size: 10px; font-weight: 700;
+}
+.two-step-recovery, .two-step-field {
+  box-sizing: border-box; width: 100%; height: 44px; padding: 0 14px; font-size: 15px; color: var(--text);
+  background: var(--bg-panel-solid); border: 1.5px solid rgba(var(--accent-rgb), .55); border-radius: 12px; outline: none;
+}
+.two-step-recovery { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.two-step-recovery:focus, .two-step-field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .18); }
+
+/* -- too many tries -- */
+.two-step-lock { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.two-step-lock .two-step-title { margin: 0; }
+.two-step-lock-tile {
+  width: 34px; height: 34px; border-radius: 12px; flex: none; background: rgba(var(--danger-rgb), .12);
+  -webkit-mask: none; position: relative;
+}
+.two-step-lock-tile::after {
+  content: ""; position: absolute; inset: 9px 10px; border: 2px solid var(--danger); border-radius: 3px; border-top-width: 6px;
+}
+.two-step-wait { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 4px; }
+.two-step-clock { font: 500 34px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; color: var(--text); }
+
+/* -- Settings: the gold notice and the rows -- */
+.two-step-notice {
+  display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin: 0 0 22px;
+  background: rgba(var(--accent-rgb), .12); border: 1px solid var(--hairline); border-radius: 12px;
+}
+.two-step-notice-tile {
+  width: 36px; height: 36px; border-radius: 12px; flex: none; background: rgba(var(--accent-rgb), .18); position: relative;
+}
+.two-step-notice-tile::after {
+  content: ""; position: absolute; left: 12px; top: 10px; width: 12px; height: 15px;
+  border: 1.5px solid var(--k-gold-text, var(--accent)); border-radius: 6px 6px 8px 8px;
+}
+.two-step-notice-text { flex: 1; min-width: 0; font-size: 13.5px; color: var(--text-dim); line-height: 1.45; }
+.two-step-notice-title { color: var(--text); font-weight: 600; font-size: 14.5px; margin-bottom: 2px; }
+.set-row.two-step-low .set-row-description { color: var(--k-gold-text, var(--warn)); }
+.btn.two-step-off { color: var(--danger); border-color: rgba(var(--danger-rgb), .55); }
+
+/* -- the cards (set-up, new codes, turn off): 560 px, or the width minus 32 -- */
+.panel-dialog.two-step-dialog { width: min(560px, calc(100vw - 32px)); max-width: none; }
+.two-step-sheet { display: flex; flex-direction: column; gap: 12px; }
+.two-step-progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.two-step-progress span { height: 3px; border-radius: 2px; background: rgba(var(--ink-rgb), .12); }
+.two-step-progress span.is-done { background: var(--accent); }
+.two-step-scan { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.two-step-qr {
+  width: 168px; height: 168px; flex: none; padding: 10px; box-sizing: content-box; background: var(--on-image); border-radius: 12px;
+  display: grid; place-items: center;
+}
+.two-step-qr svg { width: 168px; height: 168px; display: block; }
+.two-step-scan-text { flex: 1; min-width: 220px; }
+.two-step-key {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface-2); border-radius: 12px;
+}
+.two-step-key-text { flex: 1; font: 13px ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .08em; word-break: break-all; }
+.two-step-copy {
+  width: 24px; height: 24px; flex: none; border: 0; border-radius: 12px; background: none; cursor: pointer; position: relative;
+}
+.two-step-copy::before, .two-step-copy::after {
+  content: ""; position: absolute; width: 9px; height: 10px; border: 1.5px solid var(--text-dim); border-radius: 2px;
+}
+.two-step-copy::before { left: 5px; top: 8px; }
+.two-step-copy::after { left: 9px; top: 4px; background: var(--surface-2); }
+.two-step-applink { display: none; margin-top: 8px; font-size: 13px; color: var(--k-gold-text, var(--accent)); }
+.two-step-ok { margin: 0; color: var(--success); font-weight: 500; }
+.two-step-codes {
+  list-style: none; margin: 4px 0; padding: 14px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px;
+  background: var(--surface-2); border-radius: 12px;
+  font: 15px ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .08em;
+}
+.two-step-code-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.two-step-print-frame { position: fixed; width: 0; height: 0; border: 0; visibility: hidden; }
+
+/* -- phone: sign-in runs full width with 22 px sides and no card frame; the QR sits above its text -- */
+@media (max-width: 520px) {
+  .two-step-page { justify-content: flex-start; padding: 48px 0 24px; }
+  .two-step-card { border: 0; box-shadow: none; background: transparent; padding: 0 22px; }
+  .two-step-box { width: 42px; height: 50px; }
+  .two-step-boxes { gap: 6px; }
+  .two-step-scan { flex-direction: column; align-items: stretch; }
+  .two-step-qr { align-self: center; width: 150px; height: 150px; }
+  .two-step-qr svg { width: 150px; height: 150px; }
+  .two-step-applink { display: inline-block; }
+  .two-step-codes { grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 12px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .two-step-box, .two-step-recovery, .two-step-field { transition: none; }
+}

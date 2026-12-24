@@ -1,0 +1,150 @@
+/* The Bots sidebar, Phase 1 (unit U4): pinned circles, the Advanced bot, folder and
+   conversation tree, search, density (compact, on a phone) and the selection bar.
+   Scope: [data-app-mode="bots"] only. Every colour comes from the --bots-* tokens
+   in bots.css, so Appearance carries through and scripts/test_kairos_theme.py finds
+   no raw colour. Loaded with bots-shell.css by botsRail.js. */
+
+/* -- Frame ------------------------------------------------------------------------ */
+
+[data-app-mode="bots"] .bots-rail-room { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 10px; width: 100%; text-align: left; border: 1px solid transparent; border-radius: var(--bots-radius-menu); background: transparent; color: var(--bots-ink); font: inherit; cursor: pointer; }
+[data-app-mode="bots"] .bots-rail-room[data-working="true"] { border-color: var(--bots-accent-border); }
+[data-app-mode="bots"] .bots-rail-room:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-rail-room:focus-visible { outline: 2px solid var(--bots-focus); }
+[data-app-mode="bots"] .bots-rail-team { margin-top: 4px; }
+
+[data-app-mode="bots"] .bots-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+[data-app-mode="bots"] .bots-rail-more, [data-app-mode="bots"] .bots-rail-toggle {
+  flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--bots-ink-tertiary);
+  background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
+}
+[data-app-mode="bots"] .bots-rail-more:hover, [data-app-mode="bots"] .bots-rail-toggle:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
+[data-app-mode="bots"] :is(.bots-rail-more, .bots-rail-toggle, .bots-section-head, .bots-folder-head, .bots-thread-row, .bots-pin-circle, .bots-rail-newthread, .bots-rail-showall, .bots-search-thread):focus-visible {
+  outline: 2px solid var(--bots-focus); outline-offset: -2px;
+}
+[data-app-mode="bots"] .bots-rail-search {
+  flex: none; width: calc(100% - 20px); height: 32px; margin: 4px 10px 6px; padding: 0 10px; box-sizing: border-box;
+  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--k-r);
+}
+[data-app-mode="bots"] .bots-rail-search::placeholder { color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .bots-rail-search:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .bots-rail-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A row is a line: [toggle] [row button] [more]. The more button shows on hover and focus. */
+[data-app-mode="bots"] :is(.bots-rail-line, .bots-thread-line, .bots-folder-line) { display: flex; align-items: center; gap: 2px; min-width: 0; }
+[data-app-mode="bots"] :is(.bots-rail-line, .bots-thread-line, .bots-folder-line) > :is(.bots-rail-row, .bots-thread-row, .bots-folder-head) { flex: 1; min-width: 0; }
+[data-app-mode="bots"] .bots-rail-more { opacity: 0; }
+[data-app-mode="bots"] :is(.bots-rail-line, .bots-thread-line, .bots-folder-line):is(:hover, :focus-within) .bots-rail-more { opacity: 1; }
+@media (hover: none) { [data-app-mode="bots"] .bots-rail-more { opacity: 1; } }
+
+/* -- Pinned circles (Simple) ---------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-pins { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 10px 8px; }
+[data-app-mode="bots"] .bots-pin-circle {
+  position: relative; display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; background: var(--bots-raised);
+  border: 2px solid transparent; border-radius: 50%; cursor: pointer;
+}
+[data-app-mode="bots"] .bots-pin-circle:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-pin-circle.active { border-color: var(--bots-ink); }
+[data-app-mode="bots"] .bots-pin-circle[data-state="needs_you"] { border-color: var(--bots-warning); }
+/* 2026-11-17: a pinned bot that needs you pulses a ring too (the ::after in bots-shell.css, shared with the rail's warm dot). */
+[data-app-mode="bots"] .bots-pin-count {
+  position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center;
+  font: 600 10px/1 var(--bots-font-sans); color: var(--bots-accent-ink); background: var(--bots-warning); border-radius: var(--bots-radius-pill);
+}
+
+/* -- Sections, bots, folders, conversations (Advanced) ---------------------------------- */
+
+[data-app-mode="bots"] .bots-rail-section { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; }
+[data-app-mode="bots"] .bots-section-head, [data-app-mode="bots"] .bots-folder-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 10px; text-align: left; color: var(--bots-ink-secondary);
+  font: 500 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
+}
+[data-app-mode="bots"] .bots-section-head:hover, [data-app-mode="bots"] .bots-folder-head:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-folder-count { flex: none; color: var(--bots-ink-tertiary); font-size: var(--bots-text-hint); }
+[data-app-mode="bots"] .bots-rail-group { display: flex; flex-direction: column; gap: 2px; }
+[data-app-mode="bots"] .bots-rail-children { display: flex; flex-direction: column; gap: 1px; margin: 0 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--bots-hairline-dense); }
+[data-app-mode="bots"] .bots-folder { display: flex; flex-direction: column; gap: 1px; border-radius: var(--k-r); }
+[data-app-mode="bots"] .bots-folder.drop { background: var(--bots-menu-active); outline: 1px dashed var(--bots-accent-border); }
+
+[data-app-mode="bots"] .bots-thread-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; text-align: left; color: var(--bots-ink);
+  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
+}
+[data-app-mode="bots"] .bots-thread-row:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-thread-row.active { background: var(--bots-menu-active); font-weight: 500; }
+[data-app-mode="bots"] .bots-thread-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-thread-unread { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--bots-accent); }
+[data-app-mode="bots"] .bots-thread-line[data-state="idle"] .bots-status-dot { visibility: hidden; }
+[data-app-mode="bots"] .bots-thread-line[draggable="true"] { cursor: grab; }
+[data-app-mode="bots"] .bots-thread-check { flex: none; width: 16px; height: 16px; margin: 0 4px; accent-color: var(--bots-accent); }
+
+[data-app-mode="bots"] :is(.bots-rail-newthread, .bots-rail-showall) {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 8px; text-align: left; color: var(--bots-ink-tertiary);
+  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
+}
+[data-app-mode="bots"] :is(.bots-rail-newthread, .bots-rail-showall):hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
+
+[data-app-mode="bots"] .bots-rail-name-input {
+  flex: 1; min-width: 0; height: 28px; margin: 2px 8px; padding: 0 8px; box-sizing: border-box; color: var(--bots-ink);
+  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); background: var(--bots-control); border: 1px solid var(--bots-focus); border-radius: var(--k-r);
+}
+[data-app-mode="bots"] .bots-rail-ask { display: flex; padding: 0 2px 6px; }
+
+[data-app-mode="bots"] .bots-selection-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; margin-top: 4px; background: var(--bots-raised); border-radius: var(--k-r); }
+[data-app-mode="bots"] .bots-selection-count { flex: 1 0 100%; font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .bots-selection-bar .bots-btn.small { min-height: 28px; padding: 0 10px; font-size: var(--bots-text-hint-lg); }
+
+[data-app-mode="bots"] .bots-rail-results { display: flex; flex-direction: column; gap: 6px; }
+[data-app-mode="bots"] .bots-search-thread { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 10px; text-align: left; color: var(--bots-ink); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer; }
+[data-app-mode="bots"] .bots-search-thread:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-search-owner { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
+
+/* -- Fewer controls (2026-11-02): + and More in the head, one Inbox row; the rest stay in the page, hidden ------ */
+
+[data-app-mode="bots"] .bots-rail .bots-rail-tucked, [data-app-mode="bots"] .bots-rail .bots-rail-attention { display: none !important; }
+[data-app-mode="bots"] .bots-rail-head { gap: 2px; }
+[data-app-mode="bots"] .bots-rail-head .bots-head-fill { flex: 1; }
+[data-app-mode="bots"] :is(.bots-rail-make, .bots-rail-moremenu) { width: 32px; height: 32px; }
+[data-app-mode="bots"] .bots-rail-inbox { display: flex; align-items: center; gap: 10px; }
+[data-app-mode="bots"] .bots-rail-inbox .bots-rail-inbox-count { margin-left: auto; }
+[data-app-mode="bots"] .bots-rail-inbox .bots-rail-inbox-count[hidden] { display: none; }
+
+/* -- Kip, the front desk: one card above every section (2026-11-02 redesign) ------------------- */
+
+[data-app-mode="bots"] .bots-rail-desk-line { margin: 4px 0 10px; }
+[data-app-mode="bots"] .bots-rail-row.bots-rail-desk { gap: 10px; min-height: 56px; padding: 8px 10px; border: 1px solid var(--bots-accent-border); border-radius: var(--k-r); background: var(--bots-card); }
+[data-app-mode="bots"] .bots-rail-row.bots-rail-desk:hover { background: var(--bots-raised); }
+[data-app-mode="bots"] .bots-rail-row.bots-rail-desk[aria-current="page"], [data-app-mode="bots"] .bots-rail-row.bots-rail-desk.active { border-color: var(--bots-accent); }
+[data-app-mode="bots"] .bots-rail-desk-text { display: flex; flex: 1; min-width: 0; flex-direction: column; text-align: left; }
+[data-app-mode="bots"] .bots-rail-desk-text .bots-rail-name { font-weight: 600; }
+[data-app-mode="bots"] .bots-rail-desk-role { font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
+
+/* -- Density ------------------------------------------------------------------------------ */
+
+[data-app-mode="bots"] .bots-rail[data-density="compact"] :is(.bots-rail-row, .bots-thread-row, .bots-rail-new, .bots-rail-archived) { min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
+[data-app-mode="bots"] .bots-rail[data-density="compact"] .bots-pins { gap: 6px; }
+
+/* -- Attention buttons (the drawer itself is bots-attention.css) --------------------------- */
+
+[data-app-mode="bots"] .bots-rail-attention { display: flex; gap: 2px; padding: 0 6px 4px; }
+[data-app-mode="bots"] .bots-rail-attention[hidden] { display: none; }
+[data-app-mode="bots"] .bots-rail-attention-btn {
+  flex: 1; display: inline-grid; place-items: center; height: 32px; padding: 0; color: var(--bots-ink-tertiary);
+  background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
+}
+[data-app-mode="bots"] .bots-rail-attention-btn:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-rail-attention-btn:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+
+/* Universal pins (Settings > Bots): pinned bots above the list, scrolling on their own once there are many. */
+[data-app-mode="bots"] .bots-rail-universal { flex: none; max-height: min(40vh, 280px); overflow-y: auto; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--bots-hairline); }
+[data-app-mode="bots"] .bots-rail-universal[hidden] { display: none; }
+[data-app-mode="bots"] .bots-rail-universal-label { padding: 6px 12px 2px; }
+[data-app-mode="bots"] .bots-rail-loose-head { padding: 10px 12px 2px; }
+
+/* Phone: the sidebar's list inside the Chats sheet (mobileBots.js). */
+[data-app-mode="bots"] .ms-bots-sheet .ms-sheet-panel { height: min(92dvh, 100%); display: flex; flex-direction: column; }
+[data-app-mode="bots"] .ms-bots-sheet .ms-bots-list-host { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+[data-app-mode="bots"] .ms-bots-sheet .bots-rail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+[data-app-mode="bots"] .ms-bots-sheet :is(.bots-rail-make, .bots-rail-moremenu) { width: 44px; height: 44px; }
+[data-app-mode="bots"] .ms-bots-sheet :is(.nav-item, .bots-rail-line > button, .bots-rail-room, .bots-section-head, .bots-rail-attention-btn, .bots-rail-newthread) { min-height: 44px; }

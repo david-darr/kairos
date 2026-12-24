@@ -1,0 +1,451 @@
+name: Build macOS
+
+# macOS builds can't be produced on Windows — electron-builder needs macOS
+# itself to make a DMG — so this uses GitHub's free macOS runners. Run it
+# manually, or let it fire automatically when a release is published.
+#
+# Signed or not (mac-plan-v2 unit H1, 2026-12-09):
+# - With all five secrets below set, the app is signed with the Developer ID certificate (hardened runtime, every
+#   nested program), notarized by Apple and stapled; the DMG is signed, notarized and stapled too. Then it is checked
+#   the way Gatekeeper will, installed from the DMG as a quarantined download, and launched.
+# - With none of them set, the build is unsigned (ad-hoc, electron/afterPack.js) exactly as before, so a release
+#   still gets its DMG. Some but not all set fails the run: a half-configured signing setup must not quietly ship an
+#   unsigned app.
+#
+# Secrets (Settings > Secrets and variables > Actions, or the mac-signing environment's own secrets):
+#   MAC_DEVID_P12_BASE64     the Developer ID Application certificate and its private key (.p12), base64
+#   MAC_DEVID_P12_PASSWORD   the password of that .p12
+#   ASC_KEY_P8               the App Store Connect API key (.p8 text), for notarizing
+#   ASC_KEY_ID, ASC_ISSUER_ID   that key's id and issuer
+# The certificate holder's name and the team id never show in the log (masked, and not printed).
+#
+# Mac test builds (decision E2): push a branch mac-test/<unit> on David's word and run this workflow on it by hand
+# (gh workflow run build-macos.yml --ref mac-test/<unit>). Its files are kept 3 days. Nothing is uploaded beyond the
+# DMG, the zip, latest-mac.yml and the window pictures.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the DMG to (leave blank to only upload a build artifact)"
+        required: false
+        default: ""
+      unsigned:
+        description: "Build unsigned (ad-hoc) even when the signing secrets exist, to test the fallback"
+        type: boolean
+        required: false
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # macos-latest is Apple Silicon, so this produces an arm64 build.
+    # build_runtime.py fetches a runtime matching the host architecture.
+    runs-on: macos-latest
+    # Signing about 750 MB of Python runtime and two notarizations take far longer than the unsigned build.
+    timeout-minutes: 150
+    # The signing secrets can be kept in this environment, limited to release tags and mac-test/* branches.
+    environment: mac-signing
+    permissions:
+      contents: write        # needed to attach the DMG to a release
+    env:
+      DIST: dist
+      KEYCHAIN: ${{ github.workspace }}/../signing.keychain-db
+      NOTARY_KEY: ${{ github.workspace }}/../notary/AuthKey.p8
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false   # nothing later needs git's token; the release upload has its own
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Signed or unsigned
+        env:
+          FORCE_UNSIGNED: ${{ inputs.unsigned && 'yes' || 'no' }}
+          MAC_DEVID_P12_BASE64: ${{ secrets.MAC_DEVID_P12_BASE64 }}
+          MAC_DEVID_P12_PASSWORD: ${{ secrets.MAC_DEVID_P12_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          have=0; missing=""
+          for name in MAC_DEVID_P12_BASE64 MAC_DEVID_P12_PASSWORD ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
+            if [ -n "${!name}" ]; then have=$((have + 1)); else missing="$missing $name"; fi
+          done
+          if [ "$FORCE_UNSIGNED" = yes ]; then
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            echo "::notice::Unsigned (ad-hoc) build on request: the signing secrets are not used."
+          elif [ "$have" = 5 ]; then
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+            echo "Signed build: Developer ID, hardened runtime, notarized and stapled."
+          elif [ "$have" = 0 ]; then
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            echo "::notice::No signing secrets: this is an unsigned (ad-hoc) build, as before."
+          else
+            echo "::error::Only some signing secrets are set (missing:$missing). Set all five, or none for an unsigned build."
+            exit 1
+          fi
+          echo "KAIROS_VERSION=$(node -p "require('./electron/package.json').version")" >> "$GITHUB_ENV"
+
+      - name: Build the bundled Python runtime
+        # Run explicitly rather than via npm's predist hook: that hook calls
+        # `python`, which on macOS is often absent (only `python3` exists).
+        # Running it here means predist finds the runtime already present and
+        # just verifies it.
+        run: python3 scripts/build_runtime.py
+
+      - name: Install Electron build deps
+        working-directory: electron
+        run: npm ci
+
+      - name: Use Xcode 26 for the light and dark app icon
+        # electron/Kairos.icon (Icon Composer) is compiled by Xcode 26's actool into Assets.car, which macOS 26 switches
+        # between light and dark itself, and into icon.icns for older Macs. electron-builder runs `actool` from PATH and
+        # refuses one older than 26.
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          [ -n "$XCODE" ] || { echo "::error::No Xcode 26 on this runner; the Icon Composer icon needs its actool."; exit 1; }
+          sudo xcode-select -s "$XCODE"
+          # Only actool on PATH: Xcode's usr/bin also has an older python3 that would shadow setup-python's.
+          mkdir -p "$RUNNER_TEMP/xcode-actool"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$XCODE/Contents/Developer/usr/bin/actool" > "$RUNNER_TEMP/xcode-actool/actool"
+          chmod +x "$RUNNER_TEMP/xcode-actool/actool"
+          echo "$RUNNER_TEMP/xcode-actool" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcode-actool/actool" --version | grep -A1 short-bundle-version
+
+      - name: Install the Developer ID certificate and the notary key
+        if: env.SIGNED == 'yes'
+        env:
+          MAC_DEVID_P12_BASE64: ${{ secrets.MAC_DEVID_P12_BASE64 }}
+          MAC_DEVID_P12_PASSWORD: ${{ secrets.MAC_DEVID_P12_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$MAC_DEVID_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security import "$RUNNER_TEMP/devid.p12" -P "$MAC_DEVID_P12_PASSWORD" -x -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN" > /dev/null
+          rm -f "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          # -x: the private key cannot be exported; -T: only codesign may use it. The keychain is locked again once the
+          # DMG is signed, so nothing that runs later (the app under test, the picture script) can sign with it.
+          # electron-builder finds the identity in the keychain search list (auto-discovery).
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          # The identity's name holds the holder's name and the team id: masked, and never printed.
+          LINE=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep 'Developer ID Application' | head -1 || true)
+          if [ -z "$LINE" ]; then echo "::error::The .p12 has no Developer ID Application identity."; exit 1; fi
+          IDENTITY_SHA1=$(echo "$LINE" | awk '{print $2}')
+          IDENTITY_NAME=$(echo "$LINE" | sed -E 's/^[^"]*"(.*)"[^"]*$/\1/')
+          HOLDER=$(echo "$IDENTITY_NAME" | sed -E 's/^Developer ID Application: //; s/ \([A-Z0-9]+\)$//')
+          TEAM_ID=$(echo "$IDENTITY_NAME" | sed -nE 's/.*\(([A-Z0-9]+)\)$/\1/p')
+          echo "::add-mask::$IDENTITY_NAME"
+          echo "::add-mask::$HOLDER"
+          [ -n "$TEAM_ID" ] && echo "::add-mask::$TEAM_ID"   # masked only; never stored
+          echo "Developer ID Application identities: $(security find-identity -v -p codesigning "$KEYCHAIN" | grep -c 'Developer ID Application' || true)"
+          echo "IDENTITY_SHA1=$IDENTITY_SHA1" >> "$GITHUB_ENV"
+
+          mkdir -p "$(dirname "$NOTARY_KEY")"
+          ( umask 077; printf '%s\n' "$ASC_KEY_P8" > "$NOTARY_KEY" )
+
+      - name: Build the DMG and the zip (signed and notarized)
+        if: env.SIGNED == 'yes'
+        working-directory: electron
+        # electron-builder signs every program inside with the hardened runtime and a timestamp
+        # (package.json build.mac, entitlements.mac.plist), notarizes the app and staples it, then makes the DMG and
+        # the zip from the stapled app. afterPack.js sees the identity and skips its ad-hoc pass.
+        env:
+          APPLE_API_KEY: ${{ env.NOTARY_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: npx electron-builder --mac --publish never
+
+      - name: Build the DMG and the zip (unsigned)
+        if: env.SIGNED != 'yes'
+        working-directory: electron
+        # No signing identity configured, so electron-builder must not try to
+        # sign or notarize — it would fail the build rather than skip.
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --mac --publish never
+
+      - name: Check the app's signature (every program inside)
+        if: env.SIGNED == 'yes'
+        run: |
+          set -euo pipefail
+          APP="$PWD/$DIST/mac-arm64/Kairos.app"
+          codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed "s#$PWD/##" | tail -3
+          # Captured first: grep -q closing the pipe early would fail the step under pipefail.
+          SIG=$(codesign -dvv "$APP" 2>&1 || true)
+          echo "$SIG" | grep -q '^Authority=Developer ID Application' || { echo "::error::The app is not signed with the Developer ID certificate."; exit 1; }
+          echo "Signed with: Developer ID Application"
+          # The app's entitlements are exactly electron/entitlements.mac.plist, and never get-task-allow (notarization refuses it).
+          codesign -d --entitlements - --xml "$APP" 2>/dev/null > "$RUNNER_TEMP/app-ents.plist"
+          python3 - "$RUNNER_TEMP/app-ents.plist" electron/entitlements.mac.plist <<'PY'
+          import plistlib, sys
+          signed = plistlib.load(open(sys.argv[1], "rb"))
+          wanted = plistlib.load(open(sys.argv[2], "rb"))
+          print("Signed entitlements: " + ", ".join(sorted(signed)))
+          if signed != wanted:
+              print("::error::The app's entitlements are not exactly electron/entitlements.mac.plist.")
+              sys.exit(1)
+          PY
+          # Every Mach-O program inside: hardened runtime and a secure timestamp, as notarization needs.
+          python3 scripts/mac-ci/macho_files.py "$APP" > "$RUNNER_TEMP/macho.txt"
+          total=0; bad=0
+          while IFS= read -r code; do
+            total=$((total + 1))
+            info=$(codesign -dvv "$code" 2>&1 || true)
+            if ! echo "$info" | grep -q 'flags=.*runtime' || ! echo "$info" | grep -q '^Timestamp='; then
+              bad=$((bad + 1))
+              echo "missing hardened runtime or timestamp: ${code#"$APP"/}"
+            fi
+          done < "$RUNNER_TEMP/macho.txt"
+          echo "Programs inside the app: $total, each with the hardened runtime and a timestamp: $((total - bad))"
+          [ "$total" -gt 0 ] && [ "$bad" = 0 ] || { echo "::error::Some code inside the app is missing the hardened runtime or a timestamp."; exit 1; }
+          # The bundled Python and the Claude Code binary carry the inherited entitlements (they need JIT and library loading).
+          for code in "$APP/Contents/Resources/backend/runtime/bin/python3"; do
+            [ -e "$code" ] && echo "${code#"$APP"/}: $(codesign -d --entitlements - --xml "$code" 2>/dev/null | grep -o 'com.apple.security[a-z.-]*' | tr '\n' ' ')"
+          done
+          xcrun stapler validate "$APP" 2>&1 | sed "s#$PWD/##"
+
+      - name: Sign, notarize and staple the DMG
+        if: env.SIGNED == 'yes'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          DMG=$(ls "$DIST"/Kairos-*-arm64.dmg)
+          codesign --sign "$IDENTITY_SHA1" --keychain "$KEYCHAIN" --timestamp "$DMG"
+          xcrun notarytool submit "$DMG" --key "$NOTARY_KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 60m --output-format json > "$RUNNER_TEMP/notary-dmg.json" 2> "$RUNNER_TEMP/notary-dmg.err" || true
+          read -r ID STATUS < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])) if open(sys.argv[1]).read().strip() else {}; print(d.get("id","none"), d.get("status","none").replace(" ","_"))' "$RUNNER_TEMP/notary-dmg.json")
+          echo "Notarization (DMG): $STATUS, submission $ID"
+          if [ "$STATUS" != Accepted ]; then
+            echo "::error::Apple did not accept the DMG for notarization ($STATUS)."
+            head -20 "$RUNNER_TEMP/notary-dmg.err" || true
+            if [ "$ID" != none ]; then
+              xcrun notarytool log "$ID" --key "$NOTARY_KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" "$RUNNER_TEMP/notary-dmg-log.json" > /dev/null 2>&1 || true
+              python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); print("Apple says:", l.get("statusSummary","")); [print("-", i.get("severity"), i.get("path"), i.get("message")) for i in (l.get("issues") or [])[:40]]' "$RUNNER_TEMP/notary-dmg-log.json" || true
+            fi
+            exit 1
+          fi
+          xcrun stapler staple "$DMG"
+          # Signing and notarizing are done: lock the keychain and remove the notary key before anything else runs.
+          security lock-keychain "$KEYCHAIN"
+          rm -rf "$(dirname "$NOTARY_KEY")"
+          # Stapling changed the DMG's bytes: keep its entry in the update feed true.
+          python3 scripts/mac-ci/latest_mac_yml.py refresh "$DIST/latest-mac.yml" "$DMG"
+
+      - name: Verify as Gatekeeper will
+        if: env.SIGNED == 'yes'
+        run: |
+          set -euo pipefail
+          APP="$DIST/mac-arm64/Kairos.app"
+          DMG=$(ls "$DIST"/Kairos-*-arm64.dmg)
+          # spctl names the certificate holder on its "origin=" line: left out.
+          assess() { { spctl "$@" 2>&1 || true; } | { grep -v '^origin=' || true; }; }
+          echo "-- spctl -a -vv (app)"
+          OUT=$(assess -a -vv "$APP"); echo "$OUT"
+          echo "$OUT" | grep -q ': accepted' && echo "$OUT" | grep -q 'source=Notarized Developer ID' || { echo "::error::Gatekeeper does not accept the app as notarized Developer ID."; exit 1; }
+          echo "-- spctl -a -t open --context context:primary-signature -vv (DMG)"
+          OUT=$(assess -a -t open --context context:primary-signature -vv "$DMG"); echo "$OUT"
+          echo "$OUT" | grep -q ': accepted' && echo "$OUT" | grep -q 'source=Notarized Developer ID' || { echo "::error::Gatekeeper does not accept the DMG as notarized Developer ID."; exit 1; }
+          echo "-- stapler validate"
+          xcrun stapler validate "$APP"
+          xcrun stapler validate "$DMG"
+
+      - name: Check the update feed names the zip
+        run: python3 scripts/mac-ci/latest_mac_yml.py check "$DIST/latest-mac.yml" "$DIST"
+
+      - name: Verify the packaged app can actually run its backend
+        # A DMG that builds is not a DMG that works. v1.4.2 opened to a blank
+        # window because the UI never loaded, and nothing in the build output
+        # would have shown that. This exercises the packaged bundle the same
+        # way electron/main.js does at runtime: find the bundled interpreter
+        # where resolveBackendPython() looks for it, confirm it's executable,
+        # and confirm it can import the app and serve a health check.
+        # It runs on a copy: importing the backend by hand would otherwise write into the app that is checked and
+        # shipped (its data folder and bytecode), which the launch check below must not find.
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache-backend-check
+          JARVIS_DATA_DIR: ${{ runner.temp }}/jarvis-verify
+        run: |
+          set -euo pipefail
+          # Absolute paths throughout: the checks below cd into the backend
+          # directory, which would break a relative interpreter path.
+          mkdir -p "$RUNNER_TEMP/backend-check"
+          ditto "$DIST/mac-arm64/Kairos.app" "$RUNNER_TEMP/backend-check/Kairos.app"
+          APP="$RUNNER_TEMP/backend-check/Kairos.app"
+          BACKEND="$APP/Contents/Resources/backend"
+          PY="$BACKEND/runtime/bin/python3"
+
+          echo "--- bundle layout ---"
+          ls -la "$BACKEND" | head -15
+
+          test -x "$PY" || { echo "FAIL: no executable interpreter at $PY"; ls -la "$BACKEND/runtime/bin" || true; exit 1; }
+          echo "--- interpreter ---"
+          "$PY" --version
+
+          echo "--- can it import the app? ---"
+          (cd "$BACKEND" && "$PY" -c "import app; print('app imports OK')")
+
+          echo "--- does it actually serve? ---"
+          (cd "$BACKEND" && "$PY" -m uvicorn app:app --host 127.0.0.1 --port 8477 &)
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8477/api/health >/dev/null 2>&1; then
+              echo "backend healthy: $(curl -fsS http://127.0.0.1:8477/api/health)"
+              curl -fsS http://127.0.0.1:8477/ -o /dev/null && echo "UI served OK"
+              pkill -f "port 8477" 2>/dev/null || true
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "FAIL: bundled backend never became healthy"
+          exit 1
+
+      - name: Check the app icon has its light and dark versions
+        run: |
+          set -euo pipefail
+          APP="$DIST/mac-arm64/Kairos.app"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$APP/Contents/Info.plist")" = Icon ] || { echo "::error::Info.plist names no Icon Composer icon."; exit 1; }
+          [ -f "$APP/Contents/Resources/Assets.car" ] || { echo "::error::The app has no Assets.car."; exit 1; }
+          [ -f "$APP/Contents/Resources/icon.icns" ] || { echo "::error::The app has no icon.icns for older Macs."; exit 1; }
+          INFO=$(xcrun assetutil --info "$APP/Contents/Resources/Assets.car")
+          echo "$INFO" | grep -o '"Appearance" : "[A-Za-z]*"' | sort | uniq -c
+          echo "$INFO" | grep -q 'NSAppearanceNameDarkAqua' || { echo "::error::Assets.car has no dark version of the icon."; exit 1; }
+
+      - name: Verify the packaged app actually launches, and changes nothing inside itself
+        # The step above proves the BACKEND works. It cannot prove the app
+        # does — and in 1.4.3 the backend was perfectly healthy while the app
+        # showed a black window, because electron/main.js threw on a Windows
+        # .ico tray icon before it ever started the backend. Nothing in a
+        # backend-only check could have seen that. launch-check.sh launches the
+        # real bundle, requires it to reach its own backend, and then proves no
+        # __pycache__ or other file appeared inside the app.
+        run: bash scripts/mac-ci/launch-check.sh "$PWD/$DIST/mac-arm64/Kairos.app" built
+
+      - name: Install from the downloaded DMG, quarantined, and launch
+        if: env.SIGNED == 'yes'
+        run: |
+          set -euo pipefail
+          DMG_NAME=$(basename "$(ls "$DIST"/Kairos-*-arm64.dmg)")
+          # A copy of the DMG marked as downloaded by a browser, as it will be on a Mac.
+          DL="$RUNNER_TEMP/download"
+          mkdir -p "$DL"
+          cp "$DIST/$DMG_NAME" "$DL/"
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$DL/$DMG_NAME"
+          MNT="$RUNNER_TEMP/mnt"
+          mkdir -p "$MNT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DL/$DMG_NAME" > /dev/null
+          echo "In the DMG: $(ls "$MNT" | tr '\n' ' ')"
+          [ "$(readlink "$MNT/Applications")" = /Applications ] || { echo "::error::The DMG has no Applications link."; exit 1; }
+          # A command-line mount does not pass the DMG's quarantine flag on to the app (Finder does),
+          # so do what dragging to Applications does: copy the app out and mark the copy as downloaded.
+          APPS="$RUNNER_TEMP/Applications"
+          mkdir -p "$APPS"
+          ditto "$MNT/Kairos.app" "$APPS/Kairos.app"
+          hdiutil detach "$MNT" > /dev/null || hdiutil detach -force "$MNT" > /dev/null || true
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$APPS/Kairos.app"
+          echo "Copied out of the DMG and quarantined: $(xattr -p com.apple.quarantine "$APPS/Kairos.app" > /dev/null 2>&1 && echo yes || echo no)"
+          OUT=$({ spctl -a -vv "$APPS/Kairos.app" 2>&1 || true; } | { grep -v '^origin=' || true; } | sed "s#$APPS/##")
+          echo "$OUT"
+          echo "$OUT" | grep -q ': accepted' || { echo "::error::Gatekeeper does not accept the quarantined app copied from the DMG."; exit 1; }
+          echo "$OUT" | grep -q 'source=Notarized Developer ID' || { echo "::error::Gatekeeper does not see the copied app as notarized."; exit 1; }
+          if command -v syspolicy_check > /dev/null; then
+            echo "-- syspolicy_check distribution"
+            SYS=$({ syspolicy_check distribution "$APPS/Kairos.app" 2>&1 || true; } | { grep -v -i 'team\|origin' || true; } | sed "s#$APPS/##")
+            echo "$SYS" | head -40
+            echo "$SYS" | grep -qi 'passed all pre-distribution checks' || { echo "::error::syspolicy_check distribution did not pass."; exit 1; }
+          fi
+          # A fresh data folder, so this launch starts as a first install would.
+          rm -rf "$HOME/Library/Application Support/JARVIS"
+          bash scripts/mac-ci/launch-check.sh "$APPS/Kairos.app" installed
+
+      - name: Show what was produced
+        run: ls -lh "$DIST"/*.dmg "$DIST"/*.zip "$DIST"/*.yml 2>/dev/null || ls -lh "$DIST"
+
+      - name: Upload the DMG, the zip and the feed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kairos-macos-arm64${{ env.SIGNED == 'yes' && '-signed' || '' }}
+          path: |
+            dist/Kairos-*-arm64.dmg
+            dist/Kairos-*-arm64.zip
+            dist/latest-mac.yml
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Window pictures (Home, a chat, Settings; Night and Light)
+        # To see the traffic lights against the top bar. Runs after the DMG, zip and feed are uploaded, and is never fatal:
+        # the pictures are for a person to look at, and the checks above already decided the build. A failure is
+        # still loud: the script prints what it saw and an error annotation, and this step shows as failed.
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          swiftc -O -o "$RUNNER_TEMP/window-id" scripts/mac-ci/window-id.swift
+          APP="$PWD/$DIST/mac-arm64/Kairos.app"
+          [ -d "$RUNNER_TEMP/Applications/Kairos.app" ] && APP="$RUNNER_TEMP/Applications/Kairos.app"
+          if node scripts/mac-ci/window-shots.cjs "$APP" "$RUNNER_TEMP/window-pictures" "$RUNNER_TEMP/window-id"; then
+            echo "- Window pictures: $(ls "$RUNNER_TEMP/window-pictures"/*.png | wc -l | tr -d ' ') of 6" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **Window pictures failed** (see the step's log); the build's files were uploaded first" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload the window pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kairos-macos-window-pictures
+          path: ${{ runner.temp }}/window-pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Attach to the release
+        # Fires for a published release, or a manual run that named a tag.
+        if: github.event_name == 'release' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        # latest-mac.yml matters as much as the DMG: it's the feed
+        # electron-updater reads to discover macOS updates, and a Mac installs
+        # an update from the zip it names. Attaching only the installer would
+        # give Mac users a download but never an update.
+        run: gh release upload "$TAG" dist/Kairos-*-arm64.dmg dist/Kairos-*-arm64.zip dist/latest-mac.yml --clobber
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Kairos for Mac ${KAIROS_VERSION:-?} (${SIGNED:-?} signed)"
+            if [ "${SIGNED:-no}" = yes ]; then
+              echo "- Signed with Developer ID, notarized and stapled (app and DMG), checked by Gatekeeper on a quarantined copy"
+            else
+              echo "- Unsigned (ad-hoc): Gatekeeper warns on first open and the app cannot update itself"
+            fi
+            for f in dist/Kairos-*-arm64.dmg dist/Kairos-*-arm64.zip; do
+              [ -f "$f" ] && echo "- $(basename "$f"): $(stat -f %z "$f") bytes, sha256 $(shasum -a 256 "$f" | awk '{print $1}')"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -rf "$(dirname "$NOTARY_KEY")" "$RUNNER_TEMP/app-ents.plist"

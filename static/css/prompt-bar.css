@@ -1,0 +1,362 @@
+/* The prompt bar, 2.4.0 (Fable's design, approved by David 2026-12-15; spec in Kairos Media > Desktop and mobile > Designs >
+   Prompt bar). Two shapes, one component:
+   - Chats: one line, 48 px. More (+), the prompt, Dictate, Voice chat (Open Mic), Send.
+   - Home (the chat view's start screen, #chat-main.is-empty) and Studio's home (studio-pages.css): the prompt on top, a row
+     inside the bar below it, + on the left, Dictate, Voice chat and Send on the right.
+   Under the bar, with no box: where the chat runs on the left; usage and the model button (modelEffortPopup.js) on the right.
+   Desktop only: the phone keeps its own composer. Kip's conversation draws the same bar and keeps its own rules. */
+
+/* -- The model button and its popup (Chats, Home and Studio's home) ------------------------------------------------- */
+.mep { position: relative; display: inline-flex; flex: none; min-width: 0; }
+.mep-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; min-width: 0; max-width: 260px; padding: 0 8px;
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--text);
+  font: 500 12.5px/1 var(--rd-font-ui, inherit); white-space: nowrap; cursor: pointer;
+}
+.mep-btn:hover:not(:disabled), .mep-btn.open { background: rgba(var(--ink-rgb), .07); }
+.mep-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mep-btn:disabled { opacity: .55; cursor: default; }
+.mep-btn-mark { display: inline-flex; color: var(--text-dim); }
+.mep-btn-mark[hidden] { display: none; }
+.mep-btn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mep-btn-eff { color: var(--text-faint); font-weight: 400; }
+.mep-btn-eff[hidden] { display: none; }
+.mep .model-mark.mep-mark { flex: none; }
+
+.mep-pop {
+  position: absolute; right: 0; z-index: 95; width: 232px; overflow: hidden; box-sizing: border-box;
+  border: 1px solid var(--border-strong); border-radius: var(--k-r); box-shadow: var(--popup-shadow); color: var(--text);
+  /* Translucent: the raised surface at 62% over a soft blur, so the chat and the bar show through. */
+  background: color-mix(in srgb, var(--bg-panel-solid) 62%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  transition: width .22s cubic-bezier(.2, .8, .2, 1);
+}
+.mep-pop[hidden] { display: none; }
+.mep-pop.down { top: calc(100% + 8px); }
+.mep-pop.wide { width: 264px; }
+.mep-pop.sizing { transition: width .22s cubic-bezier(.2, .8, .2, 1), height .22s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-transparency: reduce) {
+  .mep-pop { background: var(--bg-panel-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-reduced-motion: reduce) { .mep-pop, .mep-pop.sizing { transition: none; } }
+
+/* The effort face: the level, the model (a button), the slider; reset at the top right. */
+.mep-effort { position: relative; padding: 14px 14px 16px; text-align: center; }
+.mep-reset {
+  position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; display: grid; place-items: center;
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.mep-reset:hover:not(:disabled) { background: rgba(var(--ink-rgb), .07); color: var(--text); }
+.mep-reset:disabled { opacity: .35; cursor: default; }
+/* A model with no published levels: only its name (still the way to the card). */
+.mep-effort [hidden] { display: none !important; }
+.mep-effort.no-levels { padding: 12px 14px; }
+.mep-effort.no-levels .mep-model { margin-top: 0; font-size: 13px; color: var(--text); }
+.mep-lvl { font: 600 15px/1.3 var(--rd-font-ui, inherit); color: var(--k-gold-text, var(--accent)); }
+.mep-model {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; padding: 1px 8px; max-width: 100%;
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--text-dim);
+  font: 12.5px/1.5 var(--rd-font-ui, inherit); cursor: pointer;
+}
+.mep-model > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mep-model:hover { background: rgba(var(--ink-rgb), .07); color: var(--text); }
+.mep-slider {
+  position: relative; height: 28px; margin-top: 14px; border-radius: var(--k-r); background: rgba(var(--ink-rgb), .08);
+  cursor: pointer; touch-action: none; outline: none;
+}
+.mep-slider:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.mep-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--k-r); background: var(--accent); transition: width .16s; }
+.mep-dot { position: absolute; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(var(--ink-rgb), .35); }
+.mep-dot.in { background: color-mix(in srgb, var(--k-on-gold) 45%, transparent); }
+.mep-knob {
+  position: absolute; top: 2px; width: 24px; height: 24px; margin-left: -12px; border-radius: var(--k-r);
+  background: var(--k-surface); box-shadow: 0 1px 3px rgba(var(--shade-rgb), .25); transition: left .16s;
+}
+.mep-slider.dragging :is(.mep-fill, .mep-knob) { transition: none; }
+@media (prefers-reduced-motion: reduce) { .mep-fill, .mep-knob { transition: none; } }
+
+/* The model card: a faint label per connection, then one 30 px row per model. */
+.mep-models { padding: 6px; }
+.mep-grp { padding: 8px 10px 4px; font-size: 11px; color: var(--text-faint); }
+.mep-grp:first-child { padding-top: 4px; }
+.mep-opt {
+  width: 100%; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; box-sizing: border-box;
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--text); font: 13px var(--rd-font-ui, inherit);
+  text-align: left; cursor: pointer;
+}
+.mep-opt .model-mark { color: var(--text-dim); }
+.mep-opt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mep-opt:hover, .mep-opt:focus-visible { background: rgba(var(--ink-rgb), .07); outline: none; }
+.mep-opt:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.mep-opt.cur { background: rgba(var(--ink-rgb), .06); }
+.mep-ck { margin-left: auto; display: inline-flex; color: var(--accent); }
+.mep-opt.mep-action { margin-top: 4px; color: var(--text-faint); font-size: 12.5px; }
+.mep-opt.mep-action:hover { color: var(--text); }
+/* All models (David, 2026-12-18): the same card with every model; "Newest models" at the top goes back. It scrolls past 372 px. */
+.mep-models.mep-all { max-height: 372px; overflow-y: auto; box-sizing: border-box; }
+.mep-opt.mep-back { margin: 0 0 2px; }
+
+/* -- Chats and Home (desktop) --------------------------------------------------------------------------------------- */
+@media (min-width: 769px) {
+  /* One fixed maximum width, centred; narrower windows shrink it. */
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]) .chat-composer-dock { width: min(calc(100% - 40px), 680px); }
+
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) {
+    border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid);
+    -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer):focus-within {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 14%, transparent);
+  }
+
+  /* Chats: one line. The prompt grows taller as lines are added; the buttons stay on its last line. */
+  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer),
+  .kairos-redesign[data-view=home]:not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; column-gap: 4px; row-gap: 0;
+    min-height: 48px; padding: 5px 8px; box-sizing: border-box;  /* 1 + 5 + 36 (Send) + 5 + 1 = 48 */
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) .chat-input-bottom { display: contents; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) .chat-input-left { grid-column: 1; grid-row: 1; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 2; grid-row: 1; align-self: center; min-width: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 3; grid-row: 1; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) #chat-input {
+    min-height: 32px; padding-block: 6px; font-size: 15px; line-height: 20px;
+  }
+
+  /* Home: the prompt on top, the row inside the bar under it. Measured on the board (home-dark.png, prompt-bar.html;
+     David 2026-12-18 "pretty much exactly"): padding 14/10/8, the prompt's first line right under the top padding, 15 px
+     on a 1.35 line with 30 px under it (50 px), then the 32 px row: 106 px in all. Send keeps its round 36 px and lets
+     its extra 4 px spill evenly over the row, so the row and the bar keep the board's height. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) {
+    padding: 14px 10px 8px; row-gap: 0;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) #chat-input {
+    min-height: 50px; padding: 0 6px; margin: 0; font-size: 15px; line-height: 1.35; box-sizing: border-box;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) :is(.chat-input-left, .chat-input-right) { min-height: 32px; height: 32px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) #chat-send { margin-block: -2px; }
+
+  /* Kip (Kip spec, David): the approved Chat bar, one line, always: its page is always a conversation. + | text | Dictate, Send.
+     No call button (Call is in Kip's header) and nothing under it (Kip's model lives in Settings, Model).
+     A bot's conversation on the desktop (Bots spec, 2.4.0 step A) has the same bar with Voice chat beside Dictate, and under it
+     on the right the usage ring and the model button (botsChatModel.js). */
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; column-gap: 4px; row-gap: 0;
+    min-height: 48px; padding: 5px 8px; box-sizing: border-box;  /* 1 + 5 + 36 (Send) + 5 + 1 = 48 */
+  }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-bottom { display: contents; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-left { grid-column: 1; grid-row: 1; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 2; grid-row: 1; align-self: center; min-width: 0; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 3; grid-row: 1; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) #chat-input {
+    min-height: 32px; padding-block: 6px; font-size: 15px; line-height: 20px;
+  }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]) .bots-composer.is-bar .bots-composer-call:empty { display: none; }
+  /* Kip's files: one row of cards across the top of the bar (David, 2026-12-16); the line keeps its place under it. */
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) :is(.chat-input-left, .chat-input-top, .chat-input-right) { grid-row: 2; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged:not([hidden]) { display: block; grid-column: 1 / -1; grid-row: 1; min-width: 0; padding: 3px 0 8px; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged-row { display: flex; flex-wrap: wrap; gap: 8px; width: auto; max-width: none; margin: 0; padding: 0; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged {
+    display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 1px; align-items: center;
+    max-width: min(300px, 100%); min-width: 0; margin: 0; padding: 7px 6px 7px 7px; border: 1px solid var(--rd-line); border-radius: var(--k-r);
+    background: rgba(var(--ink-rgb), .05); font: 13px/1.35 var(--rd-font-ui); color: var(--rd-ink);
+  }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged > :first-child { grid-column: 1; grid-row: 1 / span 2; box-sizing: border-box; width: 40px; height: 40px; border-radius: var(--k-r); }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged > img:first-child { object-fit: cover; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged > svg:first-child { padding: 12px; border: 1px solid var(--rd-line); background: rgba(var(--ink-rgb), .04); color: var(--rd-ink-faint); }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged-name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged-state { grid-column: 2; grid-row: 2; font-size: 12px; color: var(--rd-ink-faint); }
+  .kairos-redesign:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .bots-composer.is-bar .chat-input-bar:not(.forge-composer) .chat-input-staged .bots-staged > button { grid-column: 3; grid-row: 1 / span 2; align-self: start; }
+  /* Kip's one quiet line above the bar (limit reached, context) lines up with the bar. */
+  .kairos-redesign[data-view=kip] .is-companion .bots-chat-notices { width: min(calc(100% - 40px), 680px); }
+
+  /* The bar's buttons: 32 px, the one corner, no fill until hover. Send keeps its round 36 px and is always gold. */
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .chat-input-left,
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .chat-input-right { display: flex; align-items: center; gap: 4px; }
+  /* The row lines its items up at the bottom so the buttons stay by the last line of a long message; the + column is
+     as tall as Send's 36 px, so both centre on the same line (it sat 2 px low; David, 2026-12-16). */
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) .chat-input-left { min-height: 36px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) :is(#chat-mic, #chat-openmic, .bots-composer.is-bar .bots-composer-call .agent-call-open):not([hidden]):not(.recording):not(.active) {
+    width: 32px; height: 32px; min-width: 32px; min-height: 32px; border: 0; border-radius: var(--k-r);
+    background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--rd-ink-dim);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) :is(#chat-mic, #chat-openmic, #overflow-plus-btn, .bots-composer.is-bar .bots-composer-call .agent-call-open):not([hidden]):not(.recording):not(.active):hover {
+    background: rgba(var(--ink-rgb), .07); color: var(--rd-ink);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) :is(#chat-mic.recording, #chat-openmic.active):not([hidden]) {
+    width: 32px; height: 32px; min-width: 32px; min-height: 32px; border-radius: var(--k-r);
+  }
+  /* min-width and min-height too: interface.css gives every bar button a 44 px touch minimum, which made the one-line bar 60 px, not 48. */
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) #overflow-plus-btn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; color: var(--rd-ink-dim); border-radius: var(--k-r); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) #chat-send { color: var(--rd-on-gold); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip], [data-view=botsShell], [data-view=botsRoom]):not([data-chat-style=terminal]) #chat-send::before { background: var(--accent); opacity: 1; transform: none; }
+
+  /* Files and references (David, 2026-12-16): the bar grows upward and shows them as cards in one row across its top; the
+     prompt and the buttons keep their places under it. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-composer-dock.has-attachments .chat-input-bar:not(.forge-composer) .chat-input-staged {
+    display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; grid-row: 1; min-width: 0; padding: 3px 0 8px;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged > :is(.attach-strip, .chat-reference-chips) { display: contents; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main:not(.is-empty) .chat-input-bar:not(.forge-composer) :is(.chat-input-left, .chat-input-top, .chat-input-right) { grid-row: 2; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) .chat-input-top { grid-row: 2; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-main.is-empty .chat-input-bar:not(.forge-composer) :is(.chat-input-left, .chat-input-right) { grid-row: 3; }
+  /* A card: a 40 px tile (the picture, or the type as a word), the name, and under it the size or the kind; remove at the right. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged :is(.attach-chip, .chat-reference-chip) {
+    display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 1px;
+    align-items: center; width: auto; max-width: min(300px, 100%); min-width: 0; height: auto; margin: 0; padding: 7px 6px 7px 7px;
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: rgba(var(--ink-rgb), .05); box-shadow: none;
+    font: 13px/1.35 var(--rd-font-ui); color: var(--rd-ink);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged :is(.attach-tile, .chat-reference-tile, .chat-reference-chip > .agent-avatar) {
+    grid-column: 1; grid-row: 1 / span 2; box-sizing: border-box; width: 40px; height: 40px; min-width: 40px; min-height: 40px; margin: 0; padding: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; overflow: hidden;
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: rgba(var(--ink-rgb), .04); color: var(--rd-ink-faint); font-style: normal;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged :is(.attach-tile, .chat-reference-tile)::after { content: attr(data-word); max-width: 36px; overflow: hidden; font: 600 8px/1 var(--rd-font-ui); letter-spacing: .02em; color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-tile::before { content: ''; width: 14px; height: 14px; margin-bottom: 2px; border: 1.6px solid currentColor; border-radius: 4px; box-sizing: border-box; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .attach-chip-preview-button.attach-tile::after { content: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .attach-chip-preview-button .attach-chip-preview { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border-radius: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .attach-chip > span { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .attach-chip[data-detail=""] > span { grid-row: 1 / span 2; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .attach-chip::after { content: attr(data-detail); grid-column: 2; grid-row: 2; min-width: 0; font-size: 12px; color: var(--rd-ink-faint); white-space: nowrap; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-chip > :is(.chat-reference-label, .artifact-comment-open, span:not(.agent-avatar)) { grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-label { display: flex; flex-direction: column-reverse; gap: 1px; overflow: hidden; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-label .chat-reference-sep { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-label .chat-reference-name { font-weight: 500; color: var(--rd-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged .chat-reference-label .chat-reference-kind-word { font-size: 12px; color: var(--rd-ink-faint); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged :is(.attach-chip, .chat-reference-chip) > button:last-child:not(.attach-tile) {
+    grid-column: 3; grid-row: 1 / span 2; align-self: start; width: 22px; height: 22px; min-width: 22px; min-height: 22px; padding: 0; margin: 0;
+    display: grid; place-items: center; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-faint); font-size: 15px; line-height: 1;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-staged :is(.attach-chip, .chat-reference-chip) > button:last-child:not(.attach-tile):hover { background: rgba(var(--ink-rgb), .08); color: var(--rd-ink); }
+
+  /* The row under the bar: 8 px below it, no box. Chips are 28 px with 12.5 px text, a faint 14 px icon and a hover wash. */
+  /* A team room's row (botsRoomTo.js): "To Nora" on the left opens a menu of the members and Everyone, above the chip. */
+  .bots-room-under .chat-under-start { position: relative; }
+  .bots-room-to-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 180px; max-height: 280px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--k-r);
+    background: var(--bg-panel-solid); box-shadow: var(--popup-shadow); color: var(--text); }  /* the model popup's surface */
+  .bots-room-to-menu[hidden] { display: none; }
+  .bots-room-to-row { display: flex; align-items: center; height: 32px; padding: 0 10px; border: 0; border-radius: var(--k-r); background: transparent;
+    font: 13px var(--rd-font-ui); color: var(--rd-ink-dim); text-align: start; cursor: pointer; }
+  .bots-room-to-row:hover, .bots-room-to-row:focus-visible { background: rgba(var(--ink-rgb), .07); color: var(--rd-ink); outline: none; }
+  .bots-room-to-row[aria-checked="true"] { color: var(--rd-ink); font-weight: 500; }
+  .bots-room-to[data-how="none"] { color: var(--rd-ink-faint); }
+  .chat-under { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 0 2px; min-width: 0; }
+  .chat-under-start { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 auto; }
+  .chat-under-end { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+  .chat-under :is(.chat-prompt-chip, .chat-permission-pill, #workspace-pill-slot .workspace-pill) {
+    height: 28px; padding: 0 8px; margin: 0; border: 0; border-radius: var(--k-r); background: transparent;
+    display: inline-flex; align-items: center; gap: 7px; font: 12.5px var(--rd-font-ui); color: var(--rd-ink-dim); white-space: nowrap;
+  }
+  .chat-under :is(.chat-prompt-chip, .chat-permission-pill, #workspace-pill-slot .workspace-pill):hover { background: rgba(var(--ink-rgb), .07); color: var(--rd-ink); }
+  .chat-under :is(.chat-prompt-chip, .chat-permission-pill, #workspace-pill-slot .workspace-pill) svg { width: 14px; height: 14px; color: var(--rd-ink-faint); flex: none; }
+  .chat-under .chat-prompt-project-name { color: inherit; font-weight: 400; }
+  /* The Project and Permissions menus under the bar: the model card's translucent surface (David, 2026-12-18), the raised
+     surface at 62% over a soft blur; solid where transparency is reduced. */
+  .kairos-redesign .chat-under :is(#chat-project-menu, #chat-permission-menu) {
+    border: 1px solid var(--border-strong); border-radius: var(--k-r); box-shadow: var(--popup-shadow);
+    background: color-mix(in srgb, var(--bg-panel-solid) 62%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .kairos-redesign .chat-under :is(#chat-project-menu, #chat-permission-menu) { background: var(--bg-panel-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  /* The model pill joins the row: its old button hides (the card's All models row opens its menu); the new button shows. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-under .chat-header-model.model-pill.rd-in-composer {
+    display: inline-flex; align-items: center; height: 28px; max-width: none; border: 0; background: transparent; position: relative;
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-under .rd-in-composer #model-picker-btn { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-under .rd-in-composer .model-picker-wrap { position: static; }
+  /* Usage: an 18 px double ring and its figures in faint text; hidden for a connection with no plan limit. */
+  .chat-under .usage-ring-root { margin-inline-start: 0; }
+  /* Only the rings (David 2026-12-16): the figures live in its popover and its accessible name. */
+  .chat-under .usage-ring { width: 28px; height: 28px; padding: 0; justify-content: center; gap: 0; border: 0; border-radius: var(--k-r); font-size: 12.5px; color: var(--rd-ink-faint); }
+  .chat-under .usage-ring-label { display: none; }
+  .chat-under .usage-ring[data-quota=no] { display: none; }
+  .chat-under .usage-ring-svg { width: 18px; height: 18px; }
+}
+/* The phone keeps the header pill and its sheet. */
+@media (max-width: 768px) { .chat-model-mep { display: none !important; } }
+
+/* -- Studio's home (studioCreate.js): the mockup's tall shape (David 2026-12-16: "exactly like our design mockup").
+   The bar: padding 14/10/8, the idea in 15 px with 30 px under it, then + on the left and Dictate and Send on the right, all
+   32 px icon buttons with the 12 px corner. Send fills with gold once there is an idea to send. The knobs and the model
+   button sit in the row under it. */
+.stu-home .stu-composer, .stu-home .stu-under-knobs { width: 100%; max-width: 680px; margin-inline: auto; box-sizing: border-box; }
+.stu-home .stu-composer { padding: 14px 10px 8px; gap: 0; background: var(--surface, var(--bg-panel-solid)); border: 1px solid var(--border-strong); box-shadow: none; }
+.kairos-redesign .studio-view .stu-home .stu-composer textarea.stu-idea, .stu-home .stu-composer textarea.stu-idea {
+  min-height: 50px; padding: 0 6px 30px; font-size: 15px; line-height: 1.35; box-sizing: border-box;
+}
+.stu-home .stu-composer-row { gap: 4px; }
+.stu-home .stu-composer-row .stu-chips-end { gap: 4px; }
+.stu-home .stu-composer .stu-icon-btn .stu-icon { width: 16px; height: 16px; }
+.stu-home .stu-composer .stu-plus .stu-icon { width: 18px; height: 18px; }
+.stu-home .stu-composer .stu-send { color: var(--text-faint); background: transparent; }
+.stu-home .stu-composer .stu-send .stu-icon { width: 16px; height: 16px; }
+.stu-home .stu-composer .stu-send:disabled { opacity: 1; }
+.stu-home .stu-composer .stu-send.on { color: var(--on-accent); background: var(--accent); }
+.stu-home .stu-composer .stu-send.on:hover { filter: brightness(1.06); }
+@media (min-width: 769px) {
+  .stu-home .stu-composer .stu-icon-btn, .stu-home .stu-composer .stu-send { width: 32px; height: 32px; min-width: 32px; min-height: 32px; border-radius: var(--k-r); }
+}
+@media (max-width: 768px) {
+  /* One row on a phone too: + on the left, Dictate and Send on the right (44 px targets). */
+  .stu-home .stu-composer-row { flex-direction: row; align-items: center; justify-content: space-between; }
+}
+.stu-status-quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The references, listed in Reference's popover. */
+.stu-popover .stu-ref-chips { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.stu-popover .stu-ref-chip { max-width: none; justify-content: space-between; }
+.stu-under-knobs { display: flex; align-items: center; gap: 4px 12px; margin-top: 8px; padding: 0 2px; flex-wrap: wrap; container: stu-under / inline-size; }
+/* When the chips and the usage and model no longer fit on one line, usage and model drop to a second line, right aligned
+   (Studio Create spec, by the page area's width, not the window's); then the usage figures go first (the ring stays). */
+.stu-under-end { align-items: center; gap: 6px; }
+.stu-under-knobs .stu-chips { gap: 2px; flex-wrap: nowrap; }
+.stu-under-knobs .stu-chip {
+  min-height: 28px; height: 28px; padding: 0 8px; border: 0; gap: 7px; font-size: 12.5px; font-weight: 400; color: var(--text-dim);
+}
+.stu-under-knobs .stu-chip:hover:not(:disabled) { background: rgba(var(--ink-rgb), .07); color: var(--text); }
+.stu-under-knobs .stu-chip .stu-icon { width: 14px; height: 14px; color: var(--text-faint); }
+.stu-under-knobs .stu-knob-set { color: var(--text); }
+.stu-under-knobs .stu-knob-set .stu-icon { color: var(--accent); }
+.stu-under-knobs .stu-status { font-size: 12.5px; color: var(--text-faint); }
+.stu-under-end { display: inline-flex; margin-left: auto; }
+/* Usage under Studio's bar, as under Home's: only the rings (David 2026-12-16); the figures live in its popover and its
+   accessible name. */
+.stu-under-end .usage-ring { width: 28px; height: 28px; padding: 0; justify-content: center; gap: 0; border: 0; border-radius: var(--k-r); font-size: 12.5px; color: var(--rd-ink-faint, var(--text-faint)); }
+.stu-under-end .usage-ring-label { display: none; }
+.stu-under-end .usage-ring[data-quota=no] { display: none; }
+.stu-under-end .usage-ring-svg { width: 18px; height: 18px; }
+@media (max-width: 768px) {
+  .stu-under-knobs { flex-wrap: wrap; }
+  .stu-under-knobs .stu-chip { min-height: 44px; height: 44px; }
+  .stu-under-knobs .mep-btn { height: 44px; }
+}
+
+/* -- The + card (Chats spec 2026-12-16), desktop: as wide as the prompt bar and 6 px above it, at most 372 px tall, then it
+   scrolls with a thin bar and a fade at the cut edge. 36 px rows: icon, name, a few faint words, and a key, "On" or a value.
+   A bot's and Kip's prompt bar draw the same card (.bv-plus, botsPlusCard.js; David 2026-12-18). */
+@media (min-width: 769px) {
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card:not(.hidden) {
+    position: absolute !important; left: var(--chat-plus-left, 0px) !important; right: auto !important; top: var(--chat-plus-top, auto) !important;
+    bottom: var(--chat-plus-bottom, calc(100% + 6px)) !important; width: var(--chat-plus-width, 680px) !important; max-width: none; max-height: var(--chat-plus-max, 372px) !important; overflow-y: auto;
+    padding: 4px 12px 8px 8px; transform: none !important; box-sizing: border-box;
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent);
+  }
+  /* On Home (opened below the bar) the card has no fade. */
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card.chat-plus-below:not(.hidden),
+  .kairos-redesign #chat-main.is-empty :is(#overflow-menu, .bv-plus).chat-plus-card:not(.hidden) { -webkit-mask-image: none; mask-image: none; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .overflow-menu-heading { padding: 10px 10px 4px; font-size: 12.5px; letter-spacing: 0; text-transform: none; color: var(--text-faint); }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-row { display: flex; align-items: center; gap: 10px; height: 36px; min-height: 36px; padding: 0 10px; font-size: 14px; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-row > span:first-of-type { flex: none; white-space: nowrap; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-words { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-end { flex: none; font-size: 12.5px; color: var(--text-faint); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-end:empty { display: none; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-end.is-on { color: var(--accent); }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-end.is-key { font-size: 11.5px; padding: 2px 7px; border-radius: var(--k-r); background: rgba(var(--ink-rgb), .12); color: var(--text-dim); }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-row.is-first { background: rgba(var(--ink-rgb), .12); }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-filtered { display: none; }
+  .kairos-redesign :is(#overflow-menu, .bv-plus).chat-plus-card .chat-plus-connectors { display: contents; }
+}

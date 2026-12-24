@@ -1,0 +1,51 @@
+{
+  "id": "kairos",
+  "name": "Kairos",
+  "updated": "2026-12-17",
+  "look_fingerprint": "72398ae3a9e15520",
+  "summary": "Kairos as it looks today: a warm Night theme and a Parchment theme, a soft halftone dot ground, the Kip mascot, gold buttons and one 12 px corner on cards, fields and buttons.",
+  "images": [
+    {"file": "app-desktop-night.webp", "name": "Desktop app, Night theme",
+     "alt": "The Kairos desktop app in its Night theme: a sidebar and a chat with Kip"},
+    {"file": "app-desktop-parchment.webp", "name": "Desktop app, Parchment theme",
+     "alt": "The Kairos desktop app in its Parchment theme"},
+    {"file": "app-phone-night.webp", "name": "Phone app, Night theme",
+     "alt": "The Kairos phone app in its Night theme: a chat with Kip"},
+    {"file": "app-phone-parchment.webp", "name": "Phone app, Parchment theme",
+     "alt": "The Kairos phone app in its Parchment theme"},
+    {"file": "website-current.webp", "name": "The current website (top of the home page, intro film skipped)",
+     "alt": "The current Kairos website home page: a dark night sky with a glowing ring and the line Not more time. The right time."},
+    {"file": "kip-night.png", "name": "Kip, the mascot, for dark grounds (transparent)",
+     "alt": "Kip, the Kairos mascot: a round cream face with two pill eyes and a gold point"},
+    {"file": "kip-parchment.png", "name": "Kip for light grounds (transparent)",
+     "alt": "Kip, the Kairos mascot: a round ink face with two pill eyes and a gold point"},
+    {"file": "app-icon-night.png", "name": "App icon, Night", "alt": "The Kairos app icon: Kip on a dark tile"},
+    {"file": "app-icon-parchment.png", "name": "App icon, Parchment", "alt": "The Kairos app icon: Kip on a light tile"},
+    {"file": "logo.png", "name": "The Kairos ring mark", "alt": "The Kairos mark: an open ring with a gold point"},
+    {"file": "figure-halftone.webp", "name": "The halftone Kairos figure (brand art, no longer the website hero)",
+     "alt": "A halftone painting of Kairos, the winged figure of the right moment"}
+  ],
+  "sheets": [["app-desktop-night.webp"], ["website-current.webp", "app-phone-night.webp"],
+             ["app-desktop-parchment.webp", "kip-night.png"]],
+  "crop": {"website-current.webp": [1440, 1100]},
+  "themes": {
+    "night": {"--ds-bg": "#1B1612", "--ds-surface": "#2A221C", "--ds-surface-2": "#3A3029", "--ds-text": "#F2E8D8",
+              "--ds-text-dim": "#C9BBA8", "--ds-text-faint": "#A8998A", "--ds-accent": "#E2B154",
+              "--ds-accent-hi": "#EDC274", "--ds-accent-text": "#EDC274", "--ds-on-accent": "#2A1F14",
+              "--ds-hairline": "rgba(226, 177, 84, .38)", "--ds-hairline-soft": "rgba(242, 232, 216, .12)",
+              "--ds-shadow-1": "0 1px 2px rgba(0, 0, 0, .3), 0 2px 8px rgba(0, 0, 0, .24)",
+              "--ds-shadow-2": "0 12px 36px rgba(0, 0, 0, .45)"},
+    "parchment": {}
+  },
+  "notes": [
+    "Night is what people see first: ground #1B1612 with a warm glow (#4A3524) behind the content and a fine dot grid over it (the halftone ground: radial-gradient dots about 1px on a 6px grid at low opacity). Parchment is the light theme: #F3EADB ground, #FBF6EE cards, ink #3A2A20.",
+    "Type: Jost for everything, medium weight for titles; the wordmark is KAIROS in Jost, wide tracking (about .3em). Cormorant Garamond italic for display lines: the website's headlines, and on desktop every page title (Calendar, Notes, Email, Tasks, Cookbook, Tool Store, Bots, Library), set large (44px) in italic medium weight and starting a little below the top of the page container, where the open window tab joins the page.",
+    "Shapes: one 12 px corner for cards, fields, buttons, chips, tabs, panels and sheets, on desktop and phone. Only round things stay round: Kip and the characters, avatars, count badges, usage rings and the playhead. Cards have a 1px hairline and no heavy shadow; the page is one rounded container that the open window tab flows into; the sidebar is a floating rounded panel inset from the window edge; the composer is a large rounded box. No small dropdown arrows inside buttons, chips or pickers: a picker shows its current value. Rows that open and close keep a small disclosure arrow.",
+    "Gold: the primary button is gold (gradient #EDC274 to #C9933A) with dark ink text and the one 12 px corner; the person's own chat bubble is warm sand (#E9C4A0) with dark text; count badges are small gold circles. Gold is never body text.",
+    "Kip: the mascot and front desk. A round face with two pill eyes, a bite out of the top right and the gold point resting in it. Cream on dark, ink on light. Kip appears as the app icon, beside its messages and as each bot's face in its own colour. Use the kip images here; never redraw Kip from memory.",
+    "The sidebar (desktop): the Kip tile and KAIROS wordmark, then Home, Chats, Kip (shown under the name the person gave it), Bots with a gold count, a Pinned row of small icons, Today's chats, a 'need you' card, Search, All tabs, and the person at the bottom.",
+    "The phone app: large screen titles, icon buttons with the 12 px corner, list rows separated by hairlines, a floating + button in the gold fill, the same Night ground.",
+    "Voice: plain, calm, short. Tagline: 'Not more time. The right time.' Kairos is a private AI workspace on your own computer: chat with the models you choose, keep a memory you own, and let bots work while you get on with your day. Free and open source, Windows and macOS.",
+    "The current website is a dark night sky, not Parchment: a full-screen home page with a glowing ring and a small gold sun, the headline 'Not more time. The right time.' in Cormorant italic (the second line in gold), gold pill buttons, and a top bar with the ring mark, the KAIROS wordmark, Personal, Business, Devices and Demo, and a gold Download button. A 28-second launch film plays first and can be skipped. Kip appears in the launch film. Its pages are Personal, Business, Devices and Privacy. Read it at docs/index.html in the Kairos source, or with browse, before redesigning it, and keep its real copy and sections."
+  ]
+}

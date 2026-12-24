@@ -1,0 +1,789 @@
+"""What this Kairos can do, for the clients that ask (2.4.0, shared contracts: feature negotiation).
+
+Each 2.4.0 behaviour that a client must know about before it uses it is registered here once, with its default.
+The host advertises every registered name and whether it is on (`advertised()`, sent in the `server` object of
+GET /api/phone/session), and checks it itself before acting (`enabled()`). A client that finds a name absent, or
+off, keeps the 2.3 behaviour and hides or disables the new action with a reason. An old client ignores the map; a
+new client against an old host finds no map and treats every feature as absent.
+
+Turned on or off for this whole Kairos with the install setting `host_features` ({name: bool}); a name not
+registered here is ignored, so a stale setting can never switch on something that does not exist.
+"""
+from core import settings
+
+# name -> default. A name is added by the change that builds its behaviour, never ahead of it.
+FEATURES: dict[str, bool] = {
+    # A plan decision must name the plan it read (routes/video_routes.py, R3). On since the render builder checked
+    # every client (gaps-studio R3): Studio's page and the Approvals page both send the hash, the shipped iPhone source
+    # has no plan decision, and a decision with no hash gets a 409 that still reads as plain text to an older client
+    # and carries `current_hash` and `action: "refresh_plan"` for a newer one. Never a silent decision. Off: one that
+    # names none decides on the plan as it is now (the pre-2.4.0 behaviour, kept as a switch for an install that needs it).
+    "plan_approval_hash": True,
+    # Live chat packets carry kind, itemId and parentId (services/chat_live.py, Chat §1). Additive: a client that
+    # does not know them ignores them.
+    "chat_item_ids": False,
+    # A viewer that missed packets of a live turn (a dropped connection, a revision gap) reads the turn's items and
+    # fills in what it lacks by item id: the narration lines of ended text segments, steps and events, never twice
+    # (GET /api/chat/live/items, services/chat_live.py items; needs chat_item_ids). A stopped turn is never reopened.
+    "chat_gap_fill": False,
+    # Each live item also says what it is, `category`: text, progress, check, file, proposal (an approval asked) or
+    # error (a failed step or turn), with an `evidence` pointer of ids only (runId, callId, requestId), never output
+    # (services/chat_live.py category_of, Chat §1; needs chat_item_ids). Additive.
+    "chat_item_kinds": False,
+    # A viewer can fill in an earlier turn too, not only the current one: GET /api/chat/live/items for a turn that ended
+    # since Kairos started answers from that turn's saved reply (its text and work steps) and says it is settled, so it
+    # is closed and never reopened (services/chat_live.py _earlier_items; needs chat_gap_fill).
+    "chat_gap_fill_history": False,
+    # Replies answer directly instead of narrating the work: the answer in the first sentence, no "I'll"/"Let me"
+    # openers or step-by-step narration, failed checks named and never a claim of success they do not support
+    # (core/system_prompt.py DIRECT_ANSWER_RULES, Chat §1; measured offline by evals/direct_answers).
+    "direct_answers": False,
+    # A per-section plan of each bot chat turn's resources, computed and compared only (services/bot_context_plan.py,
+    # Token §2). Nothing sent changes; on, it fills counters for the context inspector.
+    "bot_context_shadow": False,
+    # Long command output reaches the model as its start, its failure-looking lines and its end, with the saved
+    # original still readable (core/context_results.py digest, Token §3). Off: the first 16,000 characters, as before.
+    "tool_result_digest": False,
+    # Token §3 (audit row 12): the same digest for long file and document reads, app logs and connector (MCP) results:
+    # start, end, failure-looking lines (not for a file), the revision, and the saved original to read on. Needs no
+    # other switch; off: the first 16,000 characters, as before (core/context_results.py digest_kind).
+    "tool_result_digest_more": False,
+    # Token §3 (audit row 17): a batch of computer steps that pointed only by element ref is answered by the exact
+    # text read after it, with no screenshot; a step that points by coordinates or scrolls still gets one
+    # (core/computer.py _exact_without_picture). Off: the picture comes with every batch, as before.
+    "skip_exact_screenshots": False,
+    # Token §3 (audit row 16): on a large window too, optional tools (Google, Microsoft, Roblox, creative, standing
+    # rules, batches and the like: core/tool_registry.OPTIONAL_TOOLS) are found through the tool search instead of
+    # listed on every request; required tools stay immediately callable (core/external_brain.py). Measured offline by
+    # core/tool_defer_measure.py. Off: every tool listed, as before.
+    "defer_optional_tools": False,
+    # Token §2 (audit row 9): when a bot loses a resource section its resumed provider thread already read (a skill
+    # revoked, a login removed), the thread is reset before the turn and rebuilt from the authorized transcript,
+    # since leaving the section out cannot take it back (services/bot_turn_context.narrowed_sections). Off: as before.
+    "bot_thread_reset_on_narrow": False,
+    # Token §2 (audit row 10): an API or local bot turn follows the task: the recent-statement lines and notebook topics
+    # the message touches are kept whole, inactive topics are pointers (name only, openable), the stable index keeps
+    # its order, and a recalled passage already in the request is not sent again (services/bot_context_scope.py).
+    "bot_task_scoped_context": False,
+    # Token §1 (audit row 7): on a Claude Code or Codex route the context inspector shows what Kairos added to the
+    # person's messages apart from the provider's reported totals, never estimating the CLI's own split
+    # (services/chat_context_inspect.py "added by Kairos"). Needs context_inspector.
+    "cli_added_context": False,
+    # Token §4 (audit row 19): when the next message cannot fit the window even after compaction, the chat offers to
+    # split it or to pick references (POST /api/sessions/{id}/context/fit, services/chat_fit_offer.py). Read only.
+    "fit_offer": False,
+    # Token §4 (audit row 21): summaries written ahead and discarded (cancelled, found stale, replaced) are counted with
+    # the provider's reported tokens, shown in the context inspector; a span of the chat is summarised at most once, so a
+    # summary of the same span is never chained (services/compaction_meter.py).
+    "compaction_meter_guard": False,
+    # Token §4 (audit row 23): on the Direct reply setting, a routine turn calls its tools in a row and ends in one to
+    # three sentences of outcome, not a recap of the steps the person already sees; depth, code, media and requested
+    # formats are never shortened (core/system_prompt.py ROUTINE_OUTCOME_RULES). Kairos makes no automatic recap call
+    # after a tool: none exists. Off: the reply guidance as before.
+    "short_routine_outcomes": False,
+    # Token and Context screens (audit rows 3, 6, 25, 31; Fable 2.4.0 "Where did my usage go?"): Chat details becomes a
+    # right pane with Context, Usage and Controls (ring, parts strip, saved-result groups, projection, the last turn's
+    # requests with Partial), and a team room's Usage shows one shared allowance, the task allowance settings and the
+    # inline overrun decision (static/js/usageScreens.js, routes/usage_screens_routes.py). Each part still needs its own
+    # data feature (context_inspector, team_work_view, team_token_reservations); this one only turns the screens on.
+    "usage_screens": False,
+    # One turn's changed files with their blob ids (GET .../workspace/changes?turn=), and the checkpoint and blob ids
+    # in workspace_changed packets (services/chat_workspace.py, Chat §2). Additive.
+    "workspace_turn_changes": False,
+    # Line comments anchored to a file version and checked before sending: same, moved or changed, never guessed
+    # (services/chat_line_anchors.py, Chat §2).
+    "line_comment_anchors": False,
+    # -- 2.4.0 field reports (a user's field report: unattended work, approvals, email, alerts) --
+    # A connector added in Kairos whose name holds a space or other sign is matched in scheduled tasks by the name
+    # Claude gives its tools ("My Server" -> mcp__My_Server__...), so it is not refused as unnamed (core/brain.py
+    # mcp_server). On by default since 2.4.0 field runs: a bug fix that restores what was meant. Off: only the exact
+    # name matches, as before.
+    "connector_space_names": True,
+    # A plain scheduled task whose owner switched on "Allowed connectors run unattended" (the task's own
+    # `connectors_run_unattended`, the owner's edit only) runs a connector tool set to Allowed in Settings > Connectors
+    # without asking in the Inbox. A send, share, post, delete or the like still asks, and Allowed asks again once the
+    # run read outside text (core/permissions.py decide, core/connector_modes.py). Off: every non-read asks, as before.
+    "task_connectors_unattended": False,
+    # A scheduled task's approval nobody answered within its hour parks the run instead of losing the step: the exact
+    # step (tool and arguments) waits in the owner's Inbox for 7 days, the owner is told on their phone, and an OK
+    # starts a resumed run with the earlier output, allowed that step once (services/task_park.py). Off: denied and
+    # the run goes on without it, as before.
+    "task_approval_park": False,
+    # A live chat's approval card nobody answered in time moves to the owner's Inbox (7 days) and they are told on
+    # their phone; the turn is denied as before, and approving starts the chat's next turn with that exact step
+    # allowed once (services/chat_card_inbox.py). Off: the card is gone when it expires, as before.
+    "chat_card_inbox": False,
+    # Words the person typed into an approval card (a note on it, saved as they type: POST /api/permissions/{id}/typed)
+    # stay on the card when it expires or parks: the Inbox row shows them under a "Parked" or "Expired" pill, and
+    # the resumed run or chat is told them as the owner's own words. A plain "yes" typed in the chat that names an
+    # expired card approves that exact card only (services/chat_text_controls.py). Off: typed words are lost, as before.
+    "card_typed_keep": False,
+    # Settings > Reach me gets "Send a test alert": one real test message through the person's own order that says which
+    # way reached the phone, and a plain status line when no phone is paired and no phone way is set up
+    # (services/alert_test.py, POST /api/reach-me/test). Off: no button, as before.
+    "alert_self_test": False,
+    # A long-lived watchdog token made in Settings (stored hashed, revocable) opens one read-only status route,
+    # GET /api/system/watchdog: the scheduler's last tick, the last run per task and routine, and the failures and
+    # stalls (services/watchdog.py). Off: no route and no token.
+    "watchdog_status": False,
+    # A scheduled run that is more than 12 hours late and so is skipped, a routine's as well as a plain task's, tells the
+    # owner once (services/watchdog.py late_skip, task_service.skip_occurrence). Off: only the missed receipt, as before.
+    "late_skip_alert": False,
+    # A read-only status tool, automation_status, lists every routine and task with its last run and state. Only a bot
+    # the owner marked "manager" or "security" in Settings > Reach me is offered it, and it refuses any other
+    # (services/watchdog.py, core/tool_registry.py). A bot can never mark itself. Off: no tool.
+    "watch_status_tool": False,
+    # A code-only watchdog (no model) looks every 5 minutes for a stalled scheduler, an overdue or long-running task and
+    # a failed run, and tells the owner; one the owner has not acknowledged within their chosen time is emailed, in fixed
+    # words, to the backup contact set in Settings > Reach me (services/watchdog.py sweep). Off: no sweep, no contact.
+    "watch_backup_contact": False,
+    # A task declares the tools or connectors it needs (`needs`, the owner's own edit). Before each run they are
+    # looked for; one that is missing makes the run FAIL with the name, and the owner is told once a day, so a run can
+    # never finish as "nothing new" or "no results" because a connector was gone (services/task_needs.py). Off: as before.
+    "task_declared_tools": False,
+    # Managing bots from chat (Kairos's own chat and Kip): manage_bots proposes archive, unarchive and edits (name, job,
+    # instructions, intro) to any of the account's older bots, several in one request, as ONE preview card in the chat.
+    # Nothing changes until the person presses Apply on the card (a route only they can reach); Undo restores what
+    # changed while it is still as the batch left it. Access, approval level, grants, routines and connectors are never
+    # in it. Also lets the owner set how many bots a chat may make an hour (default 5, 1 to 50) in Settings > Safety
+    # (services/bot_manage.py). Off: as before, and the cap stays 5.
+    "bot_manage_from_chat": False,
+    # A routine writes its own notes (its notebook) without asking at any level, read-and-draft included (field report
+    # item 31): core/bot_policy.py ROUTINE_OWN_NOTE_TOOLS. Only a routine run, only the bot's own notebook; sends,
+    # changes elsewhere and money still ask. Off: as before.
+    "routine_own_notes": False,
+    # Before a plain task's failed run is tried again after it SENT email, Gmail's Sent folder is looked at
+    # (services/sent_check.py, field report item 33): empty since the run began means the retry may go; anything there,
+    # or no way to look, means no retry, so a retry never sends twice. Off: a run that acted outside is never retried.
+    "sent_check_before_retry": False,
+    # A password typed into a chat message ("my password is ...") is not sent to any model and not kept: the message is
+    # saved with the password removed, and the reply points to the hidden field (Bots > Connections > Saved logins)
+    # (services/password_guard.py, field report item 38). Off: as before.
+    "password_guard": False,
+    # add_mcp_server also adds a local (stdio) MCP server from chat (field report item 19): the owner's approval card
+    # shows the exact command and arguments, the server is added with its tools held for review, and it is refused on a
+    # turn that read outside content or outside a live chat. Off: add_mcp_server takes only an HTTP(S) address.
+    "add_mcp_stdio_from_chat": False,
+    # Gmail filters and a delivery check from chat (field report item 44, core/email_filters.py): list_email_filters and
+    # email_delivery_check read; manage_email_filter creates or deletes one filter and always asks the person (also at
+    # Full, also after outside content). A filter only labels, stars, marks read or skips the inbox: never forwards,
+    # trashes, spams or un-spams. Needs the account to have granted Gmail's filter permission. Off: no such tools.
+    "gmail_filters_tool": False,
+    # Grant a plain task's Claude connectors from chat (field report items 47 and 48, services/connector_grants.py):
+    # request_connector_grant proposes adding named connectors to one task, or to several tasks at once, as ONE card. It
+    # changes nothing; the signed-in owner presses Apply on the computer (a route no model, bot or email reaches), and
+    # the change goes through services/task_service.py's own check. Only ever adds; never from a turn that read outside
+    # content, from a bot, or from an unattended run. Off: connectors are chosen only in the task's own screen.
+    "connector_grants_from_chat": False,
+    # A plain scheduled task's failed run records its cause, advice and steps so far; a network or usage-limit failure
+    # is retried after a wait (3 tries) unless the run already acted outside Kairos; a final failure tells the owner;
+    # an occurrence missed while Kairos was off gets one catch-up run; one due while the task runs is queued behind it
+    # (services/task_recovery.py). Off: failed runs just say failed, missed ones are skipped, as before.
+    "task_run_recovery": False,
+    # Turning a routine or scheduled task on checks what it depends on (its bot, model, connectors, a readable inbox)
+    # and keeps what it cannot reach on the task (`access_check`); a run that finds it blocked does not start, the
+    # routine pauses and the owner is told once (services/routine_access.py). Off: no check, as before.
+    "routine_access_check": False,
+    # The model connections scheduled work uses are looked at every 10 minutes: the owner is warned once at 90% of a
+    # usage window and told once when it is blocked or its sign-in ran out; a plain task due while blocked is held
+    # and runs once after the reset; a run that failed on a usage limit retries at the reset (services/limit_watch.py).
+    # Off: runs start and fail, as before.
+    "limit_watch": False,
+    # Before send_email goes: a duplicate within 24 hours, more than 40 sends today or 3 to one address, money or
+    # legal wording, or a wrong date holds it for the person's approval at the one gate with what was found on the
+    # card; every send, hold and failure is in the owner's send ledger (services/send_guard.py). Off: as before.
+    "send_guard": False,
+    # A bot at Full that read outside content in this turn (an email, a web page, a file someone sent) still asks before
+    # any send: text, email or a connector's send, built-in or not. Its daily send allowance (25 unless set) applies at
+    # Full too; past it, a send asks (core/bot_policy.py authorize_operation). Reaching the owner themselves is unchanged.
+    # Off: Full sends without asking and without the allowance, as before.
+    "full_tainted_sends": False,
+    # -- 2.4.0 field reports, send safety (core/send_rules.py; each refuses, never asks, and fails closed) --
+    # Item 7: the blocked list takes phone numbers too (stored as E.164), and a bot may be limited to "only these
+    # people": any email, text or connector send by it to anyone else, or to people Kairos cannot read, is refused.
+    "send_recipient_lists": False,
+    # Item 8: hard daily limits for emails and texts at every level, Full included: about 2 a day to one person and 25
+    # a day from one bot (or from your own chats and tasks). Only the owner changes them, in Settings > Safety.
+    "send_daily_limits": False,
+    # Item 9: quiet hours for texts to anyone but you (8 PM to 8 AM local unless the owner sets them), every level.
+    "text_quiet_hours": False,
+    # Item 10: every tool of a newly added connector is held until the owner accepts it (not pinned on first check);
+    # the add card lists them. Off: the first check pins every tool, as before.
+    "connector_tool_hold": False,
+    # Items 12 and 22: the send guard covers texts and connector sends too, and refuses instead of holding: a weekday
+    # that does not match its date, a nickname for the owner instead of their preferred name, Kairos or AI named in mail
+    # to outsiders, an unfilled placeholder, a dotless or unverified address, or someone we wrote to in the last 72
+    # hours (the ledger and Gmail Sent).
+    "send_guard_block": False,
+    # Item 16: one shared action record. Every chat, bot and routine writes what it drafted, sent, closed or
+    # scheduled; new chats see a short read-only summary; the owner views and edits it in Settings > Safety.
+    "action_record": False,
+    # Item 17: the morning send queue. queue_send keeps a draft for the owner; each morning they approve with one tap,
+    # and a step with no AI in it sends exactly what was approved after checking the lists, limits, quiet hours and the
+    # kill switch again (services/send_queue.py, on services/email_batches.py).
+    "morning_send_queue": False,
+    # Item 20: "draft" means draft. While the owner's latest message asks for a draft or for review, send, reply and
+    # text tools are refused until a later owner message says send or approve. The owner's own address included.
+    "draft_means_draft": False,
+    # Item 21: in a turn that sent something, deleting a draft or trashing mail is refused until the sent message's id
+    # has been read back from Gmail Sent.
+    "delete_after_send_guard": False,
+    # Item 23: contacts carry pronouns and a role; the model sees them when it names a person and is told not to guess
+    # a pronoun when the field is empty.
+    "contact_pronouns": False,
+    # Item 25: "sent" means proven. The owner's approval of a send is bound to a hash of the exact recipients and body
+    # (a change asks again, and no saved "always" stands in for a send); a reply that says "sent" without the message
+    # id a send returned this turn is flagged to the owner.
+    "sent_proof": False,
+    # Item 18: when someone says "not before this trip" (or any "not yet"), defer_contact records them as Deferred by
+    # request. Every send to them is refused, by any chat, bot or routine, until the date passes or the owner clears
+    # it in Settings > Safety. A model can only add a deferral; only the owner removes one.
+    "deferred_by_request": False,
+    # Scheduled email and batch mailing: schedule_email, send_email_batch, list_email_batches, cancel_email_batch
+    # (listed only while on). The person approves the exact list once at the one gate; the scheduler sends one message
+    # at a time, spaced, skipping anyone who replied, never resending one Kairos closed on (services/email_batches.py).
+    "email_batches": False,
+    # An emailed .zip read with read_email_attachment is listed; one text file in it can be read (zip_entry) and the
+    # whole zip unpacked into the account's own folder after an approval (zip_extract). Nothing in it is run; limits on
+    # file count, unpacked size, packing ratio and paths (core/email_zip.py). Off: a zip is saved unopened, as before.
+    "email_zip_open": False,
+    # Before send_email sends: a new address, a domain one slip off a common provider's, an address whose earlier mail
+    # bounced, and for a reply a newer message in the conversation or a reply already in Sent hold the send for the
+    # person's approval; after, a bounce of recent mail tells the owner once (services/email_checks.py). Off: none
+    # of these are checked, as before.
+    "email_reply_checks": False,
+    # The person's standing rules and corrections, saved in their own words through the gate (save_standing_rule),
+    # load into every new chat (Claude, Codex, Antigravity, API and local models) and every voice call
+    # (services/standing_rules.py). Off: a rule lives only in the chat where it was said, as before.
+    "standing_rules": False,
+    # A chat that grew long (600 messages, compacted 3 times, or its context 92% full) continues after a finished
+    # turn in a new chat for the same owner, model and project, which starts with the old chat's summary (fenced as
+    # data); the old chat gets a note and stays usable, and open windows get a chat_handoff packet
+    # (services/chat_handoff.py). Off: a long chat only compacts, as before.
+    "chat_auto_handoff": False,
+    # What the next request of a chat carries, part by part, read only (services/chat_context_inspect.py).
+    "context_inspector": False,
+    # 2.4.0 stage 4, Bots §2: each card claim gets a lease epoch; a finish or failure from an older claim changes
+    # nothing (services/task_service.py, core/task_scheduler.py _run_card).
+    "card_lease_fencing": False,
+    # 2.4.0 stage 4, Bots §3: review evidence also names the files the run changed with their blob ids and the
+    # checks it ran with their outcome (core/bot_assignments.py evidence), and the reviewer sees them.
+    "review_evidence_v2": False,
+    # 2.4.0 stage 4, Bots §1 and Token §5: one delegated job's assignments as one read model with its usage, observe
+    # only (services/bot_team_work.py, GET /api/bot-assignments/{id}/work).
+    "team_work_view": False,
+    # 2.4.0 stage 4, Bots §2: before delegated work is admitted, the assignee must have every tool the brief names,
+    # be a member of the room it was asked from, and the job must have input left; a refused cycle names its edges
+    # (services/bot_team_dispatch.py check, core/bot_assignments.py admit).
+    "dispatch_checks": False,
+    # 2.4.0 stage 4, Bots §2: a delegating bot may limit a card to the folders it needs; the card's bot tool calls,
+    # reads included, stay inside them, and a scope only narrows down the chain (services/bot_team_dispatch.py,
+    # core/permissions.py).
+    "card_input_scope": False,
+    # 2.4.0 stage 4, Bots §3: a delegator's review must name the card and round and give a reason for REVISE or
+    # ESCALATE, an empty or moved result is held for the person without a model turn, and another bot's ACCEPT of a
+    # result with actions outside Kairos goes to the person (services/agent_handoff.py checked_verdict).
+    "review_verdict_checks": False,
+    # 2.4.0 stage 4, Bots §2: a lost card run is checked against what it did before a retry: actions outside Kairos
+    # block the card for the person; changed files are named to the retry (services/task_service.py _reconcile_lost).
+    "card_heartbeat_reconcile": False,
+    # 2.4.0 stage 4, Bots §4: a room's catch-up from the last read sequence, grouped by thread with one announcement
+    # per result, and one bot's recorded evidence there without its private context (services/bot_room_catchup.py).
+    "room_catch_up": False,
+    # 2.4.0 stage 4, Bots §4: team facts carry source, expiry and who approved them; the same claim is not stored
+    # twice; accepting a conflicting fact supersedes the other; retrieval drops expired, superseded and departed
+    # members' facts (services/bot_team_memory.py).
+    "team_memory_rules": False,
+    # 2.4.0 stage 4, Token §5: a job may carry an input ceiling; a delegated card's start reserves its projected input
+    # against it or waits, with a single-use override (core/bot_assignments.py reserve, /api/bot-assignments/{id}/budget).
+    "team_token_reservations": False,
+    # 2.4.0 stage 6, Voice §1: per-turn voice timings, server and call-screen marks, p50 and p95 per surface,
+    # transport, device and route; no audio or words stored (services/voice_trace.py, GET /api/agent-calls/voice-trace).
+    "voice_trace": False,
+    # 2.4.0 stage 6, Voice §2: a call's one turn owner in its view (generation, primary state, turn, floor, tools)
+    # (services/agent_calls.py voice_state). The optional interrupt `generation` is always honoured when sent.
+    "voice_turn_state": False,
+    # 2.4.0 step D: a call in a Chats session runs on the bot call engine as Kairos; what is said is written into the
+    # chat as it is said, work runs as the chat's own turn, and one "Call ended" card closes it (services/agent_calls.py).
+    "chat_calls": False,
+    # 2.4.0 stage 7, Kip (S2, K1): a written note gives its try back (three tries a day are for failures), and Kip's
+    # daily notes show when they last checked and why they are paused (services/front_desk_proactive.py).
+    "kip_prep_status": False,
+    # 2.4.0 stage 7, Kip §1 and the §3 dry run: opportunities recorded in shadow (references and counts only, a
+    # fenced lease per account) and a preview of contacting the person that never sends (services/kip_opportunities.py,
+    # GET /api/front-desk/opportunities). Kip's outreach itself stays off.
+    "kip_shadow": False,
+    # 2.4.0 stage 5, Studio change set C: creation drafts with revisions, one project per start request id, and the
+    # per-task model capability read (tabs/studio/drafts.py, /api/tab-studio/drafts, /api/tab-studio/capabilities).
+    "studio_drafts": False,
+    # 2.4.0 Studio audit gaps (models): each connection's tasks probed per model with supported, unavailable or
+    # unverified and a reason, a capability_revision, and an image-input adapter registry for Look and fix, with a
+    # per-run read-only frame bridge for the file-tool CLIs (core/model_capabilities.py, core/frame_bridge.py,
+    # core/video_lookfix.py; GET /api/tab-studio/capabilities).
+    "studio_model_probes": False,
+    # One binding {endpoint_id, model_id?, effort?} for style drafts, Ask and Look and fix, resolved on the server the
+    # same way; an estimate carries estimate_id and a start on a stale one is refused 409 (core/studio_binding.py).
+    "studio_binding": False,
+    # Cancel an Ask run (POST /api/videos/{id}/agent/runs/{run}/cancel) and a Studio job (POST /api/studio/jobs/{job}/cancel):
+    # what has not finished stops, the run records cancelled and a late result is never applied.
+    "studio_cancel": False,
+    # Failures answer as a stable product state {message, state, action} with no private ids (core/studio_states.py).
+    "studio_states": False,
+    # A model switch says what is sent and what never is, and a provider resume token from another connection or
+    # model is never reused (core/studio_switch.py, GET /api/videos/{id}/agent/switch).
+    "studio_switch": False,
+    # One evidence record per Look and fix run: the exact render it checked, measured checks no model can mark
+    # passed, visual findings and who reviewed (core/video_evidence.py, GET /api/videos/{id}/evidence).
+    "studio_evidence": False,
+    # 2.4.0 stage 5, Studio change set F: a delivery report certifies the exact bytes it checked (size and SHA-256),
+    # so posting refuses a file changed since, whatever its time says (core/video_delivery.py publish_block).
+    "delivery_digest": False,
+    # 2.4.0 Studio change set E: an Ask names its scope (this shot, a selected range, the whole film). A change
+    # outside it saves nothing; a whole-film change waits for Apply with a review (core/video_scope.py).
+    "studio_scoped_edits": False,
+    # 2.4.0 Studio change set E: a started draft is planned into shots (one model reply, at most one repair), shown to
+    # the person, and saved into its project only on their Apply at the version it was planned for
+    # (core/video_storyboard.py, POST /api/tab-studio/drafts/{id}/plan and .../plans/{request}/apply).
+    "studio_storyboard": False,
+    # 2.4.0 Studio change set E: test frames of one shot and before/after frames of a pending Kairos change, drawn
+    # without saving (core/video_compare.py; GET /api/videos/{id}/shots/{beat}/frames and .../agent/runs/{run}/compare).
+    "studio_compare": False,
+    # 2.4.0 Studio change set G: a second device's read of one project on its host: revision, when it changed, whether
+    # the device is behind, the renders running here and the host's name (core/video_sync.py, GET /api/videos/{id}/sync).
+    "studio_sync": False,
+    # Advertises a route that already exists (render mode "workprint", since 2.3.0) so a client never sends a workprint
+    # to a host that would make it a master. Off like every name here: a client offers a workprint only when it is on.
+    "video_workprint": False,
+    # 2.4.0 Token §4: a compaction puts the person's latest request, their restrictions and unresolved tool failures
+    # word for word ahead of the summary, and carries them into the next compaction (core/compaction_keep.py).
+    "compaction_protected_facts": False,
+    # 2.4.0 Token §4: whether a nearly full chat's next message waits for the summary counts its reference context,
+    # pictures and the reply's room, not only its words (services/chat_service.projected_tokens).
+    "compaction_fit_estimate": False,
+    # 2.4.0 Token §4: a read that failed in this turn is not run again with identical arguments; the model gets the
+    # earlier failure and what to do instead (core/repeat_reads.py). A new turn always runs it.
+    "repeat_read_guard": False,
+    # 2.4.0 Token §4: a background summary for a part of the chat that changed since is cancelled, not finished and
+    # thrown away (services/chat_service._drop_if_stale); its side run still records the work as stopped.
+    "compaction_cancel_stale": False,
+    # 2.4.0 Token §2: the per-section plan decides what an owner chat turn of a bot sends. A provider thread that
+    # provably read the rest gets only the changed sections, whole, and a tombstone for each removed one; an API or
+    # local model, a new thread, an unsettled turn or a compaction gets everything (services/bot_context_plan.decide).
+    "bot_context_delta": False,
+    # 2.4.0 Token §2 (audit row 29): with bot_context_delta on, a resource section that only gained text (a notebook line
+    # added) is sent to a resumed thread as that added text, fenced, with where it goes, not the whole section again; any
+    # other change is still sent whole (services/bot_context_plan.insertion).
+    "bot_context_insert_delta": False,
+    # 2.4.0 Token §2: a bot chat on an API or local model is sent only the resource sections its own request does not
+    # already carry in their current version; a removed section is cut out of the request's earlier messages and the
+    # turn carries everything (services/bot_context_rebuild.py). Off: everything, in front of every message.
+    "bot_context_rebuild": False,
+    # 2.4.0 Token §3: read_tool_result does not return again the characters of a saved result it already returned in
+    # this turn; it returns the part that is new and says which part was left out (core/context_results.py).
+    "tool_result_range_merge": False,
+    # 2.4.0 Token §3: GET .../workspace/changes?since=<cursor> answers with the files changed since that cursor, in at
+    # most six areas, and the next cursor (services/chat_workspace.changes_since).
+    "workspace_changes_cursor": False,
+    # 2.4.0 Chat §2: file_status packets in the live feed: each file a turn writes goes writing, saved, checking,
+    # passed or failed, from the turn's own tool events, with the row to reveal on a confirmed write
+    # (services/chat_file_status.py).
+    "chat_file_status": False,
+    # 2.4.0 Chat §2: a chat's Follow preference, kept on the chat, off until the person turns it on
+    # (GET and PUT /api/sessions/{id}/workspace/follow).
+    "workspace_follow": False,
+    # 2.4.0 Chat §2: a file too large to read whole opens in the Code view as a range of its lines (2,000 at a time, read
+    # only), with the earlier and next lines a click away and a note when a line is cut off (services/chat_workspace.py
+    # read_range, GET /api/sessions/{id}/workspace/file/lines). Off: "too large to show here", as before.
+    "workspace_line_ranges": False,
+    # Code and Changes can start the repository's app (Integrated Plan §3, David 2026-12-17): "Start app" there runs the
+    # Website section's own start, through the same approval bound to the exact command and the chat's pinned folder
+    # (services/forge_apps.py _start), then shows the Website section; a desktop app runs in its own window as there.
+    "workspace_launch_app": False,
+    # 2.4.0 Workspace card: the person-only actions on the git repository a chat's root sits in, limited to that root
+    # folder: its uncommitted changes, one file's diff, save and create a file, commit, discard one file or all
+    # (services/workspace_repo.py, routes under /api/sessions/{id}/workspace/repo and .../file). Owner only.
+    "workspace_repo_actions": False,
+    # 2.4.0 Workspace card, Terminal: the read-only "Kairos" tab, every shell command this chat's replies ran with the
+    # request that started it and its result line, read from the runs' kept timelines (services/chat_kairos_ran.py,
+    # /api/sessions/{id}/workspace/kairos-ran). Owner only; it names folders, so machine access is needed.
+    "workspace_kairos_terminal": False,
+    # 2.4.0 Workspace card, Terminal: the person's own terminals in a chat, started in the folder the card shows
+    # (services/chat_terminals.py over the Forge terminal engine, /api/sessions/{id}/workspace/terminals). The chat's
+    # owner, an admin with machine access, and only on the computer Kairos runs on: never over Remote Access.
+    "workspace_terminal": False,
+    # 2.4.0 Workspace card, Website as drawn (Designs/Chats "Website"): the chat's running site under one line (Reload,
+    # the address, Desktop / Phone, Open in the browser, Stop) in a framed view, and "Nothing is running yet" with the
+    # command found and Start. The status read says so (`website_card`) and the suggestion also names a plain HTML
+    # page to open instead (`page_path`). Start, Stop and who may use them are unchanged (services/forge_apps.py).
+    "workspace_website": False,
+    # Chats Workspace row 23: the Website section's Open in the browser works (the desktop app opens the system browser through its
+    # existing bridge, only for the chat site's own 127.0.0.1 address and a port the chat started).
+    "workspace_open_browser": False,
+    # Chats Workspace row 13: a repository with very many files: the tree draws only the rows near the screen (overscan 12) and a burst
+    # of file-change events repaints once every 100 to 200 ms (static/js/virtualRows.js, changeBatch.js).
+    "workspace_large_repos": False,
+    # 2.4.0 Workspace §3: an app's launch logs hide environment values (secret-looking NAME=value and any value the app
+    # was started with), and a failed launch says how: port clash, network, timeout or exited, each with its own recovery
+    # words (X-Launch-Failure and X-Launch-Recovery headers; services/forge_apps.py LaunchError). Off: logs as written.
+    "workspace_launch_recovery": False,
+    # 2.4.0 Workspace §2: a chat whose pinned folder was deleted says so (GET .../workspace/root-state) and offers
+    # Reconnect (POST .../workspace/reconnect): a folder the admin names, vetted
+    # as pinning always is (services/chat_workspace.py root_state, reconnect). Off: 404.
+    "workspace_reconnect": False,
+    # 2.4.0 Workspace card, Website: a desktop app (Designs/Chats "Website: a desktop app"). An Electron project's own
+    # script is offered first; once started it runs in its own window, never in the card, with no port to preview. The
+    # status read says `desktop` and names the app; "Show window" brings its window forward (Windows), and
+    # /workspace/app/show-window answers only while this is on. Approval, Stop and who may use them are unchanged.
+    "workspace_desktop_app": False,
+    # 2.4.0 Kip, Reminders (Kip spec): reminders made by telling Kip in words (its fd_remind tool, listed only while on)
+    # or with + in Today, posted as a Reminder notice when due by Kip's minute tick, Done and "In 10 minutes"
+    # (services/kip_reminders.py, /api/front-desk/reminders, Kip's owner only). Off: no tool, no routes, no tick.
+    "kip_reminders": False,
+    # Kip's notices: the Inbox (All, Needs you, Reminders, Ideas), unread and the "New" line, snooze and hide
+    # (services/kip_notices.py, /api/front-desk/notices). Off: 404, and the tick wakes nothing.
+    "kip_notices": False,
+    # Quiet hours with days and "Still gets through" (Reminders I set, Things that need me, Calls): core/reach_me.py
+    # quiet_until. Off: quiet hours hold every day and let nothing through, as before.
+    "kip_quiet_hours": False,
+    # 2.4.0 Bots pages as drawn (Designs/Bots/spec.md, the "Kairos Bots" canvas): the 248 px Bots list beside every Bots
+    # page, the home briefing, the page buttons in the desktop app's top bar, and the later sets. Read by the desktop UI from
+    # GET /api/bot-pulse/features. Off: today's Bots pages. UI only; every action still goes through today's routes.
+    "bots_redesign": False,
+    # 2.4.0 Kip page as designed (Designs/Kip "Kairos Kip"): the face with its name pill, notices as gold cards, Kip's
+    # replies as bubbles, the "New" line, a piece of work as one line, the call ended card, the dock, the right side
+    # cards (centred, only as tall as their content), Settings in six groups and the pages under More. Off: the page
+    # as before. Read by the page from the companion record (`page`); nothing else changes on the server.
+    "kip_page": False,
+    # 2.4.0 Notch (Designs/Notch/spec.md): the notch's new look (one 12 px corner, a line border, tiles, the app font,
+    # less text), one panel layout, the Home prompt bar with its folder and permission knobs, the model list with
+    # usage and the notch's own drop panel (static/js/notchShell.js, static/css/notch-v2.css; GET /api/notch/features).
+    # Off: the notch as in 2.3.
+    "notch_redesign": False,
+    # 2.4.0 Notch: Stop on Kip's card ends the running turn (POST /api/chat/live/stop) and a finished reply can be
+    # answered from the notch (POST /api/chat/live on that chat). Needs notch_redesign.
+    "notch_actions": False,
+    # 2.4.0 Notch: a call shows in the notch instead of the floating call when the person turns on "Show calls in the
+    # notch" in Call settings (electron/call-float.js). Needs notch_redesign.
+    "notch_calls": False,
+    # 2.4.0 Chats, "Kairos working on files" (Designs/Chats spec, approved by David 2026-12-17), the screens over the Chat §2
+    # backends, one flag per item. Each is on only while the backend it reads is on too (GET .../workspace/working-files
+    # says which): 1A, one card per turn under a reply and Changes scoped to "This turn" (needs workspace_turn_changes);
+    "chat_turn_card": False,
+    # 2 A+B, the Following / Paused switch on the editor's tab row and the "Follow again" chip (needs chat_file_status);
+    "workspace_following": False,
+    # 3A, a file's state as a mark at the end of its row: tree, Changes, tab, "Now editing" (needs chat_file_status);
+    "workspace_file_marks": False,
+    # 4A, line notes that wait in the Workspace and go together, pinned to the version they were written on, never
+    # moved without the person (needs line_comment_anchors).
+    "workspace_line_notes": False,
+    # Chats items 5 and 6 (2.4.0, approved by David 2026-12-18; Designs/Chats spec "Deliverable cards and desktop
+    # states"). 5A: one preview card per thing a chat makes, opening it in the Makes side card (GET /api/makes/features);
+    "chat_deliverable_cards": False,
+    # Chats §4: one revision model for a make (core/chat_makes.py): a change built on an older revision is kept as a
+    # branch instead of refused or overwriting, Restore makes a new revision, an export names the revision it holds
+    # (routes/make_routes.py: POST .../versions/{n}/restore, .../branches/{n}/adopt, GET .../export?v=).
+    "makes_revisions": False,
+    # Chats item 5B: the Makes side card as drawn: kind and name header, "r3 of 3", Go to the message, a scoped change box.
+    "makes_side_card": False,
+    # Chats item 5B: a hidden app tab lets go of its running frame (a thumbnail stays) and comes back when shown again.
+    "makes_evict_hidden": False,
+    # Chats §4: a change request names the part it may touch: a document paragraph, a design layer, a code version
+    # (video: Studio's own scope), carried on the make_change reference and checked before the change is saved; a
+    # change outside it saves nothing (core/chat_scope.py).
+    "chat_scoped_edits": False,
+    # Calls: share your screen in a call (Kip, bot and Chats calls): one still frame per turn, held in memory for that turn only.
+    "call_screen_share": False,
+    # -- 2.4.0 backend stages 3 to 8 (branch claude/backend-stages-3-8) --
+    # Token §2: a scheduled routine occurrence whose checks name the same source revision its last successful model
+    # run was given is skipped as "unchanged_source" with no model call (core/bot_routine_checks.py). A finding with
+    # no revision, and a run the person started, always run. Off: any finding runs the model, as before.
+    "scheduled_check_skip": False,
+    # Token §1: each provider call's attempt row is written as its usage arrives (not only when the run ends), with
+    # its status, duration and purpose; a primary that failed before a recovery leaves a "failed" row
+    # (core/runs.py attempts, run_attempts status/seconds/purpose). The new columns are filled either way.
+    "attempt_rows_live": False,
+    # Token §2: events from a connected app or webhook about the same item at the same version (its version, revision,
+    # etag or updated time) merge into the one this routine already queued or handled, whatever their delivery id,
+    # with the count and reason kept (services/bot_routines._coalesce_versions). An event without a version always runs.
+    "event_version_coalesce": False,
+    # Token §3: on the API and local surface, a whole-document read (repo file, vault note, spec, Library document)
+    # that returns exactly the text this chat was already given for the same call answers with a pointer; the same
+    # call right after the pointer returns it in full (core/result_reuse.py). Off: every read returns its text.
+    "result_reuse": False,
+    # Token §3: measure only. Per API or local chat, how often the start of the request (system text, then tool
+    # schemas) changed and where, and what the deferred tool search keeps out against the round trips it costs
+    # (core/prefix_watch.py; a "stable request start" part in /context/inspect). Off: nothing is measured.
+    "stable_prefix_watch": False,
+    # Bots §1: the job's root assignment id is the correlation id of work Kip routed: on Kip's route card
+    # (assignment_id, correlation_id), read back with GET /api/front-desk/jobs/{id}, and the card updated once when the
+    # job ends (services/kip_jobs.py). Off: the route card as before.
+    "kip_job_correlation": False,
+    # Bots §3: a job's brief as named facts; a change sends back to Ready only the cards that depend on a changed fact
+    # (and the cards waiting on those), keeps the rest, and leaves a receipt (services/bot_brief_changes.py).
+    "brief_invalidation": False,
+    # Kip §1: every account's Kip pass is its own task, one at a time per account, rotating start, bounded wait
+    # (core/front_desk_tick.py). Off: accounts one after another, as before.
+    "kip_fair_tick": False,
+    # Kip: a routine shown before it is enabled: rule, sources, zone, limits, expiry, next runs (services/kip_routine_preview.py,
+    # POST /api/front-desk/routine-preview). Creates nothing.
+    "kip_routine_preview": False,
+    # Kip §2: private preparation: two open slots for a conflict, a one-page brief for a missing agenda, a reply draft
+    # tied to its thread, a validated helper result (services/kip_prep.py). Nothing is sent. Off: not prepared.
+    "kip_private_prep": False,
+    # Kip §4: when delegation is unavailable, the work is offered to Kip to do himself, under the same permissions
+    # (services/front_desk_routing.py). Off: the refusal as before.
+    "kip_solo": False,
+    # Kip §3: sensitive details open only after sign-in; Reach me texts say only that something is ready, and the
+    # digest of still-useful work after Kairos was offline (services/kip_flow.py). Off: neither.
+    "kip_flow": False,
+    # Kip §1: each minute pass's actual lateness against its due time (previous start plus a minute) and how long it
+    # took, logged when 5 s or more late and shown in Kip's status (core/front_desk_tick.py lateness()). Off: not measured.
+    "kip_tick_lateness": False,
+    # Kip §1 and §2: the morning note's window as instants across clock changes (four hours long), and ranking by
+    # score, urgency, evidence recency, id after the hard exclusions (services/front_desk_proactive.py).
+    "kip_schedule_rules": False,
+    # Kip §3 and §4: contact intents per occurrence and step with a recheck just before dispatch (a dry run unless
+    # kip_outreach_live), approvals bound to a payload digest, recipients, actor and expiry, receipts and follow-ups
+    # (services/kip_contact.py, /api/front-desk/contacts, /receipts).
+    "kip_contact_intents": False,
+    # Kip §3: lets a contact intent actually go out through Reach me. Stays off until David says yes.
+    "kip_outreach_live": False,
+    # Kip §4: Kip's routes belong to a plan persisted before dispatch; a repeat of the same plan, step and revision is
+    # answered from the record; cancel stops what has not started (services/kip_plans.py, /api/front-desk/plans).
+    "kip_plans": False,
+    # Token §5: a delegated card's review turn (it runs in the delegator's chat) records its run on the assignment, and
+    # the job's usage (services/bot_team_work.py) counts it, also apart as review_usage. Off: not counted, as before.
+    "review_turn_usage": False,
+    # Studio D: a reference's style one trait at a time, with what each is based on; the person's locks win; the same
+    # file is read once per account (core/style_traits.py, /api/style-references/{id}/traits and /select).
+    "studio_style_traits": False,
+    # Studio D (gaps): a reference you upload, read as a job with measured progress, a cancel and the range read; proposing
+    # a style from its report on a model binding; the sample set beside its source at matched points; temporary frames
+    # revoked on expiry or account switch; links marked context only (core/studio_references.py, core/style_compare.py,
+    # /api/tab-studio/references, /api/style-references/{id}/compare).
+    "studio_references": False,
+    # Studio E-F: one clock (half-open beat frame ranges, a 48 kHz sample clock) and the sound mix's own key
+    # (core/video_clock.py, /api/videos/{id}/clock; the sync read carries the mix key).
+    "studio_clock": False,
+    # Studio F-G: the job drawer's typed state machines, leases, restart and retry (core/studio_jobs.py,
+    # /api/studio/jobs; the sync read carries the drawer).
+    "studio_jobs": False,
+    # Studio render builder (gaps-studio): the camera's continuity at each join and a 9:16 composition per shot, with
+    # alternate framing for a failing crop and never a stretch (core/studio_camera.py, /api/videos/{id}/camera-checks).
+    "studio_camera_checks": False,
+    # Studio render builder: the reviewer packet, the short motion loops, the eight-sheet limit shown, what was covered and
+    # what was left out (core/studio_reviewer.py, /api/videos/{id}/renders/{file}/reviewer-packet).
+    "studio_reviewer_packet": False,
+    # Studio render builder: a shot part's key names every visible dependency, a mix is kept under its own key, parts are
+    # leased while a job reads them and only unleased ones are pruned (core/video_shotcache.py, core/studio_leases.py).
+    "studio_cache_keys": False,
+    # Studio render builder: audio solo and mute, a fade linked to a beat, snapping to a narrated word and the prompt for
+    # a sound that runs short (core/studio_audio_edit.py, core/video_tracks.py).
+    "studio_audio_edit": False,
+    # Studio render builder: the delivery read says Ready to preview, Master checked, Review incomplete or Posting blocked
+    # (core/video_delivery.py status_label). A missing reviewer is a limitation, never a pass.
+    "studio_delivery_status": False,
+    # Voice §2 and §4: capture and playback states on the call (mute recorded and a spoken turn refused while muted;
+    # a lost audio route pauses playback until the person resumes; End releases both); /api/agent-calls/{id}/capture
+    # and /route.
+    "voice_capture_state": False,
+    # Voice §4: what is kept of a call's words, shown with the call, and DELETE /api/agent-calls/{id}/transcript.
+    "voice_transcript_control": False,
+    # Two-step sign-in for Remote access (Designs/Two-factor/spec.md): 10 one-time recovery codes (hashes only),
+    # tries left on a wrong code, "30 days on this browser" (off unless ticked), the Kairos computer itself never asks,
+    # turning it off with the password and a code. /api/auth/two-step...; the TOTP itself is core/auth.py's.
+    "two_step_signin": False,
+    # The Bots home briefing (Designs/Bots spec set 1; services/bots_briefing.py): Later on a needs-you row, Stop all,
+    # a working bot's progress, a review's picture and a team's proposed facts in the inbox.
+    "bots_briefing": False,
+    # 2.4.0 Studio, the approved Editor design (Designs/Studio - Editor/spec.md, 2026-12-15): a video opens as Chat, Shot plan and
+    # Timeline with one top line, the inspector and the prompt bar under every section (static/js/studioVideo.js). UI only.
+    "studio_editor_v2": False,
+    # 2.4.0 Studio, the approved Content design (Designs/Studio - Content/spec.md, 2026-12-15): channels as chips over the
+    # sections, a Libraries menu by the Studio tabs, the Overview's tiles, Approvals as cards (static/js/studioContentV2.js). UI only.
+    "studio_content_v2": False,
+    # A room's work for the person to review (Designs/Bots spec, third set; services/bot_room_review.py): reassign with
+    # candidates, files for review posted in the room, pinned notes, approve (releases only dependants) or feedback,
+    # each file's revisions.
+    "bots_room_review": False,
+    # The Bots Make page's one sentence: a bot (the /api/agents/configured shape) or a team draft from one model call on
+    # the person's own connection, only when they press Draft (services/bot_make_draft.py). Nothing is made.
+    "bots_make_page": False,
+    # The 2026-12-18 call screens (Designs/Call setup/spec.md, services/agent_calls.py): Keep it 7 or 30 days or until
+    # deleted (an hourly sweep deletes the words), the recap on the summary (decided, saved, open, links, sent) and the
+    # person's edits to it with PUT /api/agent-calls/{id}/recap.
+    "call_recap": False,
+    # Audit gaps, Voice (2026-12-19), each off by default:
+    # Voice §3 natural sound: a spoken projection of a written answer (verbatim on request), a locale clause buffer,
+    # prefetch and underrun handling, join silence, the person's pace and pronunciation guide, a calm Kip and one stable
+    # voice per bot (core/voice_natural.py).
+    "voice_natural": False,
+    # Voice §2 and §4 events: participant, sequence and consent scope on a call's voice view, "reconnecting" as its
+    # primary state, the heard-boundary and stale-chunk generations on every transport (services/agent_calls.py).
+    "voice_events": False,
+    # Voice §2 "Stop a tool action": audio stopped and job cancelled as two separate results, the job only when its run
+    # acknowledged the stop (services/agent_calls.py stop_work).
+    "voice_stop_results": False,
+    # Approving an action by voice: read-back, a confirm phrase, the paired device only, logged, one action per yes
+    # (core/voice_approval.py). Goes through core/permissions.py; unclear audio never counts.
+    "voice_approval": False,
+    # Screen sharing on a Kip or bot call: a still frame per turn, only while shared (services/agent_calls.py).
+    "call_screen_share": False,
+    # Voice §3 interrupt key and push-to-talk fallback: Escape interrupts the voice, and when full-duplex listening cannot
+    # work (no echo cancellation, or the voice keeps hearing itself) the call turns to hold to talk and says so.
+    "voice_duplex_fallback": False,
+    # Voice §4 browser call: the call on top in a Document Picture-in-Picture window, floating when you switch tabs, the
+    # tab title "● Call · 2:14" (static/js/callBrowserFloat.js).
+    "call_browser_float": False,
+    # Voice §4 keep the call alive while switching Kairos tabs, for every call kind, and ask before the page is closed or
+    # reloaded while one is on (static/js/callKeepAlive.js; scripts/test_call_keep_alive.cjs audits each kind).
+    "call_keep_alive": False,
+    # Voice §5 what is kept, shown before the call and as a chip after, and notification previews that say only
+    # "Call in progress" (static/js/callKeptNotice.js).
+    "call_kept_notice": False,
+    # Voice §5 private captions in a Chats call: one card over the call bar with the line being said, this screen only
+    # (static/js/chatCallCaptions.js).
+    "call_captions": False,
+    # Kip's call page "Finish speaking": sends what you have said now instead of waiting for a pause (static/js/kipCall.js).
+    "call_finish_speaking": False,
+    # Kip's reorganised Settings (Designs/Kip/spec.md; services/kip_settings.py): Custom rules per kind and the safety
+    # switches, judged in core/bot_policy.py; export and forget; what Kip watches and how often.
+    "kip_settings_v2": False,
+    # The Workspace terminal over Remote Access (Tailscale, never the public address), only with two-step sign-in on
+    # for that admin, in a browser (routes/chat_workspace_routes.py terminal_user). Off: the Kairos computer only.
+    "workspace_terminal_remote": False,
+    # 2.4.0 Chats, "Replies with pictures, video and files: like a document" (Designs/Chats, approved 2026-12-18): in a
+    # Kairos reply, pictures and video players sit in place at the width of the text (up to 640 px), two pictures stack or
+    # stand side by side, three or more show one large with thumbnails, a document shows its first page with Save and
+    # Open, other files are gold links; and the viewer has its thumbnails down the left and the message box under it
+    # (static/js/mediaReply.js, mediaViewer.js). The person's own attachments keep today's cards. GET /api/chat/media/features.
+    "chat_reply_media": False,
+    # The viewer's Mark up, Comment and Resize (services/chat_media_edits.py), each through core/permissions.py: marks are
+    # attached to the message; Resize makes a new copy and leaves the original. Local only (Pillow). Needs chat_reply_media.
+    "chat_media_tools": False,
+    # The viewer's Remove background and Erase: a new copy, made on this computer by core/image_edit.py (a plain background
+    # only; an area filled from around it), through core/permissions.py. No model and no paid service. Needs chat_reply_media.
+    "chat_media_cutout": False,
+    # 6, peek A: hovering or holding the jump control while Kairos works shows "While you read" (the three newest steps);
+    "chat_peek": False,
+    # 6: Fill the window lays the Workspace card out as scope, editor and website, notes and checks, with "Back to the
+    # chat" (Esc) and the "notes kept, not sent" card back in the chat (GET .../workspace/desktop-states says which).
+    "workspace_fill_window": False,
+    # -- iPhone Chats redesign (2026-12-19; routes/phone_chats_routes.py, specs/phone-api.md "Phone Chats") --
+    # Read-only answers the phone's Chats screens draw: the workspace header (folder name and files changed, never
+    # the path), the Website section's status, three new-chat suggestions from the person's own chats and calendar,
+    # the context percent after compacting, which other model to switch to at a usage limit, and Home's words.
+    # Off: each of those routes answers 404 and the phone leaves the piece out, as before.
+    "phone_chats_reads": False,
+    # The running site of a chat's Website section, proxied through the paired address for a paired phone only
+    # (GET only, sandboxed, the chat's own port on 127.0.0.1). Start and stop stay on the computer. Off: 404.
+    "phone_website_preview": False,
+    # One read for the phone: a chat's files, its images and its drafts (documents and apps made in it), each with the
+    # address of the existing route that opens it (field report item 36, GET /api/sessions/{id}/phone/library). Owner
+    # only, read only, nothing new is served. Off: 404.
+    "phone_chat_files": False,
+    # A paired phone's Reconnect on a connector account: one OAuth account's sign-in link (the same link adding the
+    # account makes). Adding, changing and removing connectors stay on the computer. Off: 404.
+    "phone_connector_reconnect": False,
+    # A paired phone reads one file of a chat's workspace and its change, read only, with the desktop's own owner check
+    # and path confinement; when it cannot be shown the answer carries a reason (routes/phone_chats_routes.py phone_file).
+    # Off: 404.
+    "phone_workspace_read": False,
+    # Tool steps carry started_at and ended_at (Unix seconds) in the live tool_step packets and in the saved reply's
+    # work steps (services/chat_service.py, core/work_steps.py). Additive. Off: neither field, as before.
+    "step_times": False,
+    # -- 2.4.0 audit gaps, Bots and Teams (branch claude/gaps-bots-aa6fd5), each off by default --
+    # Bots §1: a room with no lead asks the person once per conversation who should take an open request, with up to
+    # three members suggested by the tools their grants allow and who is free (services/bot_room_lead.py). Off: "Mention
+    # a bot with @", as before.
+    "room_lead_ask": False,
+    # Bots §1: a question, or work one bot can finish, sent in Goal mode goes to that one bot instead of a team goal
+    # (services/bot_room_lead.py single_owner). Off: every Goal-mode message starts a team goal, as before.
+    "room_simple_work": False,
+    # Bots §1: the job read model's rows also carry account, team, room, goal, due time, cost ceiling and the card's
+    # flow state (services/bot_team_work.py). Needs team_work_view. Additive.
+    "team_work_fields": False,
+    # Bots §2: before delegated work is admitted, the folders it is given must be readable by the assignee: inside the
+    # room's folder for a room assignment, readable here, and allowed by its grant ceiling (services/bot_team_dispatch.py
+    # source_denial). Off: folders are checked only by card_input_scope, as before.
+    "dispatch_source_access": False,
+    # Bots §2: cards that write the same artifact run one at a time and a write made on an older revision of it is
+    # refused at finish; cards that only read run side by side within the lanes (services/bot_card_concurrency.py).
+    "card_write_serialize": False,
+    # Bots §2: a card's state as proposed, ready, working, review, accepted (blocked with its reason and who must act);
+    # a declined result goes back to ready with a new generation, and a completion from an older one changes nothing
+    # (services/bot_card_states.py, POST /api/bot-assignments/{id}/decline).
+    "card_state_flow": False,
+    # Bots §2: a failed or stopped handoff offers retry, reassign or finish with what is done; finishing settles the
+    # job with its completed parts and names what is missing (services/bot_handoff_recovery.py).
+    "handoff_partial_finish": False,
+    # Bots §2 and Token §5: a job may carry a money ceiling beside its input ceiling; dispatch refuses and a card waits
+    # once the job's priced runs reach it (services/bot_cost_ceiling.py, PUT /api/bot-assignments/{id}/cost-ceiling).
+    "team_cost_ceiling": False,
+    # Bots §3: review evidence names each artifact with its id and revision, the sources the run read and the items it
+    # left unresolved, and the reviewer sees them (core/bot_assignments.py evidence). Needs review_evidence_v2.
+    "review_evidence_v3": False,
+    # Bots §3: before a model reviews, the result's files must be in the format the brief asked for (and JSON must
+    # parse) and must have been written by this run; otherwise the card is held for the person
+    # (services/bot_review_prechecks.py, from agent_handoff._review_precheck).
+    "review_format_checks": False,
+    # Bots §3 and §4, the room page: a Work side card with each assignment's review (files, revisions side by side,
+    # pinned notes, approve or send notes), reassign and finish, brief changes with links to the accepted versions,
+    # and the catch-up fold from /catch-up (static/js/botsRoomWork.js). UI only; reads bots_room_review, room_catch_up.
+    "bots_room_work": False,
+    # Bots §4: the post guard tells a visible message from an internal state change (which is recorded, never limited),
+    # measures room silence apart from stalled work, and leaves a refused post's state in the owner's inbox
+    # (services/bot_room_guard.py, services/bot_room_quiet.py).
+    "room_guard_split": False,
+    # Bots §4: the person taking a room's work over privately holds the room's other bots until they hand it back
+    # (services/bot_room_takeover.py, POST/DELETE /api/bot-rooms/{id}/takeover).
+    "room_private_takeover": False,
+    # Bots §4: removing a bot from a room stops its queued work there at once; queued cards are checked again after a
+    # bulk change; a change's Undo says which scopes it restores (services/bot_access_revoke.py).
+    "removal_revokes_queued": False,
+    # Individual bots: a profile with the last verified result, this month's spend and the outward switches
+    # (services/bot_profile_card.py, GET /api/agents/{id}/profile-card).
+    "bot_profile_v2": False,
+    # Individual bots: the outward switches Post publicly, Spend money and Delete for good, judged in
+    # core/permissions.py ceiling_denial (a switch that is off denies those tools for that bot).
+    "bot_outward_switches": False,
+    # Individual bots: a routine is tried with sample inputs (no model call: the prompt it would send and the access it
+    # needs) before its schedule can be turned on (services/bot_routine_dry_run.py).
+    "routine_dry_run": False,
+    # Individual bots: editing a bot shows the jobs, routines and rooms the change affects (services/bot_edit_impact.py).
+    "bot_edit_impact": False,
+    # Individual bots: a bot's room post that repeats the person's private words to a bot is held, never copied into
+    # the room (services/bot_private_copy_guard.py, from services/bot_rooms.py add_row).
+    "room_private_copy_guard": False,
+    # Shared contracts: a capability another package has not supplied answers as a typed "unavailable" result with a
+    # reason and a recovery instead of a bare 404 (core/unavailable.py).
+    "typed_unavailable": False,
+    # Bots pages: Archived shows how many conversations and routines each archived bot keeps (GET /api/agents/archived).
+    "bots_archived_counts": False,
+    # Bots pages: a bot's voice can be heard before it is picked (POST /api/agents/{id}/voice-preview); without a local
+    # voice it answers unavailable, never a paid call.
+    "bot_voice_preview": False,
+    # Desktop Home: the built-in Home figure can be any of five paintings, or Rotate through them every five minutes
+    # (static/js/homeScenes.js; Appearance > Home scene; read through GET /api/field/features). ON BY DEFAULT because
+    # David asked for it in 2.4.0-beta.1; the default scene stays the current figure, so nothing changes until a person
+    # picks one. Off: the figure alone and no picker.
+    "home_scenes": True,
+}
+
+
+def _overrides() -> dict:
+    stored = settings.get_setting("host_features")
+    return stored if isinstance(stored, dict) else {}
+
+
+def enabled(name: str) -> bool:
+    if name not in FEATURES:
+        return False
+    value = _overrides().get(name)
+    return value if isinstance(value, bool) else FEATURES[name]
+
+
+def advertised() -> dict[str, bool]:
+    overrides = _overrides()
+    return {name: overrides[name] if isinstance(overrides.get(name), bool) else default
+            for name, default in sorted(FEATURES.items())}

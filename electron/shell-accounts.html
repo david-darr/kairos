@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src file:; img-src file: data:">
+<title>Kairos</title>
+<style>
+  /* This computer's own screens for remote accounts (electron/remote-windows.js): the first launch's question, signing
+     in to another computer's Kairos, "Can't reach <host>", "<host> signed this computer out" and a keychain that would
+     not open the sign-in. A local file, like splash.html, so it works with no backend at all. Night by default (the
+     app's default look); Light when the computer itself is set to Light, since no Kairos look is chosen yet. */
+  @font-face{font-family:"Jost";src:url("fonts/Jost-Variable.woff2") format("woff2");font-weight:100 900}
+  @font-face{font-family:"Cormorant Garamond";src:url("fonts/CormorantGaramond-Italic-Variable.woff2") format("woff2");font-weight:300 700;font-style:italic}
+  :root{
+    --ground:#1B1612; --glow:#4A3524; --surface:#2A221C; --surface-2:#3A3029; --ink:#F2E8D8; --ink-dim:#C9BBA8;
+    --ink-faint:#A8998A; --gold:#E2B154; --gold-text:#EDC274; --hair:rgba(242,232,216,.20); --hair-soft:rgba(242,232,216,.11);
+    --danger:#E8836E; --button-ink:#1B1612;
+    color-scheme:dark;
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --ground:#F3EADB; --glow:#FBF6EE; --surface:#FBF6EE; --surface-2:#EDE2D0; --ink:#3A2A20; --ink-dim:#6B5646;
+      --ink-faint:#745F4D; --gold:#B8893B; --gold-text:#83601F; --hair:rgba(184,137,59,.55); --hair-soft:rgba(184,137,59,.28);
+      --danger:#A8432F; --button-ink:#FBF6EE;
+      color-scheme:light;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:radial-gradient(ellipse at 50% 0%, var(--glow) 0%, transparent 60%), var(--ground);
+    color:var(--ink);font-family:"Jost","Avenir Next",system-ui,sans-serif;font-size:15px;line-height:1.5;
+    display:flex;align-items:center;justify-content:center;padding:56px 32px 32px;
+    -webkit-app-region:drag;
+  }
+  main{width:min(720px,100%);display:flex;flex-direction:column;align-items:center;gap:22px;-webkit-app-region:no-drag}
+  .wordmark{width:190px;height:auto;color:var(--ink)}
+  h1{margin:0;font-family:"Cormorant Garamond",Garamond,serif;font-style:italic;font-weight:500;font-size:34px;line-height:1.15;text-align:center}
+  .lead{margin:-8px 0 0;color:var(--ink-dim);text-align:center;max-width:560px}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:100%}
+  @media (max-width:640px){.cards{grid-template-columns:1fr}}
+  .card{
+    display:flex;flex-direction:column;gap:8px;text-align:left;padding:22px 22px 20px;border-radius:14px;
+    background:var(--surface);border:1px solid var(--hair-soft);color:var(--ink);font:inherit;cursor:pointer;
+    transition:border-color .15s ease, background .15s ease;
+  }
+  .card:hover{border-color:var(--hair);background:var(--surface-2)}
+  .card:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--gold-text);outline-offset:2px}
+  .card .mark{width:34px;height:34px;color:var(--gold)}
+  .card strong{font-size:18px;font-weight:500}
+  .card span{color:var(--ink-dim);font-size:14px}
+  .found{width:100%;padding:12px 16px;border-radius:10px;border:1px solid var(--hair);color:var(--ink-dim);font-size:14px}
+  .found b{color:var(--ink);font-weight:500}
+  .panel{width:min(480px,100%);display:flex;flex-direction:column;gap:14px;padding:24px;border-radius:14px;background:var(--surface);border:1px solid var(--hair-soft)}
+  label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-dim)}
+  input{font:inherit;font-size:15px;color:var(--ink);background:var(--ground);border:1px solid var(--hair);border-radius:8px;padding:9px 11px}
+  input.code{letter-spacing:.3em;font-size:20px;width:11ch}
+  .hint{font-size:12px;color:var(--ink-faint)}
+  .acct{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--hair-soft)}
+  .row{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+  .row.center{justify-content:center}
+  button.btn{font:inherit;font-size:14px;border-radius:999px;padding:8px 18px;cursor:pointer;border:1px solid var(--hair);background:transparent;color:var(--ink)}
+  button.btn.primary{background:var(--gold);border-color:var(--gold);color:var(--button-ink);font-weight:500}
+  button.btn:disabled{opacity:.55;cursor:default}
+  button.link{font:inherit;font-size:13px;background:none;border:0;padding:0;color:var(--gold-text);text-decoration:underline;cursor:pointer;align-self:flex-start}
+  .note{color:var(--ink-faint);font-size:13px;text-align:center;margin:0}
+  .error{color:var(--danger);font-size:14px;min-height:1.5em;margin:0}
+  .steps{margin:0;padding-left:20px;color:var(--ink-dim);font-size:14px}
+  [hidden]{display:none !important}
+</style>
+</head>
+<body>
+<main id="screen" aria-live="polite">
+  <p class="note">Loading…</p>
+</main>
+<template id="wordmark">
+  <svg class="wordmark" role="img" aria-label="Kairos" xmlns="http://www.w3.org/2000/svg" viewBox="-56 -70 4919 840"><path d="M82.0001220703125 0.0V700.0H137.3983154296875V0.0ZM427.19921875 0.0 120.9989013671875 329.199951171875 441.7991943359375 700.0H511.5970458984375L188.7967529296875 328.0L496.5970458984375 0.0Z" fill="currentColor"/><path d="M980.799560546875 465.198486328125H1339.9989013671875L1321.9996337890625 413.2001953125H998.798828125ZM1158.999267578125 99.596435546875 1297.0003662109375 433.599609375 1302.2001953125 446.7991943359375 1406.2003173828125 700.0H1467.998291015625L1158.999267578125 -26.99951171875L850.000244140625 700.0H911.7982177734375L1017.3983154296875 443.1993408203125L1022.59814453125 430.7996826171875Z" fill="currentColor"/><path d="M1879.0001220703125 0.0V700.0H1933.998291015625V0.0Z" fill="currentColor"/><path d="M2538.599853515625 366.20068359375 2770.599365234375 700.0H2839.1971435546875L2600.3978271484375 366.20068359375ZM2420.000244140625 0.0V700.0H2475.3984375V0.0ZM2448.9991455078125 49.3984375H2579.9984130859375Q2633.39892578125 49.3984375 2674.29931640625 66.99853515625Q2715.19970703125 84.5986328125 2738.4999389648438 118.598876953125Q2761.8001708984375 152.59912109375 2761.8001708984375 203.1995849609375Q2761.8001708984375 253.4000244140625 2738.699951171875 287.80029296875Q2715.5997314453125 322.2005615234375 2674.4993286132812 339.8006591796875Q2633.39892578125 357.4007568359375 2579.9984130859375 357.4007568359375H2448.9991455078125V406.399169921875H2579.9984130859375Q2647.9984130859375 406.399169921875 2701.2984008789062 382.499267578125Q2754.598388671875 358.599365234375 2785.8983764648438 312.89947509765625Q2817.1983642578125 267.1995849609375 2817.1983642578125 203.1995849609375Q2817.1983642578125 138.1995849609375 2785.8983764648438 92.99969482421875Q2754.598388671875 47.7998046875 2701.2984008789062 23.89990234375Q2647.9984130859375 0.0 2579.9984130859375 0.0H2448.9991455078125Z" fill="currentColor"/><path d="M3881.9 236.8 A330.9 330.9 0 1 1 3684.2 39.1" fill="none" stroke="currentColor" stroke-width="55.0" stroke-linecap="round"/><circle cx="3805.0" cy="116.0" r="57.7" fill="#B8893B"/><path d="M4372.198974609375 497.6005859375 4327.0003662109375 526.3995361328125Q4344.0 574.7996826171875 4375.099670410156 616.6997680664062Q4406.1993408203125 658.599853515625 4452.2991943359375 683.89990234375Q4498.3990478515625 709.199951171875 4558.5992431640625 709.199951171875Q4601.79931640625 709.199951171875 4638.69921875 695.3999633789062Q4675.59912109375 681.5999755859375 4703.2989501953125 656.4000244140625Q4730.998779296875 631.2000732421875 4746.4986572265625 596.0001831054688Q4761.99853515625 560.80029296875 4761.99853515625 518.00048828125Q4761.99853515625 471.6005859375 4745.998596191406 438.10064697265625Q4729.9986572265625 404.6007080078125 4704.2987060546875 380.70074462890625Q4678.5987548828125 356.80078125 4647.798767089844 340.80078125Q4616.998779296875 324.80078125 4587.7987060546875 314.000732421875Q4531.5989990234375 293.80078125 4493.6988525390625 271.500732421875Q4455.7987060546875 249.20068359375 4436.7984619140625 220.90045166015625Q4417.7982177734375 192.6002197265625 4417.7982177734375 154.399658203125Q4417.7982177734375 106.798828125 4450.798645019531 75.49859619140625Q4483.799072265625 44.1983642578125 4545.1993408203125 44.1983642578125Q4590.599609375 44.1983642578125 4621.699768066406 61.3984375Q4652.7999267578125 78.5985107421875 4673.199951171875 104.798583984375Q4693.5999755859375 130.9986572265625 4704.9998779296875 157.7987060546875L4753.1983642578125 130.9996337890625Q4739.3985595703125 97.1998291015625 4712.19873046875 65.09991455078125Q4684.9989013671875 33.0 4644.4990234375 11.9000244140625Q4603.9991455078125 -9.199951171875 4548.19921875 -9.199951171875Q4493.5994873046875 -9.199951171875 4450.999694824219 12.2999267578125Q4408.39990234375 33.7998046875 4384.200012207031 72.19964599609375Q4360.0001220703125 110.5994873046875 4360.0001220703125 160.9993896484375Q4360.0001220703125 205.7991943359375 4377.300048828125 237.79913330078125Q4394.5999755859375 269.799072265625 4422.599914550781 292.299072265625Q4450.599853515625 314.799072265625 4483.199890136719 330.4991455078125Q4515.7999267578125 346.19921875 4545.8001708984375 357.1993408203125Q4585.8001708984375 371.599365234375 4622.300231933594 391.29949951171875Q4658.80029296875 410.9996337890625 4681.800354003906 442.1998291015625Q4704.8004150390625 473.4000244140625 4704.8004150390625 524.000244140625Q4704.8004150390625 581.600830078125 4666.200134277344 619.2012329101562Q4627.599853515625 656.8016357421875 4560.399169921875 656.8016357421875Q4509.5986328125 656.8016357421875 4473.598449707031 635.4014282226562Q4437.5982666015625 614.001220703125 4413.298400878906 577.8009643554688Q4388.99853515625 541.6007080078125 4372.198974609375 497.6005859375Z" fill="currentColor"/></svg>
+</template>
+<script>
+  // Every word on these screens is built with textContent; nothing from a host or the person is ever parsed as HTML.
+  const shell = window.kairosShell;
+  const screen = document.getElementById("screen");
+  const h = (tag, props = {}, children = []) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === "text") node.textContent = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else if (value === true) node.setAttribute(key, "");
+      else if (value !== false && value != null) node.setAttribute(key, value);
+    }
+    for (const child of [].concat(children)) if (child) node.append(child);
+    return node;
+  };
+  const wordmark = () => document.getElementById("wordmark").content.firstElementChild.cloneNode(true);
+  const ICON_LOCAL = '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+  const ICON_REMOTE = '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="11" height="8" rx="1.5"/><path d="M5 18h5"/><rect x="15" y="4" width="7" height="12" rx="1.5"/><path d="M13 10h2"/></svg>';
+  const icon = (markup) => { const box = document.createElement("span"); box.innerHTML = markup; return box.firstElementChild; };  // fixed markup above, never data
+  const show = (name, ...nodes) => { document.body.dataset.screen = name; screen.replaceChildren(wordmark(), ...nodes); screen.querySelector("[autofocus]")?.focus(); };
+  const busy = (on) => screen.querySelectorAll("button,input").forEach((n) => { n.disabled = on; });
+  let state = null;
+
+  function choose() {
+    const local = h("button", { type: "button", class: "card", "data-choice": "local", onclick: async () => {
+      busy(true);
+      const answer = await shell.firstChoice("local");
+      if (!answer || !answer.ok) busy(false);
+    } }, [
+      icon(ICON_LOCAL),
+      h("strong", { text: "Set up Kairos on this computer" }),
+      h("span", { text: "Everything runs here: your chats, bots and files, and phones pair to this computer." }),
+    ]);
+    const remote = h("button", { type: "button", class: "card", "data-choice": "remote", onclick: () => signIn({ back: choose }) }, [
+      icon(ICON_REMOTE),
+      h("strong", { text: "Sign in to another Kairos" }),
+      h("span", { text: "Use your account on a Kairos already running on another computer, here in this window. Nothing is set up on this computer." }),
+    ]);
+    show("choose",
+      h("h1", { text: "Welcome to Kairos" }),
+      h("p", { class: "lead", text: "Set it up here, or sign in to the Kairos on another computer. You can add the other later from the account switcher." }),
+      h("div", { class: "cards" }, [local, remote]),
+    );
+    local.focus();
+  }
+
+  // Signing in to another computer's Kairos: its address, the account's username and password, and its two-step code
+  // when it has one (asked for only when the other computer says so).
+  function signIn({ back, address: knownAddress = "", username: knownUser = "" }) {
+    const address = h("input", { name: "address", type: "text", inputmode: "url", autocomplete: "off", spellcheck: "false", value: knownAddress });
+    const username = h("input", { name: "username", type: "text", autocomplete: "username", spellcheck: "false", value: knownUser });
+    const password = h("input", { name: "password", type: "password", autocomplete: "current-password" });
+    const code = h("input", { name: "code", class: "code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "7" });
+    const codeRow = h("label", { hidden: true }, ["Two-step code", code]);
+    const error = h("p", { class: "error", id: "error", role: "alert" });
+    // A message about a field goes as soon as that field is edited (the fields come with the refusal).
+    let errorFields = [];
+    const say = (text, fields = []) => { error.textContent = text; errorFields = Array.isArray(fields) ? fields : []; };
+    for (const input of [address, username, password, code]) {
+      input.addEventListener("input", () => { if (errorFields.includes(input.name)) say(""); });
+    }
+    const form = h("form", { class: "panel", onsubmit: async (event) => {
+      event.preventDefault();
+      busy(true);
+      say("");
+      const answer = await shell.signIn({ address: address.value, username: username.value, password: password.value,
+        totpCode: codeRow.hidden ? null : code.value });
+      if (answer && answer.ok) return signedIn(answer);
+      busy(false);
+      if (answer && (answer.code === "totp_required" || answer.code === "totp_wrong")) {
+        codeRow.hidden = false;
+        if (answer.code === "totp_wrong") say(answer.reason, answer.fields);
+        code.value = "";
+        code.focus();
+        return;
+      }
+      say((answer && answer.reason) || "That didn't work. Try again.", answer && answer.fields);
+    } }, [
+      h("label", {}, ["Address", address, h("span", { class: "hint", text: "As Settings, Remote access shows it on that computer." })]),
+      h("label", {}, ["Username", username]),
+      h("label", {}, ["Password", password]),
+      codeRow,
+      h("p", { class: "hint", style: "margin:0", text: "That account must allow it: Settings, Your account, \"Allow sign-in from other Kairos desktops\", on that computer." }),
+      error,
+      h("div", { class: "row" }, [back ? h("button", { type: "button", class: "btn", text: "Back", onclick: back }) : null,
+        h("button", { type: "submit", class: "btn primary", text: "Sign In" })]),
+    ]);
+    show("sign-in", h("h1", { text: "Sign in to another Kairos" }), form);
+    (knownAddress ? (knownUser ? password : username) : address).focus();
+  }
+
+  async function signedIn(answer) {
+    show("signed-in", h("h1", { text: `Signed in to ${answer.host}` }), h("p", { class: "lead", text: "Opening it…" }));
+    if (state.screen === "choose" && shell.remoteOnly) return shell.remoteOnly(answer.id);
+    // From the accounts screen: open the new account, and put this window's own account back behind it.
+    if (state.screen === "accounts" && answer.id !== state.account?.id) await shell.switchTo(answer.id);
+    await shell.retry();
+  }
+
+  // This computer's accounts, opened from "+" in another computer's Kairos: everything that page is not shown.
+  function accountsScreen() {
+    const here = state.account || {};
+    const rows = [];
+    if (state.localOn) rows.push(h("div", { class: "acct", "data-row": "local" }, [h("span", { text: "This computer" }),
+      h("button", { type: "button", class: "btn", text: "Switch", onclick: () => shell.switchTo("local") })]));
+    for (const account of state.accounts || []) {
+      const open = account.id === here.id;
+      rows.push(h("div", { class: "acct", "data-row": account.id }, [
+        h("span", { text: `${account.username} on ${account.host}${open ? " (open here)" : ""}` }),
+        h("div", { class: "row" }, [
+          open ? null : h("button", { type: "button", class: "btn", text: "Switch", onclick: () => shell.switchTo(account.id) }),
+          h("button", { type: "button", class: "btn", text: "Sign Out", onclick: async () => {
+            busy(true);
+            const answer = await shell.signOut(account.id);
+            busy(false);
+            if (!answer || !answer.ok) { document.getElementById("error").textContent = (answer && answer.reason) || "That didn't work."; return; }
+            if (!open) start();
+          } }),
+        ]),
+      ]));
+    }
+    const full = (state.accounts || []).length >= (state.max || 8);
+    show("accounts", h("h1", { text: "Accounts on this computer" }),
+      h("div", { class: "panel" }, [...rows, h("p", { class: "error", id: "error", role: "alert" }),
+        h("div", { class: "row" }, [
+          h("button", { type: "button", class: "btn", text: "Back", onclick: () => shell.retry() }),
+          state.localOn ? null : h("button", { type: "button", class: "btn", text: "Set Up Kairos on This Computer", onclick: () => shell.setupLocal() }),
+          full ? null : h("button", { type: "button", class: "btn primary", text: "Sign In to Another Kairos", autofocus: true,
+            onclick: () => signIn({ back: accountsScreen }) }),
+        ])]));
+  }
+
+  function accountScreen(name, title, text, buttons) {
+    show(name, h("h1", { text: title }), h("p", { class: "lead", text }),
+      h("div", { class: "row center" }, buttons.filter(Boolean)), h("p", { class: "error", id: "error", role: "alert" }));
+  }
+
+  const thisComputer = () => state.localOn
+    ? h("button", { type: "button", class: "btn", text: "Switch to This Computer", onclick: () => shell.switchTo("local") }) : null;
+  const remove = (account) => h("button", { type: "button", class: "btn", text: "Remove from This Computer", onclick: async () => {
+    busy(true);
+    const answer = await shell.signOut(account.id);
+    if (!answer || !answer.ok) { busy(false); document.getElementById("error").textContent = (answer && answer.reason) || "That didn't work."; }
+  } });
+  const retry = (label) => h("button", { type: "button", class: "btn primary", text: label, autofocus: true, onclick: async () => {
+    busy(true);
+    await shell.retry();
+    busy(false);
+  } });
+
+  async function start() {
+    state = shell ? await shell.state() : null;
+    if (!state) { show("starting", h("p", { class: "note", text: "Kairos is starting…" })); return; }
+    const account = state.account || {};
+    const host = account.host || "the other computer";
+    if (state.screen === "choose") choose();
+    else if (state.screen === "accounts") accountsScreen();
+    else if (state.screen === "unreachable") {
+      accountScreen("unreachable", `Can't reach ${host}`,
+        `Kairos on ${host} isn't answering. It may be asleep or offline, this computer may not be able to reach it, or its remote access may be off.`,
+        [retry("Try Again"), thisComputer()]);
+    } else if (state.screen === "signed-out") {
+      accountScreen("signed-out", `${host} signed this computer out`,
+        `The sign-in for ${account.username} on ${host} ended there: it was removed from its device list, the password changed, or the account stopped allowing other Kairos desktops.`,
+        [h("button", { type: "button", class: "btn primary", text: "Sign In Again", autofocus: true,
+          onclick: () => signIn({ back: start, address: account.address, username: account.username }) }), remove(account), thisComputer()]);
+    } else if (state.screen === "identity") {
+      // The address no longer answers as the Kairos this account was paired with (or the account was saved before Kairos
+      // checked). Nothing was sent to it. Pairing again binds the account to whoever answers now.
+      const unbound = state.identityState === "unbound";
+      accountScreen("identity", unbound ? `Pair ${host} again` : `${host} is not the computer you signed in to`,
+        unbound
+          ? `This sign-in for ${account.username} on ${host} was saved before Kairos could confirm which computer it belongs to. Nothing was sent to ${host}. Sign in again to pair it.`
+          : `The address for ${account.username} now answers as a different Kairos than the one this computer paired with, so nothing was sent to it, not even your sign-in. If you moved Kairos to a new computer, sign in again to pair with it. If you did not, remove this account.`,
+        [h("button", { type: "button", class: "btn primary", text: "Sign In Again", autofocus: true,
+          onclick: () => signIn({ back: start, address: account.address, username: account.username }) }), remove(account), thisComputer()]);
+    } else if (state.screen === "keychain") {
+      accountScreen("keychain", `Kairos can't open the sign-in for ${host}`,
+        "This computer's keychain didn't open the saved sign-in. Unlock it, or allow Kairos when it asks, and try again. Nothing was signed out.",
+        [retry("Try Again"), thisComputer()]);
+    }
+  }
+  start();
+</script>
+</body>
+</html>

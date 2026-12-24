@@ -1,0 +1,276 @@
+/* A call with Kip (kipCall.js), as the Kip boards draw it (Designs/Kip kc-listen, kc-you, kc-speak, kc-work, kc-muted,
+   kc-captions, kc-menu, kc-min, kc-min-tab), measured at 1440 wide. Kairos tokens only. Loaded by views/kip.js, and by a bot's chat page and a room for their calls (.kcl-host, David 2026-12-18). */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host), [data-app-mode="bots"] .kcl-sky, .kcl-away {
+  --kcl-ink: var(--rd-ink, var(--text));
+  --kcl-dim: var(--rd-ink-dim, var(--text-dim));
+  --kcl-faint: var(--rd-ink-faint, var(--text-faint));
+  --kcl-surface: var(--rd-surface-solid, var(--bg-panel-solid));
+  --kcl-ground: var(--rd-ground, var(--bg));
+  --kcl-line: color-mix(in srgb, var(--kcl-ink) 18%, transparent);
+  --kcl-gold: var(--rd-gold);
+  --kcl-gold-ink: var(--k-gold-text, var(--rd-gold-hi));   /* gold as text: var(--k-gold-text) in Parchment (kc-speak, light) */
+  --kcl-red: var(--danger);
+  --kcl-shadow: 0 1px 2px rgba(var(--on-image-shade), .3), 0 14px 40px rgba(var(--on-image-shade), .5);
+}
+:root[data-appearance="night"] :is([data-app-mode="bots"] :is(.is-designed, .kcl-host), [data-app-mode="bots"] .kcl-sky, .kcl-away) { --kcl-gold-ink: var(--rd-gold-hi); }
+
+/* While the call has the page, only the stage and the call's own keys show (kc-listen): no Kip at the top, no conversation,
+   no prompt bar, no dock; the header keeps Open the chat and Live captions. */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-head-key { display: none; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kcl-head-key { display: inline-flex; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-head > .bots-hero-more,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-head > .bots-hero-call,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-head > .kc-settings,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-head > .kc-details,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-who,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .bots-secwrap,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kd-dock,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .top-blur-layer { visibility: hidden; opacity: 0; pointer-events: none; }
+/* The header's own buttons leave the bar while the call has it, so the call's two keys sit at its right end with no gap (David, 2026-12-18). */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host).is-calling .kc-head > :is(.bots-hero-more, .bots-hero-call, .kc-settings, .kc-details) { display: none; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .bots-secwrap, [data-app-mode="bots"] :is(.is-designed, .kcl-host) .kc-who { transition: opacity .25s ease; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-head-key[aria-pressed="true"] { color: var(--kcl-gold-ink); }
+
+/* -- The page: the stage over the column, the keys and Type instead at its foot -- */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl {
+  position: absolute; inset: 0; padding-top: var(--top-bar-h, 40px); box-sizing: border-box; z-index: 30; display: flex; flex-direction: column;
+  font-family: var(--rd-font-ui); color: var(--kcl-ink); animation: kcl-in .32s cubic-bezier(.22, 1, .36, 1);
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[hidden] { display: none; }
+@keyframes kcl-in { from { opacity: 0; transform: scale(.985); } }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-stage {
+  flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; padding: 16px 20px; text-align: center;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-hero { position: relative; width: min(400px, 100%); height: 250px; display: flex; align-items: center; justify-content: center; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-orbits { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-orbits svg { width: 100%; height: 100%; overflow: visible; display: block; }
+/* Each orbit sways a few degrees on its own clock (as Studio Home's rings do), and a light travels round it. */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-orbit {
+  rotate: var(--turn); animation: kcl-sway var(--sway) ease-in-out infinite alternate; animation-delay: calc(var(--i) * -1.7s);
+  color: color-mix(in srgb, var(--kcl-gold) var(--kcl-orbit, 24%), transparent); transition: color .4s ease;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-orbit ellipse { fill: none; stroke: currentColor; stroke-width: 1; vector-effect: non-scaling-stroke; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-comet { fill: var(--kcl-gold); opacity: calc(.35 + var(--kcl-comet, .2)); filter: drop-shadow(0 0 4px var(--kcl-gold)); transition: opacity .4s ease; }
+@keyframes kcl-sway { from { rotate: calc(var(--turn) - 3deg); } to { rotate: calc(var(--turn) + 3deg); } }
+/* Kip stands free over its halo, no circle round it (David, 2026-12-18). */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-ring { position: relative; display: inline-flex; padding: 11px; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-face { width: 128px; height: 128px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-status { font-size: 13px; color: var(--kcl-faint); font-variant-numeric: tabular-nums; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-bars { display: flex; align-items: center; gap: 3px; height: 40px; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-bar { width: 3px; height: 3px; border-radius: 2px; background: var(--kcl-ink); opacity: .35; transition: height .09s linear; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-words { min-height: 30px; max-width: 520px; font-size: 20px; font-weight: 500; line-height: 1.4; color: var(--kcl-ink); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-action { min-height: 32px; display: inline-flex; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-chip {
+  height: 30px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--kcl-line); background: transparent; color: var(--kcl-ink);
+  display: inline-flex; align-items: center; gap: 6px; font: 400 12.5px var(--rd-font-ui); white-space: nowrap; cursor: pointer;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-chip[hidden] { display: none; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-chip:hover { background: color-mix(in srgb, var(--kcl-ink) 7%, transparent); }
+
+/* The moments (kc-listen 24%, kc-you 30%, kc-work 38%, kc-speak 60%, kc-muted 12%). */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) [data-state="you"] { --kcl-orbit: 30%; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) [data-state="working"] { --kcl-orbit: 38%; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) [data-state="speaking"] { --kcl-orbit: 60%; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) [data-state="muted"], [data-app-mode="bots"] :is(.is-designed, .kcl-host) [data-state="connecting"] { --kcl-orbit: 12%; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="speaking"] .kcl-status,
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="working"] .kcl-status { color: var(--kcl-gold-ink); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="speaking"] .kcl-bar { background: var(--kcl-gold); opacity: .9; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="working"] .kcl-bar { background: var(--kcl-gold); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="you"] .kcl-bar { opacity: .9; }
+
+/* -- The keys (kc-speak): devices | screen, captions, minimise | End call -- */
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 0 20px 12px; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-group {
+  height: 44px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--kcl-line); background: var(--kcl-surface);
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; flex: none;
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pair { position: relative; display: inline-flex; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-key {
+  width: 32px; height: 32px; border-radius: 12px; border: 0; background: transparent; color: var(--kcl-dim);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer;
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-key:hover:not(:disabled) { background: color-mix(in srgb, var(--kcl-ink) 8%, transparent); color: var(--kcl-ink); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-key:disabled { opacity: .45; cursor: default; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-key[aria-pressed="true"] { background: color-mix(in srgb, var(--kcl-red) 18%, transparent); color: var(--kcl-red); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-key[aria-label="Live captions"][aria-pressed="true"] { background: color-mix(in srgb, var(--kcl-ink) 12%, transparent); color: var(--kcl-ink); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pair .chat-call-arrow {
+  width: 16px; height: 32px; margin-left: -4px; border-radius: 8px; border: 0; background: transparent; color: var(--kcl-faint);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; padding: 0;
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pair .chat-call-arrow:hover { color: var(--kcl-ink); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pair .chat-call-menu { left: 0; right: auto; bottom: 50px; box-shadow: var(--kcl-shadow); background: var(--kcl-surface); border-color: var(--kcl-line); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pair .chat-call-menu.is-down { bottom: auto; top: 50px; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-end {
+  height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: var(--kcl-red); color: var(--on-image);
+  display: inline-flex; align-items: center; gap: 8px; font: 600 13.5px var(--rd-font-ui); flex: none; cursor: pointer;
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-end:hover { filter: brightness(1.06); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-end.is-small { width: 40px; height: 40px; padding: 0; justify-content: center; box-shadow: var(--kcl-shadow); }
+
+/* -- Type instead… (kc-type): the prompt bar's size, 680 wide -- */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-type {
+  width: min(680px, calc(100% - 40px)); height: 48px; box-sizing: border-box; margin: 0 auto 14px; border-radius: 12px;
+  border: 1px solid var(--kcl-line); background: var(--kcl-surface); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 16px;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-type:focus-within { border-color: color-mix(in srgb, var(--kcl-ink) 30%, transparent); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-type-input {
+  flex: 1 1 0; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--kcl-ink); font: 400 14.5px var(--rd-font-ui);
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-type-input::placeholder { color: var(--kcl-faint); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-send {
+  width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--kcl-gold); color: var(--k-on-gold, var(--k-on-gold));
+  display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-send:disabled { opacity: .45; cursor: default; }
+
+/* -- Minimised (kc-min): the call floats at the conversation's bottom right; moved, at its top right (kc-min-tab) -- */
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill {
+  position: absolute; right: 64px; bottom: 92px; z-index: 35; display: flex; align-items: center; gap: 8px;
+  font-family: var(--rd-font-ui); animation: kcl-pill-in .36s cubic-bezier(.22, 1.15, .36, 1);
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill[hidden] { display: none; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill[data-corner="top"] { bottom: auto; top: calc(var(--top-bar-h, 40px) + 16px); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill.is-dragging { transition: none; cursor: grabbing; }
+@keyframes kcl-pill-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill .kcl-group { height: 40px; padding: 0 4px; box-shadow: var(--kcl-shadow); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill-back {
+  position: relative; padding: 2px; border-radius: 50%; border: 2px solid var(--kcl-gold); background: var(--kcl-ground); display: inline-flex; flex: none;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--kcl-gold) 65%, transparent), var(--kcl-shadow); cursor: pointer; touch-action: none;
+}
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill[data-state="listening"] .kcl-pill-back,
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill[data-state="muted"] .kcl-pill-back { border-color: color-mix(in srgb, var(--kcl-ink) 35%, transparent); box-shadow: var(--kcl-shadow); }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill-face { width: 36px; height: 36px; border-radius: 50%; display: inline-flex; overflow: hidden; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill-wave { position: absolute; right: -11px; top: 50%; margin-top: -7px; color: var(--kcl-gold-ink); display: inline-flex; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill:not([data-state="speaking"]) .kcl-pill-wave { visibility: hidden; }
+
+/* -- Live captions, in Kip's side card (kc-captions) -- */
+:is(#kc-panel, .bv-card)[data-view="captions"] .sp-body { padding: 0; display: flex; flex-direction: column; }
+[data-app-mode="bots"] .kcl-captions { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; font-family: var(--rd-font-ui); }
+[data-app-mode="bots"] .kcl-cap-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 10px 15px 12px; }
+[data-app-mode="bots"] .kcl-cap { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 86%; }
+[data-app-mode="bots"] .kcl-cap.is-you { align-self: flex-end; align-items: flex-end; }
+[data-app-mode="bots"] .kcl-cap-who { font-size: 12px; color: var(--rd-ink-faint, var(--text-faint)); }
+[data-app-mode="bots"] .kcl-cap-bubble {
+  padding: 8px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere;
+  background: var(--rd-surface-solid, var(--bg-panel-solid)); border: 1px solid color-mix(in srgb, var(--rd-ink, var(--text)) 10%, transparent); color: var(--rd-ink, var(--text));
+}
+[data-app-mode="bots"] .kcl-cap.is-you .kcl-cap-bubble { background: var(--rd-gold); border-color: transparent; color: var(--k-on-gold, var(--k-on-gold)); }
+[data-app-mode="bots"] .kcl-cap-empty { margin: 6px 0; font-size: 13px; color: var(--rd-ink-faint, var(--text-faint)); }
+[data-app-mode="bots"] .kcl-cap-foot {
+  display: flex; align-items: center; gap: 10px; margin: 0 17px; padding: 11px 0 14px;
+  border-top: 1px solid color-mix(in srgb, var(--rd-ink, var(--text)) 10%, transparent);
+}
+[data-app-mode="bots"] .kcl-cap-words { flex: 1 1 0; display: flex; flex-direction: column; }
+[data-app-mode="bots"] .kcl-cap-title { font-size: 13.5px; line-height: 1.35; color: var(--rd-ink, var(--text)); }
+[data-app-mode="bots"] .kcl-cap-sub { font-size: 12px; line-height: 1.35; color: var(--rd-ink-faint, var(--text-faint)); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl, :is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill { animation: none; }
+  [data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-bar { transition: none; }
+}
+/* Kip's mascot draws inside its own margin: grown to fill the circle as the boards' face does. */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-face > .bots-kip, :is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill-face > .bots-kip { transform: scale(1.3); }
+
+/* -- The call's sky (David, 2026-12-18: "more, even more than Studio Home"): three slow blooms in the look's colours,
+   a field of small stars, the edges dimmed; everything brightens with the call (--kcl-sky) and the voice (--voice). -- */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl { --voice: 0; overflow: hidden; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl > :not(.kcl-floor) { position: relative; z-index: 1; }
+[data-app-mode="bots"] :is(.kcl, .kcl-sky)[data-state="you"] { --kcl-sky: .75; --kcl-comet: .3; }
+[data-app-mode="bots"] :is(.kcl, .kcl-sky)[data-state="speaking"] { --kcl-sky: 1; --kcl-comet: .65; }
+[data-app-mode="bots"] :is(.kcl, .kcl-sky)[data-state="working"] { --kcl-sky: .8; --kcl-comet: .45; }
+[data-app-mode="bots"] :is(.kcl, .kcl-sky):is([data-state="muted"], [data-state="connecting"]) { --kcl-sky: .3; --kcl-comet: 0; }
+/* Fixed to the window, under everything in the app (#app makes the layer): the sidebar card and the top bar are see-through, so
+   the sky runs on behind them and the call has no edge at the page. */
+[data-app-mode="bots"] .kcl-sky { --voice: 0; --kcl-sky: .55; position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; animation: kcl-sky-in .6s ease; }
+[data-app-mode="bots"] .kcl-sky[hidden], :root:not(:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom])) .kcl-sky { display: none; }
+@keyframes kcl-sky-in { from { opacity: 0; } }
+[data-app-mode="bots"] .kcl-sky .kcl-bloom {
+  position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; filter: blur(70px); mix-blend-mode: screen;
+  opacity: calc(var(--kcl-sky) * var(--bloom-max, .32) + var(--voice) * .12); transition: opacity .6s ease;
+  animation: kcl-drift var(--drift, 26s) ease-in-out infinite alternate;
+}
+[data-app-mode="bots"] .kcl-sky .kcl-bloom.is-gold { left: var(--cx, 50%); top: var(--cy, 40%); margin: -25vmax 0 0 -25vmax; width: 50vmax; height: 50vmax; --bloom-max: .42;
+  background: radial-gradient(circle, color-mix(in srgb, var(--kcl-gold) 70%, transparent), transparent 62%); --drift: 21s; }
+[data-app-mode="bots"] .kcl-sky .kcl-bloom.is-blue { left: -18vmax; top: -24vmax; --bloom-max: .42; background: radial-gradient(circle, color-mix(in srgb, var(--k-powder) 55%, transparent), transparent 60%); --drift: 31s; animation-delay: -9s; }
+[data-app-mode="bots"] .kcl-sky .kcl-bloom.is-rose { right: -20vmax; bottom: -30vmax; --bloom-max: .4; background: radial-gradient(circle, color-mix(in srgb, var(--k-rose) 50%, transparent), transparent 60%); --drift: 27s; animation-delay: -14s; }
+:root:not([data-appearance="night"]) [data-app-mode="bots"] .kcl-sky .kcl-bloom { mix-blend-mode: multiply; --bloom-max: .5; }
+:root:not([data-appearance="night"]) [data-app-mode="bots"] .kcl-sky .kcl-bloom.is-gold { --bloom-max: .42; }
+@keyframes kcl-drift { from { transform: translate(-3%, -2%) scale(.94); } to { transform: translate(4%, 3%) scale(1.08); } }
+[data-app-mode="bots"] .kcl-sky .kcl-stars { position: absolute; inset: 0; }
+[data-app-mode="bots"] .kcl-sky .kcl-stars i {
+  position: absolute; width: var(--s); height: var(--s); border-radius: 50%; background: var(--kcl-gold);
+  opacity: 0; animation: kcl-twinkle var(--t) ease-in-out infinite; animation-delay: var(--d);
+}
+:root:not([data-appearance="night"]) [data-app-mode="bots"] .kcl-sky .kcl-stars i { background: var(--k-gold-text, var(--kcl-gold)); }
+@keyframes kcl-twinkle { 0%, 100% { opacity: 0; transform: scale(.6); } 50% { opacity: calc(.15 + var(--kcl-sky) * .45); transform: scale(1); } }
+[data-app-mode="bots"] .kcl-sky .kcl-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse 80% 75% at var(--cx, 50%) var(--cy, 42%), transparent 55%, color-mix(in srgb, var(--kcl-ground) 70%, transparent)); }
+
+/* -- Kip's halo: the light of the voice, as the Chats call's glow (chat-call.css .chat-call-glow): ink while you speak,
+   gold and pulsing while Kip speaks; it grows with the sound. -- */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-halo {
+  --halo-ink: color-mix(in srgb, var(--kcl-ink) 14%, transparent);
+  position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, var(--halo-ink), transparent 66%); filter: blur(8px);
+  transform: scale(calc(1 + var(--voice) * .45)); transition: transform .12s ease-out, opacity .35s ease; opacity: .8;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="you"] .kcl-halo { --halo-ink: color-mix(in srgb, var(--kcl-ink) 30%, transparent); opacity: 1; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="speaking"] .kcl-halo { --halo-ink: color-mix(in srgb, var(--kcl-gold) 66%, transparent); opacity: 1; animation: kcl-halo-pulse 1.6s ease-in-out infinite; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="working"] .kcl-halo { --halo-ink: color-mix(in srgb, var(--kcl-gold) 34%, transparent); animation: kcl-halo-pulse 3.2s ease-in-out infinite; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl:is([data-state="muted"], [data-state="connecting"]) .kcl-halo { opacity: .25; }
+@keyframes kcl-halo-pulse { 0%, 100% { filter: blur(8px) brightness(1); } 50% { filter: blur(8px) brightness(1.25); } }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-ring { z-index: 2; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-ripples { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; margin: -75px 0 0 -75px; pointer-events: none; z-index: 1; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-ripples i {
+  position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--kcl-ink) 45%, transparent);
+  animation: kcl-ripple 1.7s cubic-bezier(.2, .7, .3, 1) forwards;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="speaking"] .kcl-ripples i { border-color: var(--kcl-gold); }
+@keyframes kcl-ripple { 0% { transform: scale(.95); opacity: 0; } 22% { opacity: .45; } 100% { transform: scale(var(--r, 2)); opacity: 0; } }
+
+/* -- The floor: a soft light under the call's keys that follows the voice (the Chats call bar's glow). -- */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-floor {
+  position: absolute; left: 50%; bottom: 40px; z-index: 0; width: 760px; height: 190px; translate: -50% 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 100%, var(--floor-ink, color-mix(in srgb, var(--kcl-ink) 10%, transparent)), transparent 70%); filter: blur(12px);
+  transform: scale(calc(1 + var(--voice) * .2)); transform-origin: 50% 100%; transition: transform .12s ease-out;
+}
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="speaking"] .kcl-floor { --floor-ink: color-mix(in srgb, var(--kcl-gold) 36%, transparent); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl[data-state="you"] .kcl-floor { --floor-ink: color-mix(in srgb, var(--kcl-ink) 18%, transparent); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-words { transition: opacity .25s ease; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-keys .kcl-group, [data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-type { box-shadow: 0 1px 2px rgba(var(--on-image-shade), .12), 0 10px 30px rgba(var(--on-image-shade), .18); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] :is(.kcl-bloom, .kcl-stars i, .kcl-orbit, .kcl-halo, .kcl-sky) { animation: none; }
+  [data-app-mode="bots"] .kcl-sky .kcl-stars i { opacity: .25; }
+  [data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-comet { display: none; }
+}
+
+/* -- In the desktop app the window's frame (window-tabs.css: the wash over the bar and the sidebar strip, the page's outline)
+   steps back during the call, so the sky runs on under the top bar and behind the sidebar card with no edge (David,
+   2026-12-18). The outline stays faint, enough for the open tab to read as the page's. -- */
+:root.kip-calling:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]) .wt-frame-fill { fill: transparent; }
+:root.kip-calling:is([data-view=kip], [data-view=botsShell], [data-view=botsRoom]) .wt-frame-line { opacity: .2; }
+:root.kip-calling .wt-frame-fill, :root.kip-calling .wt-frame-line { transition: fill .5s ease, opacity .5s ease; }
+
+/* -- Away from Kip's page (another tab has the view): the call's pill alone, over the window (kipCall.js showAway). -- */
+.kcl-away { position: fixed; inset: 0; z-index: 60; pointer-events: none; font-family: var(--rd-font-ui); }
+.kcl-away .kcl-pill { pointer-events: auto; }
+
+/* -- A group call (a room's or a team's; the Bots board "Group call in Orbit team", in Kip's call): the line naming the room and
+   the clock over the members' faces, a gold ring on the one answering, each one's name and what it is doing. */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-stage.is-group { gap: 22px; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-members { position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; max-width: 720px; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 88px; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member-ring { display: inline-grid; place-items: center; width: 84px; height: 84px; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid transparent; transition: border-color .25s ease, box-shadow .25s ease; }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member.is-speaking .kcl-member-ring { border-color: var(--kcl-gold); box-shadow: 0 0 calc(18px * (.4 + var(--voice, 0))) color-mix(in srgb, var(--kcl-gold) 45%, transparent); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member-name { font-size: 15px; font-weight: 600; color: var(--kcl-ink); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member-state { font-size: 12.5px; color: var(--kcl-faint); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-member.is-speaking .kcl-member-state { color: var(--kcl-gold-ink); }
+
+/* Sharing your screen (callScreenShare.js): a quiet line with Stop sharing, and a gold dot on the floating pill. */
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-sharing { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: var(--k-r, 12px); font-size: 13px; color: var(--kcl-ink); border: 1px solid var(--kcl-gold-ink); }
+[data-app-mode="bots"] :is(.is-designed, .kcl-host) .kcl-sharing[hidden] { display: none; }
+.kcl-sharing-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--kcl-gold-ink); }
+.kcl-sharing-stop { font: inherit; font-size: 13px; padding: 0 0 0 4px; border: 0; background: transparent; color: var(--kcl-gold-ink); cursor: pointer; text-decoration: underline; }
+:is([data-app-mode="bots"] :is(.is-designed, .kcl-host), .kcl-away) .kcl-pill.is-sharing .kcl-pill-back::after { content: ""; position: absolute; left: 2px; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--kcl-gold-ink); box-shadow: 0 0 0 2px var(--kcl-ground, var(--k-on-gold)); }

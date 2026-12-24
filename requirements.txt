@@ -1,0 +1,123 @@
+# Dependency policy (adopted from Hermes Agent's, 2026-09-22): every line
+# carries an upper bound - `>=floor,<next_major`, or `<0.(minor+2)` below 1.0 -
+# and nothing here is installed directly into a shipped runtime. The build
+# installs requirements.lock, which pins every package, transitive ones
+# included, to an exact version and file hash. A ceiling alone would not stop
+# a compromised patch release inside the range; the hashes do.
+#
+# After changing this file, regenerate the lock (command in its header) and
+# commit both. scripts/build_runtime.py refuses to build if they disagree.
+
+fastapi>=0.115,<0.143
+uvicorn[standard]>=0.30,<0.55
+# 0.2.159 bundles Claude Code 2.1.281, which supports the new models.
+# As of 2026-10-06, later SDK releases omit the Windows wheel; a source install has
+# no bundled CLI and would break clean packaged installs. The lock's compile
+# command holds this package at the latest release with a Windows wheel.
+claude-agent-sdk>=0.2.159,<0.4
+pydantic>=2,<3
+# CRM deadline interpretation uses IANA zones on Windows as well as macOS.
+tzdata>=2026.1,<2027
+bcrypt>=4,<6
+pyotp>=2.9,<3
+cryptography>=42,<51
+discord.py>=2.4,<3
+# Discord voice transport encryption, DAVE key changes, and receive support.
+PyNaCl>=1.5,<1.6
+davey>=0.2,<0.4
+discord-ext-voice-recv>=0.5.2a179,<0.7
+httpx>=0.27,<1
+# WebSocket clients for the Slack and Mattermost connectors (core/connectors,
+# 2026-10-05). Already in the lock through uvicorn[standard]; declared because
+# it is now imported directly.
+websockets>=17,<18
+# MCP client and OAuth sign-in for local/API models (core/mcp_client.py,
+# core/mcp_oauth.py, 2026-09-23). Imported directly, so declared directly
+# rather than left to arrive through claude-agent-sdk (found 2026-09-25).
+# Tested on 2.1.1 and on 2.2.0, the version the packaged runtime ships.
+mcp>=2.1,<3
+python-pptx>=1.0,<2  # Office file generation skill (David's ask 2026-09-10) — MIT licensed, pure Python, no LibreOffice/Node needed. Also reads slides back for the chat preview panel (2026-09-15).
+pillow>=12.3,<13  # Bounded computer thumbnails and retained JPEG frames; already in the runtime lock through python-pptx.
+# Read-only Office previews in chat (David's ask 2026-09-15) — see
+# core/office_preview.py. Both are pure Python with no system dependency, so
+# the preview runs locally and no document is ever uploaded to an external
+# converter. openpyxl is MIT, python-docx is MIT.
+openpyxl>=3.1,<4
+python-docx>=1.1,<2
+pypdfium2>=4,<6  # Split scanned PDF attachments into per-page images (David's ask 2026-09-13) — BSD-3-Clause/Apache-2.0, ships PDFium's binary in the wheel, no system Poppler/Tesseract install needed
+
+# Cookbook's built-in local model engine (David's ask 2026-09-01 — a local
+# model option needing no separate app install, unlike Ollama). Real
+# prebuilt CPU wheels live on the project's own index, not plain PyPI's
+# source-only listing — verified live before adding this (a genuine
+# win_amd64 wheel, no C++ compiler required). GPU builds need a different
+# build and are a documented follow-up, not covered here.
+#
+# Referenced as exact wheel files rather than through the project's own
+# package index (2026-09-22). That index publishes no hashes, so the lock
+# generator hashed whichever file it fetched first (a RISC-V Linux wheel) and
+# the hash-checked build refused the real one. A direct file reference gets
+# the hash of the file actually installed, and dropping --extra-index-url
+# means no second server can offer any other package in PyPI's place.
+# Changing the version means changing the URL - deliberately. Linux has never
+# been built, so it has no line.
+llama-cpp-python[server] @ https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.35/llama_cpp_python-0.3.35-py3-none-win_amd64.whl ; sys_platform == "win32"
+
+# macOS stays on 0.3.19 because the 0.3.35 macOS arm64 wheel is genuinely
+# corrupt upstream: llama_cpp_python-0.3.35-py3-none-macosx_11_0_arm64.whl
+# fails CRC on lib/libggml-base.0.20.0.dylib. Confirmed by downloading and
+# unpacking it directly, not inferred from a CI failure — it breaks the same
+# way twice on a runner and once locally. 0.3.19 is the newest macOS wheel
+# that unpacks cleanly; revisit when a fixed macOS wheel ships.
+llama-cpp-python[server] @ https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.19/llama_cpp_python-0.3.19-cp312-cp312-macosx_11_0_arm64.whl ; sys_platform == "darwin"
+
+# Local speech-to-text for chat dictation and Open Mic (David's ask
+# 2026-09-15) - see core/speech.py. Deliberately pywhispercpp (a ~1.3 MB
+# wheel around whisper.cpp) rather than faster-whisper, which was measured
+# first and pulled 206 MB of ctranslate2/onnxruntime/tokenizers/av into the
+# bundled runtime for the same job. Models are NOT bundled; one is downloaded
+# on first use, so the installer does not grow for an optional feature.
+pywhispercpp>=1.5,<2
+# The ONNX runtime for the optional speech models, Smart Turn and the Kokoro
+# voice (core/speech_optional.py; their model files stay user-started
+# downloads). David's call 2026-11-09: Kokoro on the graphics card, for all
+# users. Windows gets the DirectML build, which runs on any DirectX 12 card
+# (NVIDIA, AMD, Intel) and on the processor when there is none
+# (core/onnx_providers.py falls back by itself). About 71 MB installed.
+# Elsewhere the standard build (macOS: with Core ML). MIT. Both install the
+# same `onnxruntime` module, so exactly one may be in a runtime: the markers
+# keep them apart. The DirectML build needs sympy only for its offline model
+# tools, never to run a model, so the lock leaves sympy out (see its header).
+onnxruntime-directml>=1.24.4,<1.25; sys_platform == "win32"
+onnxruntime>=1.24,<2; sys_platform != "win32"
+# Kokoro's text-to-phonemes (core/kokoro_g2p.py), so Kokoro works for every
+# user after its model download. David's call 2026-11-10 ("Yes, use misaki"):
+# misaki is Kokoro's own G2P (Apache-2.0), replacing kokoro-onnx, whose
+# phonemizer and espeak-ng are GPL-3.0. Deliberately NOT `misaki[en]`: that
+# extra pulls phonemizer-fork and espeakng-loader (GPL) for a fallback Kairos
+# keeps off, and spacy-curated-transformers, which pulls PyTorch. So misaki
+# bare, plus the two packages its English reader imports: spaCy (MIT; its
+# deps are MIT/BSD) and num2words (LGPL-2.1, installed unmodified as its own
+# package). spaCy's English model (MIT) is the exact wheel from its official
+# release, pinned by file like llama-cpp-python; release checksum
+# 1932429d...a0fb85 matched before pinning. It must match spaCy's minor
+# version, hence spaCy <3.9.
+misaki>=0.9.4,<0.11
+spacy>=3.8,<3.9
+num2words>=0.5.14,<0.7
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+# Forge terminal (Forge Phase 3, David approved 2026-10-09): a real PTY per
+# session. pywinpty wraps Windows ConPTY; ptyprocess is the POSIX equivalent.
+# Both MIT.
+pywinpty>=3.0.5,<4; sys_platform == "win32"
+ptyprocess>=0.7,<0.9; sys_platform != "win32"
+psutil>=7.2.2,<8  # Verify chat preview listeners belong to the launched process tree.
+
+# Kairos CLI (vault spec "Kairos CLI (Build Spec)", 2026-10-22). Approved by
+# David 2026-10-22 ("approve prompt_toolkit for the CLI"). The spec's Phase 1
+# spike showed Textual's inline mode does not run on Windows (it falls back to
+# the full-screen driver and loses scrollback), so the CLI uses the spec's
+# fallback, Rich + prompt_toolkit, and Textual is not needed.
+# Rich draws (MIT); prompt_toolkit reads input (BSD-3-Clause). Pure Python.
+rich>=14,<15
+prompt_toolkit>=3.0.43,<4

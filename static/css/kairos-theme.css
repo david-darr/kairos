@@ -1,0 +1,383 @@
+/* Kairos brand layer: the self-hosted fonts, the raw brand palette and the
+   two brand primitives. From the brand handoff (BRAND.md, "Parchment &
+   Bistre", 2026-10-06). style.css maps the app's working tokens onto these;
+   views use the working tokens, never these raw values. Loaded before
+   style.css. Fonts are self-hosted: the app works offline. */
+
+@font-face {
+  font-family: "Jost";
+  src: url("/static/fonts/Jost-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("/static/fonts/CormorantGaramond-Italic-Variable.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  --k-parchment:   #F3EADB;  /* app ground */
+  --k-surface:     #FBF6EE;  /* cards, panels, inputs */
+  --k-surface-2:   #EDE2D0;  /* hover, selected, pressed */
+  --k-ink:         #3A2A20;  /* bistre: primary text, the logo ring */
+  --k-ink-dim:     #6B5646;  /* secondary text */
+  --k-ink-faint:   #7A6553;  /* meta, timestamps */
+  --k-gold:        #B8893B;  /* the point, hairlines, icons; never text */
+  --k-gold-hi:     #D9B260;  /* gilded highlight */
+  --k-gold-text:   #83601F;  /* gold when it must be text, a link or focus */
+  --k-rose:        #D99A92;  /* illustration and states; never text */
+  --k-powder:      #B9D2E3;  /* illustration and info; never text */
+  --k-danger:      #A8432F;
+  --k-success:     #4F6E4A;
+
+  --k-hairline:      rgba(184, 137, 59, .55);  /* the gilded frame line */
+  --k-hairline-soft: rgba(184, 137, 59, .28);
+  --k-bloom: drop-shadow(0 0 4px rgba(242, 208, 138, .9)) drop-shadow(0 0 14px rgba(226, 160, 120, .45));
+
+  --k-font-sans:  "Jost", "Futura", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --k-font-serif: "Cormorant Garamond", "Garamond", "Times New Roman", serif;
+
+  /* Corners (David, 2026-12-10: "more like the Claude desktop curve"). Measured on Claude Desktop: buttons, fields and
+     sidebar rows about 8 px, tiles about 11, cards about 18, the page's container about 32. Soft, even corners, never a
+     capsule on a button. redesign.css's corner roles (--rd-r-*, --rd-radius-*) point here, so every part that uses a
+     role follows; a part with its own number does not. */
+  /* 2.4.0 (Codex's Neutral design notes, David 2026-12-15 "same rounded corners"): one 12 px corner for cards, fields,
+     buttons, tabs and sheets. The roles stay so a part keeps saying what it is. Circles stay with characters, usage rings
+     and the playhead. */
+  --k-r:         12px;
+  --k-r-control: var(--k-r);  /* buttons, fields, chips, rows, menu items, the open tab's corners */
+  --k-r-tile:    var(--k-r);  /* icon tiles, small cards, thumbnails */
+  --k-r-field:   var(--k-r);  /* text fields and the search box */
+  --k-r-card:    var(--k-r);  /* cards */
+  --k-r-group:   var(--k-r);  /* grouped lists */
+  --k-r-panel:   var(--k-r);  /* panels, sheets, popovers */
+  --k-r-frame:   var(--k-r);  /* the page's container under the window's top bar */
+}
+
+/* The mascot's body colours (Kairos Mascot build spec, 2026-10-22): the six
+   agent pastels (services/agent_service.py COLORS), named by their hex so a
+   saved bot spec ("color": "#D9B260") maps straight to its token. Like the
+   village, these are illustration colours and stay fixed across Appearance;
+   Kairos's own body is ink and follows the theme (css/mascot.css). */
+:root {
+  --m-art-0: #282431;
+  --m-art-1: #fff;
+  --m-art-2: #965246;
+  --m-art-3: #a35447;
+  --m-art-4: #8274aa;
+  --m-art-5: #e6ae48;
+  --m-art-6: #b85254;
+  --m-art-7: #a84f53;
+  --m-art-8: #628276;
+  --m-art-9: #efbd60;
+  --m-art-10: #513c30;
+  --m-art-11: #cd6856;
+  --m-art-12: #e6e4df;
+  --m-art-13: #292929;
+  --m-art-14: #201e30;
+  --m-body-d9b260: #D9B260;  /* gold */
+  --m-body-b9d2e3: #B9D2E3;  /* powder */
+  --m-body-e8c39e: #E8C39E;  /* sand */
+  --m-body-d99a92: #D99A92;  /* rose */
+  --m-body-b5c7a5: #B5C7A5;  /* sage */
+  --m-body-cdbfd9: #CDBFD9;  /* lilac */
+  --m-kip-body-a9c9c2: #A9C9C2;  /* mist (Kip look v4, 2026-12-03: muted additions for Kip) */
+  --m-kip-body-c9a08a: #C9A08A;  /* clay */
+  --m-kip-body-a7a3c9: #A7A3C9;  /* dusk */
+}
+
+/* Account colours (the account switcher, 2026-11-11): each account's own colour, on its avatar ring, the
+   switcher and the app's top edge, so it is always clear whose account is open. The backend stores the name
+   (core/auth.py ACCOUNT_COLORS); css/account-switcher.css uses --account-color, which accountSwitcher.js points
+   at one of these. Fixed like the mascot pastels, and mid-tone so a ring reads on light and dark grounds. */
+:root {
+  --acct-teal:   #2E8A86;
+  --acct-blue:   #3F6FB5;
+  --acct-plum:   #8A4F9E;
+  --acct-red:    #C2453A;
+  --acct-amber:  #C98A1B;
+  --acct-green:  #4E8A3E;
+  --acct-slate:  #5E6B7A;
+  --acct-orange: #D2692A;
+}
+
+/* The call screen (2026-11-10): a night ground in every theme, like a phone's
+   call screen, warm like the brand (bistre to near black). Fixed like the
+   mascot pastels: Appearance changes the app around a call, not the call.
+   css/agents-messages.css (the screen) and css/bots-voice.css (its pill). */
+:root {
+  --call-ground-top:    #2B2119;
+  --call-ground-bottom: #0D0A08;
+  --call-sheet:         #1D1712;
+  --call-ink:           #F6EEE1;  /* text on the night ground */
+  --call-ink-dim:       #CBBBA6;
+  --call-error:         #F2A595;
+  --call-line:          rgba(246, 238, 225, .16);
+  --call-key:           #F3EADB;  /* a pressed key: speaker on, microphone muted */
+  --call-key-ink:       #2B2119;
+  --call-key-quiet:     #3E322A;  /* a key at rest */
+  --call-key-quiet-ink: #F6EEE1;
+  --call-hangup:        #C2412C;
+  --call-hangup-ink:    #FFFFFF;
+  --call-answer:        #4F6E4A;  /* the one-tap Answer key when a call's audio waits for a touch (--k-success) */
+  --call-answer-ink:    #FFFFFF;
+}
+
+/* The Agent village's illustration palette (the pixel-art buildings, trees,
+   lakes, roads and its signs and status lights). Like the avatar faces, the
+   village paints its own scene, so these stay fixed across Appearance
+   changes. js/ecosystemArt.js and css/agent-ecosystem.css use them by name
+   (--eco-<hex>), never as raw values. */
+:root {
+  --eco-222e40: #222e40;
+  --eco-244d40: #244d40;
+  --eco-253f37: #253f37;
+  --eco-254e40: #254e40;
+  --eco-33453c: #33453c;
+  --eco-34455c: #34455c;
+  --eco-346451: #346451;
+  --eco-347b80: #347b80;
+  --eco-354050: #354050;
+  --eco-354c64: #354c64;
+  --eco-364458: #364458;
+  --eco-386c4f: #386c4f;
+  --eco-3f576b: #3f576b;
+  --eco-3f7b7c: #3f7b7c;
+  --eco-426e48: #426e48;
+  --eco-43677a: #43677a;
+  --eco-443a39: #443a39;
+  --eco-443d51: #443d51;
+  --eco-447353: #447353;
+  --eco-455e6b: #455e6b;
+  --eco-473b50: #473b50;
+  --eco-484656: #484656;
+  --eco-48674c: #48674c;
+  --eco-493a4c: #493a4c;
+  --eco-49724b: #49724b;
+  --eco-4a576f: #4a576f;
+  --eco-4c465a: #4c465a;
+  --eco-4f495c: #4f495c;
+  --eco-516ba5: #516ba5;
+  --eco-527c82: #527c82;
+  --eco-54806a: #54806a;
+  --eco-568568: #568568;
+  --eco-594b50: #594b50;
+  --eco-5b5366: #5b5366;
+  --eco-5d5167: #5d5167;
+  --eco-5d8b55: #5d8b55;
+  --eco-5e4145: #5e4145;
+  --eco-604d42: #604d42;
+  --eco-617187: #617187;
+  --eco-637e83: #637e83;
+  --eco-64a2a7: #64a2a7;
+  --eco-655348: #655348;
+  --eco-68545b: #68545b;
+  --eco-69995e: #69995e;
+  --eco-6a975c: #6a975c;
+  --eco-6b5868: #6b5868;
+  --eco-6d5e70: #6d5e70;
+  --eco-6eadd1: #6eadd1;
+  --eco-708692: #708692;
+  --eco-755747: #755747;
+  --eco-765167: #765167;
+  --eco-765c51: #765c51;
+  --eco-765d49: #765d49;
+  --eco-775440: #775440;
+  --eco-779b5f: #779b5f;
+  --eco-7e654b: #7e654b;
+  --eco-7f634d: #7f634d;
+  --eco-825aa7: #825aa7;
+  --eco-82654a: #82654a;
+  --eco-84949b: #84949b;
+  --eco-86713b: #86713b;
+  --eco-89ac68: #89ac68;
+  --eco-91be89: #91be89;
+  --eco-94b778: #94b778;
+  --eco-9ad0c9: #9ad0c9;
+  --eco-9bbcc5: #9bbcc5;
+  --eco-9bdbc6: #9bdbc6;
+  --eco-9d7656: #9d7656;
+  --eco-9e6382: #9e6382;
+  --eco-a15e24: #a15e24;
+  --eco-a18a64: #a18a64;
+  --eco-a28472: #a28472;
+  --eco-a4b88c: #a4b88c;
+  --eco-a6a5b4: #a6a5b4;
+  --eco-a7bb79: #a7bb79;
+  --eco-a88846: #a88846;
+  --eco-a8bf78: #a8bf78;
+  --eco-a9d0c6: #a9d0c6;
+  --eco-aab8b8: #aab8b8;
+  --eco-ad7c63: #ad7c63;
+  --eco-b18a60: #b18a60;
+  --eco-b2b580: #b2b580;
+  --eco-b2c7c7: #b2c7c7;
+  --eco-b3c691: #b3c691;
+  --eco-b48e74: #b48e74;
+  --eco-b7ded9: #b7ded9;
+  --eco-b87d62: #b87d62;
+  --eco-b8d8c7: #b8d8c7;
+  --eco-b9b48b: #b9b48b;
+  --eco-b9d8ce: #b9d8ce;
+  --eco-ba6d58: #ba6d58;
+  --eco-bce2db: #bce2db;
+  --eco-bd6359: #bd6359;
+  --eco-bd735e: #bd735e;
+  --eco-c0cdbb: #c0cdbb;
+  --eco-c18da3: #c18da3;
+  --eco-c1a078: #c1a078;
+  --eco-c3a987: #c3a987;
+  --eco-c4a0df: #c4a0df;
+  --eco-c4b48b: #c4b48b;
+  --eco-c5e5dc: #c5e5dc;
+  --eco-c9a3dc: #c9a3dc;
+  --eco-c9b48a: #c9b48a;
+  --eco-cfad59: #cfad59;
+  --eco-d1ab74: #d1ab74;
+  --eco-d1d6c2: #d1d6c2;
+  --eco-d2a977: #d2a977;
+  --eco-d2e3cc: #d2e3cc;
+  --eco-d3a16c: #d3a16c;
+  --eco-d3bc8c: #d3bc8c;
+  --eco-d6b07a: #d6b07a;
+  --eco-d79088: #d79088;
+  --eco-d79b78: #d79b78;
+  --eco-dbc39e: #dbc39e;
+  --eco-dca0ad: #dca0ad;
+  --eco-ddc39c: #ddc39c;
+  --eco-dec49a: #dec49a;
+  --eco-e1b78a: #e1b78a;
+  --eco-e2c49c: #e2c49c;
+  --eco-e3d6ae: #e3d6ae;
+  --eco-e4bf8a: #e4bf8a;
+  --eco-e4c878: #e4c878;
+  --eco-e5c5a4: #e5c5a4;
+  --eco-e6c7a0: #e6c7a0;
+  --eco-e8b6a9: #e8b6a9;
+  --eco-e9ba68: #e9ba68;
+  --eco-ead0a1: #ead0a1;
+  --eco-ebcda4: #ebcda4;
+  --eco-edb85d: #edb85d;
+  --eco-eeddb8: #eeddb8;
+  --eco-f0d5ad: #f0d5ad;
+  --eco-f2d7b5: #f2d7b5;
+  --eco-f6e8bf: #f6e8bf;
+  --eco-f7e1ac: #f7e1ac;
+  --eco-f7ecd7: #f7ecd7;
+  --eco-f9e4b5: #f9e4b5;
+  --eco-f9e8c5: #f9e8c5;
+  --eco-fcf0d8: #fcf0d8;
+  --eco-ffe1a6: #ffe1a6;
+  --eco-fff: #fff;
+  --eco-fff0c522: #fff0c522;
+  --eco-fff0ce: #fff0ce;
+}
+
+/* The iPhone app's palette, brought to the desktop (iOS design audit, 2026-11-16; the vault note
+   "Kairos iOS Design Audit (Desktop Migration)"). Values from kairos-ios Design/Palette.swift. */
+:root {
+  --k-gold-deep:  #9C7430;  /* the bottom of a gold fill */
+  --k-on-gold:    #1B1612;  /* text and icons on a gold fill, in every look */
+  --k-working:    #4F84A8;  /* a bot at work: dots and rings, never body text */
+  --k-glow:       #FBF6EE;  /* the soft light behind a screen's header */
+
+  /* Night: the iPhone's default look, now the desktop's default too (David, 2026-11-16).
+     Fixed values, not derived from a base colour like a Color theme. */
+  --k-night-ground:      #1B1612;
+  --k-night-ground-deep: #120E0B;
+  --k-night-glow:        #4A3524;
+  --k-night-sidebar:     #16120F;
+  --k-night-surface:     #2A221C;
+  --k-night-surface-2:   #3A3029;
+  --k-night-ink:         #F2E8D8;
+  --k-night-ink-dim:     #C9BBA8;
+  --k-night-ink-faint:   #A8998A;
+  --k-night-gold:        #E2B154;
+  --k-night-gold-hi:     #EDC274;
+  --k-night-gold-deep:   #C9933A;
+  --k-night-working:     #8CB8D9;
+  --k-night-success:     #6FBF73;
+  --k-night-danger:      #E8836E;
+  --k-night-warn:        #D9B67D;
+  --k-night-hairline:      rgba(242, 232, 216, .20);
+  --k-night-hairline-soft: rgba(242, 232, 216, .11);
+}
+
+/* The working tokens in Night (appearance.js sets data-appearance="night" and leaves these to CSS).
+   style.css :root holds the Parchment ones; this block wins by specificity, whatever the load order. */
+:root[data-appearance="night"] {
+  color-scheme: dark;
+  --bg: var(--k-night-ground);
+  --bg-panel: rgba(42, 34, 28, .86);
+  --bg-panel-solid: var(--k-night-surface);
+  --surface-2: var(--k-night-surface-2);
+  --sidebar-bg: var(--k-night-sidebar);
+  --sidebar-text: var(--k-night-ink);
+  --sidebar-muted: var(--k-night-ink-faint);
+  --sidebar-accent: var(--k-night-gold);
+  --accent: var(--k-night-gold);
+  --accent-rgb: 226, 177, 84;
+  --on-accent: var(--k-on-gold);  /* text on an accent fill (2.4.0) */
+  --text: var(--k-night-ink);
+  --text-dim: var(--k-night-ink-dim);
+  --text-faint: var(--k-night-ink-faint);
+  --danger: var(--k-night-danger);
+  --danger-rgb: 232, 131, 110;
+  --success: var(--k-night-success);
+  --success-rgb: 111, 191, 115;
+  --warn: var(--k-night-warn);
+  --warn-rgb: 217, 182, 125;
+  --ink-rgb: 242, 232, 216;
+  --shade-rgb: 0, 0, 0;
+  --scrim: rgba(0, 0, 0, .55);
+  --hairline: var(--k-night-hairline);
+  --hairline-soft: var(--k-night-hairline-soft);
+  --wash-rgb: 27, 22, 18;
+  --point: var(--k-night-gold);
+}
+
+/* The app marks (2026-11-17; static/js/appMarks.js, css/app-marks.css): Forge's gold Hex with its flame and
+   Browse's powder-blue globe. Illustration colours like the bot pastels, so they stay fixed across looks.
+   Values from the desktop redesign mock (kairos-desktop-redesign/index.html, forgeFace and browseFace). */
+:root {
+  --k-mark-eye:          #1B1612;  /* the pill eyes on a pastel or metal body (same as --k-on-gold) */
+  --k-mark-glint:        #FFFFFF;  /* the soft highlight on a body */
+  --k-forge-hi:          #F0CB7E;  /* Forge's Hex: gold, top and bottom of its gradient */
+  --k-forge-lo:          #C38A33;
+  --k-forge-rim:         #FFF1CF;  /* the thin rim line inside the Hex */
+  --k-forge-flame-lo:    #E06A4E;  /* the flame, base to tip */
+  --k-forge-flame-mid:   #EDB04F;
+  --k-forge-flame-hi:    #FCE7B0;
+  --k-forge-flame-core:  #FFF3D1;
+  --k-forge-spark:       #F3C969;
+  --k-browse-hi:         #E4F0F8;  /* Browse's globe: powder blue, light to deep */
+  --k-browse-mid:        #B9D2E3;
+  --k-browse-lo:         #7FA9C9;
+  --k-browse-line:       #3F6E91;  /* its meridians */
+  --k-bots-front-hi:     #F6D58A;  /* Bots' two heads: the gold one in front, the mint one behind */
+  --k-bots-front-lo:     #D39A3E;
+  --k-bots-back-hi:      #D3EEDF;
+  --k-bots-back-lo:      #72B79C;
+  --k-bots-ball:         #FFF3D1;  /* the antenna balls */
+}
+
+/* Display type: headlines, empty states, the tagline. Never body copy,
+   labels, buttons or data. Sentence case, no trailing period. */
+.k-display { font-family: var(--k-font-serif); font-style: italic; font-weight: 500; letter-spacing: 0; }
+
+/* The one ornament: a gilded hairline. Hero panels and featured cards only. */
+.k-frame { border: 1px solid var(--k-hairline); }
+
+/* A page's title line (David, 2026-12-11: "the actual tab the header"). Every desktop page with a title line (Calendar,
+   Notes, Email, Automations, Bots, Cookbook, the Tool Store; the Library reads them too) starts its title
+   --rd-page-head-top below the page container's top edge (the bar's bottom, where the open tab joins the page), and sets
+   it at --rd-page-title-size. Everything on that line (buttons, Create, search, segmented controls) moves with the title.
+   redesign-shell.css "Page title line" applies them; scripts/page-head-checks.cjs measures them. */
+:root {
+  --rd-page-head-top: 44px;
+  --rd-page-title-size: 44px;
+}

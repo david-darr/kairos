@@ -1,0 +1,193 @@
+/* Redesign preview, step 1: the foundation. Loaded last. Every rule sits under
+   .kairos-redesign, a class appearance.js puts on the root only while
+   Settings > Appearance > Redesign preview is on, so with it off nothing here
+   applies. Tokens derive from the working theme variables (style.css,
+   kairos-theme.css, and the ones appearance.js sets for Color themes), so base
+   colors, dark themes and custom colors carry through. No raw color values live
+   here. Gold is a hairline and a detail, never text. No tab-specific
+   rules yet: this restyles the shared primitives and adds the backdrop. */
+
+.kairos-redesign {
+  /* Ground, surfaces, ink */
+  --rd-ground: var(--bg);
+  --rd-surface: color-mix(in srgb, var(--bg-panel-solid) 88%, transparent);
+  --rd-surface-solid: var(--bg-panel-solid);
+  --rd-surface-2: var(--surface-2);
+  --rd-ink: var(--text);
+  --rd-ink-dim: var(--text-dim);
+  --rd-ink-faint: var(--text-faint);
+  /* Gilded hairlines: soft (~.28 alpha) for cards, stronger for controls */
+  --rd-line: var(--hairline-soft);
+  --rd-line-strong: var(--hairline);
+  --rd-focus: var(--accent);
+  /* Shape and depth */
+  --rd-radius-card: var(--k-r);
+  --rd-radius-field: var(--k-r);
+  --rd-radius-pill: var(--k-r);
+  --rd-shadow: 0 1px 2px rgba(var(--shade-rgb), .04), 0 10px 28px rgba(var(--shade-rgb), .07);
+  /* Pill buttons: ink fill with surface text, and a hairline secondary */
+  --rd-primary-bg: var(--rd-ink);
+  --rd-primary-fg: var(--rd-surface-solid);
+  --rd-primary-hover: color-mix(in srgb, var(--rd-ink) 84%, var(--rd-ground));
+  /* Type */
+  --rd-font-ui: var(--font-sans);
+  --rd-font-title: var(--font-display);
+  --rd-label-size: 11px;
+  --rd-label-tracking: .14em;
+  /* How much of the halftone sky shows on non-chat tabs, and the wash over it */
+  /* Every tab but Home shows the same background as a chat (David, 2026-12-18): the chat's backdrop as a chat draws it
+     (interface.css .chat-layout > .chat-backdrop at .42, the sky's wash over it, below), with no veil of its own. */
+  --rd-backdrop-strength: .42;
+  --rd-backdrop-veil: 0;
+
+  /* The iPhone app's language on the desktop (iOS design audit, 2026-11-16). Decided by David:
+     Night default, rounded corners, a gold primary, glass chrome, the whole app. */
+  /* Gold: a fill with dark text on it (the primary button, your own message); still never body text. */
+  --rd-gold: var(--point);
+  --rd-gold-hi: var(--k-gold-hi);
+  --rd-gold-deep: var(--k-gold-deep);
+  --rd-on-gold: var(--k-on-gold);
+  /* Parchment's fill ends on the brand gold, not gold-deep: dark text on #9C7430 is 4.2:1, under AA
+     (review 2026-11-17). Night ends on its own gold-deep (6.6:1). Both ends are tested. */
+  --rd-gold-fill: linear-gradient(180deg, var(--rd-gold-hi), var(--rd-gold-end));
+  --rd-gold-end: var(--k-gold);
+  --rd-working: var(--k-working);
+  --rd-glow: var(--k-glow);
+  /* Glass chrome: sidebar, menus, popouts, pills, composer. Content cards stay solid. */
+  --rd-glass-tint: color-mix(in srgb, var(--bg-panel-solid) 38%, transparent);
+  --rd-glass-tint-strong: color-mix(in srgb, var(--bg-panel-solid) 62%, transparent);
+  --rd-glass-blur: blur(22px) saturate(1.35);
+  /* Corners by role, not by number (iPhone kCard 20, groups 22, sheets 28). Desktop uses the brand's
+     corner scale instead (below). */
+  --rd-r-tile: var(--k-r);   /* 2.4.0: one 12 px corner on phones too */
+  --rd-r-field: var(--k-r);
+  --rd-r-card: var(--k-r);
+  --rd-r-group: var(--k-r);
+  --rd-r-panel: var(--k-r);
+  /* Elevation: cards are flat (fill and hairline); only floating things cast a shadow. */
+  --rd-elev-float: 0 8px 14px -6px rgba(var(--shade-rgb), .3);
+  --rd-elev-panel: 0 24px 60px -20px rgba(var(--shade-rgb), .45);
+}
+/* Night's own gold, blue and glow (kairos-theme.css). */
+.kairos-redesign[data-appearance="night"] {
+  --rd-gold-hi: var(--k-night-gold-hi);
+  --rd-gold-deep: var(--k-night-gold-deep);
+  --rd-gold-end: var(--k-night-gold-deep);
+  --rd-working: var(--k-night-working);
+  --rd-glow: var(--k-night-glow);
+}
+
+/* -- Backdrop ---------------------------------------------------------------
+   appearance.js mounts chatBackdrop.js's sky scene in .kairos-redesign-backdrop
+   (first child of #content). It already follows the halftone preference
+   (hidden unless data-halftone="on"), the Color theme's two-tone palette and
+   custom pictures. backgroundEffects.js owns playback, visibility and reduced
+   motion for the selected effect. Chat and Forge keep their own surfaces. */
+.kairos-redesign #content { position: relative; isolation: isolate; }
+.kairos-redesign #content > .view { position: relative; z-index: 1; }
+.kairos-redesign .kairos-redesign-backdrop {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; isolation: isolate;
+}
+/* On a desktop the page's backdrop (this one, or Home and Chat's own) covers the whole window, so the see-through
+   sidebar sits on the same background as the page instead of the plain base colour (David, 2026-11-20). */
+@media (min-width: 769px) {
+  .kairos-redesign .kairos-redesign-backdrop,
+  .kairos-redesign #content > #view-content.chat-layout > .chat-backdrop { position: fixed; inset: 0; }
+}
+.kairos-redesign .kairos-redesign-backdrop .chat-backdrop { opacity: var(--rd-backdrop-strength); }
+:root.kairos-redesign .kairos-redesign-backdrop .chat-backdrop { view-transition-name: none; }
+.kairos-redesign .kairos-redesign-backdrop::after {
+  content: ""; position: absolute; inset: 0; background: rgba(var(--wash-rgb), var(--rd-backdrop-veil));
+}
+.kairos-redesign[data-halftone="off"] .kairos-redesign-backdrop,
+.kairos-redesign[data-halftone="none"] .kairos-redesign-backdrop,
+.kairos-redesign:is([data-view="chat"], [data-view="home"], [data-view="kip"]) .kairos-redesign-backdrop,
+.kairos-redesign[data-view="forgeShell"] .kairos-redesign-backdrop,
+.kairos-redesign[data-view="forgeHome"] .kairos-redesign-backdrop { display: none; }
+
+/* -- Cards and panels -------------------------------------------------------
+   Soft surfaces: 26px radius, a gold hairline at ~.28 alpha, a quiet shadow. */
+.kairos-redesign :is(.card, .glass, .dashboard-section, .library-section, .automation-card, .agent-tile, .set-group) {
+  background-color: var(--rd-surface);
+  border: 1px solid var(--rd-line);
+  border-radius: var(--rd-radius-card);
+  box-shadow: var(--rd-shadow);
+}
+.kairos-redesign .card:hover { border-color: var(--rd-line-strong); }
+.kairos-redesign .disclosure-panel[open] {
+  background-color: var(--rd-surface); border: 1px solid var(--rd-line);
+  border-radius: var(--rd-radius-card); box-shadow: var(--rd-shadow);
+}
+.kairos-redesign .disclosure-panel > summary { border-color: var(--rd-line); border-radius: var(--rd-radius-pill); }
+.kairos-redesign .set-row + .set-row,
+.kairos-redesign .set-group > * + .set-row,
+.kairos-redesign .set-group > .set-row + * { border-top-color: var(--rd-line); }
+
+/* -- Page titles and section labels ----------------------------------------- */
+.kairos-redesign .view-header h2,
+.kairos-redesign .set-title {
+  font-family: var(--rd-font-title); font-style: italic; font-weight: 500; letter-spacing: 0; line-height: 1.08;
+  color: var(--rd-ink);
+}
+.kairos-redesign .view-header h2 { font-size: clamp(30px, 4vw, 42px); }
+.kairos-redesign .set-title { font-size: 30px; }
+.kairos-redesign .view-header .sub,
+.kairos-redesign .set-description { color: var(--rd-ink-dim); }
+.kairos-redesign :is(.dashboard-section-header h2, .set-section-title, .eyebrow) {
+  font-family: var(--rd-font-ui); font-size: var(--rd-label-size); font-weight: 500;
+  letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--rd-ink-dim);
+}
+
+/* -- Buttons: a gold primary pill and a hairline secondary -------------------
+   Gold primary with dark text (David, 2026-11-16), like the iPhone's GoldButton. --rd-primary-bg
+   keeps its ink value for the other places that use it (selected states and the like). */
+.kairos-redesign .btn {
+  font-family: var(--rd-font-ui); font-weight: 500; border-radius: var(--rd-radius-pill);
+}
+.kairos-redesign .btn:not(.primary):not(.quiet):not(.danger):not(.forge-composer-send) {
+  background: var(--rd-surface); border-color: var(--rd-line-strong); color: var(--rd-ink);
+}
+.kairos-redesign .btn:not(.primary):not(.quiet):not(.danger):not(.forge-composer-send):hover:not(:disabled) {
+  background: var(--rd-surface-2); border-color: var(--rd-line-strong);
+}
+.kairos-redesign .btn.primary,
+.kairos-redesign .dashboard-actions .primary {
+  background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-image) 28%, transparent), var(--rd-elev-float);
+}
+.kairos-redesign .btn.primary:hover:not(:disabled),
+.kairos-redesign .dashboard-actions .primary:hover:not(:disabled) { background: var(--rd-gold-fill); border-color: transparent; filter: brightness(1.06); }
+.kairos-redesign .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; box-shadow: none; }
+
+/* -- Inputs ------------------------------------------------------------------ */
+.kairos-redesign :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), textarea, select),
+.kairos-redesign .custom-select-btn {
+  background-color: color-mix(in srgb, var(--rd-surface-solid) 92%, transparent);
+  border-color: var(--rd-line-strong); border-radius: var(--rd-radius-field); color: var(--rd-ink);
+  font-family: var(--rd-font-ui);
+}
+.kairos-redesign :is(input, textarea, select):focus,
+.kairos-redesign .custom-select-btn:focus-visible { border-color: var(--rd-focus); }
+
+/* -- Phones ------------------------------------------------------------------ */
+@media (max-width: 768px) {
+  .kairos-redesign .view-header h2 { font-size: 32px; }
+  .kairos-redesign .set-title { font-size: 28px; }
+}
+
+/* Backdrop refinements: titles sitting directly on the sky get a soft local halo in the base color. The tabs' backdrop
+   keeps the chat's own washes (style.css: the sky's ::after, the figure's ::before), so every tab but Home looks like a
+   chat (David, 2026-12-18). */
+.kairos-redesign #content > .view .view-header h2,
+.kairos-redesign #content > .view .view-header .sub {
+  text-shadow: 0 0 10px rgba(var(--wash-rgb), .95), 0 0 22px rgba(var(--wash-rgb), .8), 0 0 2px rgba(var(--wash-rgb), .9);
+}
+
+/* Desktop corners follow the brand's corner scale (kairos-theme.css --k-r-*), measured off Claude Desktop
+   (David, 2026-12-10): soft control corners instead of capsules, and tighter cards and panels. A short thing
+   (a count, a dot) still comes out round. Phones keep the iPhone app's corners above. */
+@media (min-width: 769px) { .kairos-redesign {
+  --rd-r-tile: var(--k-r-tile); --rd-r-field: var(--k-r-field); --rd-r-card: var(--k-r-card);
+  --rd-r-group: var(--k-r-group); --rd-r-panel: var(--k-r-panel);
+  --rd-radius-card: var(--rd-r-card); --rd-radius-field: var(--k-r-field); --rd-radius-pill: var(--k-r-control);
+} }

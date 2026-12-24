@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kairos usage</title>
+<!-- The usage card began as a CodeNotch port (MIT, (c) 2026 Vinz): see static/css/usage-overlay.css for the notice. -->
+<link rel="stylesheet" href="/static/css/kairos-theme.css">
+<!-- 2026-11-23: the shared motion tokens (--rd-dur-*, --rd-ease) the notch and the card read. -->
+<link rel="stylesheet" href="/static/css/redesign-motion.css">
+<link rel="stylesheet" href="/static/css/usage-overlay.css">
+<!-- 2026-12-18: the notch redesign, every rule under body.n2 (host feature notch_redesign). -->
+<link rel="stylesheet" href="/static/css/notch-v2.css">
+<link rel="stylesheet" href="/static/css/mascot.css">
+</head>
+<body class="folded">
+<div id="root">
+  <!-- The notch itself (static/js/notchShell.js) is added here; the card, the folded tab and the notice are the page's own. -->
+  <div id="card"></div>
+  <div id="rest"></div>
+  <div id="notice"></div>
+</div>
+<script type="module" src="/static/js/usage-overlay.js"></script>
+</body>
+</html>

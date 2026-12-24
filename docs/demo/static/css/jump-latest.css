@@ -1,0 +1,97 @@
+/* "Jump to latest" (static/js/jumpLatest.js, approved by David 2026-12-17): the one scroll-down control of every chat.
+   Chats, the side chat, a bot's conversation, a room, Kip's page and the Studio chat all draw this; nothing else styles it.
+     .jump-latest         the button: a 44 px touch target, transparent, centred on the message column (--jl-x) and
+                          12 px above the prompt bar or the call bar (--jl-bottom, written by jumpLatest.js).
+     .jump-latest-face    what shows: 36 px high, the 12 px corner, the sheet, a 1 px line and the soft shadow. Its width
+                          is written by jumpLatest.js (36 px square with the arrow alone) and eases over 160 ms.
+     .jump-latest-fade    marks the 72 px over the bottom of the messages while the control shows; the fade itself is a mask on
+                          the messages (.jl-fading), so they fade into the page's own background (dither, Kip's call sky), never a band of flat colour (David, 2026-12-18).
+   Colours come from the working tokens; Night's gold arrow is its brighter gold, as drawn. Upward menus and the call
+   setup card draw over it (they sit higher in the chat's stacking). */
+.jump-latest {
+  --jl-line: rgba(var(--ink-rgb), .2);
+  --jl-gold: var(--point);
+  --jl-gold-ink: var(--accent);
+  --jl-shadow: 0 1px 2px rgba(var(--shade-rgb), .06), 0 14px 36px rgba(var(--shade-rgb), .16);
+  position: absolute; z-index: 3; left: var(--jl-x, 50%); bottom: calc(var(--jl-bottom, 12px) - 4px);
+  box-sizing: border-box; min-width: 44px; height: 44px; margin: 0; padding: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; border-radius: var(--k-r); color: var(--text);
+  font: 500 13px/1 var(--k-font-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0; visibility: hidden; transform: translate(-50%, 6px);
+  transition: opacity 120ms ease-in, visibility 0s linear 120ms, transform 0s linear 120ms;
+}
+:root[data-appearance="night"] .jump-latest {
+  --jl-line: rgba(var(--ink-rgb), .18);
+  --jl-gold-ink: var(--k-night-gold-hi);
+  --jl-shadow: 0 1px 2px rgba(var(--shade-rgb), .3), 0 14px 40px rgba(var(--shade-rgb), .5);
+}
+.jump-latest.is-shown {
+  opacity: 1; visibility: visible; transform: translate(-50%, 0);
+  transition: opacity 160ms ease-out, transform 160ms ease-out, visibility 0s;
+}
+.jump-latest:focus-visible { outline: none; }
+.jump-latest-face {
+  box-sizing: border-box; display: flex; align-items: center; gap: 8px; flex: none;
+  width: 36px; height: 36px; padding: 0 0 0 9px; overflow: hidden;
+  background: var(--bg-panel-solid); border: 1px solid var(--jl-line); border-radius: var(--k-r); box-shadow: var(--jl-shadow);
+  transition: width 160ms ease, padding 160ms ease, border-color 160ms ease, background-color 120ms ease;
+}
+.jump-latest.has-extra .jump-latest-face { padding: 0 12px 0 10px; }
+.jump-latest.has-new .jump-latest-face { border-color: var(--jl-gold); }
+.jump-latest-arrow { display: inline-flex; flex: none; color: var(--text-dim); }
+.jump-latest-arrow svg { display: block; width: 16px; height: 16px; }
+.jump-latest.has-new .jump-latest-arrow { color: var(--jl-gold-ink); }
+.jump-latest-dots { display: none; flex: none; align-items: center; gap: 3px; }
+.jump-latest.has-dots .jump-latest-dots { display: inline-flex; }
+.jump-latest-dots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); opacity: .45;
+  animation: jump-latest-wave 1.2s ease-in-out infinite; }
+.jump-latest-dots i:nth-child(2) { animation-delay: .2s; }
+.jump-latest-dots i:nth-child(3) { animation-delay: .4s; }
+.jump-latest.is-streaming .jump-latest-dots i { background: var(--jl-gold); }
+@keyframes jump-latest-wave { 0%, 60%, 100% { opacity: .45; } 30% { opacity: 1; } }
+.jump-latest-count { display: none; flex: none; }
+.jump-latest.has-new .jump-latest-count { display: inline-block; }
+/* Hover: one step lighter, the arrow in full ink. Pressed: the resting sheet. Keyboard focus: a 2 px gold ring, 2 px out. */
+.jump-latest:hover .jump-latest-face { background: color-mix(in srgb, var(--text) 9%, var(--bg-panel-solid)); }
+.jump-latest:hover .jump-latest-arrow { color: var(--text); }
+.jump-latest:active .jump-latest-face { background: var(--bg-panel-solid); }
+.jump-latest:focus-visible .jump-latest-face { outline: 2px solid var(--jl-gold); outline-offset: 2px; }
+.jump-latest-fade {
+  position: absolute; z-index: 2; left: var(--jl-fade-left, 0); width: var(--jl-fade-width, 100%);
+  bottom: calc(var(--jl-bottom, 12px) - 12px); height: 72px; pointer-events: none;
+  opacity: 0; transition: opacity 120ms ease-in;
+}
+/* Not inherited (2026-12-18): these are read on the scroller itself, never under it. Inherited, each change (the 160 ms
+   fade, a new fade end) made the browser restyle every message of the chat, 35-40 ms a frame in a 400-message chat. */
+@property --jl-fade { syntax: '<number>'; inherits: false; initial-value: 0; }
+@property --jl-fade-end { syntax: '*'; inherits: false; }
+@property --jl-bottom-fade { syntax: '*'; inherits: false; }
+.jl-fading { --jl-fade: 1; }
+:is(.jl-fading, [style*="--jl-fade-end"]) { transition: --jl-fade 160ms ease-out; }
+/* The bottom fade as mask stops: full until 72 px above the fade's end, gone at its end and below it. The top blur's mask
+   (top-blur.css) takes these same stops after its own; any other scroller gets them alone. The 12 px scroll bar stays whole. */
+/* Defined on the scroller itself, so it reads that scroller's --jl-fade and --jl-fade-end. */
+:is(.has-top-blur .top-blur-scroll, .jl-fading, [style*="--jl-fade-end"]) {
+  --jl-bottom-fade: black calc(100% - var(--jl-fade-end, 0px) - 72px),
+    color-mix(in srgb, black calc(100% - var(--jl-fade, 0) * 100%), transparent) calc(100% - var(--jl-fade-end, 0px)),
+    color-mix(in srgb, black calc(100% - var(--jl-fade, 0) * 100%), transparent) 100%;
+}
+:is(.jl-fading, [style*="--jl-fade-end"]):not(.has-top-blur .top-blur-scroll) {
+  -webkit-mask-image: linear-gradient(to bottom, var(--jl-bottom-fade)), linear-gradient(black, black);
+  mask-image: linear-gradient(to bottom, var(--jl-bottom-fade)), linear-gradient(black, black);
+  -webkit-mask-size: calc(100% - 12px) 100%, 12px 100%; mask-size: calc(100% - 12px) 100%, 12px 100%;
+  -webkit-mask-position: 0 0, 100% 0; mask-position: 0 0, 100% 0;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+.jump-latest-fade.is-shown { opacity: 1; transition-duration: 160ms; }
+.jump-latest-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Reduced motion: a fade only, no rise, no width easing, the dots stand still (and jumpLatest.js scrolls instantly). */
+@media (prefers-reduced-motion: reduce) {
+  .jump-latest, .jump-latest.is-shown { transform: translate(-50%, 0); }
+  .jump-latest-face { transition: none; }
+  .jump-latest-dots i { animation: none; }
+  .jump-latest-dots i:nth-child(2) { opacity: .75; }
+  .jump-latest-dots i:nth-child(3) { opacity: 1; }
+}

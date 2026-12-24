@@ -1,0 +1,1307 @@
+/* 2.4.0 Bots pages as drawn (host feature bots_redesign; Designs/Bots/spec.md and the "Kairos Bots" canvas). Every rule is
+   scoped to :root.bots-v24, which botsRedesign.js sets only while the feature is on. One 12 px corner, no carets.
+   The list: botsList.js and botsFrame.js. Bots home's briefing: botsBriefing.js. */
+
+/* -- Tokens: Parchment by default, Night below (the canvas's own values) ------------------------------------------------ */
+:root.bots-v24 {
+  --bv-ground: var(--bg, var(--k-parchment));
+  --bv-card: var(--k-surface);
+  --bv-surface: var(--on-image);
+  --bv-ink: var(--k-ink);
+  --bv-dim: var(--k-ink-dim);
+  --bv-faint: var(--k-ink-faint);
+  --bv-gold: var(--k-gold);
+  --bv-gold-hi: var(--k-gold-text);
+  --bv-on-gold: var(--k-night-surface);
+  --bv-green: var(--k-night-success);
+  --bv-line: rgba(var(--ink-rgb), .10);
+  --bv-line-strong: rgba(var(--ink-rgb), .20);
+  --bv-fill: rgba(var(--ink-rgb), .07);
+  --bv-fill-strong: rgba(var(--ink-rgb), .12);
+  --bv-bar-track: rgba(var(--ink-rgb), .08);
+  --bv-idle: rgba(var(--ink-rgb), .20);
+  --bv-glass: color-mix(in srgb, var(--k-surface) 62%, transparent);
+  --bv-shadow: 0 1px 2px rgba(var(--ink-rgb), .12), 0 14px 40px rgba(var(--ink-rgb), .18);
+  --bv-scrim: rgba(var(--ink-rgb), .28);
+  --bv-r: 12px;
+}
+:root.bots-v24[data-appearance="night"] {
+  --bv-ground: var(--k-on-gold);
+  --bv-card: var(--k-night-sidebar);
+  --bv-surface: var(--k-night-surface);
+  --bv-ink: var(--k-night-ink);
+  --bv-dim: var(--k-night-ink-dim);
+  --bv-faint: var(--k-night-ink-faint);
+  --bv-gold: var(--k-night-gold);
+  --bv-gold-hi: var(--k-night-gold-hi);
+  --bv-on-gold: var(--k-night-surface);
+  --bv-line: color-mix(in srgb, var(--k-night-ink) 10%, transparent);
+  --bv-line-strong: color-mix(in srgb, var(--k-night-ink) 18%, transparent);
+  --bv-fill: color-mix(in srgb, var(--k-night-ink) 7%, transparent);
+  --bv-fill-strong: color-mix(in srgb, var(--k-night-ink) 12%, transparent);
+  --bv-bar-track: color-mix(in srgb, var(--k-night-ink) 8%, transparent);
+  --bv-idle: color-mix(in srgb, var(--k-night-ink) 18%, transparent);
+  --bv-glass: color-mix(in srgb, var(--k-ink) 62%, transparent);
+  --bv-shadow: 0 1px 2px rgba(var(--on-image-shade), .3), 0 14px 40px rgba(var(--on-image-shade), .5);
+  --bv-scrim: color-mix(in srgb, var(--k-night-ground-deep) 55%, transparent);
+}
+
+/* -- The frame: the list beside the page, under the top bar ------------------------------------------------------------ */
+:root.bots-v24-frame #content { flex-direction: row; }
+:root.bots-v24-frame #content > #view-content { flex: 1 1 0; min-width: 0; }
+:root.bots-v24 .bl-card {
+  box-sizing: border-box; width: 248px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  margin: calc(var(--top-bar-h, 0px) + 8px) 0 8px 8px; border-radius: var(--bv-r);
+  background: var(--bv-card); border: 1px solid var(--bv-line); color: var(--bv-ink); font-family: var(--k-font-sans, Jost, system-ui, sans-serif);
+  position: relative; z-index: 3;
+}
+:root.bots-v24 .bl-scrim { position: absolute; inset: 0; z-index: 8; background: var(--bv-scrim); }
+:root.bots-v24 .bl-scrim[hidden] { display: none; }
+/* Under 860 px of Bots area the list folds; the list button opens it over the page. */
+:root.bots-v24 #content.bw-860 > .bl-card:not(.is-over) { display: none; }
+:root.bots-v24 #content.bw-860 > .bl-card.is-over { position: absolute; left: 0; top: 0; bottom: 0; z-index: 9; box-shadow: var(--bv-shadow); }
+:root.bots-v24 #content:not(.bw-860) .bl-listbtn { display: none; }
+:root.bots-v24 #content.bw-860 .bl-listbtn { display: inline-flex; }
+
+/* -- The list ------------------------------------------------------------------------------------------------------------ */
+:root.bots-v24 .bl { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 18px 10px 12px; box-sizing: border-box; }
+:root.bots-v24 .bl-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px 10px; }
+:root.bots-v24 .bl-title { margin: 0; font-size: 16px; font-weight: 600; font-family: inherit; color: var(--bv-ink); letter-spacing: 0; }
+:root.bots-v24 .bl-head-tools { display: inline-flex; gap: 2px; }
+:root.bots-v24 :is(.bl-icon, .bl-listbtn, .bb-icon) {
+  width: 30px; height: 30px; border-radius: var(--bv-r); display: inline-flex; align-items: center; justify-content: center; flex: none;
+  border: 0; background: transparent; color: var(--bv-dim); padding: 0; cursor: pointer;
+}
+:root.bots-v24 .bl-find {
+  display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 2px; padding: 0 10px; box-sizing: border-box;
+  border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); color: var(--bv-faint);
+}
+:root.bots-v24 .bl.is-finding .bl-find, :root.bots-v24 .bl-find:focus-within { border-color: var(--bv-gold); }
+:root.bots-v24 .bl-find .bl-find-input { flex: 1 1 0; min-width: 0; height: auto; margin: 0; background: none; border: 0; border-radius: 0; box-shadow: none; outline: 0; color: var(--bv-ink); font: inherit; font-size: 13px; padding: 0; -webkit-appearance: none; appearance: none; }
+:root.bots-v24 .bl-find .bl-find-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; border: 0; background: none; }
+:root.bots-v24 .bl-find-input::placeholder { color: var(--bv-faint); opacity: 1; }
+:root.bots-v24 .bl-find-input::-webkit-search-cancel-button { display: none; }
+:root.bots-v24 .bl-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; scrollbar-width: thin; }
+:root.bots-v24 .bl-group { display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bl-caps { font-size: 11.5px; color: var(--bv-faint); padding: 12px 10px 4px; }
+:root.bots-v24 :is(.bl-row, .bl-bot) {
+  border-radius: var(--bv-r); display: flex; align-items: center; gap: 10px; padding: 0 10px; width: 100%; box-sizing: border-box;
+  text-align: left; border: 0; background: transparent; color: var(--bv-dim); font: inherit; cursor: pointer;
+}
+:root.bots-v24 .bl-row { height: 34px; font-size: 13.5px; flex: none; }
+:root.bots-v24 .bl-row > svg, :root.bots-v24 .bl-row > .bots-icon { flex: none; }
+:root.bots-v24 .bl-row-text { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bl-quiet { color: var(--bv-faint); }
+:root.bots-v24 .bl-bot { min-height: 46px; flex: none; }
+:root.bots-v24 .bl-face { display: inline-flex; flex: none; width: 28px; height: 28px; }
+:root.bots-v24 .bl-bot-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+:root.bots-v24 .bl-bot-name { font-size: 13.5px; color: var(--bv-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bl-bot-job { font-size: 12px; color: var(--bv-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bl-bot-job:empty { display: none; }
+:root.bots-v24 .bl-bot.is-off .bl-bot-name { color: var(--bv-faint); }
+:root.bots-v24 :is(.bl-row, .bl-bot):hover { background: var(--bv-fill); }
+:root.bots-v24 :is(.bl-row, .bl-bot).is-open { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 :is(.bl-icon, .bl-listbtn, .bb-icon, .bb-link):hover { background: var(--bv-fill); }
+:root.bots-v24 :is(.bl-count, .bb-count) {
+  min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; background: var(--bv-gold); color: var(--bv-on-gold);
+  font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1;
+}
+:root.bots-v24 .bl-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+:root.bots-v24 .bl-dot.is-needs { background: var(--bv-gold); }
+:root.bots-v24 .bl-dot.is-working { background: var(--bv-green); }
+:root.bots-v24 .bl-dot.is-idle { background: var(--bv-idle); }
+:root.bots-v24 .bl-owner { font-size: 12.5px; color: var(--bv-faint); white-space: nowrap; flex: none; }
+:root.bots-v24 .bl-none { margin: 8px 10px; font-size: 13px; color: var(--bv-faint); display: flex; align-items: center; gap: 8px; }
+:root.bots-v24 .bl-clear { border: 0; background: transparent; padding: 0; font: inherit; font-size: 13px; color: var(--bv-gold-hi); cursor: pointer; }
+/* Team map: the team a roster tile opened is outlined in gold for a moment (design chat, set 1 undrawn states). */
+:root.bots-v24 .bv-flash { outline: 2px solid var(--bv-gold); outline-offset: 3px; transition: outline-color 1.2s ease 0.4s; }
+:root.bots-v24 .bl-foot { margin-top: auto; padding-top: 10px; }
+/* The glass menus (+ and More). */
+:root.bots-v24 .bl-menu {
+  width: 190px; box-sizing: border-box; padding: 6px; gap: 2px; border-radius: var(--bv-r);
+  background: var(--bv-glass); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid var(--bv-line-strong); box-shadow: var(--bv-shadow); color: var(--bv-ink);
+}
+:root.bots-v24 .bl-menu [role="menuitem"] { height: 34px; min-height: 34px; border-radius: var(--bv-r); padding: 0 10px; gap: 10px; font-size: 13px; color: var(--bv-ink); }
+:root.bots-v24 .bl-menu [role="menuitem"] :is(.bots-menu-meta, .meta) { font-size: 12.5px; color: var(--bv-faint); }
+
+/* -- The page's buttons in the desktop top bar ------------------------------------------------------------------------- */
+:root.bots-v24 .bl-tools { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+:root.bots-v24 .bl-tools.is-in-bar { align-self: center; margin-left: 48px; pointer-events: auto; -webkit-app-region: no-drag; }
+:root.bots-v24 .wt-bar > .bl-tools { order: 1; }
+/* The strip may be put back after the buttons (windowTabStrip.js place): order keeps tabs, buttons, hairline. */
+:root.bots-v24.wt-on:not(.platform-mac) .wt-bar:has(> .bl-tools)::after { margin-left: 10px; order: 2; }
+:root.bots-v24 .bb-tools-slot { margin-left: auto; display: inline-flex; }
+:root.bots-v24 .bb-tools-slot[hidden] { display: none; }
+
+/* -- Buttons ------------------------------------------------------------------------------------------------------------- */
+:root.bots-v24 .bb-btn {
+  height: 30px; padding: 0 12px; border-radius: var(--bv-r); display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px;
+  white-space: nowrap; flex: none; color: var(--bv-ink); background: transparent; border: 1px solid var(--bv-line-strong); cursor: pointer; box-sizing: border-box;
+}
+:root.bots-v24 .bb-btn:hover { background: var(--bv-fill); }
+:root.bots-v24 .bb-btn.is-gold { background: var(--bv-gold); color: var(--bv-on-gold); border-color: transparent; font-weight: 500; }
+:root.bots-v24 .bb-btn.is-gold:hover { filter: brightness(1.06); }
+:root.bots-v24 .bb-link { height: 24px; padding: 0 8px; margin-right: -8px; border-radius: var(--bv-r); font: inherit; font-size: 12px; color: var(--bv-faint); background: transparent; border: 0; cursor: pointer; white-space: nowrap; }
+
+/* -- Bots home: the briefing --------------------------------------------------------------------------------------------- */
+:root.bots-v24 #view-content.bb-view { padding: 0; background: var(--bv-ground); }
+:root.bots-v24 .bb-page {
+  box-sizing: border-box; min-height: 100%; padding: calc(var(--top-bar-h, 0px) + 20px) 32px 32px; display: flex; flex-direction: column; gap: 16px;
+  color: var(--bv-ink); font-family: var(--k-font-sans, Jost, system-ui, sans-serif);
+}
+:root.bots-v24 .bb-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
+:root.bots-v24 .bb-head.is-empty { min-height: 0; }
+:root.bots-v24 .bb-head-lead { display: flex; align-items: flex-start; gap: 10px; }
+:root.bots-v24 .bb-head-text { display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bb-date { font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 .bb-title { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.15; font-family: inherit; font-style: normal; letter-spacing: 0; color: var(--bv-ink); }
+:root.bots-v24 .bb-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+:root.bots-v24 .bb-card { box-sizing: border-box; padding: 14px 16px 16px; background: var(--bv-surface); border: 1px solid var(--bv-line); border-radius: var(--bv-r); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* The roster. */
+:root.bots-v24 .bb-roster { padding: 10px 14px 10px; gap: 4px; }
+:root.bots-v24 .bb-roster-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root.bots-v24 .bb-links { display: inline-flex; gap: 2px; }
+:root.bots-v24 :is(.bb-filter, .bb-switch) { display: inline-flex; gap: 2px; }
+:root.bots-v24 :is(.bb-filter, .bb-switch) > button {
+  border-radius: 10px; display: inline-flex; align-items: center; white-space: nowrap; border: 0; background: transparent; color: var(--bv-dim); font: inherit; cursor: pointer;
+}
+:root.bots-v24 .bb-filter > button { height: 26px; padding: 0 9px; gap: 5px; font-size: 12.5px; }
+:root.bots-v24 :is(.bb-filter, .bb-switch) > button[aria-selected="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 :is(.bb-filter, .bb-switch) > button:not([aria-selected="true"]):hover { background: var(--bv-fill); }
+:root.bots-v24 .bb-tab-n { color: var(--bv-gold-hi); }
+:root.bots-v24 .bb-tiles { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px; }
+:root.bots-v24 .bb-tile {
+  width: 68px; padding: 8px 0 6px; border-radius: var(--bv-r); display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none;
+  border: 0; background: transparent; color: var(--bv-dim); font: inherit; cursor: pointer;
+}
+:root.bots-v24 .bb-tile:hover { background: var(--bv-fill); }
+:root.bots-v24 .bb-tile-face { position: relative; display: inline-flex; width: 40px; height: 40px; }
+:root.bots-v24 .bb-tile-name { font-size: 12.5px; color: var(--bv-ink); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bb-tile.is-off .bb-tile-name, :root.bots-v24 .bb-tile-new .bb-tile-name { color: var(--bv-faint); }
+:root.bots-v24 .bb-tile-new .bb-tile-name { color: var(--bv-dim); }
+:root.bots-v24 .bb-tile-dot { position: absolute; right: 0; bottom: 0; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--bv-surface); box-sizing: content-box; }
+:root.bots-v24 .bb-tile-dot.is-working { background: var(--bv-green); }
+:root.bots-v24 .bb-tile-dot.is-idle { background: var(--bv-faint); }
+:root.bots-v24 .bb-tile-badge { position: absolute; right: -4px; top: -4px; display: inline-flex; }
+:root.bots-v24 .bb-tile-dash { width: 40px; height: 40px; box-sizing: border-box; border-radius: var(--bv-r); border: 1px dashed var(--bv-line-strong); display: inline-flex; align-items: center; justify-content: center; color: var(--bv-dim); }
+:root.bots-v24 .bb-tiles-rule { width: 1px; align-self: stretch; margin: 8px 10px; background: var(--bv-line); }
+:root.bots-v24 .bb-team-tile { width: auto; padding: 8px 10px 6px; }
+:root.bots-v24 .bb-team-faces { height: 40px; display: inline-flex; align-items: center; position: relative; }
+:root.bots-v24 .bb-team-badge { position: absolute; right: -6px; top: 0; display: inline-flex; }
+:root.bots-v24 .bb-faces { display: inline-flex; align-items: center; }
+:root.bots-v24 .bb-faces-one { display: inline-flex; }
+:root.bots-v24 .bb-faces-one + .bb-faces-one { margin-left: var(--bb-overlap, -7px); }
+
+/* The two columns. */
+:root.bots-v24 .bb-cols { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; align-items: start; }
+:root.bots-v24 .bb-cols > :only-child { grid-column: 1 / -1; max-width: 880px; }
+:root.bots-v24 .bb-left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+:root.bots-v24 .bb-left-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+:root.bots-v24 .bb-switch { padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bb-switch > button { height: 28px; padding: 0 12px; gap: 6px; font-size: 13px; }
+
+/* The lead card. */
+:root.bots-v24 .bb-lead-card { padding: 18px; }
+:root.bots-v24 .bb-lead { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 18px; }
+:root.bots-v24 .bb-lead.no-picture { grid-template-columns: minmax(0, 1fr); }
+:root.bots-v24 .bb-lead-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+:root.bots-v24 .bb-lead-who { gap: 8px; }
+:root.bots-v24 .bb-lead-who > :first-child { flex: none; }
+:root.bots-v24 .bb-lead-title { margin: 4px 0 0; font-size: 22px; font-weight: 600; line-height: 1.2; font-family: inherit; color: var(--bv-ink); letter-spacing: 0; }
+:root.bots-v24 .bb-lead-line { font-size: 13.5px; color: var(--bv-dim); line-height: 1.45; }
+:root.bots-v24 .bb-lead-tools { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 12px; }
+:root.bots-v24 .bb-lead-picture { display: block; width: 100%; aspect-ratio: 240 / 152; object-fit: cover; border-radius: 10px; }
+
+/* Story rows. */
+:root.bots-v24 .bb-section { display: flex; flex-direction: column; }
+:root.bots-v24 .bb-section-head { display: flex; align-items: baseline; gap: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--bv-line-strong); }
+:root.bots-v24 .bb-section-head h2 { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: .02em; font-family: inherit; color: var(--bv-ink); }
+:root.bots-v24 .bb-section-note { font-size: 12.5px; color: var(--bv-gold-hi); }
+:root.bots-v24 .bb-story { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 0; }
+:root.bots-v24 .bb-story + .bb-story { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bb-story-face { width: 44px; flex: none; display: inline-flex; justify-content: center; }
+:root.bots-v24 .bb-story-text { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bb-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bv-faint); white-space: nowrap; }
+:root.bots-v24 .bb-meta-who { color: var(--bv-dim); }
+:root.bots-v24 .bb-story-title { font-size: 14.5px; font-weight: 500; color: var(--bv-ink); }
+:root.bots-v24 .bb-story-line { font-size: 13px; color: var(--bv-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bb-story-tools { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+:root.bots-v24 .bb-new { height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 10px; display: inline-flex; align-items: center; font-size: 11.5px; white-space: nowrap; flex: none; background: var(--bv-fill-strong); color: var(--bv-gold-hi); align-self: flex-start; }
+:root.bots-v24 .bb-face-letter { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--bv-fill-strong); color: var(--bv-dim); font-size: 12px; }
+:root.bots-v24 .bb-clear { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 0 40px; }
+:root.bots-v24 .bb-clear-title { font-size: 16px; font-weight: 600; margin-top: 4px; }
+:root.bots-v24 .bb-clear-note { font-size: 13px; color: var(--bv-faint); }
+
+/* The right column. */
+:root.bots-v24 .bb-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+:root.bots-v24 .bb-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+:root.bots-v24 .bb-side-head h2 { margin: 0; font-size: 13px; font-weight: 500; color: var(--bv-dim); font-family: inherit; letter-spacing: 0; }
+:root.bots-v24 .bb-work { display: flex; align-items: center; gap: 10px; padding: 10px 0; width: 100%; border: 0; background: transparent; font: inherit; color: var(--bv-ink); text-align: left; cursor: pointer; }
+:root.bots-v24 .bb-work + .bb-work { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bb-work > :first-child { flex: none; }
+:root.bots-v24 .bb-work-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+:root.bots-v24 .bb-work-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+:root.bots-v24 .bb-work-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bb-work-n { font-size: 12.5px; color: var(--bv-faint); white-space: nowrap; }
+:root.bots-v24 .bb-bar { height: 3px; border-radius: 2px; background: var(--bv-bar-track); display: block; overflow: hidden; }
+:root.bots-v24 .bb-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--bv-green); }
+:root.bots-v24 .bb-bar.is-running > span { width: 35%; animation: bb-run 1.6s ease-in-out infinite; }
+@keyframes bb-run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { :root.bots-v24 .bb-bar.is-running > span { animation: none; transform: none; width: 33%; } }
+:root.bots-v24 .bb-later { display: flex; align-items: center; gap: 10px; min-height: 38px; font-size: 13.5px; }
+:root.bots-v24 .bb-later + .bb-later { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bb-later-time { width: 52px; flex: none; color: var(--bv-faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+:root.bots-v24 .bb-later > .agent-avatar { flex: none; }
+:root.bots-v24 .bb-later-title { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* No bots yet. */
+:root.bots-v24 .bb-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 120px 0 60px; }
+:root.bots-v24 .bb-empty-title { font-size: 18px; font-weight: 600; margin-top: 6px; }
+:root.bots-v24 .bb-empty-line { font-size: 13.5px; color: var(--bv-dim); }
+:root.bots-v24 .bb-empty-tools { display: inline-flex; gap: 6px; margin-top: 8px; }
+:root.bots-v24 .bb-message { color: var(--bv-dim); font-size: 13.5px; }
+
+/* -- Resizing (spec: queries on the Bots area's width, botsFrame.js) ------------------------------------------------------ */
+:root.bots-v24 #content.bw-1040 .bb-cols { grid-template-columns: minmax(0, 1fr); }
+:root.bots-v24 #content.bw-560 .bb-lead { grid-template-columns: minmax(0, 1fr); }
+:root.bots-v24 #content.bw-560 .bb-lead-picture { display: none; }
+:root.bots-v24 #content.bw-560 .bb-page { padding-left: 20px; padding-right: 20px; }
+
+/* -- A phone (under 769 px): one column, the list folded behind its button, the page buttons at the top right ------------- */
+@media (max-width: 768px) {
+  :root.bots-v24-frame #content > .bl-card:not(.is-over) { display: none; }
+  :root.bots-v24-frame #content > .bl-card.is-over { position: fixed; left: 0; top: 0; bottom: 0; margin: 8px; z-index: 60; box-shadow: var(--bv-shadow); }
+  :root.bots-v24-frame .bl-scrim { position: fixed; z-index: 59; }
+  :root.bots-v24 .bl-listbtn { display: inline-flex !important; }
+  :root.bots-v24 .bb-page { padding: 16px 16px 32px; }
+  /* The phone's own menu button (mobile-sidebar.css) sits at the top left: the headline starts beside it. */
+  :root.bots-v24 .bb-head-lead { padding-left: 56px; min-height: 44px; }
+  :root.bots-v24 .bb-cols { grid-template-columns: minmax(0, 1fr); }
+  :root.bots-v24 .bb-lead { grid-template-columns: minmax(0, 1fr); }
+  :root.bots-v24 .bb-lead-picture { display: none; }
+}
+
+/* == Set 2: a bot's private chat (botsChatPage.js over views/botsShell.js) ============================================== */
+:root.bots-v24 .bots-shell.bv-chat { position: relative; display: flex; flex-direction: row; height: 100%; min-height: 0; background: var(--bv-ground); color: var(--bv-ink); }
+:root.bots-v24 .bv-chat > .bots-shell-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+:root.bots-v24 .bv-chat .bots-page { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; padding: 0; max-width: none; margin: 0; gap: 0; background: none; }
+:root.bots-v24 .bv-chat :is(.bots-hero, .bots-topbar, .bots-convos, .bots-convo-top, .bots-chat-toolbar) { display: none !important; }
+:root.bots-v24 .bv-chat .bots-secwrap { flex: 1 1 0; min-height: 0; position: relative; margin: 0; }
+:root.bots-v24 .bv-chat .bots-sec { padding: 0; }
+:root.bots-v24 .bv-chat .bots-chatgrid { display: flex; height: 100%; min-height: 0; gap: 0; grid-template-columns: none; }
+:root.bots-v24 .bv-chat .bots-convo-card { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+:root.bots-v24 .bv-chat .bots-chat-host { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+:root.bots-v24 .bv-chat :is(.bots-sec-inbox, .bots-sec-routines, .bots-sec-access) { overflow-y: auto; padding: 8px 20px 24px; }
+
+/* The top line: left (list, back, conversation), centre (face and name), right (the page's buttons). */
+:root.bots-v24 .bv-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 8px; padding: calc(var(--top-bar-h, 0px) + 14px) 16px 0; position: relative; z-index: 4; }
+:root.bots-v24 .bv-left { display: flex; align-items: center; gap: 2px; min-width: 0; }
+:root.bots-v24 .bv-left .bl-listbtn { width: 30px; height: 30px; }
+:root.bots-v24 .bv-icon { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--bv-r); background: transparent; color: var(--bv-dim); cursor: pointer; }
+:root.bots-v24 .bv-icon:hover, :root.bots-v24 .bv-icon[aria-pressed="true"], :root.bots-v24 .bv-icon[aria-expanded="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-icon:disabled { opacity: .45; cursor: default; background: transparent; }
+:root.bots-v24 .bv-panel-btn svg { transform: scaleX(-1); }
+:root.bots-v24 .bv-convo { height: 32px; min-width: 0; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: var(--bv-r); background: transparent; font: inherit; font-size: 13px; color: var(--bv-dim); cursor: pointer; }
+:root.bots-v24 .bv-convo:hover, :root.bots-v24 .bv-convo[aria-expanded="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-convo svg { flex: none; }
+:root.bots-v24 .bv-convo-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bv-who-wrap { position: relative; display: inline-flex; flex-direction: column; align-items: center; }
+:root.bots-v24 .bv-who { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+:root.bots-v24 .bv-face { display: inline-flex; width: 72px; height: 72px; align-items: center; justify-content: center; transition: width .24s var(--rd-ease, ease), height .24s var(--rd-ease, ease); }
+:root.bots-v24 .bv-face > .bots-hero-face { display: inline-flex; width: 72px; height: 72px; align-items: center; justify-content: center; transform-origin: center; transition: transform .24s var(--rd-ease, ease); }
+:root.bots-v24 .bv-reading .bv-face { width: 44px; height: 44px; }
+:root.bots-v24 .bv-reading .bv-face > .bots-hero-face { transform: scale(.611); }
+@media (prefers-reduced-motion: reduce) { :root.bots-v24 :is(.bv-face, .bv-face > .bots-hero-face) { transition: none; } }
+:root.bots-v24 .bv-name { height: 24px; padding: 0 10px; box-sizing: border-box; display: inline-flex; align-items: center; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r); font-size: 13px; font-weight: 500; color: var(--bv-ink); }
+:root.bots-v24 .bv-who:hover .bv-name, :root.bots-v24 .bv-who[aria-expanded="true"] .bv-name { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-who:focus-visible { outline: none; }
+:root.bots-v24 .bv-who:focus-visible .bv-name { outline: 2px solid var(--bv-gold); outline-offset: 2px; }
+:root.bots-v24 .bv-tools-slot { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+:root.bots-v24 .bv-tools-slot[hidden] { display: none; }
+:root.bots-v24 .bv-tools { display: inline-flex; align-items: center; gap: 2px; }
+:root.bots-v24 .bv-switch-slot { display: inline-flex; margin-right: 8px; }
+:root.bots-v24 .bv-switch-slot:empty { display: none; }
+:root.bots-v24 .bv-switch-row { display: flex; justify-content: center; padding-top: 10px; }
+:root.bots-v24 .bv-switch-row[hidden] { display: none; }
+/* The section switch, as the canvas draws it: one outlined 12 px group of 28 px text buttons. */
+:root.bots-v24 .bv-chat-switch, :root.bots-v24 :is(.bv-switch-slot, .bv-switch-row) .bots-sections-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; height: auto; }
+:root.bots-v24 :is(.bv-switch-slot, .bv-switch-row) .bots-sections-switch > :not(button):not([role="tab"]) { display: none; }
+:root.bots-v24 :is(.bv-switch-slot, .bv-switch-row) .bots-sections-switch :is(button, [role="tab"]) { height: 28px; min-height: 28px; padding: 0 11px; border: 0; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 400; white-space: nowrap; color: var(--bv-dim); background: transparent; box-shadow: none; }
+:root.bots-v24 :is(.bv-switch-slot, .bv-switch-row) .bots-sections-switch :is(button, [role="tab"])[aria-selected="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 :is(.bv-switch-slot, .bv-switch-row) .bots-sections-switch :is(.rd-glass-badge, .bots-switch-badge, .badge, [class*="badge"]) { min-width: 0; height: auto; padding: 0; background: none; border: 0; color: var(--bv-gold-hi); font-size: 13px; font-weight: 400; box-shadow: none; }
+
+/* The bot's card under its name. */
+:root.bots-v24 .bv-card { position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); z-index: 30; width: 280px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  border-radius: var(--bv-r); background: var(--bv-glass); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); border: 1px solid var(--bv-line-strong); box-shadow: var(--bv-shadow); color: var(--bv-ink); }
+:root.bots-v24 .bv-card-id { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 10px; }
+:root.bots-v24 .bv-card-name { font-size: 17px; font-weight: 600; margin-top: 6px; }
+:root.bots-v24 .bv-card-meta { font-size: 12.5px; color: var(--bv-faint); white-space: nowrap; }
+:root.bots-v24 .bv-card-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 6px 8px; }
+:root.bots-v24 .bv-btn { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-btn:hover { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-btn:disabled { opacity: .5; cursor: default; }
+:root.bots-v24 .bv-row { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 0 8px; box-sizing: border-box; border: 0; border-radius: var(--bv-r); background: transparent; color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-row:hover { background: var(--bv-fill); }
+:root.bots-v24 .bv-row-icon { width: 32px; height: 32px; flex: none; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--bv-line); display: inline-flex; align-items: center; justify-content: center; color: var(--bv-dim); }
+:root.bots-v24 .bv-row-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+:root.bots-v24 .bv-row-title { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bv-row-detail { font-size: 12px; color: var(--bv-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bv-menu { width: 230px; }
+:root.bots-v24 .bl-menu [role="menuitemradio"] { height: 34px; min-height: 34px; border-radius: var(--bv-r); padding: 0 10px; gap: 10px; font-size: 13px; color: var(--bv-ink); }
+:root.bots-v24 .bl-menu [role="menuitemradio"]::before { display: none; }
+:root.bots-v24 .bl-menu [role="menuitemradio"][aria-checked="true"]::after { content: ""; width: 15px; height: 15px; flex: none; background: var(--bv-gold-hi);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+:root.bots-v24 .bl-menu :is([role="menuitem"], [role="menuitemradio"]) .bots-menu-row-label { flex: 1 1 0; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bl-menu [role="menuitemradio"] .bots-menu-meta { font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 .bl-menu .danger, :root.bots-v24 .bl-menu .danger svg { color: var(--k-night-danger); }
+:root.bots-v24 .bl-menu .bots-menu-sep { height: 1px; margin: 4px 6px; background: var(--bv-line); }
+:root.bots-v24 .bl-menu .bots-menu-label { padding: 6px 10px 2px; font-size: 11.5px; color: var(--bv-faint); text-transform: none; letter-spacing: 0; }
+
+/* The transcript: a 720 px column; your messages gold on the right, the bot's surface tiles on the left. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-transcript { padding: 16px 20px 14px; box-sizing: border-box; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-log { max-width: 720px; min-height: 100%; justify-content: flex-end; padding: 0; gap: 14px; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg { margin-top: 0; gap: 2px; font-size: 14.5px; line-height: 1.45; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg.join-prev { margin-top: -10px; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg:is(.user, .bot) { max-width: 78%; }
+:root.bots-v24 .bv-chat .bots-msg-face { display: none; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg-bubble { padding: 9px 14px; border-radius: var(--bv-r) !important; font-family: inherit; font-size: 14.5px; font-weight: 400; line-height: 1.45; box-sizing: border-box; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg.user .bots-msg-bubble { background: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg.bot .bots-msg-bubble { background: var(--bv-surface); color: var(--bv-ink); border: 1px solid var(--bv-line); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg-meta { min-height: 0; font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg-meta:not(:has(> :not(.bots-msg-time))) { display: contents; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg-meta:not(:has(> :not(.bots-msg-time))) .bots-msg-time { display: none; }
+/* Under the latest bot message: Reply, Copy, Pin, More in view; on the others they show on hover. */
+:root.bots-v24 .bv-chat .bots-msg-tray { top: auto; bottom: -28px; padding: 0; gap: 0; background: var(--bv-glass); border: 1px solid var(--bv-line); border-radius: var(--bv-r); box-shadow: var(--bv-shadow); }
+:root.bots-v24 .bv-chat .bots-msg.bv-latest .bots-msg-tray { position: static; display: inline-flex; margin-left: 2px; background: none; border: 0; box-shadow: none; }
+:root.bots-v24 .bv-chat .bots-msg-act { width: 26px; min-width: 26px; height: 26px; padding: 0; border-radius: 9px; color: var(--bv-faint); }
+:root.bots-v24 .bv-chat .bots-msg-act:hover { color: var(--bv-ink); background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-chat .bots-msg-act svg { width: 14px; height: 14px; }
+/* A date marker: hairlines either side. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-day { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 0; padding: 0; font-size: 12px; font-weight: 400; color: var(--bv-faint); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-day::before, :root.bots-v24 :is(.bv-chat, .bv-room) .bots-day::after { content: ""; flex: 1 1 0; height: 1px; background: var(--bv-line); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-unread { margin: 0; color: var(--bv-gold-hi); font-size: 12px; font-weight: 400; }
+/* New chat: empty, with the words in faint text. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-empty-thread.bv-new { margin: auto; padding: 0; font-size: 13.5px; color: var(--bv-faint); display: block; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-transcript:has(.bv-new) .bots-log { justify-content: center; }
+/* Every other card in the stream takes the tile style. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-log :is(.bots-chip-row, .bots-verify, .bots-goal-host > *, .bots-card-transcript > *:not(:has(.bv-ok))) { border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line); box-shadow: none; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-quiet-row { color: var(--bv-faint); font-size: 12.5px; }
+
+/* The prompt bar: the approved Chat shape, 680 px. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-composer-host { padding: 0 20px 14px; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-composer-host > * { max-width: 680px; margin-left: auto; margin-right: auto; }
+
+/* The right panel: Work and Shared, 320 px; over the chat under 1100 px of Bots area. */
+:root.bots-v24 .bv-side { width: 320px; flex: none; box-sizing: border-box; margin: calc(var(--top-bar-h, 0px) + 8px) 8px 8px 0; padding: 14px 10px; display: flex; flex-direction: column; overflow: hidden auto;
+  border-radius: var(--bv-r); border: 1px solid var(--bv-line); background: var(--bv-card); color: var(--bv-ink); }
+:root.bots-v24 #content.bw-1100 .bv-side:not(.bv-card) { position: absolute; right: 0; top: 0; bottom: 0; z-index: 7; background: var(--bv-card); box-shadow: var(--bv-shadow); }
+:root.bots-v24 .bv-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px 6px; }
+:root.bots-v24 .bv-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bv-seg > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-seg > button[aria-selected="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-live { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; margin: 0 2px 6px; border-radius: var(--bv-r); background: var(--bv-fill); font-size: 13.5px; }
+:root.bots-v24 .bv-live-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--bv-green); }
+:root.bots-v24 .bv-live-text { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.bots-v24 .bv-live-word { font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 .bv-caps { display: flex; align-items: baseline; justify-content: space-between; padding: 14px 8px 4px; font-size: 12px; color: var(--bv-faint); }
+:root.bots-v24 .bv-quiet { margin: 4px 8px; font-size: 13px; color: var(--bv-faint); }
+:root.bots-v24 .bv-pill { height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 10px; display: inline-flex; align-items: center; font-size: 11.5px; white-space: nowrap; flex: none; }
+:root.bots-v24 .bv-pill.is-stopped { border: 1px solid var(--k-night-danger); color: var(--k-night-danger); }
+:root.bots-v24 .bv-shared-latest { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-shared-latest img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; }
+:root.bots-v24 .bv-shared-name { display: flex; justify-content: space-between; font-size: 13.5px; }
+:root.bots-v24 .bv-faint { font-size: 12.5px; color: var(--bv-faint); }
+
+/* Resizing: the conversation's name shortens; under 420 px the usage figures hide and the ring stays. */
+:root.bots-v24 #content.bw-860 .bv-convo { max-width: 180px; }
+:root.bots-v24 #content.bw-420 .bv-chat :is(.chat-usage-figures, .usage-figures) { display: none; }
+/* Send, and Stop while it works: one gold 36 px circle (the canvas's prompt bar). */
+:root.bots-v24 .bv-chat #chat-send, :root.bots-v24 .bv-chat #chat-send[data-mode] { background: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 .bv-chat #chat-send:hover { background: var(--bv-gold-hi); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-msg-body { font-weight: 400; }
+/* While it works: one status line, a ring and what it is doing; the steps stay one quiet click away. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live { max-width: 100%; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-presence { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--bv-dim); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-live-face { display: none; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-presence::before { content: ""; width: 16px; height: 16px; box-sizing: border-box; flex: none; border-radius: 50%; border: 2px solid var(--bv-line-strong); border-top-color: var(--bv-gold); animation: bv-spin .9s linear infinite; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-live-line { font-size: 13px; color: var(--bv-dim); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live[data-state="needs"] .bots-live-line { color: var(--bv-gold-hi); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-now { margin: 0 0 0 24px; font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-now > summary { cursor: pointer; list-style: none; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-now > summary::-webkit-details-marker { display: none; }
+@keyframes bv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { :root.bots-v24 :is(.bv-chat, .bv-room) .bots-live .bots-presence::before { animation: none; } }
+/* Approval: a tile in the stream. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-cards-panel.bv-ok { width: min(100%, 460px); box-sizing: border-box; padding: 12px 14px; margin: 0; display: flex; flex-direction: column; gap: 4px;
+  border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line-strong); box-shadow: none; color: var(--bv-ink); }
+:root.bots-v24 .bv-ok-word { font-size: 12px; color: var(--bv-gold-hi); }
+:root.bots-v24 .bv-ok-title { margin: 0; font-size: 14.5px; font-weight: 500; line-height: 1.35; color: var(--bv-ink); }
+:root.bots-v24 .bv-ok-what { margin: 0; font-size: 13px; color: var(--bv-dim); }
+:root.bots-v24 .bv-ok .bots-cards-actions { display: flex; flex-direction: row; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+:root.bots-v24 .bv-ok .bots-cards-actions .bots-btn { height: 30px; min-height: 30px; padding: 0 12px; border-radius: var(--bv-r); font-size: 12.5px; font-weight: 500; border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); box-shadow: none; }
+:root.bots-v24 .bv-ok .bots-cards-actions .bots-btn.primary { background: var(--bv-gold); border-color: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-inline-cards:has(.bv-ok) { background: none; border: 0; padding: 0; }
+/* A made file: its picture, then a chip (icon, name, Open) with the time on the right. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bv-made { display: flex; flex-direction: column; gap: 8px; width: min(100%, 460px); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bv-made .bots-gallery-image { width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; padding: 0; border: 0; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bv-made .bots-gallery-image img { width: 100%; height: 100%; object-fit: cover; }
+:root.bots-v24 .bv-made-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:root.bots-v24 .bv-made-chip { height: 28px; padding: 0 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 12.5px; color: var(--bv-ink); cursor: pointer; }
+:root.bots-v24 .bv-made-chip:hover { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-made-open, :root.bots-v24 .bv-made-time { color: var(--bv-faint); font-size: 12.5px; white-space: nowrap; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-gallery:has(.bv-made) { display: block; }
+
+/* == Set 3: a room (botsRoomPage.js over views/botsRoom.js) ================================================================ */
+:root.bots-v24 .bv-room-host { display: flex; flex-direction: row; height: 100%; min-height: 0; position: relative; background: var(--bv-ground); }
+:root.bots-v24 .bots-room.bv-room { flex: 1 1 0; min-width: 0; background: var(--bv-ground); color: var(--bv-ink); font-family: inherit; }
+:root.bots-v24 .bv-room :is(.bots-room-banners:empty, .bots-room-empty[hidden]) { display: none; }
+:root.bots-v24 .bv-room .bots-room-stops, :root.bots-v24 .bv-room .bots-room-goal-host:empty { display: none; }
+:root.bots-v24 .bv-room-who { gap: 6px; }
+:root.bots-v24 .bv-faces-btn { padding: 0; border: 0; background: none; cursor: pointer; display: inline-flex; }
+:root.bots-v24 .bv-faces { display: inline-flex; align-items: center; height: 44px; }
+:root.bots-v24 .bv-faces-one { display: inline-flex; margin-left: -4px; }
+:root.bots-v24 .bv-faces-one:first-child { margin-left: 0; }
+:root.bots-v24 .bv-room-btn { gap: 6px; background: transparent; color: var(--bv-ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+:root.bots-v24 .bv-room-btn:hover, :root.bots-v24 .bv-room-btn[aria-expanded="true"] { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-room-count { color: var(--bv-faint); font-weight: 400; }
+/* The members card. */
+:root.bots-v24 .bv-members { width: 280px; padding: 8px; }
+:root.bots-v24 .bv-member { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 8px; border-radius: var(--bv-r); }
+:root.bots-v24 .bv-member-face { display: inline-flex; flex: none; }
+:root.bots-v24 .bv-state { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12.5px; color: var(--bv-dim); white-space: nowrap; }
+:root.bots-v24 .bv-state svg { color: var(--bv-faint); }
+:root.bots-v24 .bv-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--bv-faint); }
+:root.bots-v24 .bv-dot.is-review, :root.bots-v24 .bv-room-status[data-state="needs"] .bv-dot { background: var(--bv-gold); }
+:root.bots-v24 .bv-dot.is-working, :root.bots-v24 .bv-room-status[data-state="working"] .bv-dot { background: var(--bv-green); }
+:root.bots-v24 .bv-sep { height: 1px; margin: 6px 8px; background: var(--bv-line); }
+:root.bots-v24 .bv-menu-row { display: flex; align-items: center; gap: 10px; height: 36px; width: 100%; padding: 0 8px; box-sizing: border-box; border: 0; border-radius: var(--bv-r); background: transparent; color: var(--bv-ink); font: inherit; font-size: 13.5px; cursor: pointer; text-align: left; }
+:root.bots-v24 .bv-menu-row:hover { background: var(--bv-fill); }
+:root.bots-v24 .bv-menu-row svg { color: var(--bv-dim); }
+/* The stream: each bot's face, then "name job" over its bubble. */
+:root.bots-v24 .bv-room .bots-msg.bot { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; max-width: 78%; }
+:root.bots-v24 .bv-room .bots-msg.bot > * { grid-column: 2; }
+:root.bots-v24 .bv-room .bots-msg.bot > .bots-msg-face { grid-column: 1; grid-row: 1 / span 2; display: inline-flex; align-self: start; margin-top: -2px; }
+:root.bots-v24 .bv-room .bots-msg.bot.join-prev { padding-left: 34px; display: flex; }
+:root.bots-v24 .bv-speaker { display: flex; gap: 5px; align-items: baseline; margin: 0 0 6px; font-size: 12px; color: var(--bv-faint); }
+:root.bots-v24 .bv-speaker strong { color: var(--bv-ink); font-weight: 500; }
+:root.bots-v24 .bv-room .bots-msg.user .bots-room-speaker { display: none; }
+:root.bots-v24 .bv-room .bots-msg-tray { top: auto; bottom: -28px; background: var(--bv-glass); border: 1px solid var(--bv-line); border-radius: var(--bv-r); box-shadow: var(--bv-shadow); }
+:root.bots-v24 .bv-room .bots-msg-tray .bots-btn { height: 26px; min-height: 26px; padding: 0 8px; font-size: 12px; border: 0; background: none; color: var(--bv-dim); }
+/* The plan tile, the "N updates" chip and the Recap tile. */
+:root.bots-v24 .bv-plan { width: min(100% - 34px, 460px); margin-left: 34px; box-sizing: border-box; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line-strong); padding: 4px 14px; }
+:root.bots-v24 .bv-plan-head { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--bv-line); font-size: 14.5px; }
+:root.bots-v24 .bv-plan-head strong { font-weight: 500; }
+:root.bots-v24 .bv-plan-line { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 2px 0; }
+:root.bots-v24 .bv-plan-line + .bv-plan-line { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-plan-face { display: inline-flex; flex: none; }
+:root.bots-v24 .bv-fold-row { display: flex; justify-content: center; }
+:root.bots-v24 .bv-fold { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; font-size: 12.5px; cursor: pointer; }
+:root.bots-v24 .bv-fold:hover { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-fold-faces { display: inline-flex; gap: 0; }
+:root.bots-v24 .bv-recap { align-self: center; width: min(100%, 460px); box-sizing: border-box; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line-strong); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+:root.bots-v24 .bv-recap-head { display: flex; justify-content: space-between; align-items: baseline; }
+:root.bots-v24 .bv-recap-word, :root.bots-v24 .bv-gold-word { font-size: 12px; color: var(--bv-gold-hi); }
+:root.bots-v24 .bv-link { padding: 0; border: 0; background: none; color: var(--bv-dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+:root.bots-v24 .bv-link:hover { color: var(--bv-ink); }
+:root.bots-v24 .bv-recap-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+/* The one status line over the prompt bar. */
+:root.bots-v24 .bv-room-status { display: flex; align-items: center; gap: 8px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; padding: 0 20px 10px; font-size: 13px; color: var(--bv-dim); }
+:root.bots-v24 .bv-room-status[hidden] { display: none; }
+:root.bots-v24 .bv-room .bots-room-to, :root.bots-v24 .bv-room .bots-room-seat-cards { max-width: 680px; margin-left: auto; margin-right: auto; }
+/* The right panel's Memory. */
+:root.bots-v24 .bv-fact-new { margin: 0 2px 8px; padding: 10px 12px; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line-strong); display: flex; flex-direction: column; gap: 4px; }
+:root.bots-v24 .bv-fact { margin: 0; font-size: 13.5px; color: var(--bv-ink); }
+:root.bots-v24 .bv-fact-row { padding: 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bv-fact-row + .bv-fact-row { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+:root.bots-v24 .bv-btn.is-gold { background: var(--bv-gold); border-color: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 .bv-btn.is-gold:hover { background: var(--bv-gold-hi); }
+/* Resizing: the project's name shortens to its icon under 860 px. */
+:root.bots-v24 #content.bw-860 .bv-room .bv-convo-name { display: none; }
+
+/* == Set 4: a bot's Inbox, Routines and Access (the same page as its chat) ================================================ */
+/* Outside Chat the face is 56 px and there is no conversation name. */
+:root.bots-v24 .bv-chat[data-section]:not([data-section="chat"]) .bv-convo { display: none; }
+:root.bots-v24 .bv-chat[data-section]:not([data-section="chat"]) .bv-face { width: 56px; height: 56px; }
+:root.bots-v24 .bv-chat[data-section]:not([data-section="chat"]) .bv-face > .bots-hero-face { transform: scale(.778); }
+:root.bots-v24 .bv-chat .bots-secwrap > :is(.bots-sec-inbox, .bots-sec-routines, .bots-sec-access) { padding: 24px 20px 40px; }
+:root.bots-v24 .bv-ib { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+:root.bots-v24 .bv-ib-group { display: flex; flex-direction: column; }
+:root.bots-v24 .bv-ib-head { display: flex; align-items: baseline; gap: 8px; padding: 0 0 10px; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-ib-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--bv-ink); }
+:root.bots-v24 .bv-ib-count { font-size: 13px; color: var(--bv-gold-hi); }
+:root.bots-v24 .bv-ib-links { margin-left: auto; display: inline-flex; gap: 18px; }
+:root.bots-v24 .bv-ib-line, :root.bots-v24 .bv-ib-work { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-ib-text, :root.bots-v24 .bv-ib-work-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bv-ib-meta { font-size: 12px; color: var(--bv-faint); }
+:root.bots-v24 .bv-ib-title { font-size: 14.5px; font-weight: 500; color: var(--bv-ink); }
+:root.bots-v24 .bv-ib-one { font-size: 13px; color: var(--bv-dim); }
+:root.bots-v24 .bv-ib-typed { font-size: 12.5px; color: var(--bv-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+:root.bots-v24 .bv-ib-error { font-size: 12.5px; color: var(--k-night-danger); }
+:root.bots-v24 .bv-ib-buttons { display: flex; align-items: center; gap: 6px; flex: none; }
+:root.bots-v24 .bv-ib-work-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+:root.bots-v24 .bv-bar { height: 3px; border-radius: 2px; background: var(--bv-line); overflow: hidden; }
+:root.bots-v24 .bv-bar > i { display: block; height: 100%; width: 33%; background: var(--bv-green); border-radius: 2px; }
+:root.bots-v24 .bv-new { height: 20px; padding: 0 8px; border-radius: 10px; display: inline-flex; align-items: center; font-size: 11.5px; color: var(--bv-gold-hi); background: color-mix(in srgb, var(--bv-gold) 16%, transparent); }
+:root.bots-v24 .bv-ib-clear { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 48px 0 8px; text-align: center; }
+:root.bots-v24 .bv-ib-clear h3 { margin: 6px 0 0; font-size: 17px; font-weight: 600; }
+:root.bots-v24 .bv-ib-clear .bv-ib-links { margin: 10px 0 0; }
+:root.bots-v24 .bv-ib-clear-mark { width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--bv-line-strong); color: var(--bv-green); }
+/* The report in the right panel. */
+:root.bots-v24 .bv-report-title { margin: 0; flex: 1 1 0; min-width: 0; font-size: 15px; font-weight: 600; padding-left: 6px; }
+:root.bots-v24 .bv-report-from { margin: 0 8px 10px; }
+:root.bots-v24 .bv-report-pics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 8px 10px; }
+:root.bots-v24 .bv-report-pics img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; }
+:root.bots-v24 .bv-report-lines { display: flex; flex-direction: column; gap: 10px; margin: 4px 8px 14px; }
+:root.bots-v24 .bv-report-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+:root.bots-v24 .bv-report-line svg { color: var(--bv-faint); flex: none; }
+/* Under 520 px a line's buttons wrap under its text. */
+:root.bots-v24 #content.bw-520 :is(.bv-ib-line, .bv-ib-work) { flex-wrap: wrap; }
+:root.bots-v24 #content.bw-520 .bv-ib-buttons { width: 100%; justify-content: flex-end; }
+/* Routines: one tile per routine; the month. */
+:root.bots-v24 .bv-rts { gap: 14px; }
+:root.bots-v24 .bv-rt-top { display: flex; align-items: center; justify-content: space-between; }
+:root.bots-v24 .bv-rt { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 0; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); }
+:root.bots-v24 .bv-rt-open { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 0 0 14px; border: 0; background: none; color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-rt-open .bv-row-title { font-size: 14.5px; font-weight: 500; }
+:root.bots-v24 .bv-rt-next { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--bv-dim); white-space: nowrap; }
+:root.bots-v24 .bv-rt.is-paused { opacity: .55; }
+:root.bots-v24 .bv-switch { width: 36px; height: 20px; flex: none; padding: 0; border: 0; border-radius: 10px; background: var(--bv-line-strong); position: relative; cursor: pointer; }
+:root.bots-v24 .bv-switch > i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bv-faint); transition: transform .18s var(--rd-ease, ease); }
+:root.bots-v24 .bv-switch[aria-checked="true"] { background: var(--bv-gold); }
+:root.bots-v24 .bv-switch[aria-checked="true"] > i { transform: translateX(16px); background: var(--bv-ground); }
+:root.bots-v24 .bv-cal { border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); padding: 12px 14px 14px; }
+:root.bots-v24 .bv-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14.5px; }
+:root.bots-v24 .bv-cal-head strong { font-weight: 500; }
+:root.bots-v24 .bv-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+:root.bots-v24 .bv-cal-dow { text-align: center; font-size: 11.5px; color: var(--bv-faint); padding: 4px 0; }
+:root.bots-v24 .bv-cal-day { aspect-ratio: 1.4; min-height: 0; padding: 6px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--bv-ink); font: inherit; font-size: 12.5px; cursor: pointer; }
+:root.bots-v24 .bv-cal-day:hover { background: var(--bv-fill); }
+:root.bots-v24 .bv-cal-day.is-out { color: var(--bv-faint); opacity: .5; cursor: default; }
+:root.bots-v24 .bv-cal-day.is-today { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-cal-day.is-picked { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-cal-dots { display: inline-flex; gap: 3px; }
+:root.bots-v24 .bv-cal-dots > i { width: 5px; height: 5px; border-radius: 50%; background: var(--bv-gold); }
+:root.bots-v24 .bv-cal-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+:root.bots-v24 .bv-cal-run { display: flex; gap: 14px; font-size: 13.5px; }
+:root.bots-v24 .bv-cal-run .bv-faint { width: 64px; flex: none; }
+/* Access: tiles of rows; two columns of links. */
+:root.bots-v24 .bv-ac { gap: 14px; }
+:root.bots-v24 .bv-ac .bv-ib-head { margin-top: 10px; }
+:root.bots-v24 .bv-ac-tile { border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); padding: 0 14px; }
+:root.bots-v24 .bv-ac-row, :root.bots-v24 .bv-ac-conn { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 0; }
+:root.bots-v24 :is(.bv-ac-row, .bv-ac-conn) + :is(.bv-ac-row, .bv-ac-conn) { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-ac-conn { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: none; color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-ac-conn:first-child { border-top: 0; }
+:root.bots-v24 .bv-ac-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+:root.bots-v24 .bv-ac .bv-seg > :is(button, .bots-hold) { height: 26px; padding: 0 10px; font-size: 12.5px; }
+:root.bots-v24 .bv-seg > button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-ac .bots-hold { position: relative; overflow: hidden; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; cursor: pointer; }
+:root.bots-v24 .bv-ac .bots-hold .bots-hold-fill { background: color-mix(in srgb, var(--bv-gold) 40%, transparent); }
+:root.bots-v24 .bv-ac-model { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; height: 28px; border: 0; border-radius: var(--bv-r); background: none; color: var(--bv-ink); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-ac-model:hover, :root.bots-v24 .bv-ac-spend:hover { background: var(--bv-fill); }
+:root.bots-v24 .bv-ac-spend { width: 160px; display: flex; flex-direction: column; gap: 6px; padding: 4px 6px; border: 0; border-radius: var(--bv-r); background: none; color: var(--bv-ink); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-ac-spend-top { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+:root.bots-v24 .bv-chip { height: 28px; padding: 0 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; font-size: 12.5px; cursor: pointer; }
+:root.bots-v24 .bv-chip.is-on { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-switch.is-static { cursor: inherit; }
+:root.bots-v24 .bv-ac-links { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+:root.bots-v24 .bv-ac-link { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 8px; border: 0; border-radius: var(--bv-r); background: none; color: var(--bv-ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-ac-link > span { flex: 1 1 0; }
+:root.bots-v24 .bv-ac-link svg { color: var(--bv-faint); }
+:root.bots-v24 .bv-ac-link:hover { background: var(--bv-fill); }
+:root.bots-v24 #content.bw-520 .bv-ac-links { grid-template-columns: 1fr; }
+:root.bots-v24 #content.bw-520 :is(.bv-ac-row) { flex-wrap: wrap; }
+/* -- Fifth set: making a bot (botsMakePage.js) ---------------------------------------------------------------- */
+:root.bots-v24 .bv-page { position: relative; height: 100%; overflow-y: auto; }
+:root.bots-v24 .bv-make { color: var(--bv-ink); padding: 18px 24px 48px; box-sizing: border-box; }
+:root.bots-v24 .bv-make-top { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+:root.bots-v24 .bv-make-top > :last-child { margin-left: auto; }
+:root.bots-v24 .bv-make-slot:empty { display: none; }
+:root.bots-v24 .bv-make-tools { display: inline-flex; align-items: center; gap: 8px; }
+:root.bots-v24 .bv-make-tools.is-in-bar .bv-btn { height: 28px; }
+:root.bots-v24 .bv-btn.is-danger { color: var(--k-night-danger); border-color: color-mix(in srgb, var(--k-night-danger) 45%, transparent); }
+:root.bots-v24 .bv-make-col { width: min(720px, 100%); margin: -14px auto 0; display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-make-who { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 8px; }
+:root.bots-v24 .bv-make-face { transition: opacity .2s; }
+:root.bots-v24 .bv-make-face.is-dim { opacity: .5; }
+:root.bots-v24 .bv-make-name { height: 26px; padding: 0 10px; display: inline-flex; align-items: center; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r); font-size: 13px; font-weight: 500; }
+:root.bots-v24 .bv-make-name.is-dim { color: var(--bv-dim); font-weight: 400; }
+:root.bots-v24 .bv-make-body { display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-make-barhost { width: min(680px, 100%); margin: 6px auto 2px; }
+:root.bots-v24 .bv-make-barhost .chat-input-bar { margin: 0; }
+:root.bots-v24 .bv-make-line { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 10px; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-make-line h3 { margin: 0; font-size: 14px; font-weight: 500; }
+:root.bots-v24 .bv-quiet-link { border: 0; background: none; padding: 0 8px; height: 26px; border-radius: var(--bv-r); color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-quiet-link:hover { color: var(--bv-ink); background: var(--bv-fill); }
+:root.bots-v24 .bv-starts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+:root.bots-v24 .bv-start-tile { position: relative; }
+:root.bots-v24 .bv-start { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 8px 40px 8px 14px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-start:hover { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-start[aria-pressed="true"] { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-start .bv-row-title { font-weight: 500; }
+:root.bots-v24 .bv-start-tile > .bv-icon { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+:root.bots-v24 .bv-make-plus { width: 30px; height: 30px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r); color: var(--bv-dim); }
+:root.bots-v24 .bv-field { display: flex; flex-direction: column; gap: 6px; }
+:root.bots-v24 .bv-field-head { display: flex; justify-content: space-between; }
+:root.bots-v24 .bv-field-title { font-size: 12.5px; font-weight: 400; }
+:root.bots-v24 .bv-field-count { font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 .bv-field-count.is-over { color: var(--k-night-danger); }
+:root.bots-v24 .bv-make :is(.bv-field, .bv-routine, .bv-note) :is(input[type="text"], input:not([type]), textarea) { width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 14px; resize: vertical; outline: none; }
+:root.bots-v24 .bv-make :is(input, textarea):focus { border-color: color-mix(in srgb, var(--bv-gold) 60%, var(--bv-line-strong)); }
+:root.bots-v24 .bv-make :is(input, textarea)::placeholder { color: var(--bv-faint); }
+:root.bots-v24 .bv-field-error { margin: 0; font-size: 12.5px; color: var(--k-night-danger); }
+:root.bots-v24 .bv-field-error:empty { display: none; }
+:root.bots-v24 .bv-field.is-error :is(input, textarea) { border-color: var(--k-night-danger); }
+:root.bots-v24 .bv-tile { border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); padding: 0 14px; }
+:root.bots-v24 .bv-make-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; }
+:root.bots-v24 .bv-swatches { display: inline-flex; gap: 6px; }
+:root.bots-v24 .bv-swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--swatch); cursor: pointer; }
+:root.bots-v24 .bv-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bv-surface), 0 0 0 3.5px var(--bv-gold); }
+:root.bots-v24 .bv-make-seg { align-self: center; }
+:root.bots-v24 .bv-make .bv-seg > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-make .bv-seg > button[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-make .bv-ac-row { min-height: 48px; }
+:root.bots-v24 .bv-routine { display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; }
+:root.bots-v24 .bv-routine .bv-ac-row + .bv-field { margin-top: -4px; }
+:root.bots-v24 .bv-chip-input { height: 30px; padding: 0 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-fill); color: var(--bv-ink); font: inherit; font-size: 13px; }
+:root.bots-v24 .bv-chip-input[type="number"] { width: 64px; }
+:root.bots-v24 .bv-make-add { align-self: flex-start; }
+:root.bots-v24 .bv-note { gap: 10px; }
+:root.bots-v24 .bv-note select.bv-chip { appearance: none; -webkit-appearance: none; flex: none; }
+:root.bots-v24 .bv-note input { min-height: 34px !important; border-color: transparent !important; background: transparent !important; }
+:root.bots-v24 .bv-models { padding: 8px 6px; }
+:root.bots-v24 .bv-model-head { display: block; width: 100%; padding: 6px 8px; border: 0; background: none; color: var(--bv-faint); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; border-radius: var(--bv-r); }
+:root.bots-v24 .bv-model-head.is-on { cursor: default; }
+:root.bots-v24 .bv-model-head:not(.is-on):hover { color: var(--bv-ink); background: var(--bv-fill); }
+:root.bots-v24 .bv-model { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--bv-r); background: none; color: var(--bv-ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-model > span:first-of-type { flex: 1 1 0; }
+:root.bots-v24 .bv-model:hover { background: var(--bv-fill); }
+:root.bots-v24 .bv-model.is-on { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-model > svg { color: var(--bv-dim); }
+:root.bots-v24 .bv-tile .bv-model { margin: 0 -8px; width: calc(100% + 16px); }
+:root.bots-v24 .bv-draft { padding-bottom: 12px; }
+:root.bots-v24 .bv-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0 10px; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-draft-head > span:has(strong) { display: flex; flex-direction: column; flex: 1 1 0; }
+:root.bots-v24 .bv-draft-head strong { font-size: 15px; font-weight: 500; }
+:root.bots-v24 .bv-draft-head .bv-gold-word { font-size: 12px; }
+:root.bots-v24 .bv-draft .bv-actions { justify-content: flex-end; margin-top: 12px; }
+:root.bots-v24 .bv-scrim { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bv-ground) 45%, transparent); }
+:root.bots-v24 .bv-scrim.is-top { align-items: flex-start; padding-top: 40px; position: fixed; }
+:root.bots-v24 .bv-pop { width: 340px; padding: 18px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-card); box-shadow: var(--bv-shadow); }
+:root.bots-v24 .bv-pop h3 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
+:root.bots-v24 .bv-pop p { margin: 0 0 14px; font-size: 13.5px; color: var(--bv-dim); }
+:root.bots-v24 .bv-pop .bv-actions { justify-content: flex-end; }
+:root.bots-v24 .bv-sheet { width: min(760px, calc(100% - 48px)); max-height: calc(100% - 80px); overflow-y: auto; padding: 16px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-card); box-shadow: var(--bv-shadow); }
+:root.bots-v24 .bv-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+:root.bots-v24 .bv-sheet-head h2 { margin: 0; font-size: 16px; font-weight: 500; }
+:root.bots-v24 .bv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+:root.bots-v24 .bv-chips .bv-chip[aria-selected="true"] { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-ready-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+:root.bots-v24 .bv-ready { padding: 14px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); display: flex; flex-direction: column; gap: 12px; }
+:root.bots-v24 .bv-ready-top { display: flex; align-items: center; gap: 12px; }
+:root.bots-v24 .bv-ready-top .bv-row-text { flex: 1 1 0; min-width: 0; }
+:root.bots-v24 .bv-ready-top .bv-row-title { font-weight: 500; }
+:root.bots-v24 .bv-ready-try { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+:root.bots-v24 #content:is(.bw-520) :is(.bv-starts, .bv-ready-grid) { grid-template-columns: 1fr; }
+:root.bots-v24 #content:is(.bw-520) .bv-make-seg { flex-wrap: wrap; justify-content: center; }
+:root.bots-v24 #content:is(.bw-520) .bv-make { padding: 14px 14px 40px; }
+/* -- Sixth set: the pages' head; Archived (botsRestPages.js) ---------------------------------------------------- */
+:root.bots-v24 .bv-rest { color: var(--bv-ink); padding: 18px 24px 48px; box-sizing: border-box; }
+:root.bots-v24 .bv-rest-top { display: flex; align-items: center; gap: 6px; min-height: 32px; flex-wrap: wrap; }
+:root.bots-v24 .bv-rest-title { margin: 0 auto 0 4px; font-size: 18px; font-weight: 500; }
+:root.bots-v24 .bv-rest-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+:root.bots-v24 .bv-rest-tools.is-in-bar .bv-btn { height: 28px; }
+:root.bots-v24 .bv-rest-col { width: min(720px, 100%); margin: 24px auto 0; display: flex; flex-direction: column; }
+:root.bots-v24 .bv-arch { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-arch-face { opacity: .55; filter: saturate(.5); }
+:root.bots-v24 .bv-arch .bv-row-text { flex: 1 1 0; min-width: 0; }
+:root.bots-v24 .bv-arch .bv-row-title { font-size: 14.5px; font-weight: 500; }
+:root.bots-v24 .bv-arch .bv-faint { font-size: 12px; }
+:root.bots-v24 #content.bw-520 .bv-arch { flex-wrap: wrap; }
+:root.bots-v24 .bv-arch .bv-actions { margin: 0; }
+/* Automations (views/botsAutomations.js, drawn path). */
+:root.bots-v24 .bv-auto { position: relative; height: 100%; overflow-y: auto; }
+:root.bots-v24 .bv-rest.bv-auto { padding: 18px 24px 48px; margin: 0; }
+:root.bots-v24 .bv-auto .bv-rest-col { gap: 14px; }
+:root.bots-v24 .bv-auto .bots-auto-composer { display: flex; flex-direction: column; gap: 6px; }
+:root.bots-v24 .bv-auto .bots-auto-composer[hidden] { display: none; }
+:root.bots-v24 .bv-auto-manual { display: flex; justify-content: center; }
+:root.bots-v24 .bv-auto-who { display: inline-flex; align-items: center; gap: 6px; height: 30px; }
+:root.bots-v24 .bv-auto-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+:root.bots-v24 .bv-auto .bv-seg > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-auto .bv-seg > button[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-auto .bots-auto-mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bv-auto .bots-auto-mode > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; box-shadow: none; }
+:root.bots-v24 .bv-auto .bots-auto-mode > button[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-auto-filter { display: inline-flex; align-items: center; gap: 8px; height: 32px; }
+:root.bots-v24 .bv-auto-faces { display: inline-flex; }
+:root.bots-v24 .bv-auto-faces > * + * { margin-left: -4px; }
+:root.bots-v24 .bv-auto .bots-auto-body { display: block; }
+:root.bots-v24 .bv-auto .bots-auto-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-auto .bv-rt { min-height: 58px; flex-wrap: wrap; }
+:root.bots-v24 .bv-auto .bv-rt.is-selected { border-color: color-mix(in srgb, var(--bv-gold) 55%, var(--bv-line-strong)); }
+:root.bots-v24 .bv-auto-fixes { display: inline-flex; gap: 8px; }
+:root.bots-v24 .bv-auto-fixes:empty { display: none; }
+:root.bots-v24 .bv-auto-side { position: fixed; top: 48px; right: 8px; bottom: 8px; width: 340px; z-index: 5; overflow-y: auto; border-radius: var(--bv-r); border: 1px solid var(--bv-line); background: var(--bv-card); padding: 16px; box-sizing: border-box; }
+:root.bots-v24 .bv-auto-side[hidden] { display: none; }
+:root.bots-v24 #content:has(.bv-auto-side:not([hidden])) .bv-auto .bv-rest-col { margin-right: 356px; }
+:root.bots-v24 #content.bw-860 .bv-auto-side { width: auto; left: 8px; }
+:root.bots-v24 #content.bw-520 .bv-auto .bv-rt { padding-bottom: 8px; }
+/* Templates. */
+:root.bots-v24 .bv-rest .bv-seg > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-rest .bv-seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-tmpl { gap: 14px; }
+:root.bots-v24 .bv-tmpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+:root.bots-v24 .bv-tmpl-tile { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 14px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); }
+:root.bots-v24 .bv-tmpl-tile .bv-row-title { font-weight: 500; font-size: 14px; }
+:root.bots-v24 .bv-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 16px; border-radius: var(--bv-r); border: 1px dashed var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-dim); text-align: center; }
+:root.bots-v24 .bv-drop p { margin: 0; color: var(--bv-ink); font-size: 14px; }
+:root.bots-v24 .bv-drop p.bv-faint { color: var(--bv-faint); font-size: 12.5px; margin-bottom: 8px; }
+:root.bots-v24 .bv-drop.is-over { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-push { margin-right: auto; }
+:root.bots-v24 .bv-check { width: 18px; height: 18px; margin: 0; accent-color: var(--bv-gold); }
+:root.bots-v24 .bv-tmpl-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+:root.bots-v24 .bv-tmpl-preview { padding: 14px; }
+:root.bots-v24 #content.bw-520 .bv-tmpl-grid { grid-template-columns: 1fr; }
+/* Inbox page (botsRestPages.js mountAttentionPage over the attention views). */
+:root.bots-v24 .bv-attn { gap: 0; }
+:root.bots-v24 .bv-attn .bots-attn-scroll { overflow: visible; padding: 0; }
+:root.bots-v24 .bv-attn .bots-attn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 14px; border: 0; background: transparent; }
+:root.bots-v24 .bv-attn .bots-attn-find { order: -1; flex: 1 1 280px; display: flex; gap: 8px; }
+:root.bots-v24 .bv-attn .bots-attn-search { flex: 1; height: 36px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13.5px; }
+:root.bots-v24 .bv-attn .bots-attn-kinds { height: 36px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13px; appearance: none; background-image: none; }
+:root.bots-v24 .bv-attn .bots-attn-bots { display: inline-flex; gap: 4px; }
+:root.bots-v24 .bv-attn .bots-attn-bot { height: 36px; min-width: 36px; padding: 0 8px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-attn .bots-attn-bot[aria-pressed="true"] { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-attn .bots-attn-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bv-attn .bots-attn-tabs > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; box-shadow: none; }
+:root.bots-v24 .bv-attn .bots-attn-tabs > button[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-attn .bots-attn-rows > *, :root.bots-v24 .bv-attn .bots-attn-day-rows > * { border-radius: 0; border: 0; border-bottom: 1px solid var(--bv-line); background: transparent; padding: 14px 0; }
+:root.bots-v24 .bv-attn .bots-attn-day-label { margin: 18px 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--bv-line); color: var(--bv-ink); font-size: 14px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+:root.bots-v24 .bv-attn .bots-attn-sender, :root.bots-v24 .bv-attn .bots-attn-age, :root.bots-v24 .bv-attn .bots-attn-kind { color: var(--bv-faint); font-size: 12px; }
+:root.bots-v24 .bv-attn .bots-attn-subject { color: var(--bv-ink); font-size: 14.5px; font-weight: 500; }
+:root.bots-v24 .bv-attn .bots-attn-snippet { color: var(--bv-dim); font-size: 13px; }
+:root.bots-v24 .bv-attn .bots-btn { height: 30px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font-size: 13px; box-shadow: none; }
+:root.bots-v24 .bv-attn .bots-btn.primary { background: var(--bv-gold); border-color: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 .bv-attn .bots-attn-empty { padding: 60px 0; text-align: center; color: var(--bv-dim); }
+/* Team map (views/botsTeamMap.js + botsTeamCanvas.js, drawn path). */
+:root.bots-v24 .bots-team-map.bv-map { position: relative; display: flex; flex-direction: column; height: 100%; padding: 0; gap: 0; background: transparent; }
+:root.bots-v24 .bv-map .bv-rest-top { border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-map .bots-team-canvas-host { position: relative; flex: 1; min-height: 0; border: 0; border-radius: 0; }
+:root.bots-v24 .bv-map .bots-team-canvas { height: 100%; border: 0; border-radius: 0; background-color: transparent; background-image: radial-gradient(circle, var(--bv-line-strong) 1px, transparent 1.2px); }
+:root.bots-v24 .bv-map-lines { position: absolute; left: 0; top: 0; width: 4000px; height: 4000px; overflow: visible; pointer-events: none; fill: none; stroke: var(--bv-line-strong); stroke-width: 1.2; }
+:root.bots-v24 .bv-map-tile { padding: 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-card); box-shadow: none; }
+:root.bots-v24 .bv-map-tile.is-paused { opacity: .6; }
+:root.bots-v24 .bv-map-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 10px; cursor: grab; }
+:root.bots-v24 .bv-map-head h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; color: var(--bv-ink); }
+:root.bots-v24 .bv-map-head .bv-faint { font-size: 12.5px; color: var(--bv-faint); }
+:root.bots-v24 .bv-map-head .bots-icon-btn { width: 26px; height: 26px; border: 0; background: transparent; color: var(--bv-dim); }
+:root.bots-v24 .bv-pill { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--bv-line-strong); color: var(--bv-faint); font-size: 11.5px; }
+:root.bots-v24 .bv-map-bots { display: flex; flex-direction: column; gap: 8px; }
+:root.bots-v24 .bv-map-bots > p { margin: 4px; font-size: 13px; }
+:root.bots-v24 .bv-map-bot { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line); background: var(--bv-surface); color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-map-bot.is-chief { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-map-bot .bv-row-text { flex: 1; min-width: 0; }
+:root.bots-v24 .bv-map-bot.moving { opacity: .5; }
+:root.bots-v24 .bv-map .bots-team-tile.drop { border-color: var(--bv-gold); }
+:root.bots-v24 .bv-dot.is-ready { background: var(--bv-green); }
+:root.bots-v24 .bv-map-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-card); box-shadow: none; }
+:root.bots-v24 .bv-map-zoom .bots-icon-btn, :root.bots-v24 .bv-map-zoom .bots-btn { height: 30px; min-width: 30px; border: 0; background: transparent; color: var(--bv-ink); box-shadow: none; font-size: 13px; }
+:root.bots-v24 #content:has(.bv-map-side:not([hidden])) .bv-map-zoom { right: 364px; }
+:root.bots-v24 .bv-side-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+:root.bots-v24 .bv-side-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+:root.bots-v24 .bv-map-side-team { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+:root.bots-v24 .bv-map-settings .bots-team-field { display: flex; flex-direction: row; align-items: center; margin: 0; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--bv-line); font-size: 13.5px; color: var(--bv-ink); }
+:root.bots-v24 .bv-map-settings select { height: 30px; padding: 0 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13px; appearance: none; background-image: none; }
+:root.bots-v24 .bv-map-settings .bots-team-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* Bots settings (botsSettingsPage.js). */
+:root.bots-v24 .bv-set { gap: 0; padding-bottom: 40px; }
+:root.bots-v24 .bv-set-group { margin: 16px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--bv-line); font-size: 14px; font-weight: 500; color: var(--bv-ink); }
+:root.bots-v24 .bv-set > .bv-set-group:first-child { margin-top: 4px; }
+:root.bots-v24 .bv-set-tile { padding: 2px 14px; margin-bottom: 14px; }
+:root.bots-v24 .bv-set-row { min-height: 48px; }
+:root.bots-v24 .bv-set-row + .bv-set-row { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-set-row .bv-row-text { flex: 1; min-width: 0; }
+:root.bots-v24 .bv-set-right { display: inline-flex; align-items: center; gap: 8px; }
+:root.bots-v24 .bv-set-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0 12px; border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-set-note { margin: 4px 0 0; font-size: 12.5px; }
+:root.bots-v24 .bv-set-small { margin: 10px 0; font-size: 12px; }
+:root.bots-v24 .bv-pill-input { width: 64px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--bv-line-strong); background: var(--bv-fill); color: var(--bv-ink); font: inherit; font-size: 13px; text-align: center; -moz-appearance: textfield; }
+:root.bots-v24 .bv-pill-input::-webkit-inner-spin-button, :root.bots-v24 .bv-pill-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+:root.bots-v24 .bv-pill.is-ok { color: var(--bv-gold); border-color: transparent; background: color-mix(in srgb, var(--bv-gold) 16%, transparent); }
+:root.bots-v24 .bv-pill.is-gold { color: var(--bv-gold); border-color: transparent; background: color-mix(in srgb, var(--bv-gold) 16%, transparent); }
+:root.bots-v24 .bv-set .bv-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bv-set .bv-seg > button { height: 28px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--bv-dim); font: inherit; font-size: 13px; cursor: pointer; }
+:root.bots-v24 .bv-set .bv-seg > button[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-set-total { padding: 16px 14px 4px; }
+:root.bots-v24 .bv-set-total-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+:root.bots-v24 .bv-set-big { font-size: 26px; font-weight: 600; color: var(--bv-ink); }
+:root.bots-v24 .bv-set-total > .bv-set-bar { margin-bottom: 6px; height: 6px; }
+:root.bots-v24 .bv-set-bar { display: block; height: 4px; border-radius: 3px; background: var(--bv-bar-track); overflow: hidden; }
+:root.bots-v24 .bv-set-bar > i { display: block; height: 100%; background: var(--bv-gold); border-radius: 3px; }
+:root.bots-v24 .bv-set-spend { display: grid; grid-template-columns: 22px 110px 1fr 60px; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-set-spend .bv-faint { text-align: right; font-size: 13px; }
+:root.bots-v24 .bv-set-code { width: 100%; box-sizing: border-box; min-height: 120px; padding: 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: 12.5px ui-monospace, monospace; }
+:root.bots-v24 .bv-set-prices { padding-bottom: 8px; }
+:root.bots-v24 .bv-set-backup { padding: 14px; }
+:root.bots-v24 .bv-set-backup h2, :root.bots-v24 .bv-set-backup h3 { margin: 8px 0 10px; font-size: 14px; font-weight: 500; }
+:root.bots-v24 .bv-set-backup p { margin: 6px 0; color: var(--bv-dim); font-size: 12.5px; }
+:root.bots-v24 .bv-set-backup input[type="password"], :root.bots-v24 .bv-set-backup input[type="text"] { display: block; width: 100%; box-sizing: border-box; height: 38px; margin: 6px 0; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; }
+:root.bots-v24 .bv-set-backup .bots-btn { height: 30px; margin: 6px 6px 6px 0; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); box-shadow: none; }
+:root.bots-v24 .bv-set-backup .bots-btn.danger { color: var(--k-night-danger); border-color: color-mix(in srgb, var(--k-night-danger) 50%, transparent); background: transparent; }
+:root.bots-v24 .bv-set-setup { padding: 14px; margin-bottom: 14px; }
+:root.bots-v24 #content.bw-520 .bv-set-spend { grid-template-columns: 22px 80px 1fr 52px; }
+/* New room (botsRestPages.js mountNewRoom). */
+:root.bots-v24 .bv-newroom { gap: 14px; }
+:root.bots-v24 .bv-newroom-faces { display: flex; justify-content: center; min-height: 44px; margin-bottom: 4px; }
+:root.bots-v24 .bv-newroom-faces > * + * { margin-left: -6px; }
+:root.bots-v24 .bv-newroom .bv-input { width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 14px; resize: vertical; }
+:root.bots-v24 .bv-newroom-context { min-height: 80px; }
+:root.bots-v24 .bv-newroom .bv-tile { padding: 2px 14px; }
+:root.bots-v24 .bv-newroom .bv-ac-row + .bv-ac-row, :root.bots-v24 .bv-newroom-bots > .bv-ac-row { border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-push-left { margin-left: auto; }
+/* Voice note tile (botsVoiceNote.js, drawn path). */
+:root.bots-v24 .bv-vn { display: block; max-width: 720px; padding: 12px 14px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-card); box-shadow: none; }
+:root.bots-v24 .bv-vn.is-gone { display: flex; align-items: center; gap: 10px; min-height: 60px; box-sizing: border-box; color: var(--bv-faint); font-size: 13px; }
+:root.bots-v24 .bv-vn-row { display: flex; align-items: center; gap: 12px; }
+:root.bots-v24 .bv-vn-play { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 0; border-radius: 50%; background: var(--bv-gold); color: var(--bv-on-gold); cursor: pointer; }
+:root.bots-v24 .bv-vn-wave { display: flex; align-items: center; gap: 3px; flex: 1; min-width: 0; height: 24px; overflow: hidden; }
+:root.bots-v24 .bv-vn-wave > i { display: block; width: 3px; flex: none; border-radius: 2px; background: color-mix(in srgb, var(--bv-ink) 32%, transparent); }
+:root.bots-v24 .bv-vn-wave > i.is-played { background: var(--bv-gold); }
+:root.bots-v24 .bv-vn-time { color: var(--bv-faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+:root.bots-v24 .bv-vn-text { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--bv-line); color: var(--bv-ink); font-size: 13.5px; }
+/* Inbox page, all bots (botsPageInbox.js all mode). */
+:root.bots-v24 .bv-attn-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
+:root.bots-v24 .bv-attn-find { flex: 1; position: relative; display: flex; align-items: center; color: var(--bv-faint); }
+:root.bots-v24 .bv-attn-find > svg { position: absolute; left: 12px; pointer-events: none; }
+:root.bots-v24 .bv-attn-search { flex: 1; width: 100%; box-sizing: border-box; height: 36px; padding: 0 12px 0 34px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13.5px; }
+:root.bots-v24 .bv-attn-bar .bv-chip { display: inline-flex; align-items: center; gap: 6px; height: 36px; }
+:root.bots-v24 .bv-ib-line.has-face { align-items: center; }
+:root.bots-v24 .bv-ib-line.has-face > :first-child { flex: none; margin-right: 4px; }
+:root.bots-v24 .bv-set-label { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 0; }
+:root.bots-v24 .bv-set .bv-input { box-sizing: border-box; height: 38px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: var(--bv-surface); color: var(--bv-ink); font: inherit; font-size: 13.5px; }
+:root.bots-v24 .bv-set-pass { width: 100%; }
+:root.bots-v24 .bv-set-pass.is-small { width: 64px; height: 32px; border-radius: 999px; background: var(--bv-fill); }
+:root.bots-v24 .bv-set-foot.is-plain { border-top: 0; }
+:root.bots-v24 .bv-set-preview { padding: 2px 14px; }
+:root.bots-v24 .bv-set-preview .bv-input { flex: 1; }
+/* The look sheet (botsLookSheet.js; Designs/Bots seventh set, Dark-more-look-kip): rows with the label left and the choices right. */
+:root.bots-v24 .bv-look-scrim { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; background: var(--bv-scrim); }
+:root.bots-v24 .bv-look-sheet { width: min(720px, calc(100vw - 48px)); max-height: calc(100vh - 64px); overflow: auto; box-sizing: border-box; padding: 18px 16px 16px; border-radius: var(--bv-r); background: var(--bv-card); border: 1px solid var(--bv-line); box-shadow: var(--bv-shadow); color: var(--bv-ink); display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-look-head { display: flex; align-items: center; justify-content: space-between; }
+:root.bots-v24 .bv-look-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+:root.bots-v24 .bv-look-tabs { align-self: center; }
+:root.bots-v24 .bv-look-pane[data-pane="kip"] { display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: start; }
+:root.bots-v24 .bv-look-pane[hidden] { display: none; }
+:root.bots-v24 .bv-look-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 260px; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line); position: sticky; top: 0; }
+:root.bots-v24 .bv-look-preview .blp-preview { padding: 0; background: none; border: 0; box-shadow: none; }
+:root.bots-v24 .bv-look-preview .blp-face { background: none; border: 0; box-shadow: none; }
+:root.bots-v24 .bv-look-sheet .blp-shuffle { display: none; }
+:root.bots-v24 .bv-look-caption { font-size: 12.5px; color: var(--bv-dim); }
+:root.bots-v24 .bv-look-controls, :root.bots-v24 .bv-look-controls .blp-controls { display: flex; flex-direction: column; }
+:root.bots-v24 .bv-look-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-look-row:first-child { padding-top: 2px; }
+:root.bots-v24 .bv-look-row.is-stacked { flex-direction: column; align-items: stretch; gap: 10px; border-bottom: 0; }
+:root.bots-v24 .bv-look-row .blp-label, :root.bots-v24 .bv-look-label { margin: 0; flex: none; font-size: 13.5px; font-weight: 500; color: var(--bv-ink); text-transform: none; letter-spacing: 0; }
+:root.bots-v24 .bv-look-row .blp-grid { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding: 0; border: 0; }
+:root.bots-v24 .bv-look-row .blp-color { gap: 8px; }
+:root.bots-v24 .bv-look-row .blp-swatch { width: 26px; height: 26px; }
+:root.bots-v24 .bv-look-row .blp-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bv-card), 0 0 0 4px var(--bv-gold); }
+:root.bots-v24 .bv-look-row :is(.blp-shape, .blp-acc) { padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r); }
+:root.bots-v24 .bv-look-row .blp-tile { display: inline-flex; align-items: center; gap: 5px; width: auto; height: 28px; min-height: 0; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--bv-dim); font-size: 12.5px; }
+:root.bots-v24 .bv-look-row .blp-tile img { display: none; }
+:root.bots-v24 .bv-look-row .blp-tile[aria-checked="true"] { background: var(--bv-fill-strong); color: var(--bv-ink); box-shadow: none; }
+:root.bots-v24 .bv-look-row .blp-new { position: static; order: 2; padding: 0; background: none; color: var(--bv-gold); font-size: 10.5px; font-style: normal; }
+:root.bots-v24 .bv-look-row .bv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+:root.bots-v24 .bv-look-row .bv-chip { height: 30px; }
+:root.bots-v24 .bv-look-row .bv-chip[aria-checked="true"] { background: var(--bv-fill-strong); border-color: var(--bv-line-strong); color: var(--bv-ink); }
+:root.bots-v24 .bv-look-foot { display: flex; align-items: center; gap: 8px; }
+:root.bots-v24 .bv-look-foot[hidden] { display: none; }
+:root.bots-v24 .bv-look-note { margin-right: auto; font-size: 12.5px; }
+:root.bots-v24 .bv-pill-input { width: 38px; padding: 0; }
+:root.bots-v24 .bv-pill-input.is-round { width: 30px; }
+:root.bots-v24 .bv-set-count { margin-left: 8px; color: var(--bv-dim); font-weight: 400; }
+:root.bots-v24 .bv-set-foot .bv-push { margin: 0 auto 0 0; }
+:root.bots-v24 .bv-pill-unit { display: inline-flex; align-items: center; gap: 4px; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 999px; border: 1px solid var(--bv-line-strong); background: var(--bv-fill); color: var(--bv-ink); font-size: 13px; }
+:root.bots-v24 .bv-pill-unit .bv-pill-input { width: 4ch; height: 26px; border: 0; background: transparent; text-align: right; }
+:root.bots-v24 .bv-newroom .bv-field-label { font-weight: 400; font-size: 12.5px; color: var(--bv-ink); }
+:root.bots-v24 .bv-vn .bv-quiet-link { font-size: 12.5px; color: var(--bv-dim); }
+
+:root.bots-v24 .bv-ib-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+:root.bots-v24 .bv-ib-choices .bv-chip { height: 28px; padding: 0 10px; font-size: 12.5px; }
+:root.bots-v24 .bv-ib-choices .bv-chip[aria-pressed="true"] { background: var(--bv-fill-strong); border-color: var(--bv-line-strong); color: var(--bv-ink); }
+/* The approved prompt bar on New bot and Automations, as drawn: the prompt on top, + on the left and Dictate, gold Send
+   on the right under it (the Home bar's empty form; the chat views' rules do not reach these pages). */
+:root.bots-v24 .bv-make-barhost .chat-input-bar:not(.forge-composer) { display: flex; flex-direction: column; gap: 6px; padding: 14px 10px 8px; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r); background: var(--bv-surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root.bots-v24 .bv-make-barhost .chat-input-bar:not(.forge-composer):focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bv-gold) 14%, transparent); }
+:root.bots-v24 .bv-make-barhost .chat-input-bar::before, :root.bots-v24 .bv-make-barhost .chat-input-bar::after { display: none; }
+:root.bots-v24 .bv-make-barhost .chat-input-top { display: block; }
+:root.bots-v24 .bv-make-barhost #chat-input { display: block; width: 100%; box-sizing: border-box; min-height: 44px; margin: 0; padding: 0 6px; border: 0; outline: none; background: transparent; color: var(--bv-ink); font: inherit; font-size: 15px; line-height: 22px; resize: none; }
+:root.bots-v24 .bv-make-barhost #chat-input::placeholder { color: var(--bv-faint); }
+:root.bots-v24 .bv-make-barhost .chat-input-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:root.bots-v24 .bv-make-barhost :is(.chat-input-left, .chat-input-right) { display: flex; align-items: center; gap: 6px; }
+:root.bots-v24 .bv-make-barhost .input-icon-btn { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--bv-dim); cursor: pointer; }
+:root.bots-v24 .bv-make-barhost .input-icon-btn:hover { background: var(--bv-fill); color: var(--bv-ink); }
+:root.bots-v24 .bv-make-barhost #chat-send { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--bv-gold); color: var(--bv-on-gold); cursor: pointer; }
+:root.bots-v24 .bv-make-barhost #chat-send:disabled { opacity: .55; cursor: default; }
+/* The Inbox page's Notifications, Activity and Inspector (botsAttentionDrawn.js). */
+:root.bots-v24 .bv-attn-bar .bv-push-left { flex: 1; }
+:root.bots-v24 .bv-nt { display: flex; align-items: center; gap: 12px; min-height: 74px; border-bottom: 1px solid transparent; }
+:root.bots-v24 .bv-nt-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-nt-dot { width: 6px; height: 6px; flex: none; margin: 0 4px 0 6px; border-radius: 50%; }
+:root.bots-v24 .bv-nt-dot.is-on { background: var(--bv-gold); }
+:root.bots-v24 .bv-nt-face { width: 22px; height: 22px; flex: none; }
+:root.bots-v24 .bv-nt-title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.bots-v24 .bv-nt-time { flex: none; min-width: 52px; padding-right: 8px; text-align: right; color: var(--bv-dim); font-size: 12.5px; }
+:root.bots-v24 .bv-act { display: grid; grid-template-columns: 64px 22px minmax(0, 1fr) 32px 32px; align-items: center; gap: 12px; min-height: 70px; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-act-time { color: var(--bv-dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+:root.bots-v24 .bv-act-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+:root.bots-v24 .bv-act-title { font-size: 14px; color: var(--bv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.bots-v24 .bv-act-sub { font-size: 12.5px; color: var(--bv-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.bots-v24 .bv-act.is-bad .bv-act-sub, :root.bots-v24 .bv-insp-step.is-bad :is(.bv-act-sub, svg) { color: var(--k-night-danger); }
+:root.bots-v24 .bv-insp { display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-insp-run { padding: 4px 14px; }
+:root.bots-v24 .bv-insp-head { display: flex; align-items: center; gap: 12px; padding: 12px 0 6px; }
+:root.bots-v24 .bv-insp-step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--bv-line); color: var(--bv-dim); }
+:root.bots-v24 .bv-insp-step:first-of-type { border-top: 0; }
+/* The boards set messages in the app's own face: the default chat font ("inter") follows it under the flag; System and Serif still apply. */
+:root.bots-v24:is([data-bots-chat-font="inter"], :not([data-bots-chat-font])) :is(.bv-chat, .bv-room, .bv-attn) :is(.bots-msg-body, .bots-msg-bubble, textarea) { font-family: var(--k-font-sans, Jost, system-ui, sans-serif); }
+/* A room's call, as on the board: the phone icon alone in the top bar, like a bot's page. */
+:root.bots-v24 .bv-tools .agent-call-open { width: 32px; height: 32px; min-width: 32px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: var(--bv-r); background: none; color: var(--bv-dim); box-shadow: none; }
+:root.bots-v24 .bv-tools .agent-call-open:hover { color: var(--bv-ink); background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-tools .agent-call-open svg { width: 17px; height: 17px; }
+:root.bots-v24 .bv-tools .agent-call-open-label { display: none; }
+:root.bots-v24 .bv-make-barhost .chat-input-bar:not(.forge-composer) { align-items: stretch; text-align: left; }
+:root.bots-v24 .bv-make-barhost :is(.chat-input-top, .chat-input-bottom) { width: 100%; }
+:root.bots-v24 .bv-make-barhost #chat-input { text-align: left; }
+/* A routine on New bot, as on the board: Schedule and Report as rows (label left, controls right) under a hairline; the time as a pill. */
+:root.bots-v24 .bv-routine > .bv-ac-row { justify-content: space-between; }
+:root.bots-v24 .bv-routine > .bv-ac-row ~ .bv-ac-row { min-height: 48px; margin-top: -4px; border-top: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-routine > .bv-ac-row .bv-row-title { font-weight: 400; }
+:root.bots-v24 .bv-routine .bv-chip-input { height: 32px; border-radius: 999px; padding: 0 12px; }
+:root.bots-v24 .bv-routine .bv-chip-input::-webkit-calendar-picker-indicator { display: none; }
+:root.bots-v24 .bv-make .bv-routine .bv-field-title { font-weight: 400; }
+:root.bots-v24 .bv-make .bv-deliver { justify-content: space-between; min-height: 56px; }
+:root.bots-v24 .bv-make .bv-deliver .bv-row-title { font-weight: 400; }
+/* Starting notes, as on the board: Add a note on the right; each note a heading pill, its text inline (no box), and x at the end. */
+:root.bots-v24 .bv-make .bv-tile > .bv-ac-row:first-child:has(> .bv-btn) { justify-content: space-between; }
+:root.bots-v24 .bv-make .bv-note { gap: 10px; }
+:root.bots-v24 .bv-make .bv-tile .bv-note input[type="text"] { flex: 1; min-height: 32px; padding: 0 2px; border: 0; background: transparent; box-shadow: none; }
+:root.bots-v24 .bv-make .bv-tile .bv-note input[type="text"]:focus { outline: none; box-shadow: inset 0 -1px 0 var(--bv-gold); border-radius: 0; }
+:root.bots-v24 .bv-make .bv-note select.bv-chip { flex: none; height: 30px; }
+/* A sentence's Draft tile, as drawn: each row's chip at the right, a hairline above the buttons. */
+:root.bots-v24 .bv-draft > .bv-ac-row { justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--bv-line); }
+:root.bots-v24 .bv-draft > .bv-ac-row > .bv-row-title { font-weight: 400; }
+:root.bots-v24 .bv-draft > .bv-ac-row > .bv-chip { display: inline-flex; align-items: center; height: 30px; }
+/* Ready-made bots: drawn as a sheet over the window, 760 px, its title and chips on top. */
+:root.bots-v24 .bv-scrim.is-top { z-index: 900; background: var(--bv-scrim); padding-top: 80px; }
+:root.bots-v24 .bv-scrim.is-top .bv-sheet { max-height: calc(100vh - 140px); box-sizing: border-box; }
+:root.bots-v24 .bv-sheet-head h2 { font-size: 17px; font-weight: 600; }
+:root.bots-v24 .bv-ready-try > span:last-child { overflow-wrap: anywhere; }
+@media (max-width: 720px) { :root.bots-v24 .bv-ready-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Team settings' preview (botsTeamSettings.js, as drawn). */
+:root.bots-v24 .bv-ts-head { display: flex; justify-content: space-between; padding: 14px 4px 6px; font-size: 12.5px; color: var(--bv-dim); }
+:root.bots-v24 .bv-ts-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 4px; font-size: 13.5px; }
+:root.bots-v24 .bv-ts-name { flex: 1 1 0; min-width: 0; color: var(--bv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.bots-v24 .bv-ts-what { display: inline-flex; align-items: center; gap: 8px; color: var(--bv-ink); }
+:root.bots-v24 .bv-ts-pill { flex: none; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bv-line-strong); font-size: 12px; color: var(--bv-dim); }
+:root.bots-v24 .bv-ts-pill.is-will-change { background: color-mix(in srgb, var(--bv-gold) 18%, transparent); border-color: transparent; color: var(--bv-ink); }
+:root.bots-v24 .bv-map-settings .bots-team-actions .bots-btn { height: 32px; padding: 0 12px; font-size: 13px; }
+:root.bots-v24 .bv-map-settings .bots-team-field select { width: auto; flex: none; }
+/* Value pills, as drawn: one filled pill ("$40", "30 days"), no inner edge. */
+:root.bots-v24 .bv-pill-unit { border-color: transparent; background: var(--bv-fill-strong); gap: 3px; }
+:root.bots-v24 .bv-pill-unit .bv-pill-input { border-radius: 0; box-shadow: none; outline: none; padding: 0; -webkit-appearance: none; appearance: textfield; }
+:root.bots-v24 .bv-pill-unit.is-before .bv-pill-input { text-align: left; width: 5ch; }
+:root.bots-v24 .bv-pill-unit:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--bv-gold) 40%, transparent); }
+:root.bots-v24 .bv-pill-input { border-color: transparent; background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-pill-input:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--bv-gold) 40%, transparent); }
+/* The boards' type everywhere in Bots (David, 2026-12-18: the designs' font, not the app's): Jost for the interface and the
+   chat prose, in place of bots.css's Geist and Inter, whatever the older Bots font switch says. */
+:root.bots-v24[data-app-mode="bots"], :root.bots-v24[data-app-mode="bots"][data-bots-font] { --bots-font-sans: var(--k-font-sans); --bots-font-prose: var(--k-font-sans); }
+:root.bots-v24[data-app-mode="bots"][data-bots-chat-font="inter"] .bots-msg-body { font-family: var(--k-font-sans); }
+/* Set 1 against the boards (2026-12-18). The page's tab sits over the Bots list's left edge, as drawn. */
+/* (The page's tab keeps the bar's own start, --wt-bar-start, so its notch in the frame is drawn, as in Chats and Kip.) */
+/* Find: one 1 px outline, 36 px tall, on the list's own colour; the field inside has no fill of its own. */
+:root.bots-v24 :is(#bots-list, #rd-bots-popout) .bl-find { height: 36px; box-sizing: border-box; border-width: 1px; background: transparent; }
+:root.bots-v24 :is(#bots-list, #rd-bots-popout) .bl-find .bl-find-input, :root.bots-v24 :is(#bots-list, #rd-bots-popout) .bl-find .bl-find-input:is(:focus, :focus-visible, :hover) { background: transparent; height: 100%; padding: 0; border: 0; box-shadow: none; }
+/* David, 2026-12-18: the sidebars keep the app's own sidebar colour, not the boards' black. */
+/* The same glass as the app sidebar (redesign-sidebar.css): its tint over the blur, its line. */
+:root.bots-v24.kairos-redesign #bots-list.bl-card { background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur); border-color: var(--rd-line); }
+:root.bots-v24.kairos-redesign[data-appearance='color'] #bots-list.bl-card { background: color-mix(in srgb, var(--sidebar-bg) 62%, transparent); }
+/* David, 2026-12-18: the tabs keep the app's dithered background (the backdrop under #content), so a Bots page paints no ground of its own. */
+:root.bots-v24 #view-content.bb-view, :root.bots-v24 .bots-shell.bv-chat, :root.bots-v24 .bv-room-host, :root.bots-v24 .bots-room.bv-room { background: transparent; }
+/* The "+" menu as drawn (Dark-plus): 190 px wide, 36 px rows, 13 px text; it opens with no ring on its first row (focus shows as the row's fill). */
+:root.bots-v24 .bots-menu.bl-menu { min-width: 190px; width: 190px; gap: 0; }
+:root.bots-v24 .bl-menu [role="menuitem"] { height: 36px; min-height: 36px; }
+:root.bots-v24 .bl-menu :is([role="menuitem"], [role="menuitemradio"]):focus { outline: none; box-shadow: none; }
+:root.bots-v24 .bl-menu :is([role="menuitem"], [role="menuitemradio"]):focus-visible { outline: none; box-shadow: none; background: var(--bv-fill); }
+
+/* -- The Bots list as a dock (botsPopout.js, David 2026-12-18): it opens and closes like Chats' list, over any tab, in the
+   same frame (redesign-sidebar.css .rd-history: the main sidebar's height, glass and slide). The list keeps its own head
+   with Keep open and Close at its end, and its own padding. */
+@media (min-width: 769px) {
+  :root.bots-v24 .rd-bots-popout.rd-bots-dock { width: 280px; padding: 0; gap: 0; font-family: var(--k-font-sans, Jost, system-ui, sans-serif); color: var(--bv-ink); }
+  :root.bots-v24 .rd-bots-dock .rd-bots-popout-body > .bl { padding: 18px 10px 12px; }
+  :root.bots-v24 .rd-bots-dock .bl-head-tools { align-items: center; }
+  :root.bots-v24 .rd-bots-dock .bl-keep { height: 26px; margin-right: 2px; padding: 0 9px; font: 12px var(--k-font-sans, Jost, system-ui, sans-serif); }
+}
+/* The scope <body> carries while the dock is open on another tab lends the dock its tokens and menus, never the page its type. */
+:root.bots-v24:not([data-app-mode="bots"]) body.bl-dock-scope[data-app-mode="bots"] {
+  font-family: var(--rd-font-ui, var(--k-font-sans)); --bots-font-sans: var(--k-font-sans); --bots-font-prose: var(--k-font-sans);
+}
+/* The page makes room for the 280 px dock as it does for Chats' list (redesign-sidebar.css): it starts 16 px past the card.
+   Under 1000 px the dock slides over the page instead, over a dimmed backdrop, as Chats' list does. */
+@media (min-width: 769px) {
+  .kairos-redesign.rd-history-docked.rd-history-bots #content { margin-left: min(296px, calc(100vw - var(--rd-side-gap) - var(--rd-side-w) - 480px)); }
+  :root.electron-shell.rd-history-docked.rd-history-bots { --top-bar-left: calc(var(--rd-side-gap, 12px) + var(--rd-side-w, var(--sidebar-width)) + min(296px, calc(100vw - var(--rd-side-gap, 12px) - var(--rd-side-w, var(--sidebar-width)) - 480px))); }
+}
+@media (min-width: 769px) and (max-width: 999px) {
+  .kairos-redesign.rd-history-docked.rd-history-bots #content { margin-left: 0; }
+  :root.electron-shell.rd-history-docked.rd-history-bots { --top-bar-left: calc(var(--rd-side-gap, 12px) + var(--rd-side-w, var(--sidebar-width))); }
+  .kairos-redesign.rd-history-docked.rd-history-bots body::after { content: ""; position: fixed; inset: 0; z-index: 29; pointer-events: none; background: rgba(var(--shade-rgb), .28); }
+}
+/* Find in conversation: Chats' own bar (chatFind.js, chat.css .chat-find), as on Kip's page, at the top right of the chat. */
+:root.bots-v24 .bv-chat .kp-find-host { display: contents; }
+:root.bots-v24 .bv-chat .kp-find-host .chat-find { font-family: var(--k-font-sans, Jost, system-ui, sans-serif); z-index: 42; }
+
+/* -- A bot's right side card (botsChatPage.js, David 2026-12-18: "like Kip's"): Kip's side card (kip-page.css #kc-panel) on Kip's shell
+   (sidePanel.js): 360 px, as tall as its content, centred, 20 px from the page's right edge, the sidebar's glass, one 12 px corner. It
+   floats over the page; while it shows, the conversation keeps to the room left of it. Under 1060 px it floats over the conversation,
+   which dims behind it, as on Kip's page. */
+:root.bots-v24 .bv-card-host { position: relative; --bv-card-room: 0px; }
+:root.bots-v24 .bv-card-host.bv-has-side { --bv-card-room: 376px; }
+:root.bots-v24 .bv-card-host > .bv-card.side-panel {
+  position: absolute; z-index: 8; top: calc(50% + var(--top-bar-h, 0px) / 2); left: auto; right: 20px; bottom: auto; transform: translateY(-50%);
+  /* At most three quarters of the main sidebar's height, as Kip's card (David, 2026-12-18); the body scrolls inside. */
+  width: 360px; height: auto; max-height: min(calc(100% - var(--top-bar-h, 0px) - 16px), calc((100dvh - 2 * var(--rd-side-gap, 12px)) * .75)); margin: 0; padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r, 12px);
+  background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  box-shadow: none; color: var(--rd-ink); font: 14px/1.4 var(--k-font-sans, Jost, system-ui, sans-serif);
+}
+:root.bots-v24 .bv-card-host > .bv-card.side-panel[hidden] { display: none; }
+:root.bots-v24 .bv-card-host > .bv-card .sp-head { height: 48px; padding: 0 8px 0 14px; border-bottom-color: transparent; gap: 6px; }
+:root.bots-v24 .bv-card-host > .bv-card .sp-title { font: 600 15px/1.2 var(--k-font-sans, Jost, system-ui, sans-serif); }
+:root.bots-v24 .bv-card-host > .bv-card .sp-head .bv-seg { margin-right: auto; }
+:root.bots-v24 .bv-card-host > .bv-card .sp-head .sp-icon { width: 32px; height: 32px; border-radius: var(--k-r, 12px); }
+:root.bots-v24 .bv-card-host > .bv-card .sp-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 6px 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+:root.bots-v24 .bv-card-host > .bv-card[data-view="routines"] .sp-body { padding: 6px 10px 12px; gap: 0; }
+/* The conversation keeps to the room left of the card. */
+:root.bots-v24 .bv-card-host .bots-transcript { padding-right: var(--bv-card-room); box-sizing: border-box; }
+:root.bots-v24 .bv-card-host .bots-composer-host { transform: translateX(calc(var(--bv-card-room) / -2)); max-width: min(760px, calc(100% - var(--bv-card-room))); }
+:root.bots-v24 .bv-card-host.bv-has-side .bv-who-wrap { transform: translateX(calc(var(--bv-card-room) / -2)); }
+@media (max-width: 1060px) {
+  :root.bots-v24 .bv-card-host.bv-has-side { --bv-card-room: 0px; }
+  :root.bots-v24 .bv-card-host > .bv-card.side-panel { right: 8px; max-width: calc(100% - 16px); }
+  :root.bots-v24 .bv-card-host.bv-has-side > :not(.bv-card) { opacity: .45; transition: opacity .16s ease; }
+}
+/* The Inbox and Access drawings, lent to the card: one column at the card's width. */
+:root.bots-v24 .bv-card :is(.bots-inbox, .bots-access) { display: flex; flex-direction: column; gap: 6px; max-width: none; width: 100%; padding: 0; margin: 0; }
+:root.bots-v24 .bv-card :is(.bots-inbox, .bots-access) > * { width: 100%; max-width: none; margin: 0; }
+:root.bots-v24 .bv-card .bv-ib-head { flex-wrap: wrap; row-gap: 4px; }
+:root.bots-v24 .bv-card .bv-ib-links { margin-left: auto; }
+:root.bots-v24 .bv-card .bv-ib-line { flex-direction: column; align-items: stretch; gap: 10px; }
+:root.bots-v24 .bv-card .bv-ib-text { width: auto; }
+:root.bots-v24 .bv-card .bv-ib-buttons { justify-content: flex-start; }
+:root.bots-v24 .bv-card .bv-ac-row { flex-wrap: wrap; row-gap: 6px; }
+:root.bots-v24 .bv-card .bv-ac-row .bv-row-text { flex: 1 1 auto; min-width: 96px; }
+:root.bots-v24 .bv-card .bv-ac-right { flex-wrap: wrap; max-width: 100%; }
+:root.bots-v24 .bv-card .bv-ac-links { grid-template-columns: 1fr; }
+
+/* -- A bot's chat: the head floats over the conversation and messages dissolve under it, Kip's top blur (David, 2026-12-18). botsChatPage.js
+   measures the head (--bv-head-h: the top line and, under 800 px, the switch's own line) and hands it to topBlur.js as the layer's host. */
+:root.bots-v24 .bv-chat .bots-page { position: relative; --top-blur-h: var(--bv-head-h, 114px); }
+:root.bots-v24 .bv-chat .bv-top { position: absolute; top: 0; left: 0; right: 0; z-index: 5; pointer-events: none; }
+:root.bots-v24 .bv-chat .bv-top > :not(.top-blur-layer) { pointer-events: auto; }
+:root.bots-v24 .bv-chat .bv-switch-row:not([hidden]) { position: absolute; top: var(--bv-top-h, 114px); left: 0; right: 0; z-index: 5; }
+:root.bots-v24 .bv-chat .bots-transcript { padding-top: calc(var(--bv-head-h, 114px) + 12px); }
+
+/* -- The page's section switch as icons (David, 2026-12-18): Chat, Inbox, Routines, Access; each name is its tooltip and label. */
+:root.bots-v24 .bots-sections-switch.is-icons button { min-width: 36px; padding: 0 10px; gap: 4px; }
+:root.bots-v24 .bots-sections-switch.is-icons .bots-glass-icon { display: inline-grid; place-items: center; }
+:root.bots-v24 .bots-sections-switch.is-icons .bots-glass-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* -- No Call in a bot's prompt bar: the page's head has it (David, 2026-12-18). The slot stays, hidden, for the head's button to press. */
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-composer.is-bar .bots-composer-call { display: none; }
+
+/* -- A bot's call on its chat page (kipCall.js, Kip's call with the bot's face; David 2026-12-18): while the call has the page, the
+   head keeps the call's two keys (Open the chat, Live captions) and nothing else; the face, the conversation name and the switch step back. */
+:root.bots-v24 .bv-tools > .kcl-head-key { display: none; }
+:root.bots-v24 .bv-tools.is-calling > .kcl-head-key { display: inline-flex; }
+:root.bots-v24 .bv-tools.is-calling > :not(.kcl-head-key) { display: none; }
+:root.bots-v24 .bv-tools > .kcl-head-key[aria-pressed="true"] { color: var(--rd-gold-hi, var(--bv-gold)); }
+:root.bots-v24 :is(.bv-chat, .bv-room-host).is-calling :is(.bv-top .bv-left, .bv-top .bv-who-wrap, .bv-switch-row) { visibility: hidden; }
+/* Minimised, the call floats 12 px over the prompt bar, which sits higher on a bot's page than on Kip's (the model line under it). */
+:root.bots-v24 .kcl-host .kcl-pill:not([data-corner="top"]) { bottom: 128px; }
+/* A room's group call has the page as a bot's call does: the room steps back behind the stage, its head keeps the call's keys. */
+:root.bots-v24 .bv-room-host.is-calling .bots-room > :not(.kcl, .kcl-pill, .bv-top),
+:root.bots-v24 .bv-room-host.is-calling > .bv-card:not([data-view="captions"]) { visibility: hidden; opacity: 0; pointer-events: none; }
+:root.bots-v24 .bv-room-host .bots-room { position: relative; }
+/* The Live captions card sits over the call's stage (kip-call.css .kcl, z-index 30), which fills the page: under it the card showed
+   through the stage but the stage took the wheel, so the captions never scrolled (David, 2026-12-18). */
+:root.bots-v24 .bv-card-host > .bv-card.side-panel[data-view="captions"] { z-index: 31; }
+/* The side card never scrolls as a box (focus inside it scrolled the clipped card and hid its title row); only its body scrolls. */
+:root.bots-v24 .bv-card.side-panel { overflow: clip; }
+/* A call in a room sits as low as a bot's or Kip's: the room's room for its "To" line goes while the call has the page. */
+:root.bots-v24 .bv-room-host.is-calling { padding-bottom: 0; }
+/* The Routines card: List / Calendar on top; the month lent from the page drops its own switch and New routine row. */
+:root.bots-v24 .bv-card[data-view="routines"] .bv-rt-seg { display: flex; width: max-content; margin: 0 0 12px; }
+:root.bots-v24 .bv-card[data-view="routines"] .bv-rt-card .bv-rt-top { display: none; }
+:root.bots-v24 .bv-card[data-view="routines"] .bv-rt-card .bv-ib { padding: 0; }
+:root.bots-v24 .bv-card[data-view="routines"] .bv-rt-card :is(.bots-routines-page, .bv-ib, .bv-cal) { display: block; width: 100%; max-width: none; margin: 0; }
+:root.bots-v24 .bv-card[data-view="routines"] .bv-rt-card .bv-cal-grid { width: 100%; }
+/* Kip's gold notice card in a bot's chat or room (botsApprovalCards.js goldNotice; kip-page.css "3. Notices", David 2026-12-18): a
+   waiting approval or question is a gold card with its head, a thin gold line, then the body and its buttons, the main one gold. */
+:root.bots-v24 .kn-card.bv-notice {
+  --kn-gold: var(--rd-gold); --kn-line: color-mix(in srgb, var(--rd-gold) 30%, transparent);
+  display: flex; flex-direction: column; box-sizing: border-box; width: min(100%, 560px); margin: 0;
+  border: 1px solid var(--kn-gold); border-radius: var(--k-r, 12px); background: color-mix(in srgb, var(--rd-gold) 9%, var(--rd-ground)); color: var(--rd-ink); font-family: var(--rd-font-ui);
+}
+:root.bots-v24 .kn-card.bv-notice > .kn-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--kn-line); }
+:root.bots-v24 .kn-card.bv-notice .kn-tile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 8px; background: var(--kn-gold); color: var(--rd-on-gold); }
+:root.bots-v24 .kn-card.bv-notice .kn-kind { flex: 1 1 0; min-width: 0; font: 600 13px/1.3 var(--rd-font-ui); color: var(--rd-gold-hi); }
+:root.bots-v24 .kn-card.bv-notice .kn-time { flex: none; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); white-space: nowrap; }
+:root.bots-v24 :is(.bv-chat, .bv-room) .kn-card.bv-notice > .kn-inner { width: auto; max-width: none; margin: 0; padding: 12px 14px 14px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+:root.bots-v24 .kn-card.bv-notice > .kn-inner .bots-cards-actions .bots-btn { border-color: color-mix(in srgb, var(--rd-ink) 18%, transparent); }
+:root.bots-v24 .kn-card.bv-notice > .kn-inner .bots-cards-actions .bots-btn.primary { background: var(--kn-gold); border-color: var(--kn-gold); color: var(--rd-on-gold); }
+/* While the gold card shows a request, its grey line in the conversation hides: the request shows once. */
+:root.bots-v24 :is(.bv-chat, .bv-room):has(.bots-card-composer .kn-card.bv-notice) .bots-card-row.is-in-card { display: none; }
+/* David's review of the dev copy (2026-12-18). The bot's details card: its line under the name wraps inside the card, centred. */
+:root.bots-v24 .bv-card-meta { white-space: normal; text-align: center; padding: 0 14px; overflow-wrap: anywhere; }
+/* The Inbox card's "All caught up": centred as a whole, its three links included, without the page's tall top space. */
+:root.bots-v24 .bv-card .bv-ib-clear { padding: 20px 0 8px; }
+:root.bots-v24 .bv-card .bv-ib-clear .bv-ib-links { margin: 10px auto 0; justify-content: center; flex-wrap: wrap; gap: 8px 18px; }
+/* A setting opened from Access (botsShell.js settingsCard): the panel's own section alone, in the card's style; its header,
+   search and the other sections' heads are the card's job or not needed here. */
+:root.bots-v24 .bv-card .bv-set-body .bots-panel { display: flex; flex-direction: column; min-height: 0; background: none; border: 0; box-shadow: none; padding: 0; font-family: var(--k-font-sans, Jost, system-ui, sans-serif); }
+:root.bots-v24 .bv-card .bv-set-body :is(.bots-panel-top, .bots-acc-head, .bots-acc-item[data-open="false"], .bots-tabs) { display: none; }
+:root.bots-v24 .bv-card .bv-set-body :is(.bots-panel-scroll, .bots-accordion, .bots-acc-item, .bots-acc-body) { overflow: visible; max-height: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+/* Its computer in the card (botsShell.js computerCard): the workbench's tabs on top, no width handle and no second Close. */
+:root.bots-v24 .bv-card .bv-wb-body .bots-workbench-content { position: static; display: flex; flex-direction: column; gap: 10px; width: auto; min-width: 0; height: auto; background: none; border: 0; box-shadow: none; }
+:root.bots-v24 .bv-card .bv-wb-body :is(.bots-workbench-resize, .bots-workbench-header > .bots-btn) { display: none; }
+:root.bots-v24 .bv-card .bv-wb-body .bots-workbench-header { padding: 0; border: 0; background: none; }
+:root.bots-v24 .bv-card .bv-wb-body .bots-workbench-tabs { flex-wrap: wrap; }
+:root.bots-v24 .bv-card .bv-wb-body .bots-workbench-body { padding: 0; overflow: visible; }
+/* In the window's top bar the page's buttons (Chat / Inbox / Routines / Access, Call, the panel, More) sit in the bar's middle,
+   clear of the frame's line under it, not at the foot with the tabs (David, 2026-12-18). */
+:root.bots-v24.wt-on #wt-bar .bv-tools.is-in-bar { align-self: center; margin-top: calc(-1 * (var(--top-bar-h, 40px) - var(--wt-tab-h, 34px))); }
+/* The insides of a setting in the side card, in the side cards' style (David, 2026-12-18: "restyle the insides to match"). The
+   panel's row kit (bots.css) draws from --bots-* values: inside the card they take Kip's side-card values (kip-page.css --kp-*),
+   and the few shapes that differ follow Kip's cards: plain small headings, 12 px cards with a thin line, 30 px buttons with the
+   main one gold, Kip's switch, Jost throughout. */
+:root.bots-v24 .bv-card .bv-set-body {
+  --bots-font-sans: var(--k-font-sans, Jost, system-ui, sans-serif); --bots-font-prose: var(--bots-font-sans);
+  --bots-ink: var(--rd-ink); --bots-ink-secondary: var(--rd-ink-dim); --bots-ink-tertiary: var(--rd-ink-faint, var(--rd-ink-dim));
+  --bots-card: transparent; --bots-raised: color-mix(in srgb, var(--rd-ink) 6%, transparent); --bots-raised-hover: color-mix(in srgb, var(--rd-ink) 7%, transparent);
+  --bots-control: transparent; --bots-control-line: var(--kp-line-strong); --bots-hairline: var(--kp-line); --bots-hairline-dense: var(--kp-line);
+  --bots-menu-active: color-mix(in srgb, var(--rd-ink) 8%, transparent); --bots-inset: color-mix(in srgb, var(--rd-ink) 4%, transparent);
+  --bots-accent: var(--rd-gold); --bots-accent-ink: var(--rd-on-gold); --bots-accent-text: var(--rd-gold-hi); --bots-accent-border: var(--rd-gold);
+  --bots-focus: var(--rd-focus); --bots-radius-card: var(--k-r, 12px); --bots-radius-pill: var(--k-r, 12px);
+  --bots-text-row: 13.5px; --bots-text-hint: 12px; --bots-text-hint-lg: 12px; --bots-text-caps: 12px; --bots-row-h: 44px;
+  font-family: var(--bots-font-sans); color: var(--rd-ink);
+}
+:root.bots-v24 .bv-card .bv-set-body :is(.bots-card, section.bots-card) { margin: 0 0 14px; padding: 0; border: 0; background: none; box-shadow: none; }
+:root.bots-v24 .bv-card .bv-set-body :is(.bots-card, section.bots-card):last-child { margin-bottom: 0; }
+/* A card's label is a plain small heading, as Kip's (km-head), not spaced capitals. */
+:root.bots-v24 .bv-card .bv-set-body .bots-caps { font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+:root.bots-v24 .bv-card .bv-set-body .bots-card-label { margin: 0 0 6px 2px; }
+:root.bots-v24 .bv-card .bv-set-body .bots-card-body { border: 1px solid var(--kp-line); border-radius: var(--k-r, 12px); background: none; }
+:root.bots-v24 .bv-card .bv-set-body .bots-row { padding: 8px 12px; gap: 10px; }
+:root.bots-v24 .bv-card .bv-set-body .bots-row-title { font-weight: 500; }
+:root.bots-v24 .bv-card .bv-set-body :is(.bots-hint, .bots-note-line, .bots-count) { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+/* Buttons: 30 px, the card's 12 px corner, a thin line; the main one gold. */
+:root.bots-v24 .bv-card .bv-set-body .bots-btn { min-height: 30px; height: 30px; padding: 0 12px; border-radius: var(--k-r, 12px); font-size: 12.5px; font-weight: 500; }
+:root.bots-v24 .bv-card .bv-set-body .bots-btn.primary { background: var(--rd-gold); border-color: var(--rd-gold); color: var(--rd-on-gold); }
+:root.bots-v24 .bv-card .bv-set-body .bots-actions { gap: 6px; }
+/* Switches as Kip's (kip-page.css .sp-switch in a card): 34 x 20, gold when on. */
+:root.bots-v24 .bv-card .bv-set-body .bots-switch { width: 34px; height: 20px; border-radius: 10px; border: 1px solid var(--rd-line-strong, var(--rd-line)); background: var(--rd-surface-2); }
+:root.bots-v24 .bv-card .bv-set-body .bots-switch::after { top: 1px; left: 1px; width: 16px; height: 16px; background: var(--rd-ink-dim); }
+:root.bots-v24 .bv-card .bv-set-body .bots-switch[aria-checked="true"] { background: var(--rd-gold); border-color: var(--rd-gold); }
+:root.bots-v24 .bv-card .bv-set-body .bots-switch[aria-checked="true"]::after { background: var(--rd-on-gold); transform: translateX(14px); }
+/* Choices in a row: the page's own segmented switch (List / Calendar, Work / Shared). */
+:root.bots-v24 .bv-card .bv-set-body .bots-segmented { border-radius: var(--k-r, 12px); background: color-mix(in srgb, var(--rd-ink) 6%, transparent); border: 1px solid var(--kp-line); padding: 2px; }
+:root.bots-v24 .bv-card .bv-set-body .bots-segmented button { border-radius: 9px; font: 500 12.5px/1 var(--bots-font-sans); color: var(--rd-ink-dim); background: none; box-shadow: none; }
+:root.bots-v24 .bv-card .bv-set-body .bots-segmented button[aria-checked="true"] { color: var(--rd-ink); background: color-mix(in srgb, var(--rd-ink) 12%, var(--rd-ground)); }
+/* Fields: the card's line, 8 px corners, no fill of their own. */
+:root.bots-v24 .bv-card .bv-set-body :is(textarea, input[type="text"], input[type="number"], input:not([type]), .custom-select-btn) {
+  box-sizing: border-box; border: 1px solid var(--kp-line-strong); border-radius: 8px; background: transparent; color: var(--rd-ink); font: 13.5px/1.45 var(--bots-font-sans);
+}
+:root.bots-v24 .bv-card .bv-set-body :is(textarea, input):focus-visible { outline: none; border-color: var(--rd-gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rd-gold) 30%, transparent); }
+:root.bots-v24 .bv-card .bv-set-body .bots-meter { border-radius: 4px; background: color-mix(in srgb, var(--rd-ink) 8%, transparent); }
+:root.bots-v24 .bv-card .bv-set-body .bots-meter-fill { background: var(--rd-gold); }
+/* The details card's face opens the look sheet: a round button with a small pencil at its corner (David, 2026-12-18). */
+:root.bots-v24 .bv-card-face { position: relative; display: inline-grid; place-items: center; padding: 4px; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+:root.bots-v24 .bv-card-face:hover { background: var(--bv-fill, color-mix(in srgb, var(--rd-ink) 6%, transparent)); }
+:root.bots-v24 .bv-card-face:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+:root.bots-v24 .bv-card-face-edit { position: absolute; right: 0; bottom: 2px; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--bv-card, var(--rd-ground)); border: 1px solid var(--bv-line-strong); color: var(--bv-ink); opacity: 0; transition: opacity .12s; }
+:root.bots-v24 .bv-card-face:is(:hover, :focus-visible) .bv-card-face-edit { opacity: 1; }
+/* The look sheet with every part (Codex's looks, 2026-12-18): the preview on the left; on the right a switch (Body, Style, Eyes,
+   Eyewear, Extras, Expression) over one section at a time, each part's label above its pictures in a tile grid. */
+:root.bots-v24 .bv-look-sheet { width: min(800px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 14px; }
+:root.bots-v24 .bv-look-pane[data-pane="kip"] { grid-template-columns: 240px 1fr; }
+:root.bots-v24 .bv-look-preview { position: sticky; top: 0; min-height: 320px; }
+:root.bots-v24 .bv-look-preview .blp-preview select { height: 30px; border-radius: var(--k-r, 12px); font: 500 12.5px/1 var(--k-font-sans, Jost, sans-serif); }
+:root.bots-v24 .bv-look-hint { margin: 0; min-height: 16px; font-size: 12px; text-align: center; }
+:root.bots-v24 .bv-look-hint:empty { display: none; }
+:root.bots-v24 .bv-look-controls { gap: 12px; min-width: 0; }
+:root.bots-v24 .bv-look-sections { align-self: flex-start; flex-wrap: wrap; }
+:root.bots-v24 .bv-look-parts { display: flex; flex-direction: column; height: min(400px, calc(100vh - 280px)); overflow: auto; padding-right: 4px; }
+:root.bots-v24 .bv-look-parts :is(.bv-look-row, .blp-finishes).is-off { display: none; }
+:root.bots-v24 .bv-look-parts .bv-look-row.is-stacked { gap: 8px; padding: 4px 0 14px; border-bottom: 0; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-label { font-size: 12px; font-weight: 500; color: var(--bv-faint); }
+:root.bots-v24 .bv-look-parts .bv-look-row :is(.blp-shape, .blp-texture, .blp-eyes, .blp-glasses, .blp-extra) {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); justify-content: stretch; gap: 6px; padding: 0; border: 0; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: auto;
+  height: auto; min-height: 92px; padding: 8px 4px 7px; border: 1px solid var(--bv-line); border-radius: var(--bv-r, 12px); background: transparent; color: var(--bv-dim); font-size: 12px; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-tile:hover { background: var(--bv-fill, color-mix(in srgb, var(--rd-ink) 6%, transparent)); }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-tile img { display: block; width: 52px; height: 52px; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-tile[aria-checked="true"] { border-color: var(--bv-gold); background: var(--bv-fill-strong); color: var(--bv-ink); box-shadow: none; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-new { position: absolute; top: 5px; right: 7px; font-size: 10px; }
+:root.bots-v24 .bv-look-parts .bv-look-row .blp-color { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; padding: 2px; }
+:root.bots-v24 .bv-look-parts .blp-finishes { padding: 0 0 14px; }
+:root.bots-v24 .bv-look-parts .blp-finishes .blp-label { font-size: 12px; color: var(--bv-faint); }
+:root.bots-v24 .bv-look-parts .blp-finishes select { height: 30px; border-radius: var(--k-r, 12px); font: 500 12.5px/1 var(--k-font-sans, Jost, sans-serif); }
+@media (max-width: 720px) {
+  :root.bots-v24 .bv-look-pane[data-pane="kip"] { grid-template-columns: 1fr; }
+  :root.bots-v24 .bv-look-preview { position: static; min-height: 220px; }
+}
+:root.bots-v24 .bv-look-parts .bv-look-row:not([data-part="shape"]) .blp-new { display: none; }
+/* The per-part materials under a 3D style: plain labels in one row, their menus level. */
+:root.bots-v24 .bv-look-parts .blp-finishes:not([hidden]) { align-items: end; }
+:root.bots-v24 .bv-look-parts .blp-finishes label.blp-label { gap: 6px; margin: 0; text-transform: none; letter-spacing: 0; font-weight: 500; }
+:root.bots-v24 .bv-look-parts .blp-finishes select { width: 100%; padding: 0 10px; font-weight: 500; }
+:root.bots-v24 .bv-look-preview .blp-preview { gap: 12px; }
+:root.bots-v24 .bv-look-preview .blp-preview select { min-width: 120px; }
+
+/* The room's Work card (static/js/botsRoomWork.js, host feature bots_room_work) */
+:root.bots-v24 .bv-work { display: flex; flex-direction: column; gap: 8px; }
+:root.bots-v24 .bv-work-card { padding: 10px 12px; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line); display: flex; flex-direction: column; gap: 6px; }
+:root.bots-v24 .bv-work-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:root.bots-v24 .bv-work-state { padding: 2px 8px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); color: var(--bv-dim); font-size: 12px; }
+:root.bots-v24 .bv-work-state.is-review, :root.bots-v24 .bv-work-state.is-blocked { border-color: var(--bv-gold); color: var(--bv-gold-hi); }
+:root.bots-v24 .bv-work-state.is-accepted { border-color: var(--bv-green); color: var(--bv-ink); }
+:root.bots-v24 .bv-work-file { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+:root.bots-v24 .bv-work-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+:root.bots-v24 .bv-work-rev { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: var(--bv-r); background: var(--bv-card); border: 1px solid var(--bv-line); color: var(--bv-ink); text-decoration: none; font-size: 12.5px; }
+:root.bots-v24 .bv-work-note { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; font-size: 13px; resize: vertical; }
+:root.bots-v24 .bv-work-costrow { display: flex; align-items: center; gap: 8px; }
+:root.bots-v24 .bv-work-cost { width: 84px; height: 30px; padding: 0 8px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; }
+:root.bots-v24 .bv-work-catchup { padding: 6px 4px; font-size: 13px; }
+:root.bots-v24 .bv-work-catchup > summary { cursor: pointer; list-style: none; color: var(--bv-dim); }
+:root.bots-v24 .bv-work-card .bv-actions { flex-wrap: wrap; justify-content: flex-end; }
+:root.bots-v24 .bv-work-card .bv-btn { white-space: nowrap; }
+:root.bots-v24 .bv-outward-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; font-size: 13px; }
+:root.bots-v24 .bv-outward-switch { min-width: 52px; height: 28px; padding: 0 12px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+:root.bots-v24 .bv-outward-switch[aria-checked="true"] { background: var(--bv-gold); border-color: var(--bv-gold); color: var(--bv-on-gold); }
+:root.bots-v24 .bv-profile-excerpt { margin: 0 8px 6px; }
+:root.bots-v24 .bv-ask { margin: 8px 0; padding: 10px 12px; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line); display: flex; flex-direction: column; gap: 6px; }
+:root.bots-v24 .bv-ask-pick { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r); background: transparent; color: var(--bv-ink); font: inherit; text-align: left; cursor: pointer; }
+:root.bots-v24 .bv-ask-pick:hover { background: var(--bv-fill-strong); }
+:root.bots-v24 .bv-dry { margin: 8px 0; padding: 10px 12px; border-radius: var(--bv-r); background: var(--bv-surface); border: 1px solid var(--bv-line); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+:root.bots-v24 .bv-dry input { height: 30px; padding: 0 8px; border-radius: var(--bv-r); border: 1px solid var(--bv-line-strong); background: transparent; color: var(--bv-ink); font: inherit; }
+:root.bots-v24 .bv-dry-prompt { margin: 0; padding: 8px; border-radius: var(--bv-r); background: var(--bv-card); white-space: pre-wrap; }

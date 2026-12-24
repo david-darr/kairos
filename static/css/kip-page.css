@@ -1,0 +1,485 @@
+/* Kip's page as designed (2.4.0, Designs/Kip "Kairos Kip", host feature kip_page; loaded by views/kip.js over kip-companion.css).
+   The page is the companion page (botsShell.js, .bots-shell.is-companion) with .is-designed:
+     1. Kip's face, 52 px, floats at the top centre with its name in a pill 6 px under it; the conversation scrolls under it and fades out.
+     2. One 720 px column: Kip's replies are bubbles on the left (surface, 1 px line, 12 px corner), yours are gold bubbles on the right;
+        the time between messages is one quiet centred line; "New" is a thin gold line with the word.
+     3. Notices (kipPage.js): a gold card with its head, a thin gold line and the body with up to three buttons, the main one gold.
+     4. A piece of work is one outlined line; a call that ended is one card on your side.
+   Kairos tokens only (--rd-*): Night and Parchment both read from them. */
+[data-app-mode="bots"] .bots-shell.is-designed, :root.bots-v24 .bv-card.side-panel {
+  --kp-gold: var(--rd-gold);
+  --kp-gold-ink: var(--rd-gold-hi);
+  --kp-tint: color-mix(in srgb, var(--rd-gold) 9%, var(--rd-ground));
+  --kp-gold-line: color-mix(in srgb, var(--rd-gold) 30%, transparent);
+  --kp-bubble: color-mix(in srgb, var(--rd-ink) 6%, var(--rd-ground));
+  --kp-line: color-mix(in srgb, var(--rd-ink) 10%, transparent);
+  --kp-line-strong: color-mix(in srgb, var(--rd-ink) 18%, transparent);
+  --kp-raised: color-mix(in srgb, var(--rd-ink) 12%, var(--rd-ground));
+  --kp-face-top: 10px;
+  /* The side cards and the dock wear the app's sidebar colour (David, 2026-12-18), not the boards' near-black. */
+  --kp-side: var(--rd-glass-tint-strong);
+  --chat-column: 720px;
+}
+
+/* -- 1. The face and its name pill ------------------------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-designed .kc-who {
+  position: absolute; z-index: 6; left: 50%; top: calc(var(--kc-who-top) + var(--kp-face-top)); translate: -50% 0;  /* not transform: the press effect (redesign-parts.css .rd-press:active) sets that, and the button jumped away under the pointer */
+  gap: 6px; margin: 0; padding: 0; border-radius: var(--k-r); background: transparent;
+}
+[data-app-mode="bots"] .is-designed .kc-who:hover, [data-app-mode="bots"] .is-designed .kc-who[aria-expanded="true"] { background: transparent; }
+[data-app-mode="bots"] .is-designed .kc-who:hover .kc-name { border-color: var(--rd-gold); }
+[data-app-mode="bots"] .is-designed .kc-who .bots-hero-face { width: 72px; height: 72px; }
+[data-app-mode="bots"] .is-designed .kc-who .bots-hero-face .bots-kip { --kip-size: 72px; }
+[data-app-mode="bots"] .is-designed .kc-name {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 14px; box-sizing: border-box; border-radius: var(--k-r);
+  background: var(--kp-bubble); border: 1px solid var(--kp-line-strong); font: 600 14.5px/1 var(--rd-font-ui);
+  box-shadow: 0 1px 2px rgba(var(--on-image-shade), .3), 0 14px 40px rgba(var(--on-image-shade), .35);
+}
+/* The conversation scrolls under the face and dissolves there with the chats' own top blur (topBlur.js, top-blur.css; David,
+   2026-12-18): the band is the header's, as in a chat. */
+/* Exactly a chat's top blur (David, 2026-12-18): the band is the header's own height (the window's top bar in the desktop app), the
+   blur fading out over the 40 px below it; Kip's face and name sit on top of it, sharp. */
+[data-app-mode="bots"] .is-designed .kc-who { z-index: 41; }
+[data-app-mode="bots"] .is-designed .is-companion-chat .bots-log { padding-top: calc(var(--kc-who-top) + 150px); }
+/* The header floats over the conversation, as a chat's top bar does, so the messages run all the way up under it and the blur takes
+   them there (in the browser too, where the header is not the window's top bar). */
+[data-app-mode="bots"] .is-designed .kc-head { position: absolute; top: 0; left: 0; right: 0; }
+/* The top bar's buttons as the boards draw them (Designs/Kip Main): 28 px, a 10 px corner, 2 px apart, 15 px icons. */
+[data-app-mode="bots"] .is-designed .kc-head { gap: 2px; }
+[data-app-mode="bots"] .is-designed .kc-head .bots-glass-btn { width: 28px; height: 28px; min-width: 28px; border-radius: 10px; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-designed .kc-head .bots-glass-btn svg { width: 15px; height: 15px; flex: none; }
+/* Pressing Kip: the face dips and springs up, the name pill gives a small nod (botsShell.js hopWho). */
+[data-app-mode="bots"] .is-designed .kc-who.is-hop .bots-hero-face { animation: kc-who-hop .6s cubic-bezier(.22, 1, .36, 1) 1; }
+[data-app-mode="bots"] .is-designed .kc-who.is-hop .kc-name { animation: kc-who-nod .6s cubic-bezier(.22, 1, .36, 1) 1; }
+@keyframes kc-who-hop {
+  0% { transform: none; }
+  18% { transform: translateY(2px) scale(1.06, .9); }
+  48% { transform: translateY(-7px) scale(.96, 1.05); }
+  72% { transform: translateY(1px) scale(1.02, .98); }
+  100% { transform: none; }
+}
+@keyframes kc-who-nod {
+  0%, 30% { transform: none; border-color: var(--kp-line-strong); }
+  55% { transform: translateY(-2px); border-color: var(--rd-gold); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { [data-app-mode="bots"] .is-designed .kc-who.is-hop :is(.bots-hero-face, .kc-name) { animation: none; } }
+
+/* -- 2. The column, the bubbles, the time and "New" ---------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-designed .is-companion-chat .bots-log { --chat-message-gap: 14px; max-width: calc(var(--chat-column) + 40px); padding-left: 20px; padding-right: 20px; padding-bottom: 14px; }
+[data-app-mode="bots"] .is-designed .bots-msg.join-prev { margin-top: calc(6px - var(--chat-message-gap, 14px)); }
+[data-app-mode="bots"] .bots-shell.is-designed .bots-msg.bot { max-width: min(600px, 92%); }
+[data-app-mode="bots"] .bots-shell.is-designed .bots-msg.bot .bots-msg-bubble {
+  padding: 12px 16px; border: 1px solid var(--kp-line); border-radius: var(--k-r); background: var(--kp-bubble); color: var(--rd-ink); font: 15px/1.6 var(--rd-font-ui); text-shadow: none;
+}
+:root[data-chat-messages=plain] [data-app-mode="bots"] .is-designed .bots-msg.bot .bots-msg-bubble { text-shadow: none; }
+[data-app-mode="bots"] .is-designed .bots-msg.user { max-width: min(520px, 86%); }
+[data-app-mode="bots"] .is-designed .bots-msg.user .bots-msg-bubble {
+  padding: 10px 16px; border-radius: var(--k-r); background: var(--kp-gold); color: var(--rd-on-gold); font: 15px/1.55 var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-designed .bots-day { align-self: center; padding: 8px 0 2px; text-align: center; font: 12px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .bots-unread {
+  display: flex; align-items: center; gap: 12px; padding: 4px 0; margin: 0; border: 0; background: none; font: 12px/1.4 var(--rd-font-ui); color: var(--kp-gold-ink);
+}
+[data-app-mode="bots"] .is-designed .bots-unread::before, [data-app-mode="bots"] .is-designed .bots-unread::after {
+  content: ''; flex: 1 1 0; height: 1px; background: var(--kp-gold); opacity: .45; border: 0; margin: 0; position: static;
+}
+
+/* -- 3. Notices ---------------------------------------------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-designed .kn-card {
+  align-self: stretch; display: flex; flex-direction: column; box-sizing: border-box; max-width: none; margin: 0;
+  border: 1px solid var(--kp-gold); border-radius: var(--k-r); background: var(--kp-tint); color: var(--rd-ink); font-family: var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-designed .kn-card.is-settled { opacity: .72; }
+[data-app-mode="bots"] .is-designed .kn-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--kp-gold-line); }
+[data-app-mode="bots"] .is-designed .kn-tile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 8px; background: var(--kp-gold); color: var(--rd-on-gold); }
+[data-app-mode="bots"] .is-designed .kn-kind { flex: 1 1 0; min-width: 0; font: 600 13px/1.3 var(--rd-font-ui); color: var(--kp-gold-ink); }
+[data-app-mode="bots"] .is-designed .kn-time { flex: none; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); white-space: nowrap; }
+/* The body is the card's own content, drawn flat inside the notice. */
+[data-app-mode="bots"] .is-designed .kn-card .fd-card.kn-inner {
+  display: flex; flex-direction: column; gap: 12px; max-width: none; margin: 0; padding: 12px 14px 14px; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font: 15px/1.6 var(--rd-font-ui); color: var(--rd-ink); animation: none; transform: none; opacity: 1;
+}
+[data-app-mode="bots"] .is-designed .kn-inner :is(h2, h3, p) { margin: 0; font: inherit; color: inherit; letter-spacing: 0; text-transform: none; }
+[data-app-mode="bots"] .is-designed .kn-inner :is(h2, h3) { font-weight: 500; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-caption, [data-app-mode="bots"] .is-designed .kn-inner .fd-talk-quiet { font-size: 12.5px; line-height: 1.5; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kn-inner a:not(.bots-btn) { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-talk-lead { font: inherit; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-brief-section { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-brief-section > h3 { font: 600 11px/1.3 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-brief-row { padding: 2px 0; font-size: 14.5px; border: 0; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-proactive-items { display: flex; flex-direction: column; gap: 10px; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-proactive-item { padding: 0; border: 0; background: none; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+[data-app-mode="bots"] .is-designed :is(.kn-inner, .kw-result) .bots-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 30px; min-height: 30px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--kp-line-strong); border-radius: var(--k-r);
+  background: transparent; box-shadow: none; color: var(--rd-ink); font: 500 12.5px/1 var(--rd-font-ui); white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+[data-app-mode="bots"] .is-designed :is(.kn-inner, .kw-result) .bots-btn:hover:not(:disabled) { background: var(--rd-surface-2); }
+[data-app-mode="bots"] .is-designed :is(.kn-inner, .kw-result) .bots-btn.primary { border-color: transparent; background: var(--kp-gold); color: var(--rd-on-gold); }
+[data-app-mode="bots"] .is-designed :is(.kn-inner, .kw-result) .bots-btn.primary:hover:not(:disabled) { background: var(--kp-gold); filter: brightness(1.06); }
+[data-app-mode="bots"] .is-designed :is(.kn-inner, .kw-result) .bots-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-answer { font-size: 12.5px; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-designed .kn-inner .fd-input { height: 34px; padding: 0 10px; border: 1px solid var(--kp-line-strong); border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); font: 14px var(--rd-font-ui); }
+
+/* -- 4. A piece of work, and a call that ended ----------------------------------------------------------------------------------- */
+[data-app-mode="bots"] .is-designed .kw-line {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 9px; max-width: 92%; min-height: 36px; padding: 0 12px 0 10px; box-sizing: border-box;
+  border: 1px solid var(--kp-line); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 13.5px/1.3 var(--rd-font-ui); text-align: left; cursor: pointer;
+}
+[data-app-mode="bots"] .is-designed .kw-line:hover { background: var(--rd-surface-2); }
+[data-app-mode="bots"] .is-designed .kw-line:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-designed .kw-icon { display: inline-flex; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .is-designed :is(.kw-who, .kw-new) { flex: none; font-size: 12.5px; white-space: nowrap; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kw-new { color: var(--kp-gold-ink); }
+[data-app-mode="bots"] .is-designed .kw-line[data-state="needs_input"] .kw-who { color: var(--kp-gold-ink); }
+[data-app-mode="bots"] .is-designed .kc-call-card {
+  align-self: flex-end; display: flex; flex-direction: column; gap: 6px; max-width: min(460px, 86%); box-sizing: border-box; padding: 12px 16px;
+  border: 1px solid var(--kp-line); border-radius: var(--k-r); background: var(--kp-raised); color: var(--rd-ink); font-family: var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-designed .kc-call-head { display: flex; align-items: center; gap: 8px; font: 600 13.5px/1.3 var(--rd-font-ui); }
+[data-app-mode="bots"] .is-designed .kc-call-icon { display: inline-flex; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-designed .kc-call-words { margin: 0; font-size: 14px; line-height: 1.55; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-designed .kc-call-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--rd-ink-dim); font: 500 12.5px var(--rd-font-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+[data-app-mode="bots"] .is-designed .kc-call-link:hover { color: var(--rd-ink); }
+
+/* -- The work and the transcript in the right side card ----------------------------------------------------------------------------- */
+#kc-panel .kw-card { display: flex; flex-direction: column; gap: 12px; }
+#kc-panel .kw-meta { margin: 0; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kw-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#kc-panel .kw-steps li { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+#kc-panel .kw-step-mark { display: inline-flex; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kw-result { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-2); }
+#kc-panel .kw-result-title { margin: 0; font: 600 14px/1.3 var(--rd-font-ui); }
+#kc-panel .kw-result-text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--rd-ink-dim); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+#kc-panel .kw-result-actions { display: flex; gap: 6px; }
+#kc-panel .kw-result .bots-btn { height: 30px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 500 12.5px var(--rd-font-ui); cursor: pointer; }
+#kc-panel .kw-reply { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: var(--rd-ground); }
+#kc-panel .kw-reply-field { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--rd-ink); font: 13px var(--rd-font-ui); }
+#kc-panel .kw-reply-send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--rd-gold); color: var(--rd-on-gold); cursor: pointer; }
+#kc-panel .kw-reply:focus-within { border-color: var(--rd-gold); }
+#kc-panel .kw-note { margin: 0; font-size: 12.5px; color: var(--rd-ink-dim); }
+#kc-panel .kc-transcript { display: flex; flex-direction: column; gap: 12px; }
+#kc-panel .kc-transcript .call-summary-details > summary { display: none; }
+#kc-panel .kc-transcript .call-summary-transcript { white-space: pre-wrap; font-size: 13px; line-height: 1.55; }
+#kc-panel .kc-transcript .kc-copy { align-self: flex-start; height: 30px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 500 12.5px var(--rd-font-ui); cursor: pointer; }
+
+/* -- The dock: what Kip has going (kipDock.js) ----------------------------------------------------------------------------------------
+   A small card at the page's right edge, centred: the face (count in a gold badge), then a round mark per piece of work with a status dot.
+   "Kip has going" opens to its left. Hidden under 700 px of page width (kipDock.js) and while Kip's setup runs. */
+[data-app-mode="bots"] .is-designed .bots-page { position: relative; }
+[data-app-mode="bots"] .is-designed .kd-dock { position: absolute; z-index: 7; right: 8px; top: 50%; transform: translateY(-50%); }
+[data-app-mode="bots"] .is-designed .kd-dock[hidden] { display: none; }
+[data-app-mode="bots"] .is-designed .kd-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: var(--k-r);
+  background: var(--kp-side); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur); border: 1px solid var(--kp-line);
+}
+[data-app-mode="bots"] .is-designed .kd-marks { display: contents; }
+[data-app-mode="bots"] .is-designed :is(.kd-face, .kd-mark) {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px;
+  background: transparent; color: var(--rd-ink); cursor: pointer;
+}
+[data-app-mode="bots"] .is-designed :is(.kd-face, .kd-mark):hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+[data-app-mode="bots"] .is-designed :is(.kd-face, .kd-mark):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .is-designed .kd-face:disabled { cursor: default; }
+[data-app-mode="bots"] .is-designed .kd-face-img { display: inline-flex; width: 22px; height: 22px; }
+[data-app-mode="bots"] .is-designed .kd-count {
+  position: absolute; right: 1px; top: 1px; display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
+  border-radius: 7px; background: var(--kp-gold); color: var(--rd-on-gold); font: 600 10px/1 var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-designed .kd-ring { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--kp-line-strong); color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-designed .kd-dot { position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
+[data-app-mode="bots"] .is-designed [data-status="needs"] > .kd-dot { background: var(--kp-gold); }
+[data-app-mode="bots"] .is-designed [data-status="done"] > .kd-dot { background: var(--rd-ink-faint, var(--rd-ink-dim)); opacity: .7; }
+[data-app-mode="bots"] .is-designed .kd-menu {
+  position: absolute; right: 48px; top: 0; display: flex; flex-direction: column; width: 300px; padding: 6px; box-sizing: border-box; border-radius: var(--k-r);
+  background: var(--kp-bubble); border: 1px solid var(--kp-line-strong); box-shadow: 0 1px 2px rgba(var(--on-image-shade), .3), 0 14px 40px rgba(var(--on-image-shade), .35);
+}
+[data-app-mode="bots"] .is-designed .kd-menu[hidden] { display: none; }
+[data-app-mode="bots"] .is-designed .kd-menu-head { padding: 8px 8px 4px; font: 11.5px/1.3 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kd-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; box-sizing: border-box; border: 0; border-radius: 8px;
+  background: transparent; color: var(--rd-ink); font-family: var(--rd-font-ui); text-align: left; cursor: pointer;
+}
+[data-app-mode="bots"] .is-designed .kd-row:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); outline: none; }
+[data-app-mode="bots"] .is-designed .kd-row-icon { display: inline-flex; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kd-row-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; line-height: 1.3; }
+[data-app-mode="bots"] .is-designed .kd-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+[data-app-mode="bots"] .is-designed :is(.kd-row-who, .kd-row-tail) { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+[data-app-mode="bots"] .is-designed .kd-row-tail { white-space: nowrap; }
+[data-app-mode="bots"] .is-designed .kd-row[data-status="needs"] .kd-row-tail { color: var(--kp-gold-ink); }
+
+/* -- The right side card (DESIGN INDEX "Side cards"): 360 px, as tall as its content, centred, 8 px from the page's edges, one 12 px corner.
+   Every view of Kip's one panel (kipPanel.js) sits in it: Details, Today, Settings, a piece of work, a call's transcript. */
+/* The card floats over the page (David, 2026-12-18: the scroll bar runs to the right of it), so the conversation's scroller stays the
+   page's full width; while it shows, the column, the prompt bar, the face and the dock keep to the room left of it (--kc-room), where
+   the boards put them. */
+[data-app-mode="bots"] .is-designed #kc-panel.side-panel {
+  position: absolute; z-index: 8; top: 50%; bottom: auto; right: var(--kc-card-right); transform: translateY(calc(-50% - var(--kc-dock-room) / 2));
+  /* At most three quarters of the main sidebar's height (David, 2026-12-18; the sidebar is the window less its two 12 px gaps). */
+  height: auto; max-height: min(calc(100% - 16px - var(--kc-dock-room)), calc((100dvh - 2 * var(--rd-side-gap, 12px)) * .75)); margin: 0; border-radius: var(--k-r); border-color: var(--kp-line);
+  background: var(--kp-side); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+[data-app-mode="bots"] .bots-shell.is-designed { --kc-card-right: 20px; --kc-room: 0px; }
+[data-app-mode="bots"] .bots-shell.is-designed.has-kip-panel { --kc-room: 376px; }
+[data-app-mode="bots"] .is-designed .bots-transcript { padding-right: var(--kc-room); }
+[data-app-mode="bots"] .is-designed .is-companion-chat .bots-composer-host { padding-right: var(--kc-room); box-sizing: border-box; }
+[data-app-mode="bots"] .is-designed .kc-who { left: calc(50% - var(--kc-room) / 2); }
+/* With a side card open the dock lies down as a row just under the card, its right edge on the card's (botsShell.js moveDock animates the
+   move; --kc-card-h is the card's height): the two are centred together. */
+[data-app-mode="bots"] .bots-shell.is-designed { --kc-dock-room: 0px; --kc-card-h: 0px; }
+[data-app-mode="bots"] .bots-shell.is-designed.has-kip-panel:has(.kd-dock:not([hidden])) { --kc-dock-room: 52px; }
+[data-app-mode="bots"] .is-designed.has-kip-panel .kd-dock { right: var(--kc-card-right); top: calc(50% + var(--kc-card-h) / 2 - var(--kc-dock-room) / 2 + 8px); transform: none; }
+[data-app-mode="bots"] .is-designed.has-kip-panel .kd-card { flex-direction: row; }
+[data-app-mode="bots"] .is-designed.has-kip-panel .kd-menu { top: auto; bottom: 0; right: calc(100% + 8px); }
+[data-app-mode="bots"] .is-designed #kc-panel .sp-head { height: 48px; padding: 0 8px 0 14px; border-bottom-color: transparent; }
+[data-app-mode="bots"] .is-designed #kc-panel .sp-title { font: 600 15px/1.2 var(--rd-font-ui); }
+/* Details needs no title: Kip's face and name open it (David, 2026-12-18). The card keeps its label for screen readers. */
+[data-app-mode="bots"] .is-designed #kc-panel[data-view="details"] .sp-title { visibility: hidden; }
+/* ...and no title row (David, 2026-12-18: the top margin was too big): Close sits in the card's top right corner, over Kip's row. */
+[data-app-mode="bots"] .is-designed #kc-panel[data-view="details"] .sp-head { position: absolute; top: 8px; right: 0; z-index: 2; height: 32px; padding: 0 8px; }
+[data-app-mode="bots"] .is-designed #kc-panel[data-view="details"] .sp-head .sp-title { display: none; }
+[data-app-mode="bots"] .is-designed #kc-panel[data-view="details"] .sp-body { padding-top: 8px; }
+[data-app-mode="bots"] .is-designed #kc-panel .sp-head .sp-icon { width: 32px; height: 32px; border-radius: var(--k-r); }
+[data-app-mode="bots"] .is-designed #kc-panel .sp-body { flex: 0 1 auto; }
+[data-app-mode="bots"] .is-designed #kc-panel:is([data-view="today"], [data-view="work"], [data-view="transcript"]) .sp-body { padding: 6px 10px 12px; gap: 0; }
+[data-app-mode="bots"] .is-designed #kc-panel:is([data-view="work"], [data-view="transcript"]) .sp-body { padding: 14px; }
+@media (max-width: 1060px) {
+  [data-app-mode="bots"] .bots-shell.is-designed.has-kip-panel { --kc-room: 0px; --kc-card-right: 8px; }
+  [data-app-mode="bots"] .is-designed #kc-panel.side-panel { max-width: calc(100% - 16px); }
+  /* Narrow and slim (Designs/Kip "Narrow", "Slim"): the card floats over the conversation, which dims behind it. */
+  [data-app-mode="bots"] .bots-shell.is-designed.has-kip-panel > :not(#kc-panel) { opacity: .45; transition: opacity .16s ease; }
+}
+@media (max-width: 768px) {
+  [data-app-mode="bots"] .is-designed #kc-panel.side-panel { top: 0; transform: none; max-height: none; translate: none; margin: 0; border-radius: 0; background: var(--rd-surface-solid, var(--rd-surface)); }
+}
+
+/* -- Today (kipToday.js) ---------------------------------------------------------------------------------------------------------- */
+#kc-panel .kt-today { position: relative; display: flex; flex-direction: column; }
+#kc-panel .kt-date { margin: 0; padding: 12px 6px 0; font-size: 13px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kt-section { display: flex; flex-direction: column; }
+#kc-panel .kt-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 12px 0 0 6px; }
+#kc-panel .kt-head h3 { margin: 0; font: 400 12px/1.3 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); letter-spacing: 0; text-transform: none; }
+#kc-panel .kt-plus { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); cursor: pointer; }
+#kc-panel .kt-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 2px 6px; }
+#kc-panel .kt-row-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; line-height: 1.35; }
+#kc-panel .kt-row-title { font-size: 13.5px; color: var(--rd-ink); }
+#kc-panel .kt-row-note { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#kc-panel .kt-empty { margin: 0; padding: 6px; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kt-btn, #kc-panel .kt-chip {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; height: 28px; padding: 0 10px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent);
+  border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 12.5px/1 var(--rd-font-ui); white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+#kc-panel .kt-btn:hover:not(:disabled), #kc-panel .kt-chip:hover, #kc-panel .kt-plus:hover { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+#kc-panel .kt-btn:disabled { opacity: .5; cursor: default; }
+#kc-panel .kt-done { font-size: 12.5px; color: var(--rd-ink-dim); }
+#kc-panel .kt-note { margin: 0; padding: 6px; font-size: 12.5px; color: var(--danger, var(--k-night-danger)); }
+#kc-panel .kt-new {
+  position: absolute; z-index: 5; right: 2px; top: var(--kt-new-top, 120px); display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 12px; box-sizing: border-box;
+  border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-ink) 6%, var(--rd-ground)); border: 1px solid color-mix(in srgb, var(--rd-ink) 18%, transparent);
+  box-shadow: 0 1px 2px rgba(var(--on-image-shade), .3), 0 14px 40px rgba(var(--on-image-shade), .35);
+}
+#kc-panel .kt-new-title { height: 34px; padding: 0 12px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 13.5px var(--rd-font-ui); outline: none; }
+#kc-panel .kt-new-title:focus { border-color: var(--rd-gold); }
+#kc-panel .kt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#kc-panel .kt-chip-wrap { position: relative; }
+#kc-panel .kt-time { width: 96px; font-variant-numeric: tabular-nums; color-scheme: light dark; }
+#kc-panel .kt-time::-webkit-calendar-picker-indicator { display: none; }
+#kc-panel .kt-chip-menu { position: absolute; z-index: 6; left: 0; top: 32px; display: flex; flex-direction: column; min-width: 150px; padding: 4px; border-radius: var(--k-r);
+  background: var(--rd-surface-solid, var(--rd-surface)); border: 1px solid color-mix(in srgb, var(--rd-ink) 18%, transparent); box-shadow: var(--rd-shadow); }
+#kc-panel .kt-chip-option { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink); font: 13px var(--rd-font-ui); text-align: left; cursor: pointer; }
+#kc-panel .kt-chip-option:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); outline: none; }
+#kc-panel .kt-new-actions { display: flex; justify-content: flex-end; gap: 6px; padding-top: 4px; }
+#kc-panel .kt-new-actions .kt-btn { height: 30px; padding: 0 12px; border-color: color-mix(in srgb, var(--rd-ink) 18%, transparent); }
+#kc-panel .kt-btn.is-primary { border-color: transparent; background: var(--rd-gold); color: var(--rd-on-gold); font-weight: 500; }
+#kc-panel :is(.kt-btn, .kt-chip, .kt-plus):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* -- Details on the designed page (kipPanel.js designedDetails) ------------------------------------------------------------------------ */
+.is-designed #kc-panel[data-view="details"] .sp-body { padding: 6px 10px 12px; gap: 0; }
+#kc-panel .kd2-ident { display: flex; align-items: center; gap: 14px; padding: 14px 6px 12px; }
+#kc-panel .kd2-face { flex: none; width: 60px; height: 60px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+#kc-panel .kd2-ident-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#kc-panel .kd2-name { margin: 0; font: 600 17px/1.25 var(--rd-font-ui); color: var(--rd-ink); }
+#kc-panel .kd2-status { margin: 0; font-size: 13px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kd2-paused { color: var(--kp-gold-ink); }
+#kc-panel .kd2-reach { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 6px 6px; }
+#kc-panel .kd2-reach-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 1 1 120px; height: 40px; padding: 0 12px; border: 0; border-radius: var(--k-r);
+  background: color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink); font: 13.5px var(--rd-font-ui); cursor: pointer;
+}
+#kc-panel .kd2-reach-btn:disabled { opacity: .5; cursor: default; }
+#kc-panel .kd2-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 2px 6px; box-sizing: border-box; border: 0; border-radius: 8px; background: none; color: var(--rd-ink); font: inherit; text-align: left; }
+#kc-panel .kd2-row.is-action { cursor: pointer; }
+#kc-panel :is(.kd2-row.is-action, .kd2-reach-btn, .kd2-empty):hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+#kc-panel .kd2-reach-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 16%, transparent); }
+#kc-panel .kd2-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; line-height: 1.35; }
+#kc-panel .kd2-title { font-size: 13.5px; }
+#kc-panel .kd2-detail { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kd2-icon { position: relative; display: inline-flex; flex: none; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kd2-online { position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
+#kc-panel .kd2-head { margin: 0; padding: 16px 6px 4px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kd2-account { display: flex; flex-direction: column; gap: 8px; padding: 10px 6px; }
+#kc-panel .kd2-account-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+#kc-panel .kd2-mark { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); font: 600 11.5px/1 var(--rd-font-ui); }
+#kc-panel .kd2-address { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#kc-panel .kd2-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#kc-panel .kd2-chip {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 10px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r);
+  background: transparent; color: var(--rd-ink-faint, var(--rd-ink-dim)); font: 12.5px/1 var(--rd-font-ui); cursor: pointer;
+}
+#kc-panel .kd2-chip.is-on { border-color: var(--rd-gold); color: var(--rd-gold-hi); }
+#kc-panel .kd2-chip:disabled { cursor: default; opacity: .6; }
+#kc-panel .kd2-empty { height: 40px; margin: 4px 6px; border: 1px dashed color-mix(in srgb, var(--rd-ink) 18%, transparent); border-radius: var(--k-r); background: none; color: var(--rd-ink-dim); font: 13px var(--rd-font-ui); cursor: pointer; }
+#kc-panel .kd2-see { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r); font-size: 12.5px; }
+#kc-panel :is(.kd2-row.is-action, .kd2-reach-btn, .kd2-chip, .kd2-face, .kd2-empty):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.is-designed #kc-panel[data-view="activity"] .sp-body { padding: 10px 14px 14px; gap: 6px; }
+
+/* -- Settings in six groups (kipSettingsGroups.js) ------------------------------------------------------------------------------------- */
+.is-designed #kc-panel:is([data-view="settings"], [data-view^="set-"]) .sp-body { padding: 6px 10px 12px; gap: 0; }
+:is(.is-designed #kc-panel, .bv-card) .sp-switch { width: 34px; height: 20px; border-radius: 10px; }
+:is(.is-designed #kc-panel, .bv-card) .sp-switch::after { top: 1px; left: 1px; width: 16px; height: 16px; }
+:is(.is-designed #kc-panel, .bv-card) .sp-switch[aria-checked="true"] { background: var(--rd-gold); }
+:is(.is-designed #kc-panel, .bv-card) .sp-switch[aria-checked="true"]::after { transform: translateX(14px); }
+#kc-panel .ks-list { display: flex; flex-direction: column; padding-top: 6px; }
+#kc-panel .ks-row, #kc-panel .ks-pick {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 2px 6px; box-sizing: border-box; border: 0; border-radius: 8px;
+  background: none; color: var(--rd-ink); font: inherit; text-align: left;
+}
+#kc-panel .ks-list > .ks-row { min-height: 48px; padding: 4px 6px; }
+#kc-panel :is(.ks-row.is-action, .ks-pick) { cursor: pointer; }
+#kc-panel :is(.ks-row.is-action, .ks-pick):hover { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+#kc-panel :is(.ks-row.is-action, .ks-pick, .ks-chip, .ks-seg-btn, .ks-danger-btn, .ks-btn):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+#kc-panel .ks-lead { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; box-sizing: border-box; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink-dim); }
+#kc-panel .ks-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; line-height: 1.35; }
+#kc-panel .ks-title { font-size: 13.5px; }
+#kc-panel .ks-list .ks-title { font-size: 14px; white-space: nowrap; }
+#kc-panel .ks-detail { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .ks-line { margin: 4px 14px; line-height: 1.4; }
+#kc-panel .ks-value { flex: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .ks-soon { flex: none; font-style: italic; }
+#kc-panel .ks-power { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 8px; padding: 10px 6px 2px; border-top: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); }
+#kc-panel .ks-head { margin: 0; padding: 16px 6px 4px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .ks-sub { margin: 0; padding: 8px 6px 4px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .ks-tick { display: inline-flex; flex: none; color: var(--rd-gold-hi); }
+#kc-panel .ks-pick.is-on .ks-title { color: var(--rd-ink); font-weight: 500; }
+#kc-panel .ks-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 6px 6px; }
+#kc-panel .ks-chip, #kc-panel .ks-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent);
+  border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); font: 12.5px/1 var(--rd-font-ui); text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+#kc-panel .ks-btn { color: var(--rd-ink); }
+#kc-panel .ks-chip.is-on { border-color: var(--rd-gold); color: var(--rd-gold-hi); }
+#kc-panel .ks-days .ks-chip { width: 32px; padding: 0; }
+#kc-panel :is(.ks-select, .ks-time) {
+  flex: none; max-width: 160px; height: 30px; padding: 0 8px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r);
+  background: transparent; color: var(--rd-ink); font: 12.5px var(--rd-font-ui); color-scheme: light dark;
+}
+#kc-panel .ks-time::-webkit-calendar-picker-indicator { display: none; }
+#kc-panel .ks-watch { display: flex; flex-direction: column; }
+#kc-panel .ks-watch.is-pointed { outline: 1px solid var(--rd-gold); outline-offset: 2px; border-radius: var(--k-r); transition: outline-color 1.2s ease; }
+#kc-panel .ks-rule { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 2px 6px; }
+#kc-panel .ks-seg { display: inline-flex; flex: none; padding: 2px; border-radius: var(--k-r); border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); }
+#kc-panel .ks-seg-btn { height: 26px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+#kc-panel .ks-seg-btn.is-on { background: var(--rd-gold); color: var(--rd-on-gold); }
+#kc-panel .ks-danger-btn { flex: none; height: 30px; padding: 0 14px; border: 0; border-radius: var(--k-r); background: var(--danger, var(--k-danger)); color: var(--on-image); font: 500 12.5px var(--rd-font-ui); cursor: pointer; }
+#kc-panel .ks-danger-btn:disabled { opacity: .5; cursor: default; }
+
+/* -- Under More: Tasks, Make, Inbox, Routines (kipMore.js) ----------------------------------------------------------------------------- */
+.is-designed #kc-panel:is([data-view="tasks"], [data-view="make"], [data-view="inbox"], [data-view="routines"]) .sp-body { padding: 6px 10px 12px; gap: 0; }
+:is(#kc-panel, .bv-card) .km-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 2px 6px; box-sizing: border-box; border: 0; border-radius: 8px; background: none; color: var(--rd-ink); font: inherit; text-align: left; }
+:is(#kc-panel, .bv-card) .km-row.is-action, #kc-panel .km-link { cursor: pointer; }
+:is(#kc-panel, .bv-card) .km-row.is-action:hover, #kc-panel .km-link:hover { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+:is(#kc-panel, .bv-card) .km-link { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; padding: 2px 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; }
+:is(#kc-panel, .bv-card) :is(.km-row.is-action, .km-link, .km-filter, .km-more, .km-new):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+:is(#kc-panel, .bv-card) .km-icon { display: inline-grid; place-items: center; flex: none; width: 18px; color: var(--rd-ink-dim); }
+:is(#kc-panel, .bv-card) .km-icon svg { width: 15px; height: 15px; }
+:is(#kc-panel, .bv-card) .km-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; line-height: 1.35; }
+:is(#kc-panel, .bv-card) .km-title { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#kc-panel, .bv-card) .km-detail { font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#kc-panel, .bv-card) .km-tail { flex: none; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+:is(#kc-panel, .bv-card) .km-tail.is-gold { color: var(--rd-gold-hi); }
+:is(#kc-panel, .bv-card) .km-tail.is-danger { color: var(--danger, var(--k-night-danger)); }
+:is(#kc-panel, .bv-card) .km-head { margin: 0; padding: 16px 6px 4px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+:is(#kc-panel, .bv-card) .km-head:first-child { padding-top: 8px; }
+:is(#kc-panel, .bv-card) .km-empty { margin: 0; padding: 8px 6px; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+:is(#kc-panel, .bv-card) .km-empty.is-error { color: var(--danger, var(--k-night-danger)); }
+:is(#kc-panel, .bv-card) .km-more { align-self: flex-start; height: 30px; margin: 4px 0 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+:is(#kc-panel, .bv-card) .km-more:hover { color: var(--rd-ink); }
+:is(#kc-panel, .bv-card) .km-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 2px 6px; }
+:is(#kc-panel, .bv-card) .km-filter { height: 28px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+:is(#kc-panel, .bv-card) .km-filter.is-on { background: color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink); }
+:is(#kc-panel, .bv-card) .km-list { display: flex; flex-direction: column; }
+:is(#kc-panel, .bv-card) .km-tile { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; box-sizing: border-box; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink-dim); }
+:is(#kc-panel, .bv-card) .km-tile.is-unread { border: 0; background: var(--rd-gold); color: var(--rd-on-gold); }
+:is(#kc-panel, .bv-card) .km-tile .km-icon { width: auto; color: inherit; }
+:is(#kc-panel, .bv-card) .km-tile svg { width: 13px; height: 13px; }
+:is(#kc-panel, .bv-card) .km-new { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 30px; margin: 10px 0 0 6px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--rd-ink) 12%, transparent); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+.is-designed #kc-panel[data-view="routines"] .sp-body { display: flex; flex-direction: column; }
+
+/* -- Access under More (kipPanel.js accessBody) ---------------------------------------------------------------------------------------- */
+.is-designed #kc-panel[data-view="access"] .sp-body { padding: 6px 10px 12px; gap: 0; }
+#kc-panel .kd2-lede { margin: 0; padding: 10px 6px 6px; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .kd2-add { align-self: flex-start; height: 30px; margin: 6px 0 2px 6px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--rd-ink) 12%, transparent); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+#kc-panel .kd2-add:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+#kc-panel .ks-danger-btn.is-outline { background: transparent; border: 1px solid var(--danger, var(--k-night-danger)); color: var(--danger, var(--k-night-danger)); }
+
+/* -- Other states (Designs/Kip "First run", "No model yet", "Turned off", "Nothing yet") ------------------------------------------------ */
+/* First run: each setup step is a bot bubble with its buttons (botsFrontDeskCards.js 'onboarding'); its title line is not drawn. */
+[data-app-mode="bots"] .is-designed .fd-card.fd-card-onboarding {
+  width: fit-content; max-width: min(600px, 92%); padding: 12px 16px; border: 1px solid var(--kp-line); border-radius: var(--k-r); background: var(--kp-bubble);
+  color: var(--rd-ink); font: 15px/1.6 var(--rd-font-ui);
+}
+[data-app-mode="bots"] .is-designed .fd-card-onboarding > :is(h2, h3) { display: none; }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding :is(p) { margin: 0 0 10px; font: inherit; }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .fd-card-actions { gap: 6px; }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .bots-btn {
+  display: inline-flex; align-items: center; height: 30px; min-height: 30px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--kp-line-strong); border-radius: var(--k-r);
+  background: transparent; box-shadow: none; color: var(--rd-ink); font: 500 12.5px/1 var(--rd-font-ui); white-space: nowrap; cursor: pointer;
+}
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .bots-btn.primary { border-color: transparent; background: var(--kp-gold); color: var(--rd-on-gold); }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .bots-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .fd-input { display: block; width: 100%; max-width: 260px; height: 34px; margin: 0 0 10px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--kp-line-strong); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 14px var(--rd-font-ui); }
+[data-app-mode="bots"] .is-designed .fd-card-onboarding .fd-answer { font-size: 12.5px; color: var(--rd-ink-dim); }
+/* No model yet: the gold card at the foot of the page. */
+[data-app-mode="bots"] .is-designed .kc-blocked { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; padding: 150px 16px 16px; box-sizing: border-box; }
+[data-app-mode="bots"] .is-designed .kc-blocked .kn-card { width: min(720px, 100%); }
+/* Turned off: one quiet line over the prompt bar. */
+[data-app-mode="bots"] .is-designed .bots-chat-honesty { margin: 0 auto 8px; padding: 0 16px; max-width: 720px; text-align: center; font: 12px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); background: none; border: 0; }
+/* Nothing yet: two centred lines at the foot of the conversation. */
+[data-app-mode="bots"] .is-designed .bots-empty-thread { margin-top: auto; padding: 0 0 24px; text-align: center; background: none; border: 0; }
+[data-app-mode="bots"] .is-designed .bots-empty-thread-title { margin: 0 0 6px; font: 15px/1.4 var(--rd-font-ui); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-designed .bots-empty-thread-detail { margin: 0; font: 12.5px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+#kc-panel .ks-pick.is-on { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); }
+#kc-panel .ks-pick .ks-tick { color: var(--rd-ink-dim); }
+#kc-panel .ks-seg.is-wide { display: flex; margin: 2px 6px 6px; }
+#kc-panel .ks-seg.is-wide .ks-seg-btn { flex: 1 1 0; }
+#kc-panel .ks-seg.is-wide .ks-seg-btn.is-on { background: color-mix(in srgb, var(--rd-ink) 14%, transparent); color: var(--rd-ink); }
+#kc-panel .ks-pill { display: inline-flex; align-items: center; flex: none; height: 30px; padding: 0 10px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--rd-ink) 12%, transparent); border-radius: var(--k-r); color: var(--rd-ink); font: 12.5px var(--rd-font-ui); white-space: nowrap; }
+#kc-panel .ks-seg-btn.is-on { background: color-mix(in srgb, var(--rd-ink) 14%, transparent); color: var(--rd-ink); }
+#kc-panel .ks-danger-btn { background: transparent; border: 1px solid var(--danger, var(--k-night-danger)); color: var(--danger, var(--k-night-danger)); padding: 0 10px; font-weight: 400; }
+#kc-panel .ks-row .sp-switch:disabled[aria-checked="true"] { opacity: 1; cursor: default; }
+#kc-panel .ks-pill.is-action { background: transparent; cursor: pointer; } #kc-panel .ks-pill.is-action:hover { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); } #kc-panel .ks-pill.is-action:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* -- Kip's computer (Designs/Kip "Kip's computer", kipMore.js drawComputer) --------------------------------------------------- */
+[data-app-mode="bots"] .is-designed #kc-panel[data-view="computer"] .sp-body { padding: 14px 17px 14px; gap: 0; }
+:is(#kc-panel, .bv-card) .kx-card { display: flex; flex-direction: column; }
+:is(#kc-panel, .bv-card) .kx-screen { position: relative; display: grid; place-items: center; aspect-ratio: 327 / 205; overflow: hidden; border: 1px solid var(--kp-line); border-radius: var(--k-r);
+  background: color-mix(in srgb, var(--rd-ink) 3%, var(--rd-ground)); }
+:is(#kc-panel, .bv-card) .kx-dots { position: absolute; left: 8px; top: 8px; z-index: 1; display: flex; gap: 5px; }
+:is(#kc-panel, .bv-card) .kx-dots > span { width: 6px; height: 6px; border-radius: 50%; background: var(--kp-line-strong); }
+:is(#kc-panel, .bv-card) .kx-caption { padding: 0 16px; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); text-align: center; }
+:is(#kc-panel, .bv-card) .kx-live { position: absolute; inset: 0; }
+:is(#kc-panel, .bv-card) .kx-live :is(img, canvas, video) { width: 100%; height: 100%; object-fit: contain; }
+:is(#kc-panel, .bv-card) .kx-now { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+:is(#kc-panel, .bv-card) .kx-now .km-text { flex: 1 1 0; min-width: 0; margin-right: 4px; }
+:is(#kc-panel, .bv-card) .kx-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; flex: none; border: 1px solid var(--kp-line-strong); border-radius: var(--k-r);
+  background: transparent; color: var(--rd-ink); font: 400 12.5px var(--rd-font-ui); cursor: pointer; }
+:is(#kc-panel, .bv-card) .kx-btn:hover, :is(#kc-panel, .bv-card) .kx-pill:hover { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+:is(#kc-panel, .bv-card) .kx-pill { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--kp-line); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 400 12.5px var(--rd-font-ui); cursor: pointer; }
+:is(#kc-panel, .bv-card) .kx-card .km-row { padding: 2px 0; }
+:is(#kc-panel, .bv-card) .kx-card .km-head { margin-top: 6px; }
+
+/* -- Find in conversation: Chats' own bar (chatFind.js, chat.css .chat-find), at the top right under the bar, left of a side card. -- */
+[data-app-mode="bots"] .is-designed .kp-find-host { display: contents; }
+[data-app-mode="bots"] .is-designed .kp-find-host .chat-find { font-family: var(--rd-font-ui); position: fixed; z-index: 42; top: calc(max(var(--kc-who-top), 40px) + 20px); right: calc(48px + var(--kc-room)); }

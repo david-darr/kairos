@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kairos Browse</title>
+<link rel="stylesheet" href="/static/css/kairos-theme.css">
+<link rel="stylesheet" href="/static/css/redesign-motion.css">
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/css/appearance.css">
+<link rel="stylesheet" href="/static/css/browse.css">
+</head>
+<body class="browse-window">
+<!-- No title bar (2026-11-24): the page starts at the top of the window, and this empty strip along its top edge is
+     what the window is dragged by (style.css .window-drag; browseWindow.js adds the electron-shell class it needs). -->
+<div id="window-drag" class="window-drag" aria-hidden="true"></div>
+<main id="browse-window" aria-label="Kairos Browse"></main>
+<script type="module" src="/static/js/browseWindow.js"></script>
+</body>
+</html>

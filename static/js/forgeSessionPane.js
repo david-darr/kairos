@@ -1,0 +1,146 @@
+import { api, el, customSelect, confirmDialog, openPanelDialog } from './api.js';
+import { mountForgeTranscript } from './forgeTranscript.js';
+import { forgeRunning } from './forgeUi.js';
+import { subscribeAll } from './chatStream.js';
+import { configureApp, launchApp, permissionAction } from './forgeAppPreview.js';
+
+export async function mountForgeSession(panel, session, project, models, { initialMessage, onReview, changes, knownApps, onLeave, onDiff, onChanges, onPreview, onTerminal } = {}) {
+  const id = session.id, base = `/api/forge/sessions/${encodeURIComponent(id)}`;
+  let disposed = false, mutating = false, dialog = null, chatCleanup = () => {};
+  const appController = new AbortController();
+  let appDialogCleanup = () => {}, appStarting = false, appStatus = null;
+  const status = el('p', { class: 'forge-review-status', role: 'alert' });
+  const agentText = (endpoint, override) => [endpoint?.name || 'Default agent', override].filter(Boolean).join(' · ');
+  const agentLabel = el('span', { class: 'meta', text: agentText(models.find(m => m.id === session.model_endpoint_id), session.model_override) });
+  const mode = customSelect({}, ['build', 'plan'].map(value => el('option', { value, text: value === 'build' ? 'Build' : 'Plan' })));
+  mode.value = session.forge.mode;
+  mode.querySelector('button').setAttribute('aria-label', 'Session mode');
+  const explanation = el('p', { class: 'meta forge-plan-note' });
+  const explain = () => { explanation.textContent = session.forge.mode === 'plan' ? 'Plan keeps your agent read only. You can still edit files and use the terminal.' : 'Build lets your agent make changes in this workspace.'; };
+  const end = el('button', { class: 'btn quiet', text: 'End session', onclick: endSession });
+  const sync = () => { mode.disabled = end.disabled = forgeRunning(id) || mutating || !!session.forge.removed; };
+  const unsubscribe = subscribeAll(changed => { if (changed === id) sync(); });
+  mode.addEventListener('change', async () => {
+    if (forgeRunning(id) || mutating) { mode.value = session.forge.mode; return; }
+    mutating = true; sync();
+    try { session = await api(`${base}/mode`, { method: 'POST', body: JSON.stringify({ mode: mode.value }) }); explain(); }
+    catch (error) { mode.value = session.forge.mode; status.textContent = error.message; }
+    finally { mutating = false; sync(); }
+  });
+  const run = el('button', { class: 'btn quiet forge-run-app', text: 'Run app', disabled: !!session.forge.removed, onclick: async () => {
+    if (appStarting || disposed) return;
+    if (appStatus?.ready) { onPreview?.(id); return; }
+    appDialogCleanup = configureApp(session, project, panel, async () => {
+      appStarting = true; syncAppTimer(); run.disabled = true; status.textContent = 'Waiting for app approval and readiness...';
+      try { appStatus = await launchApp(id, 'start', { signal: appController.signal, owner: panel }); if (!disposed) { status.textContent = ''; onPreview?.(id); } }
+      catch (error) { if (!disposed) status.textContent = error.message; }
+      finally { appStarting = false; refreshApp(); }
+    });
+  } });
+  async function refreshApp(origin) {
+    // On mount, the shell's running-apps list already says whether this session has an app.
+    const known = origin === 'mount' && knownApps?.();
+    if (known && !known.some(app => app.session_id === id)) { appStatus = { running: false, ready: false }; return; }
+    try { const result = await api(`${base}/app/status`); if (!disposed) { appStatus = result; run.textContent = result.ready ? 'Preview' : 'Run app'; run.disabled = appStarting || !!session.forge.removed; syncAppTimer(); } }
+    catch (error) { if (!disposed) status.textContent = error.message; }
+  }
+  // Status is polled only while this session's app is running or starting, and never while hidden.
+  let appTimer = null;
+  function syncAppTimer() {
+    const active = !disposed && (appStarting || appStatus?.running);
+    if (active && !appTimer) appTimer = setInterval(() => { if (!document.hidden) refreshApp(); }, 3000);
+    else if (!active && appTimer) { clearInterval(appTimer); appTimer = null; }
+  }
+  document.addEventListener('kairos:forge-apps', refreshApp); refreshApp('mount');
+  const terminal = el('button', { class: 'btn quiet forge-open-terminal', text: 'Terminal', disabled: !!session.forge.removed, onclick: () => onTerminal?.(id) });
+  const rea = el('button', { class: 'btn quiet', text: 'REA tools', hidden: true, disabled: !!session.forge.removed,
+    'aria-pressed': 'false', onclick: toggleRea });
+  const header = el('header', { class: 'forge-session-header' }, [el('strong', { text: project?.name || 'Forge project' }), agentLabel, run, terminal, rea, end]);
+  const host = el('div', { class: 'forge-chat-host' });
+  // filter(Boolean): replaceChildren would print a false condition as the text "false".
+  panel.replaceChildren(...[header, explanation, session.forge.isolation === 'in_place' && el('p', { class: 'forge-warning', text: 'In place: changes affect your project folder directly.' }), status, host].filter(Boolean));
+  explain(); sync();
+  refreshRea();
+  // Teardown is installed before awaiting the chat mount.
+  const cleanup = () => { disposed = true; appController.abort(); appDialogCleanup(); clearInterval(appTimer); appTimer = null; document.removeEventListener('kairos:forge-apps', refreshApp); unsubscribe(); chatCleanup(); dialog?.close(); };
+  panel._cleanup = cleanup;
+  try {
+    const mounted = await mountForgeTranscript(host, { sessionId: id, title: session.title, modelPicker: !session.forge.removed,
+      workspace: session.workspace_dir, branch: session.forge.branch, modeControl: mode, modeBusy: () => mutating,
+      hasMessages: !!session.messages?.length,
+      onDiff, onChanges, changes,
+      queue: true, readOnly: !!session.forge.removed, initialMessage, placeholder: 'Ask, build, or describe a change…',
+      permissionPicker: !session.forge.removed, permissionPill: true,
+      emptyText: 'Describe the next step for this project.', onTurnEnd: onReview,
+      onModelChange: (model, override) => { agentLabel.textContent = agentText(model, override); },
+    });
+    if (disposed) mounted(); else chatCleanup = mounted;
+  } catch (error) { if (!disposed) status.textContent = error.message; }
+  return cleanup;
+
+  async function refreshRea() {
+    try {
+      const integrations = await api('/api/integrations');
+      if (disposed) return;
+      const item = integrations.find(i => i.rea_managed);
+      rea.hidden = !item;
+      rea.disabled = !item || item.status?.state !== 'working' || !!session.forge.removed;
+      rea.title = item && item.status?.state !== 'working' ? 'Check REA in Tool Store first' : '';
+      const on = !!item && Array.isArray(session.enabled_integration_ids) && session.enabled_integration_ids.includes(item.id);
+      rea.textContent = on ? 'REA on' : 'REA tools';
+      rea.setAttribute('aria-pressed', String(on));
+    } catch { rea.hidden = true; }
+  }
+
+  async function toggleRea() {
+    if (rea.disabled || disposed || forgeRunning(id)) return;
+    rea.disabled = true;
+    try {
+      const integrations = await api('/api/integrations');
+      const item = integrations.find(i => i.rea_managed);
+      if (!item || item.status?.state !== 'working') throw new Error('Check REA in Tool Store first.');
+      const selected = session.enabled_integration_ids == null
+        ? integrations.filter(i => i.kind === 'mcp_server' && !i.rea_managed && i.enabled !== false).map(i => i.id)
+        : [...(session.enabled_integration_ids || [])];
+      const next = selected.includes(item.id) ? selected.filter(value => value !== item.id) : [...selected, item.id];
+      await api(`/api/sessions/${encodeURIComponent(id)}/integrations`, {
+        method: 'POST', body: JSON.stringify({ enabled_integration_ids: next }),
+      });
+      session.enabled_integration_ids = next;
+      await refreshRea();
+    } catch (error) { status.textContent = error.message; rea.disabled = false; }
+  }
+
+  async function endSession(event) {
+    const opener = event.currentTarget;
+    if (forgeRunning(id) || mutating) return;
+    let state;
+    try { state = await api(`${base}/git`); }
+    catch (error) { status.textContent = `Could not check the worktree: ${error.message}`; return; }
+    if (disposed) return;
+    const body = el('div', { class: 'forge-form' }, [
+      el('p', { text: 'Choose what to do with your session. Your conversation is kept.' }),
+      (state.files.length || state.unmerged) && el('p', { class: 'forge-warning', text: 'This session has uncommitted or unmerged changes.' }),
+      session.forge.isolation === 'in_place' && el('p', { class: 'meta', text: 'Your main project folder and its changes are kept.' }),
+    ].filter(Boolean));
+    const footer = el('div', { class: 'forge-end-options' });
+    async function finish(option) {
+      if (option === 'discard' && (state.files.length || state.unmerged) && !await confirmDialog({
+        title: 'Discard this session?', message: `Discard uncommitted changes and remove this worktree and branch ${state.branch}? Your main project folder and its current branch are kept.`, confirmLabel: 'Discard' })) return;
+      if (disposed || forgeRunning(id) || mutating) return;
+      mutating = true; sync(); footer.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      try {
+        const request = { option, confirmed: option === 'discard' };
+        if (option === 'merge') await permissionAction(`${base}/end`, { body: request, signal: appController.signal, owner: panel });
+        else await api(`${base}/end`, { method: 'POST', body: JSON.stringify(request) });
+        if (disposed) return;
+        document.dispatchEvent(new Event('kairos:forge-apps')); dialog.close(); onLeave?.();
+      } catch (error) { body.append(el('p', { role: 'alert', text: error.message.replace(/^\d+: /, '') })); }
+      finally { mutating = false; sync(); footer.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+    }
+    for (const [option, text] of [['merge', 'Merge back and remove'], ['keep-branch', 'Keep the branch, remove the worktree'], ['discard', 'Discard'], ['leave', 'Keep and leave']]) {
+      footer.append(el('button', { class: option === 'discard' ? 'btn danger' : 'btn', text, onclick: () => finish(option) }));
+    }
+    dialog = openPanelDialog({ title: 'End session', body, footer, owner: panel, opener, group: 'forge' });
+  }
+}

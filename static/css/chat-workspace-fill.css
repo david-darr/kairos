@@ -1,0 +1,87 @@
+/* The Workspace filling the window, and back in the chat (2.4.0 Chats item 6; static/js/chatWorkspaceFill.js; host
+   feature workspace_fill_window, off). Only while the card is filled (.cw-full): 250 px scope column, the view in the
+   middle, 330 px notes and checks column. The header keeps the section switch in the middle. */
+.cw-full-crumb { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; white-space: nowrap; padding-left: 6px; }
+.cw-full-crumb[hidden], .cw-full-back[hidden] { display: none; }
+.cw-full-folder { display: inline-flex; color: var(--rd-ink-dim); }
+.cw-full-name { font-size: 16px; font-weight: 600; color: var(--rd-ink); }
+.cw-full-slash { color: var(--rd-ink-faint); }
+.cw-full-where { font-size: 13px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; }
+.cw-full-back { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px 0 10px; border: 0; border-radius: var(--k-r, 12px); background: none;
+  font: inherit; font-size: 13px; color: var(--rd-ink-dim); cursor: pointer; white-space: nowrap; flex: none; }
+.cw-full-back:hover { background: rgba(var(--ink-rgb), .07); color: var(--rd-ink); }
+.cw-full-back:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.cw-full-key { font: 11px var(--rd-font-ui, inherit); padding: 2px 6px; border-radius: 6px; background: var(--rd-surface-2, rgba(var(--ink-rgb), .08)); color: var(--rd-ink-dim); }
+
+/* The header: crumb at the left, the switch in the middle, Back and Close at the right; the repository button and
+   the Fill button step aside (the crumb names the repository; Back undoes Fill). */
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] .sp-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] .sp-actions > :is(.cw-head-gap, .cw-root-pick, .cw-fill, .cw-live) { display: none !important; }
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] .sp-actions > .cw-full-crumb { grid-column: 1; justify-self: start; }
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] .sp-actions > .cw-modes { grid-column: 2; display: inline-flex; }
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] .sp-actions > .cw-full-back { grid-column: 3; justify-self: end; }
+.chat-layout.cw-full-on .chat-side-panel[data-view="workspace"] > .sp-head { height: 56px; }
+
+/* The body: three columns. */
+.cw-root.cw-full { display: grid; grid-template-columns: 250px minmax(0, 1fr) 330px; grid-template-rows: auto minmax(0, 1fr); }
+.cw-root.cw-full > .cw-modebar { display: none; }
+/* A narrow window (a small window, or the app at 200% zoom: 1440 px is 720 px): the columns give way so the editor keeps room
+   (measured by scripts/bench_fill_window.cjs: at 720 px the 250 + 330 px columns left the editor 61 px). Below 1000 px the side
+   columns slim; below 800 px the notes column goes under the editor. */
+@media (max-width: 1000px) { .cw-root.cw-full { grid-template-columns: 200px minmax(0, 1fr) 250px; } }
+@media (max-width: 800px) {
+  .cw-root.cw-full { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 38%); }
+  .cw-root.cw-full > .cw-pane:not(.cw-changes) { grid-row: 1 / 3; }
+  .cw-root.cw-full > .cw-full-side { grid-column: 1 / 3; grid-row: 3; border-left: 0; border-top: 1px solid var(--rd-line); }
+}
+
+.cw-full-scope-head { grid-column: 1; grid-row: 1; padding: 16px 16px 8px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--wf-pen, var(--rd-gold)); }
+.cw-root.cw-full > .cw-changes { grid-column: 1; grid-row: 2; min-height: 0; border-right: 1px solid var(--rd-line); overflow: auto; }
+.cw-root.cw-full > .cw-pane:not(.cw-changes) { grid-column: 2; grid-row: 1 / 3; min-height: 0; padding: 12px; box-sizing: border-box; }
+.cw-root.cw-full > .cw-full-side { grid-column: 3; grid-row: 1 / 3; min-height: 0; overflow: auto; border-left: 1px solid var(--rd-line); padding: 14px 14px 16px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 20px; }
+/* Changes itself is chosen: it takes the scope column and the middle. */
+.cw-root.cw-full[data-mode="changes"] > .cw-full-scope-head { display: none; }
+.cw-root.cw-full[data-mode="changes"] > .cw-changes { grid-column: 1 / 3; grid-row: 1 / 3; }
+/* In the middle the editor is a card of its own; the scope column stands for the Files tree. */
+.cw-root.cw-full > .cw-body > .cw-tree-wrap, .cw-root.cw-full > .cw-body > .cw-split { display: none; }
+.cw-root.cw-full > .cw-body > .cw-editor { border: 1px solid var(--rd-line-strong); border-radius: var(--k-r, 12px); overflow: hidden; }
+/* The scope column's This turn is narrow: its switch and filters stack, its bar stays short. */
+.cw-root.cw-full > .cw-changes .wf-turn-head { flex-wrap: wrap; row-gap: 8px; }
+.cw-root.cw-full > .cw-changes .wf-turn-bar-mini { display: none; }
+
+/* The right column: notes for Kairos, then the checks. */
+.cw-full-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--wf-pen, var(--rd-gold)); }
+.cw-full-count { font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--rd-ink-dim); font-variant-numeric: tabular-nums; }
+.cw-full-notes .wf-note-list { display: flex; flex-direction: column; gap: 10px; }
+.cw-full-send { display: flex; justify-content: flex-end; margin-top: 10px; }
+.cw-full-quiet { margin: 0; font-size: 13px; line-height: 1.5; color: var(--rd-ink-faint); }
+.cw-full-checks { border-top: 1px solid var(--rd-line); padding-top: 18px; }
+.cw-full-track { height: 4px; border-radius: 2px; background: var(--wf-soft, rgba(var(--ink-rgb), .07)); overflow: hidden; margin-bottom: 14px; }
+.cw-full-fill { display: block; height: 100%; border-radius: 2px; background: var(--rd-gold); }
+.cw-full-check { display: flex; align-items: center; gap: 12px; }
+.cw-full-check-mark { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--rd-line-strong); display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; }
+.cw-full-check-words { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.cw-full-check-name { font-size: 14px; font-weight: 500; color: var(--rd-ink); }
+.cw-full-check-detail { font-size: 12px; color: var(--rd-ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-full-open { display: block; margin: 14px auto 0; height: 30px; padding: 0 12px; border: 0; border-radius: var(--k-r, 12px); background: none; font: inherit; font-size: 13px; color: var(--rd-ink); cursor: pointer; }
+.cw-full-open:hover { background: rgba(var(--ink-rgb), .07); }
+
+/* It grows from the side card: 380 ms, ease-out, no overshoot. With reduced motion it appears in place (no class). */
+.chat-side-panel.cw-growing { animation: cw-grow 380ms cubic-bezier(.2, .7, .2, 1); transform-origin: right center; }
+@keyframes cw-grow { from { clip-path: inset(0 0 0 42% round 12px); opacity: .7; } to { clip-path: inset(0 0 0 0 round 12px); opacity: 1; } }
+
+/* Back in the chat: notes kept, not sent. Centred 12 px above the prompt bar. */
+.cw-kept { display: flex; align-items: center; gap: 10px; margin: 0 auto 12px; height: 36px; padding: 0 4px 0 14px; box-sizing: border-box;
+  border-radius: var(--k-r, 12px); border: 1px solid var(--rd-line-strong); background: var(--rd-surface-solid, var(--bg-panel-solid)); color: var(--rd-ink);
+  font-size: 13px; box-shadow: var(--wf-shadow, 0 1px 2px rgba(var(--on-image-shade), .12), 0 14px 40px rgba(var(--on-image-shade), .16)); width: max-content; max-width: calc(100% - 24px); }
+.cw-kept-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cw-kept-review { height: 28px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--rd-line-strong); background: none; font: inherit; font-size: 13px; color: var(--rd-ink); cursor: pointer; flex: none; }
+.cw-kept-review:hover { background: rgba(var(--ink-rgb), .07); }
+.cw-kept-review:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+
+/* The Scope column is 250 px: a file row is its mark and name, as the board draws it (the folder and the line counts are
+   on the row's label and in Changes); the checks are in the right column, so the turn's check box is not repeated. */
+.cw-root.cw-full > .cw-changes .wf-file-dir,
+.cw-root.cw-full > .cw-changes .wf-file-lines,
+.cw-root.cw-full > .cw-changes .wf-check { display: none; }
