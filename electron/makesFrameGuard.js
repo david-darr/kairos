@@ -53,6 +53,16 @@ function enclosingMake(frame, origin) {
   return null;
 }
 
+// A frame that has just loaded can navigate before Electron knows its own address (`url` is still ''): six of 25 apps that
+// left at once got through that way (2026-12-22). `remember` holds which make each frame was last sent to, for that moment.
+function rememberMakes() {
+  const sent = new Map();   // frameTreeNodeId -> make id
+  return {
+    owner: (frame, origin) => enclosingMake(frame, origin) || (frame && !frame.url && sent.get(frame.frameTreeNodeId)) || null,
+    note(frame, make) { if (frame?.frameTreeNodeId === undefined) return; if (make) sent.set(frame.frameTreeNodeId, make); else sent.delete(frame.frameTreeNodeId); },
+  };
+}
+
 // May a frame whose make is `owner` (null: not an app's frame) go to `target`? An app's frame: only to its own route.
 function allowed(owner, target, origin) {
   if (!owner) return true;
@@ -61,12 +71,14 @@ function allowed(owner, target, origin) {
 
 // A Kairos window: any app frame inside it stays on its own route. The window's own main frame is main.js's business.
 function installMakesFrameGuard(webContents, { origin }) {
+  const makes = rememberMakes();
   const check = (details) => {
     const frame = details?.frame;
     if (!frame || details.isMainFrame) return;
     let owner = null;
-    try { owner = enclosingMake(frame, origin); } catch { owner = null; }
-    if (!allowed(owner, details.url, origin)) details.preventDefault();
+    try { owner = makes.owner(frame, origin); } catch { owner = null; }
+    if (!allowed(owner, details.url, origin)) { details.preventDefault(); return; }
+    makes.note(frame, makeFrameId(details.url, origin));
   };
   webContents.on('will-frame-navigate', check);
   webContents.on('will-redirect', check);
@@ -97,14 +109,15 @@ function proxyConfig(origin, sinkPort) {
   return { mode: 'fixed_servers', proxyRules: `127.0.0.1:${sinkPort}`, proxyBypassRules: `<-loopback>;${protocol}//${host}` };
 }
 
-// The navigation guard of a make guest: its frames go only to the make they show (the main frame included).
+// The navigation guard of a make guest: its frames go only to the make they show (the main frame included). The pane's own
+// load of a guest never comes through here, so a frame whose make is not known yet is an app leaving early: refused.
 function guardGuest(webContents, origin) {
   const check = (details) => {
     const frame = details?.frame;
     let owner = null;
     try { owner = frame ? enclosingMake(frame, origin) : makeFrameId(webContents.getURL(), origin); } catch { owner = null; }
     const target = makeFrameId(details.url, origin);
-    if (!target || (owner && owner !== target)) details.preventDefault();
+    if (!target || owner !== target) details.preventDefault();
   };
   for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) webContents.on(name, check);
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

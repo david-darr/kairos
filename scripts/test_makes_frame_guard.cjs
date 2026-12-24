@@ -68,6 +68,17 @@ for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
   assert.equal(fire(guest, name, { frame: top, isMainFrame: true, url: route(id, '?v=2&channel=zzzz9999') }), false, `${name}: another version of its own make`);
 }
 
+// An app that leaves the moment it loads does so before Electron knows its frame's address (2026-12-22): refused all the same.
+const early = { url: '', parent: null };
+for (const target of [...away, route(other)]) assert.equal(fire(guest, 'will-navigate', { frame: early, isMainFrame: true, url: target }), true, `an early leave is refused: ${target}`);
+{
+  const page = fakeContents(); installMakesFrameGuard(page, { origin });
+  const inPage = { url: '', frameTreeNodeId: 7, parent: { url: `${origin}/`, parent: null } };
+  assert.equal(fire(page, 'will-frame-navigate', { frame: inPage, isMainFrame: false, url: route(id) }), false, 'the pane loads the app');
+  for (const target of away) assert.equal(fire(page, 'will-frame-navigate', { frame: inPage, isMainFrame: false, url: target }), true, `an early leave in a window is refused: ${target}`);
+  assert.equal(fire(page, 'will-frame-navigate', { frame: { ...inPage, frameTreeNodeId: 8 }, isMainFrame: false, url: 'https://example.com/' }), false, 'another frame is untouched');
+}
+
 // Attaching: only in the partition, only for a make's frame route; the preferences are forced, whatever was asked.
 const attach = attachCheck(origin);
 const prefs = { preload: 'C:/evil.js', nodeIntegration: true, contextIsolation: false, sandbox: false, webviewTag: true, partition: 'persist:x',
