@@ -94,7 +94,7 @@ def _questions():
     from services import bot_attention
     return [{"id": r["id"], "text": r["subject"], "note": "Waiting for you", "actions": [
         {"kind": "open_thread", "label": "Open", "arg": r["target"]["sessionId"]}]}
-        for r in bot_attention.needs_you(store.owner())["rows"] if r.get("target", {}).get("sessionId")
+        for r in bot_attention.needs_you(store.owner())["rows"] if (r.get("target") or {}).get("sessionId")
         and r.get("sender", {}).get("id") == store.bot_id()]
 
 

@@ -13,6 +13,8 @@ from services import front_desk_watch as watch, front_desk_brief as brief, front
 # itself; the module must be loaded for "services.chat_live" to resolve (it failed alone, by import order).
 from services import chat_live  # noqa: F401,E402
 
+REAL_QUESTIONS = brief._questions   # the harness puts an empty list in its place
+
 
 class BriefTests(Harness):
     def test_daily_brief_filters_unread_in_gmail_without_a_kip_switch(self):
@@ -130,6 +132,17 @@ class BriefTests(Harness):
         self.assertTrue(today["has_content"])
         self.assertEqual([s["id"] for s in today["sections"]], ["needs", "day", "mail", "routines", "ideas"])
         self.assertEqual(self.cards, before)
+
+    def test_an_inbox_row_that_leads_to_no_chat_does_not_stop_the_brief(self):
+        from core.channels import channel_made
+        found = {"id": "channels-open", "title": "Look through your channels", "body": "One was open to others.",
+                 "created_at": time.time(), "links": []}
+        from services import bot_attention
+        with (patch.object(channel_made, "notice", return_value=found), patch.object(brief, "_questions", REAL_QUESTIONS),
+              patch.object(bot_attention, "legacy_owner", return_value=brief.store.owner())):
+            rows = bot_attention.needs_you(brief.store.owner())["rows"]
+            self.assertIn(None, [row["target"] for row in rows], "the notice is one of the rows that wait for the person")
+            self.assertEqual(self.run_async(brief.refresh("today", post=False))["sections"][0]["id"], brief.SECTIONS[0][0])
 
     def test_dismiss_is_a_server_action_records_sender_without_turn(self):
         self.reference()
