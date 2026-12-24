@@ -44,7 +44,11 @@ Agents (2026-10-05, core/channels/agent_routing.py): the bot's own allowed
 user can address an agent by name ("Scout, ..."), give it a job ("Scout,
 job: ..."), or reply to one of its notifications to answer it. Nobody else
 can, and never in an "open" channel: agents run in Auto, so directing one
-approves what it then does. Every other message is handled as before.
+approves what it then does. Every other message of theirs is handled as before.
+
+Everybody else is a guest, whatever the channel's mode, and so is everybody on a
+bot with no allowed user: they get plain answers in a chat of their own
+(core/channels/guest_chat.py).
 """
 import asyncio
 import logging
@@ -52,8 +56,7 @@ import os
 import re
 
 from core import attachments, discord_bots_store, events, image_gen
-from core.channels import agent_routing
-from core.session_manager import session_manager
+from core.channels import agent_routing, guest_chat
 from services import chat_service
 
 logger = logging.getLogger(__name__)
@@ -158,6 +161,17 @@ def _should_respond(channel_id: str, author_id: str, channel_modes: dict, allowe
     return not allowed_user_id or author_id == allowed_user_id
 
 
+def _is_the_person(message, allowed_user_id) -> bool:
+    """Pure. Whether this bot's own allowed user wrote the message: Discord's
+    own id of the author, never a name or anything in the text. With none set
+    nobody is known, so nobody is, and a webhook or a bot never is. The
+    channel's mode never decides it."""
+    author = message.author
+    if not allowed_user_id or getattr(message, "webhook_id", None) or getattr(author, "bot", False):
+        return False
+    return str(author.id) == str(allowed_user_id)
+
+
 def _build_client(discord, bot: dict):
     channel_key = f"discord:{bot['id']}"
     allowed_user_id = bot.get("allowed_user_id")
@@ -193,6 +207,9 @@ def _build_client(discord, bot: dict):
     async def _on_message(message):
         if message.author == client.user:
             return
+        # Never a webhook or another bot: nobody is behind it, and two bots would answer each other for ever.
+        if getattr(message, "webhook_id", None) or getattr(message.author, "bot", False):
+            return
         if not _should_respond(str(message.channel.id), str(message.author.id), channel_modes, allowed_user_id):
             return
         # A message can be attachments with no text — Discord allows that.
@@ -201,7 +218,7 @@ def _build_client(discord, bot: dict):
         if not message.content.strip() and not message.attachments:
             return
         # The one STOP (core/reach_me.py): the bot's own allowed user replying STOP or START, anywhere it is heard.
-        if allowed_user_id and str(message.author.id) == str(allowed_user_id) and not message.attachments:
+        if _is_the_person(message, allowed_user_id) and not message.attachments:
             from core import reach_me
             answer = reach_me.handle_reply(message.content, "discord")
             if answer is not None:
@@ -222,6 +239,19 @@ def _build_client(discord, bot: dict):
                 replying_to=getattr(parent, "content", "") or "")))
         except Exception:
             logger.exception("discord_channel: tab message dispatch failed")
+
+        # Anyone but this bot's own allowed user gets plain words back, and nothing else
+        # happens: no tools, no staged files, none of the person's chat.
+        if not _is_the_person(message, allowed_user_id):
+            async with message.channel.typing():
+                try:
+                    reply = await guest_chat.answer(channel_key, str(message.channel.id), bot["name"], message.content,
+                                                    had_files=bool(message.attachments), model_endpoint_id=model_endpoint_id)
+                except Exception:
+                    logger.exception("discord_channel: %s failed to answer a guest", bot["name"])
+                    reply = "Something went wrong on my end. Please try again later."
+            await _send_words(message, reply, bot)
+            return
 
         # Agents: only this bot's own allowed user, never in an open channel.
         trusted = _may_direct_agents(str(message.channel.id), str(message.author.id), channel_modes, allowed_user_id)
@@ -257,9 +287,8 @@ def _build_client(discord, bot: dict):
             return
 
         attachment_ids = await _stage_attachments(message, bot)
-        session_id = session_manager.get_or_create_channel_session(
-            channel_key, bot["name"], model_endpoint_id=model_endpoint_id,
-        )
+        session_id = guest_chat.person_chat(channel_key, bot["name"], model_endpoint_id,
+                                            others_could_write=bool(bot.get("was_open")))
         async with message.channel.typing():
             try:
                 reply = await chat_service.send_message(session_id, message.content, attachment_ids)
@@ -344,6 +373,16 @@ async def _stage_attachments(message, bot: dict) -> list[str]:
             logger.exception("discord_channel: %s failed to download an attachment", bot["name"])
             await message.channel.send(f"Couldn't download {att.filename}: {e}")
     return attachment_ids
+
+
+async def _send_words(message, reply: str, bot: dict) -> None:
+    """A guest's reply is sent exactly as written: a file link in it is words,
+    never a file of the person's to attach (_send_reply does that)."""
+    try:
+        for chunk in _chunk_message(reply):
+            await message.channel.send(chunk)
+    except Exception:
+        logger.exception("discord_channel: %s failed to send its reply", bot["name"])
 
 
 async def _send_reply(discord, message, reply: str, bot: dict) -> None:

@@ -28,11 +28,17 @@ function modelPicker(models, selected, emptyLabel) {
   ]);
 }
 
+// Open one channel's page from elsewhere (the Inbox): now if the list is on screen, else as soon as it is drawn.
+let wanted = "", redraw = null;
+export function openChannel(id) { wanted = id; redraw?.(); }
+
 export async function renderChannelsPanel(body, _status, page) {
   const [kinds, models] = await Promise.all([api("/api/connectors/kinds"), api("/api/models").catch(() => [])]);
   const byKind = new Map(kinds.map((k) => [k.kind, k]));
   let timer = null, loop = 0;
   const stop = () => { clearTimeout(timer); timer = null; loop++; };
+
+  redraw = () => { if (body.isConnected) showList(); };
 
   // -- the list ----------------------------------------------------------------
   async function showList() {
@@ -53,6 +59,12 @@ export async function renderChannelsPanel(body, _status, page) {
         api("/api/system/status").catch(() => ({})),
       ]);
       if (gone()) return stop();
+      if (wanted) {
+        const id = wanted; wanted = "";
+        const bot = bots.find((b) => b.id === id), record = connectors.find((r) => r.id === id);
+        if (bot) return showDiscord(bot);
+        if (record) return showConnector(record);
+      }
       const live = new Set(health.discord_connected_bots || []);
       const rows = [
         ...bots.map((bot) => discordRow(bot, live.has(bot.name))),
@@ -69,7 +81,7 @@ export async function renderChannelsPanel(body, _status, page) {
     return row({
       icon: badge("D", 235), cls: "channel-row", attrs: { "data-kind": "discord" },
       title: bot.name,
-      description: `Discord · ${bot.allowed_user_id ? "answers one allowed user" : "answers anyone in its channels"}`
+      description: `Discord · ${bot.allowed_user_id ? "answers its allowed user" : "no allowed user: plain answers only"}`
         + ((bot.channels || []).length ? ` · ${bot.channels.length} channel override(s)` : ""),
       control: [live ? pill("Listening", "ok") : pill("Not connected", "muted"), chevron()],
     }, open);
@@ -146,6 +158,23 @@ export async function renderChannelsPanel(body, _status, page) {
     return { rows, values };
   }
 
+  // What was made from a channel's chat while people the person has not named could write there too
+  // (core/channels/channel_made.py). For looking through only; it fills itself in, and stays empty when there is nothing.
+  const DID = { made: "", changed: "Changed", deleted: "Deleted" };
+  function madeHere(url) {
+    const holder = el("div", { class: "channel-made" });
+    api(url).then((items) => {
+      if (!items.length) return;
+      holder.append(group({ title: "Notes, tasks, events, bots and chats made from here",
+        description: "Other people could write in this chat too, and Kairos did not keep who asked for what. Look through these and delete what you don't recognise. Nothing was deleted for you. Files, designs, emails and Google or Microsoft items are not listed, nor is anything older than the steps Kairos keeps." },
+        items.map((item) => row({
+          title: [DID[item.did], item.kind].filter(Boolean).join(" ").replace(/^./, (c) => c.toUpperCase()) + (item.title ? `: ${item.title}` : ""),
+          description: `${new Date(item.at * 1000).toLocaleString()}${item.did !== "deleted" && !item.still_there ? " · no longer there" : ""}`,
+        }))));
+    }).catch(() => {});
+    return holder;
+  }
+
   const sendersArea = (kind, record) => {
     const area = el("textarea", { rows: "2", placeholder: kind.sender_help });
     area.value = (record?.allowed_senders || []).join("\n");
@@ -202,7 +231,7 @@ export async function renderChannelsPanel(body, _status, page) {
         model = modelPicker(models, record.model_endpoint_id || "", "No model chosen");
         extra.push(
           row({ stack: true, title: "Allowed senders", description: kind.sender_help, control: allowed }),
-          row({ title: "Anyone can message", description: "Answers strangers too. They never reach your agents.", control: open }),
+          row({ title: "Anyone can message", description: "People not listed above get plain answers only, in a separate chat. They never reach your agents, chats, files or accounts. Needs an API or local model: Claude, Codex and Antigravity sign-ins don't answer them.", control: open }),
           row({ title: "Model for chats", description: "Which model answers messages here.", control: model }),
         );
       }
@@ -212,6 +241,7 @@ export async function renderChannelsPanel(body, _status, page) {
         try { Object.assign(record, await save(changes, "Saved")); } catch { /* already shown */ }
       } });
       parts.push(group({ title: "Settings", cls: "connector-settings" }, [...rows, ...extra, el("div", { class: "set-row-actions" }, [saveBtn])]));
+      if (kind.two_way && record.was_open) parts.push(madeHere(`/api/connectors/${record.id}/made`));
       if (kind.docs_url) parts.push(note([el("a", { href: kind.docs_url, target: "_blank", rel: "noopener", class: "set-link", text: `${kind.label} setup guide ↗` })]));
     }
     body.replaceChildren(...parts);
@@ -276,6 +306,21 @@ export async function renderChannelsPanel(body, _status, page) {
       toast("Saved", "success");
       await reload();
     } });
+    // Who the bot belongs to: only this user's messages reach the person's own chat and tools (core/channels/guest_chat.py).
+    const allowedId = el("input", { placeholder: "Your Discord user ID", "aria-label": "Your Discord user ID", inputmode: "numeric", value: bot.allowed_user_id || "" });
+    const allowedErr = el("div", { class: "set-error" });
+    const saveAllowed = el("button", { class: "btn", text: "Save", onclick: async () => {
+      const id = allowedId.value.trim();
+      allowedErr.textContent = "";
+      if (id && !/^\d+$/.test(id)) { allowedErr.textContent = "A Discord user ID is digits only."; return; }
+      try {
+        // "" clears it; the model goes along, because this request also sets the model of the bot's chat.
+        await api(`/api/settings/discord-bots/${bot.id}`, { method: "PATCH",
+          body: JSON.stringify({ name: bot.name, allowed_user_id: id, model_endpoint_id: bot.model_endpoint_id || null }) });
+        toast("Saved", "success");
+        await reload();
+      } catch (problem) { allowedErr.textContent = errorText(problem); }
+    } });
 
     // Voice (services/discord_voice.py): one voice channel the bot may join to talk with its allowed user. Off until set.
     const voiceId = el("input", { placeholder: "Voice channel ID (empty = off)", value: bot.voice_channel_id || "" });
@@ -336,10 +381,13 @@ export async function renderChannelsPanel(body, _status, page) {
     body.replaceChildren(
       group({ title: "Bot" }, [
         row({ title: "Allowed user", description: bot.allowed_user_id
-          ? `Only Discord user ${bot.allowed_user_id} is answered outside open channels, and only they can reach your agents.`
-          : "Answers anyone in its channels. Agents are never reachable through it." }),
+          ? `Discord user ${bot.allowed_user_id} is you: only they reach your chats, tools and agents. Others are answered in open channels only, in plain words, and only by an API or local model.`
+          : "Nobody is named, so everyone gets plain answers only, you included, and only from an API or local model. Add your ID to use your chats, tools and agents from Discord. In Discord, turn on Developer Mode, then right-click your name and choose Copy User ID.",
+          control: [allowedId, saveAllowed] }),
+        allowedErr,
         row({ title: "Default model", description: "Which model answers messages to this bot.", control: [model, saveModel] }),
       ]),
+      madeHere(`/api/settings/discord-bots/${bot.id}/made`),
       group({ title: "Voice", description: "Talk with this bot by voice in a server channel. It joins when you say \"call me\" (or a bot rings you and you prefer Discord), speaks only to you, and leaves when you do." }, [
         row({ title: "Voice channel", description: bot.voice_channel_id
           ? `Joins channel ${bot.voice_channel_id} only. Needs an allowed user above, and the voice add-ons installed.`
@@ -361,7 +409,7 @@ export async function renderChannelsPanel(body, _status, page) {
     page.sub({ title: "Add Discord", description: "A Discord bot that answers you in your server or DMs.", back: showPicker });
     const name = el("input", { placeholder: "Kairos" });
     const token = el("input", { type: "password", placeholder: "Bot token", autocomplete: "off" });
-    const allowed = el("input", { placeholder: "Your Discord user ID" });
+    const allowed = el("input", { placeholder: "Your Discord user ID (without it: plain answers only)" });
     const model = modelPicker(models, null, "No default model");
     const err = el("div", { class: "set-error" });
     const add = el("button", { class: "btn primary", text: "Add Discord bot", onclick: async () => {
@@ -386,7 +434,7 @@ export async function renderChannelsPanel(body, _status, page) {
       ])])]),
       group({ title: "Settings" }, [
         field("Name", name), field("Bot token", token),
-        field("Allowed user", allowed, "Optional. Only this user is answered, and only they can reach your agents. Leave empty to answer anyone in its channels."),
+        field("Allowed user", allowed, "You. Only this user reaches your chats, tools and agents, and only they are answered outside open channels. Left empty, everyone gets plain answers only, you included."),
         field("Default model", model),
         el("div", { class: "set-row-actions" }, [err, add]),
       ]),

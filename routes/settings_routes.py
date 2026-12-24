@@ -267,7 +267,10 @@ async def list_discord_bots(user: str = Depends(require_user)) -> list[dict]:
 
 @router.post("/discord-bots")
 async def create_discord_bot(body: CreateDiscordBotRequest, user: str = Depends(require_user)) -> dict:
-    bot = discord_bots_store.create_bot(body.name, body.token, body.allowed_user_id, body.model_endpoint_id)
+    try:
+        bot = discord_bots_store.create_bot(body.name, body.token, body.allowed_user_id, body.model_endpoint_id)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     await discord_channel.restart()
     return bot
 
@@ -281,19 +284,31 @@ async def update_discord_bot(bot_id: str, body: UpdateDiscordBotRequest, user: s
             allowed_user_id=body.allowed_user_id, model_endpoint_id=body.model_endpoint_id,
         )
     except KeyError:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="bot not found")
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     # Real gap found live, 2026-09-01: get_or_create_channel_session() only
     # ever applies model_endpoint_id when a channel session is first
     # created — an already-existing conversation (exactly what David hit:
     # he'd already messaged the bot before a model was ever configured)
     # kept no model forever, silently ignoring this exact Settings change.
     # Push it onto the existing pinned session too, not just future ones.
-    existing_session_id = session_manager.get_channel_session_id(f"discord:{bot_id}")
-    if existing_session_id:
-        session_manager.set_model_endpoint(existing_session_id, body.model_endpoint_id)
+    for key in (f"discord:{bot_id}", f"discord:{bot_id}|person"):
+        existing_session_id = session_manager.get_channel_session_id(key)
+        if existing_session_id:
+            session_manager.set_model_endpoint(existing_session_id, body.model_endpoint_id)
     await discord_channel.restart()
     return bot
+
+
+@router.get("/discord-bots/{bot_id}/made")
+def discord_bot_made(bot_id: str, user: str = Depends(require_user)) -> list[dict]:
+    """What was made, changed or deleted from this bot's chat, when others could write there too (channel_made.py)."""
+    _own_discord_bot(bot_id)
+    if not discord_bots_store.get_bot(bot_id).get("was_open"):
+        return []
+    from core.channels import channel_made
+    return channel_made.made_from(f"discord:{bot_id}")
 
 
 class SetDiscordVoiceRequest(BaseModel):

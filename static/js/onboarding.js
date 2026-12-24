@@ -150,18 +150,21 @@ export async function run(overlay, identity, onComplete) {
 
     discord: () => {
       const tokenInput = el("input", { type: "password", placeholder: "Discord bot token", style: "width:100%;margin:10px 0 8px;" });
-      const allowedInput = el("input", { placeholder: "Your Discord user ID (optional, restricts who it replies to)", style: "width:100%;" });
+      const allowedInput = el("input", { placeholder: "Your Discord user ID (without it, the bot gives plain answers only)", style: "width:100%;" });
       const statusEl = el("div", { class: "meta", style: "margin-top:8px;" });
       const connectBtn = el("button", { class: "btn", text: "Connect", onclick: async () => {
         if (!tokenInput.value.trim()) return;
         // Named generically here — multiple named bots (David's ask
         // 2026-09-01) and picking this one's default model both happen in
         // Settings > Connectors > Messaging afterward, not during this quick-setup step.
+        const id = allowedInput.value.trim();
+        if (id && !/^\d+$/.test(id)) { statusEl.textContent = "A Discord user ID is digits only."; return; }
         await api("/api/settings/discord-bots", {
           method: "POST",
-          body: JSON.stringify({ name: "Discord Bot", token: tokenInput.value.trim(), allowed_user_id: allowedInput.value.trim() || null }),
+          body: JSON.stringify({ name: "Discord Bot", token: tokenInput.value.trim(), allowed_user_id: id || null }),
         });
-        statusEl.textContent = "Connected. Pick its default model later in Settings > Connectors > Messaging.";
+        statusEl.textContent = (id ? "Connected." : "Connected. Until you add your Discord user ID, it gives everyone plain answers only, you included.")
+          + " Pick its default model later in Settings > Connectors > Messaging.";
       }});
       return el("div", {}, [
         el("h2", { text: "Talk to Kairos from Discord" }),

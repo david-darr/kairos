@@ -97,7 +97,8 @@ async def complete(endpoint_id, system, prompt, timeout=180, model=None):
                     setting_sources=[], skills=[], plugins=[], cwd=directory.name, max_turns=1,
                     cli_path=claude_cli.preferred_cli_path(), env=cli_env.homes(cli_env.account_for_endpoint(endpoint)),
                     model=model if model is not None else endpoint.get("model") or None, system_prompt=system,
-                    extra_args={"no-session-persistence": None, "disable-slash-commands": None})
+                    extra_args={"no-session-persistence": None, "disable-slash-commands": None},
+                    verbatim_prompts=True)   # the prompt holds other people's words: nothing in it is expanded or run
                 result = None
                 async for message in query(prompt=prompt, options=options):
                     if isinstance(message, ResultMessage):

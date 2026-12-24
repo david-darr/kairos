@@ -115,8 +115,10 @@ class Behavior(unittest.IsolatedAsyncioTestCase):
             bots.add_channel(self.bot["id"], ident, f"c{ident}", mode)
         self.record = bots.get_bot(self.bot["id"])
         self.turn = AsyncMock(return_value="bot reply")
+        self.guest = AsyncMock(return_value="plain reply")
         self.direct = AsyncMock(return_value="agent reply")
         for item in (patch("services.chat_service.send_message", self.turn),
+                     patch("core.channels.guest_chat.answer", self.guest),
                      patch("core.channels.agent_routing.direct", self.direct),
                      patch("core.tab_hooks.emit_message"),
                      patch("core.session_manager.SessionManager.get_or_create_channel_session", return_value="sid")):
@@ -138,7 +140,9 @@ class Behavior(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.turn.called)
 
     async def test_an_open_channel_answers_anyone_but_never_runs_agents(self):
-        self.assertEqual(await self.send(CHANNEL, STRANGER), ["bot reply"])
+        self.assertEqual(await self.send(CHANNEL, STRANGER), ["plain reply"])
+        self.assertFalse(self.turn.called, "a stranger's message is never an everyday chat turn")
+        self.assertEqual(await self.send(CHANNEL, OWNER), ["bot reply"], "the person keeps their own chat there")
         with patch("core.channels.agent_routing.match_agent", return_value=({"name": "Scout"}, "status")) as match:
             await self.send(CHANNEL, OWNER, "Scout, status")
             match.assert_not_called()

@@ -127,8 +127,11 @@ class RulesTests(ConnectorTestCase):
     def test_strangers_are_ignored_unless_the_connector_is_open(self):
         self.receive(STRANGER, "hello")
         self.assertFalse(self.turn.called)
-        self.receive(STRANGER, "hello", record_changes={"open": True})
-        self.assertTrue(self.turn.called)
+        with patch("core.channels.guest_chat.answer", AsyncMock(return_value="plain reply")) as guest:
+            self.receive(STRANGER, "hello", record_changes={"open": True})
+        self.assertEqual(guest.call_args.args[1:], ("c1", self.record["name"], "hello"))
+        self.assertFalse(self.turn.called, "a stranger's message is never an everyday chat turn")
+        self.assertEqual(json.loads(self.api.sent("POST", "replies")[-1].content)["text"], "plain reply")
 
     def test_only_allowed_senders_on_a_closed_connector_reach_agents(self):
         agent = agent_service.create("Scout")
@@ -294,6 +297,17 @@ class SlackTests(ConnectorTestCase):
 class MattermostTests(ConnectorTestCase):
     kind, values = "mattermost", {"server_url": "https://mm.test", "token": "tok"}
 
+    def test_a_webhooks_or_a_bots_post_is_nobodys(self):
+        """It carries the ID of the person who made the webhook."""
+        post = {"user_id": OWNER, "channel_id": "ch", "message": "hi"}
+        self.api.add(("GET", "/users/me", {"id": "BOT"}))
+        for mark in ("from_webhook", "from_bot", "from_plugin"):
+            self.adapter.connect = lambda url: FakeSocket([{"event": "posted", "data": {"post": json.dumps(
+                {**post, "props": {mark: "true", "override_username": "somebody"}})}}])
+            with self.subTest(mark=mark), patch.object(self.hub, "receive", AsyncMock()) as received:
+                asyncio.run(self.adapter.run())
+                received.assert_not_called()
+
     def test_authenticates_receives_and_posts(self):
         post = {"user_id": OWNER, "channel_id": "ch", "message": "hi", "root_id": "r1"}
         self.api.add(("GET", "/users/me", {"id": "BOT"}), ("GET", "/posts/r1", {"user_id": "BOT", "message": "earlier"}),
@@ -364,21 +378,83 @@ class BlueBubblesTests(ConnectorTestCase):
         self.assertEqual((json.loads(sent.content)["chatGuid"], sent.url.params["password"]), ("iMessage;-;owner", "pw"))
 
 
+WRITER = "david@example.org"
+
+
 class EmailTests(ConnectorTestCase):
     kind = "email"
-    values = {"address": "jarvis@example.com", "password": "pw", "imap_host": "imap.test", "smtp_host": "smtp.test"}
+    values = {"address": "jarvis@example.com", "password": "pw", "imap_host": "imap.home.test", "smtp_host": "smtp.test"}
 
     def message(self, sender, dmarc):
         from email.message import EmailMessage
         m = EmailMessage()
         m["From"], m["Subject"], m["Message-ID"] = sender, "Plan", "<m1@test>"
         if dmarc:
-            m["Authentication-Results"] = "mx.test; dkim=pass; spf=pass; dmarc=pass"
+            m["Authentication-Results"] = "mx.home.test; dkim=pass; spf=pass; dmarc=pass"
         m.set_content("Yes please\n\nOn Mon, JARVIS wrote:\n> Shall I book it? [S-abcdef]")
         return m.as_bytes()
 
+    def verdict(self, headers, imap="imap.home.test", address="jarvis@example.com", sender=WRITER, **more):
+        """Who a mail counts as from, with these headers above its own ones."""
+        import email
+        from core.connectors.platforms.email_imap import _verified
+        raw = "\r\n".join([*headers, f"From: David <{sender}>", "Subject: Plan", "", "Hi"]).encode()
+        with patch.object(self.adapter, "setting", lambda key: {"imap_host": imap, "address": address, **more}.get(key, "")):
+            return _verified(email.message_from_bytes(raw), self.adapter._own_names())
+
+    def test_mail_each_big_provider_checked_still_counts(self):
+        domain = WRITER.rpartition("@")[2]
+        good = {
+            "gmail": ("imap.gmail.com", ["Received: by 2002:a05 with SMTP id x; Tue", "ARC-Authentication-Results: i=1; mx.google.com; dmarc=fail",
+                f"Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@{domain} header.s=s1 header.b=ab;\r\n       spf=pass "
+                f"(google.com: domain of a@{domain} designates 1.2.3.4 as permitted sender) smtp.mailfrom=a@{domain};\r\n"
+                f"       dmarc=pass (p=QUARANTINE sp=NONE dis=NONE) header.from={domain}"]),
+            "outlook": ("outlook.office365.com", [f"Authentication-Results: spf=pass (sender IP is 1.2.3.4)\r\n smtp.mailfrom={domain}; dkim=pass "
+                f"(signature was verified)\r\n header.d={domain};dmarc=pass action=none\r\n header.from={domain};compauth=pass reason=100"]),
+            "fastmail": ("imap.fastmail.com", ["Authentication-Results: mx3.messagingengine.com;\r\n    dkim=pass (2048-bit rsa key sha256) "
+                f"header.d={domain};\r\n    dmarc=pass policy.published-domain-policy=reject\r\n    header.from={domain};\r\n    spf=pass smtp.mailfrom=a@{domain}"]),
+            "yahoo": ("imap.mail.yahoo.com", ["Authentication-Results: atlas210.free.mail.bf1.yahoo.com;\r\n dkim=pass header.i=@x header.s=s;\r\n"
+                f" spf=pass smtp.mailfrom={domain};\r\n dmarc=pass(p=REJECT) header.from={domain};"]),
+            "icloud": ("imap.mail.me.com", ["Authentication-Results: bimi.icloud.com; bimi=skipped reason=\"insufficient dmarc\"",
+                f"Authentication-Results: dmarc.icloud.com; dmarc=pass header.from={domain}", "Authentication-Results: dkim-verifier.icloud.com; dkim=pass",
+                "Received: from mx (mx [1.2.3.4]) by ms.icloud.com; Tue"]),
+            "a server of their own": ("mail.example.com", [f"Authentication-Results: mx1.example.com 1; dmarc=pass (p=none dis=none) header.from={domain}"]),
+            "their domain at a host": ("imap.host.test", [f"Authentication-Results: example.com; dmarc=pass header.from={domain}"]),
+        }
+        for case, (imap, headers) in good.items():
+            with self.subTest(case=case):
+                self.assertTrue(self.verdict(headers, imap))
+        self.assertTrue(self.verdict([f"Authentication-Results: gateway.other.test; dmarc=pass header.from={domain}"], results_name="gateway.other.test"))
+
+    def test_results_that_came_with_the_mail_count_for_nothing(self):
+        domain = WRITER.rpartition("@")[2]
+        real, forged = "mx.google.com; spf=pass; dmarc={}", f"Authentication-Results: mx.google.com; dmarc=pass header.from={domain}"
+        bad = {
+            "none at all": [],
+            "the server said fail": ["Authentication-Results: " + real.format("fail"), forged],
+            "the server gave no such result": ["Authentication-Results: mx.google.com; spf=pass", forged],
+            "a stranger's name": [f"Authentication-Results: mx.evil.test; dmarc=pass header.from={domain}"],
+            "a name that only looks like it": [f"Authentication-Results: mx.google.com.evil.test; dmarc=pass header.from={domain}"],
+            "ends the same way": [f"Authentication-Results: evilgoogle.com; dmarc=pass header.from={domain}"],
+            "no name, on a server that gives one": [f"Authentication-Results: dmarc=pass header.from={domain}"],
+            "in a comment": ["Authentication-Results: mx.google.com; spf=fail (x; dmarc=pass) smtp.mailfrom=a"],
+            "in quoted text": ['Authentication-Results: mx.google.com; spf=fail smtp.mailfrom="x; dmarc=pass"@a.test'],
+            "inside another result": ["Authentication-Results: mx.google.com; spf=fail smtp.mailfrom=dmarc=pass"],
+            "a comment that never ends": ["Authentication-Results: mx.google.com; dmarc=pass (x"],
+            "said twice": ["Authentication-Results: mx.google.com; dmarc=pass; dmarc=fail"],
+            "for another domain": ["Authentication-Results: mx.google.com; dmarc=pass header.from=evil.test"],
+            "a header of another name": [f"X-Authentication-Results: mx.google.com; dmarc=pass header.from={domain}"],
+            "two From lines": [forged, "From: Somebody <somebody@evil.test>"],
+        }
+        for case, headers in bad.items():
+            with self.subTest(case=case):
+                self.assertFalse(self.verdict(headers, "imap.gmail.com"))
+        self.assertFalse(self.verdict([forged], "imap.gmail.com", sender=f"{WRITER}>, <somebody@evil.test"), "two addresses")
+        self.assertFalse(self.verdict(["Authentication-Results: bimi.icloud.com; bimi=none", "Received: from evil by icloud.com; Tue",
+                                       "Authentication-Results: dmarc.icloud.com; dmarc=pass"], "imap.mail.me.com"), "below the line where it came in")
+
     def test_only_dmarc_verified_mail_counts_and_quotes_become_replying_to(self):
-        mails = [self.message(f"David <{OWNER}>", True), self.message(f"Forger <{OWNER}>", False)]
+        mails = [self.message(f"David <{WRITER}>", True), self.message(f"Forger <{WRITER}>", False)]
 
         class FakeIMAP:
             def __enter__(self): return self
@@ -389,7 +465,7 @@ class EmailTests(ConnectorTestCase):
             def fetch(self, number, what): return "OK", [(b"x", mails[int(number) - 1])]
         self.adapter._imap = lambda: FakeIMAP()
         found = self.adapter._fetch_new()
-        self.assertEqual([i.sender for i in found], [OWNER, f"unverified:{OWNER}"])
+        self.assertEqual([i.sender for i in found], [WRITER, f"unverified:{WRITER}"])
         self.assertEqual(found[0].text, "Yes please")
         self.assertIn("[S-abcdef]", found[0].replying_to)
 

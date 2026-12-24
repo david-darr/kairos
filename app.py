@@ -243,6 +243,7 @@ async def lifespan(_app: FastAPI):
             chat_live.broadcast_owner({**packet, "sessionId": thread})
     remove_card_listener = bot_cards.store().add_listener(publish_bot_resource)
     remove_change_listener = bot_automation_changes.store().add_listener(publish_bot_resource)
+    from core.channels import channel_made; channel_made.first_start()   # before a task runs or a channel listens
     task_scheduler.start()
     # Tool-result search text for old chats: batched in a daemon thread so it never holds the
     # store lock against startup (core/session_manager_store.py).

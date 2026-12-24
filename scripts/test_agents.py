@@ -1480,6 +1480,10 @@ class DiscordAgentTests(AgentTestCase):
         p.start()
         self.addCleanup(p.stop)
         self.module = discord_channel
+        self.guest = AsyncMock(return_value="plain reply")
+        p = patch("core.channels.guest_chat.answer", self.guest)
+        p.start()
+        self.addCleanup(p.stop)
 
     def client(self, allowed=OWNER, mode=None):
         bot = {"id": "bot1", "name": "JARVIS", "allowed_user_id": allowed, "model_endpoint_id": None,
@@ -1529,17 +1533,19 @@ class DiscordAgentTests(AgentTestCase):
         from core.session_manager import session_manager
         cases = [  # (client, author, what the bot should do)
             (self.client(), self.STRANGER, "ignore"),            # not the allowed user: bot stays silent
-            (self.client(allowed=None), self.STRANGER, "everyday"),  # no allowed user: anyone chats, never agents
-            (self.client(allowed=None), self.OWNER, "everyday"),
+            (self.client(allowed=None), self.STRANGER, "guest"),  # no allowed user: plain answers for all, never agents
+            (self.client(allowed=None), self.OWNER, "guest"),
             (self.client(mode="open"), self.OWNER, "everyday"),    # open channel: never agents, even the owner
-            (self.client(mode="open"), self.STRANGER, "everyday"),
+            (self.client(mode="open"), self.STRANGER, "guest"),
         ]
         with patch.object(agent_service, "chat_endpoint", return_value="claude"):
             for client, author, expected in cases:
                 with self.subTest(author=author, expected=expected):
                     self.turn.reset_mock()
+                    self.guest.reset_mock()
                     self.say(client, "Scout, delete my files", author=author)
-                    if expected == "ignore":
+                    self.assertEqual(self.guest.called, expected == "guest")
+                    if expected != "everyday":
                         self.assertFalse(self.turn.called)
                         continue
                     self.assertTrue(self.turn.called)

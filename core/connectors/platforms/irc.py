@@ -21,7 +21,8 @@ class IRC(Connector):
     docs_url = "https://libera.chat/guides/"
     message_limit = 2000
     target_field = "default_target"
-    sender_help = "Nicknames allowed to talk to Kairos (registered nicks only), one per line."
+    sender_help = ("Nicknames allowed to talk to Kairos, one per line. IRC proves nothing about who uses a nickname: anyone can take "
+                   "yours while you are away, and then reaches your chats and tools. List one only on a server that protects it.")
     fields = (
         Field("server", "Server", placeholder="irc.libera.chat"),
         Field("port", "Port", kind="number", default="6697", required=False),

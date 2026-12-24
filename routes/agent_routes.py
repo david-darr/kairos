@@ -327,7 +327,9 @@ async def whole_inbox(user: str = Depends(require_user)) -> dict:
     from services.agent_handoff import person_inbox
     items = [i for i in person_inbox() if i["kind"] == "question"
              or ("item:" + i["id"] not in done and (i.get("created_at") or 0) >= cutoff)]
-    return {"items": items, "reviews": reviews, "count": len(items) + len(reviews)}
+    from services.bot_attention import channel_rows   # Kairos's own word about the person's channels: Home shows it too
+    notices = [row for row in channel_rows(user) if row["id"] not in done]
+    return {"items": items, "reviews": reviews, "notices": notices, "count": len(items) + len(reviews) + len(notices)}
 
 
 @router.post("/configured")

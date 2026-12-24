@@ -38,6 +38,10 @@ export function collectActivity({ chats, remote, dismissed = new Set(), chatStre
       action: "Review", go: () => go({ tab: "botsShell", agentId: card.agent_id, attention: "inbox", sourceId: `review:${card.id}` }),
       done: doneFor(`review:${card.id}`) });
   }
+  for (const note of remote.inbox.notices || []) {   // from Kairos itself, not a bot
+    need.push({ key: note.id, kind: "review", initial: "K", title: clip(note.subject), detail: clip(note.snippet), action: "Read",
+      go: () => go({ tab: "botsShell", attention: "inbox", sourceId: note.id }), done: doneFor(note.id) });
+  }
   for (const pending of remote.pending) {
     need.push({ key: `pending:${pending.id}`, kind: "review", initial: initial(pending.trigger_name),
       title: `${pending.trigger_name || "A trigger"} is waiting`, detail: clip(pending.summary || "Waiting for your OK"),

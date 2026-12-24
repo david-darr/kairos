@@ -105,7 +105,9 @@ class Matrix(unittest.TestCase):
         turn = AsyncMock(return_value="reply")
         sent = []
         adapter.send = AsyncMock(side_effect=lambda conversation, piece: sent.append((conversation, piece)))
-        with patch("services.chat_service.send_message", turn), patch("core.tab_hooks.emit_message"):
+        self.guest = AsyncMock(return_value="plain reply")
+        with patch("services.chat_service.send_message", turn), patch("core.tab_hooks.emit_message"), \
+                patch("core.channels.guest_chat.answer", self.guest):
             asyncio.run(hub.receive(adapter, Inbound(conversation="room-1", sender=sender, text=text)))
         return turn, sent, hub, record
 
@@ -118,9 +120,12 @@ class Matrix(unittest.TestCase):
             self.assertEqual(sent, [("room-1", "reply")], "the reply goes back to the conversation it came from")
             self.assertIn("last_message_at", hub.status[record["id"]], "delivery status records when a message last arrived")
             turn, sent, *_ = self.run_receive(kind, STRANGER)
-            self.assertEqual((turn.call_count, sent), (0, []), "a stranger on a closed connector is ignored")
+            self.assertEqual((turn.call_count, self.guest.call_count, sent), (0, 0, []), "a stranger on a closed connector is ignored")
             turn, sent, *_ = self.run_receive(kind, STRANGER, open=True)
-            self.assertEqual(turn.call_count, 1, "an open connector answers anyone")
+            self.assertEqual((turn.call_count, self.guest.call_count), (0, 1), "an open connector answers anyone, in plain words only")
+            self.assertEqual(sent, [("room-1", "plain reply")])
+            turn, sent, *_ = self.run_receive(kind, OWNER, open=True)
+            self.assertEqual((turn.call_count, self.guest.call_count), (1, 0), "the person keeps their own chat on an open connector")
             self.assertFalse(turn.call_args.kwargs.get("is_admin", False), "a connector chat is never an admin chat")
         self.each(check)
 
@@ -135,7 +140,7 @@ class Matrix(unittest.TestCase):
                 turn, *_ = self.run_receive(kind, OWNER, "Scout, status?")
                 self.assertEqual((turn.call_args.args[1], turn.call_args.kwargs.get("is_admin")), ("status?", True))
                 turn, *_ = self.run_receive(kind, STRANGER, "Scout, status?", open=True)
-                self.assertFalse(turn.call_args.kwargs.get("is_admin", False), "an open connector never reaches an agent")
+                self.assertEqual((turn.call_count, self.guest.call_count), (0, 1), "an open connector never reaches an agent")
         self.each(check)
 
     def test_a_blank_message_and_a_failing_turn_are_handled(self):

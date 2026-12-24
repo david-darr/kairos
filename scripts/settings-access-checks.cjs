@@ -9,6 +9,7 @@
 //   4. Closing (or Back on a phone) while a page is still loading never reopens it.
 //   5. Retired controls stay absent.
 //   6. Efficiency: requests and time per panel open (printed as JSON for the report).
+//   7. A Discord bot that names nobody says what that means, and the person can add their ID there.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -262,7 +263,72 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
 
   if (priorBotsLive === undefined) delete demoState.botsLive; else demoState.botsLive = priorBotsLive;
 
-  // -- 7. phone: Back during a load stays on the list ------------------------------------------------------
+  // -- 7. a Discord bot's allowed user -----------------------------------------------------------------------
+  await js(`(() => { window.__realFetch = window.__realFetch || window.fetch; window.__bot = { id: 'b1', name: 'Home', allowed_user_id: null, model_endpoint_id: 'm1', channels: [] }; window.__patches = [];
+    window.__made = [{ kind: 'task', did: 'made', id: 't1', title: 'Every hour', at: 1766500000, still_there: true }, { kind: 'note', did: 'deleted', id: 'n1', title: '', at: 1766400000, still_there: false }];
+    window.fetch = (u, o = {}) => { if (!String(u).includes('/api/settings/discord-bots')) return window.__realFetch(u, o);
+      if (String(u).endsWith('/made')) return Promise.resolve(new Response(JSON.stringify(window.__made), { headers: { 'content-type': 'application/json' } }));
+      if (o.method === 'PATCH') { const b = JSON.parse(o.body); window.__patches.push(b); window.__bot.allowed_user_id = b.allowed_user_id || null; }
+      return Promise.resolve(new Response(JSON.stringify(o.method ? window.__bot : [window.__bot]), { headers: { 'content-type': 'application/json' } })); }; })()`);
+  await open('channels');
+  await waitFor(`document.querySelector('.channel-row[data-kind="discord"]')?.textContent.includes('no allowed user: plain answers only')`, 15000);
+  await js(`document.querySelector('.channel-row[data-kind="discord"]').click()`);
+  const idField = `document.querySelector('input[aria-label="Your Discord user ID"]')`;
+  await waitFor(`${idField} && document.querySelector('.set-body').textContent.includes('everyone gets plain answers only, you included')`);
+  const saveId = async (value) => { await js(`(() => { const i = ${idField}; i.value = ${JSON.stringify(value)}; i.nextElementSibling.click(); })()`); await delay(200); };
+  await saveId('not-an-id');
+  expect((await js('window.__patches.length')) === 0 && await js("document.querySelector('.set-body').textContent.includes('digits only')"), 'a Discord user ID that is not digits is refused with the reason');
+  await saveId(' 9001 ');
+  await waitFor("document.querySelector('.set-body').textContent.includes('Discord user 9001 is you')");
+  assert.deepEqual(await js('window.__patches'), [{ name: 'Home', allowed_user_id: '9001', model_endpoint_id: 'm1' }], 'the ID is saved and the model is kept');
+  const idBox = await rect('input[aria-label="Your Discord user ID"]');
+  expect(idBox && idBox.w > 100, `the ID field is wide enough to read: ${JSON.stringify(idBox)}`);
+  await waitFor("document.querySelector('.channel-made .set-group, .channel-made *')");
+  const made = await js("document.querySelector('.channel-made').textContent");
+  expect(/Task: Every hour/.test(made) && /Deleted note/.test(made) && /Nothing was deleted for you/.test(made), `what was made from the channel's chat is listed: ${made}`);
+  await capture('settings-discord-allowed-user');
+  await js('window.__made = []');
+  await saveId('');
+  await waitFor("document.querySelector('.set-body').textContent.includes('Nobody is named')");
+  expect((await js("document.querySelector('.channel-made').textContent")) === '', 'nothing is shown when nothing was made');
+  await close();
+
+  // The one Inbox item after guests got chats of their own: its links open the bot's own page and the task.
+  await js(`(() => { const old = window.fetch; const json = x => Promise.resolve(new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } }));
+    const row = { id: 'notice:channels', source_id: 'notice:channels', kind: 'message', sender: { id: 'kairos', name: 'Kairos' }, subject: 'Look through what was made from your channels',
+      snippet: 'Other people could write to Home', body: 'Other people could write to Home in the same chat as you.\\n\\nHome does not know which Discord user you are.', at: Date.now() / 1000, status: 'open', target: null, actions: [],
+      revision: 'r1', answer: null, questions: [], runs: null, read: false, done: false, bucket: 'needs-you',
+      links: [{ label: 'Task: Every hour', target: { tab: 'tasks', taskId: 'task-linked' } }, { label: 'Open Home', target: { tab: 'settings', section: 'channels', channel: 'b1' } }] };
+    window.fetch = (u, o = {}) => { const url = String(u);
+      if (url.endsWith('/api/agents/inbox') && !o.method) return json({ items: [], reviews: [], notices: [row], count: 1 });
+      if (url.includes('/api/bot-attention/inbox') && !o.method) return json({ rows: [row], counts: { 'needs-you': 1, news: 0, done: 0 }, count: 1, unread_reports: 0 });
+      if (/\\/api\\/tasks$/.test(url) && !o.method) return json([1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ id: n === 8 ? 'task-linked' : 'task-' + n, name: n === 8 ? 'Every hour' : 'Other ' + n, prompt: 'x', enabled: true,
+        schedule_kind: 'interval', interval_seconds: 3600, next_run_at: '2026-12-24T00:00:00+00:00', created_at: '2026-12-01T00:00:00+00:00' })));
+      return old(u, o); }; })()`);
+  await navigate('home');
+  const waiting = `document.querySelector('#rd-flyout:not([hidden]) .rd-item[data-key="notice:channels"] .rd-item-main')`;
+  const notice = async (label, picture) => {   // from the sidebar's "need you" card, as a person gets there without opening Bots
+    await delay(1200);   // identical reads are shared for a second (api.js): an older answer is over then
+    await js("document.dispatchEvent(new Event('visibilitychange'))");   // it reads what waits for the person at once
+    await waitFor("document.getElementById('rd-needs') && !document.getElementById('rd-needs').hidden");
+    await js("document.getElementById('rd-flyout').hidden && document.getElementById('rd-needs').click()");
+    await waitFor(waiting, 15000);
+    if (picture) await capture('updates-channels-notice');
+    await js(`${waiting}.click()`);
+    await waitFor("document.querySelectorAll('.bots-attn-read [data-links] button').length === 2");
+    if (picture) { await delay(500); await capture('inbox-channels-notice'); }
+    await js(`[...document.querySelectorAll('.bots-attn-read [data-links] button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  await notice('Open Home', true);
+  await waitFor(`document.querySelector('.set-page')?.dataset.page === 'connections' && ${idField} && document.querySelector('.set-body').textContent.includes('Nobody is named')`, 15000);
+  await close();
+  await notice('Task: Every hour');
+  await waitFor("document.activeElement?.dataset.task === 'task-linked'", 15000);
+  const linked = await js("(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()");
+  expect(linked, 'the linked task is in view');
+  await undelay();
+
+  // -- 8. phone: Back during a load stays on the list ------------------------------------------------------
   win.setContentSize(390, 844); await delay(400);
   await navigate('notes'); await delay(300);
   await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'settings' } }))");

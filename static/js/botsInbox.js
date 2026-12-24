@@ -323,6 +323,11 @@ export async function mount(root, ctx) {
     if (!filing.hidden) buttons.push(filing);
     const openChat = row.target ? h('button', { type: 'button', class: 'bots-btn', 'data-action': 'open-chat' }, [icon('message-square', { size: 16 }), 'Open in chat']) : null;
     openChat?.addEventListener('click', () => ctx.openTarget(row.target));
+    const links = (row.links || []).map(link => {
+      const node = h('button', { type: 'button', class: 'bots-btn', text: link.label });
+      node.addEventListener('click', () => ctx.openTarget(link.target));
+      return node;
+    });
 
     // Fades in once, when the item is opened; a poll or a refused answer that redraws it does not replay that.
     const arrive = view.arrive; view.arrive = false;
@@ -344,6 +349,7 @@ export async function mount(root, ctx) {
       actions.length ? h('div', { class: 'bots-attn-actions' }, actions) : null,
       replyBlock,
       status,
+      links.length ? h('div', { class: 'bots-attn-actions', 'data-links': '' }, links) : null,
       h('div', { class: 'bots-attn-actions secondary' }, [openChat, filing]),
     ]);
     node.addEventListener('keydown', event => {

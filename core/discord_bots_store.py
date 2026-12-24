@@ -7,6 +7,7 @@ model endpoint (so messaging it doesn't hit chat_service's "no model added"
 message — a session-per-channel has no model unless one is actually set).
 """
 import os
+import time
 import uuid
 from typing import Optional
 
@@ -56,6 +57,12 @@ def _load() -> dict:
             if "discord" in mapping:
                 mapping[f"discord:{bot_id}"] = mapping.pop("discord")
                 _write_json_atomic(channel_sessions_file, mapping)
+    # Whether a bot's chat may hold other people's messages: noted once for each bot from before guests had chats of their own.
+    older = [bot for bot in data.values() if "was_open" not in bot]
+    for bot in older:
+        bot["was_open"] = not bot.get("allowed_user_id") or any(c.get("mode") == "open" for c in bot.get("channels", []))
+    if older:
+        write_json_atomic(BOTS_FILE, data)
     return data
 
 
@@ -107,8 +114,21 @@ def list_bots() -> list[dict]:
     return [_masked(b) for b in _load().values()]
 
 
+def records() -> list[dict]:
+    """The saved records themselves, for work inside Kairos: never for a reply to a screen."""
+    return list(_load().values())
+
+
 def get_bot(bot_id: str) -> Optional[dict]:
     return _load().get(bot_id)
+
+
+def _user_id(value: Optional[str]) -> Optional[str]:
+    """A name would match nobody, so the person would quietly stay a guest of their own bot."""
+    cleaned = str(value or "").strip()
+    if cleaned and not cleaned.isdigit():
+        raise ValueError("A Discord user ID is digits only.")
+    return cleaned or None
 
 
 def create_bot(name: str, token: str, allowed_user_id: Optional[str] = None,
@@ -122,8 +142,9 @@ def create_bot(name: str, token: str, allowed_user_id: Optional[str] = None,
         "name": name,
         "account": account,
         "token_encrypted": encrypt_for(account, token),
-        "allowed_user_id": allowed_user_id or None,
+        "allowed_user_id": _user_id(allowed_user_id),
         "model_endpoint_id": model_endpoint_id or None,
+        "was_open": False,
     }
     write_json_atomic(BOTS_FILE, data)
     return _masked(data[bot_id])
@@ -140,11 +161,21 @@ def update_bot(bot_id: str, name: Optional[str] = None, token: Optional[str] = N
     if token:
         bot["token_encrypted"] = encrypt_for(account_of(bot), token)
     if allowed_user_id is not None:
+        if allowed_user_id != bot.get("allowed_user_id"):
+            allowed_user_id = _user_id(allowed_user_id)
         bot["allowed_user_id"] = allowed_user_id or None
     if model_endpoint_id is not None:
         bot["model_endpoint_id"] = model_endpoint_id or None
     write_json_atomic(BOTS_FILE, data)
     return _masked(bot)
+
+
+def set_settled(bot_id: str, tasks: list) -> None:
+    """The first start with guest chats has dealt with this bot, and found these tasks (core/channels/channel_made.py)."""
+    data = _load()
+    if bot_id in data:
+        data[bot_id].update(settled_at=time.time(), settled_tasks=tasks)
+        write_json_atomic(BOTS_FILE, data)
 
 
 def set_voice_channel(bot_id: str, channel_id: Optional[str]) -> dict:

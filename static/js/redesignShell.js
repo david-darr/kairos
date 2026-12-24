@@ -88,7 +88,7 @@ async function poll() {
   // Paused while the page is hidden or Settings covers it; both resume with one immediate poll.
   if (document.hidden || settingsOpen()) return;
   await Promise.all([
-    read("inbox", "/api/agents/inbox", data => { remote.inbox = { items: data?.items || [], reviews: data?.reviews || [] }; }),
+    read("inbox", "/api/agents/inbox", data => { remote.inbox = { items: data?.items || [], reviews: data?.reviews || [], notices: data?.notices || [] }; }),
     read("agents", "/api/agents", data => { remote.agents = Array.isArray(data) ? data : []; }),
     read("triggers", "/api/triggers", data => { remote.pending = data?.pending || []; }),
     read("devices", "/api/notifications", data => { remote.devices = data?.devices || []; }),
@@ -102,7 +102,8 @@ async function fileDone(ident) {
   const [lane, id] = ident.split(":");
   // The run count this list showed: a report whose routine ran again since is refused (409) and comes back with the newer text.
   const runs = lane === "item" ? remote.inbox.items.find(item => item.id === id)?.run_count : undefined;
-  if (lane === "item") remote.inbox.items = remote.inbox.items.filter(item => item.id !== id);
+  if (lane === "notice") remote.inbox.notices = [];
+  else if (lane === "item") remote.inbox.items = remote.inbox.items.filter(item => item.id !== id);
   else remote.inbox.reviews = remote.inbox.reviews.filter(card => card.id !== id);
   refresh();
   // A refused filing comes back on the next read; api() already says why.

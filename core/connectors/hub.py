@@ -7,8 +7,10 @@ The rules match Discord's (core/channels/discord_channel.py):
 - Allow-listed senders on a connector that is not open may address agents
   (core/channels/agent_routing.py): talk to one, give it a job, or reply to
   its notification. Agents run in Auto, so nobody else ever can.
-- Everything else is an everyday chat, one per conversation, non-admin -
-  the same as a Discord channel's chat.
+- Everything else from an allow-listed sender is an everyday chat, one per
+  conversation, non-admin - the same as a Discord channel's chat.
+- Anyone else on an open connector is a guest: plain answers in a chat of
+  their own, and nothing else (core/channels/guest_chat.py).
 """
 import asyncio
 import logging
@@ -16,7 +18,7 @@ import time
 from typing import Optional
 
 from core import attachments, events
-from core.channels import agent_routing
+from core.channels import agent_routing, guest_chat
 from core.connectors import store
 from core.connectors.base import Connector, ConnectorError, Inbound
 
@@ -126,7 +128,7 @@ class Hub:
 
     async def _receive(self, adapter: Connector, inbound: Inbound) -> None:
         record = adapter.record
-        allowed = set(record.get("allowed_senders") or [])
+        allowed = {sender for sender in record.get("allowed_senders") or [] if sender}   # a message can come without a sender
         open_to_anyone = bool(record.get("open"))
         if inbound.sender not in allowed and not open_to_anyone:
             logger.info("connector %s: ignored a message from %s (not on the allow list)", record["name"], inbound.sender)
@@ -140,7 +142,10 @@ class Hub:
         from dataclasses import asdict
         from core import tab_hooks
         tab_hooks.emit_message({"kind": "connector", "connection_id": record["id"]}, asdict(inbound))
-        trusted = inbound.sender in allowed and not open_to_anyone
+        if inbound.sender not in allowed:
+            await self._answer_guest(adapter, inbound, text)
+            return
+        trusted = not open_to_anyone
         try:
             reply = await self._reply(adapter, inbound, text, trusted)
         except Exception:
@@ -149,12 +154,25 @@ class Hub:
         if reply:
             await self.send_reply(adapter, inbound.conversation, reply)
 
+    async def _answer_guest(self, adapter: Connector, inbound: Inbound, text: str) -> None:
+        """A sender the person has not named, on an open connector: who wrote decides, so no tools, no staged files and
+        none of the person's chat. The reply goes out as written; a file link in it is never turned into a file."""
+        record = adapter.record
+        try:
+            reply = await guest_chat.answer(f"conn:{record['id']}", inbound.conversation, record["name"], text,
+                                            had_files=bool(inbound.attachments),
+                                            model_endpoint_id=record.get("model_endpoint_id"))
+        except Exception:
+            logger.exception("connector %s failed to answer a guest", record["name"])
+            reply = "Something went wrong on my end. Please try again later."
+        for piece in chunk(reply, adapter.message_limit):
+            await adapter.send(inbound.conversation, piece)
+
     async def _stop_or_start(self, adapter: Connector, inbound: Inbound, text: str, allowed: set) -> bool:
         """The one STOP (core/reach_me.py): STOP or START from the person themselves (an allowed sender, or the
-        place this connector delivers to) pauses or resumes every proactive message and call from this account's
+        sender this connector delivers to; others may write in the same group) pauses or resumes every proactive message and call from this account's
         bots. True when it was one, so it goes no further."""
-        if inbound.attachments or (inbound.sender not in allowed and inbound.sender != adapter.default_target
-                                    and inbound.conversation != adapter.default_target):
+        if inbound.attachments or not inbound.sender or (inbound.sender not in allowed and inbound.sender != adapter.default_target):
             return False
         from core import reach_me
         sms = adapter.kind == "sms"
@@ -180,11 +198,11 @@ class Hub:
         if addressed:
             agent, rest = addressed
             return await agent_routing.direct(agent, rest, f"conn:{record['id']}", adapter.label, ids)
-        from core.session_manager import session_manager
         from services import chat_service
-        session_id = session_manager.get_or_create_channel_session(
-            f"conn:{record['id']}:{inbound.conversation}", f"{record['name']} ({adapter.label})",
-            model_endpoint_id=record.get("model_endpoint_id"))
+        # A conversation named after its sender is a direct one: nobody else ever wrote there.
+        shared = bool(record.get("was_open")) and inbound.conversation != inbound.sender
+        session_id = guest_chat.person_chat(f"conn:{record['id']}:{inbound.conversation}", f"{record['name']} ({adapter.label})",
+                                            record.get("model_endpoint_id"), others_could_write=shared)
         return await chat_service.send_message(session_id, text, ids)
 
     @staticmethod

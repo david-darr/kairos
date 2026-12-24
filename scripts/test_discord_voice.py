@@ -851,7 +851,8 @@ class DiscordSide(unittest.IsolatedAsyncioTestCase):
         bots.set_voice_channel(self.bot["id"], VOICE_CHANNEL)
         self.assertEqual(await self.say("333", STRANGER, "call me"), [])
         self.assertEqual(await self.say("444", OWNER, "call me"), ["bot reply"], "an open channel never starts calls")
-        self.assertEqual(await self.say("444", STRANGER, "call me"), ["bot reply"])
+        with patch("core.channels.guest_chat.answer", AsyncMock(return_value="plain reply")):
+            self.assertEqual(await self.say("444", STRANGER, "call me"), ["plain reply"])
         self.handle.assert_not_called()
 
     async def test_other_messages_are_unaffected(self):

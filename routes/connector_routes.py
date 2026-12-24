@@ -107,6 +107,19 @@ async def delete_connector(connector_id: str, user: str = Depends(require_user))
     return {"ok": True}
 
 
+@router.get("/{connector_id}/made")
+def connector_made(connector_id: str, user: str = Depends(require_user)) -> list[dict]:
+    """What was made, changed or deleted from this connector's chats, when others could write there too."""
+    _own_connector(connector_id)
+    record = store.get_record(connector_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="connector not found")
+    if not record.get("was_open"):
+        return []
+    from core.channels import channel_made
+    return channel_made.made_from(f"conn:{connector_id}")
+
+
 @router.post("/{connector_id}/test")
 async def test_connector(connector_id: str, body: TestBody, user: str = Depends(require_user)) -> dict:
     _own_connector(connector_id)

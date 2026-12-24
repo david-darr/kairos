@@ -124,13 +124,14 @@ export function groupByDay(entries = [], now = Date.now() / 1000) {
 // A server target {tab, agentId, sessionId, messageId} as the canonical
 // navigation {tab, agentId?, sessionId?, messageId?, attention?}. Only those
 // keys, only strings; anything else is dropped. Null when there is nowhere to go.
+const LINK_KEYS = { settings: ['section', 'channel'], tasks: ['taskId'] };   // an item's links to a Settings page or a task
 export function navigationFor(target, attention) {
   if (!isPlainObject(target)) return null;
   const out = { tab: text(target.tab) || 'botsShell' };
-  for (const key of ['agentId', 'sessionId', 'messageId']) {
+  for (const key of ['agentId', 'sessionId', 'messageId', ...(LINK_KEYS[out.tab] || [])]) {
     if (typeof target[key] === 'string' && target[key]) out[key] = target[key];
   }
-  if (!out.agentId && !out.sessionId) return null;
+  if (!out.agentId && !out.sessionId && !(LINK_KEYS[out.tab] || []).some(key => out[key])) return null;
   if (attention) out.attention = attention;
   return out;
 }

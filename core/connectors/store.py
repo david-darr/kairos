@@ -14,7 +14,14 @@ CONNECTORS_FILE = os.path.join(DATA_DIR, "connectors.json")
 
 
 def _load() -> dict:
-    return read_json(CONNECTORS_FILE, {})
+    data = read_json(CONNECTORS_FILE, {})
+    # Whether its chats may hold other people's messages: noted once for each connector from before guests had their own.
+    older = [record for record in data.values() if "was_open" not in record]
+    for record in older:
+        record["was_open"] = bool(record.get("open"))
+    if older:
+        _save(data)
+    return data
 
 
 def _save(data: dict) -> None:
@@ -82,7 +89,7 @@ def create(kind: str, name: str, values: dict, fields: tuple, allowed_senders: l
         "settings": settings, "secrets": {k: encrypt_for(account, v) for k, v in secrets.items() if v},
         "allowed_senders": _senders(allowed_senders), "open": bool(open_to_anyone),
         "model_endpoint_id": model_endpoint_id or None, "created_at": time.time(),
-        "account": account,
+        "account": account, "was_open": False,
     }
     data = _load()
     data[record["id"]] = record
@@ -121,6 +128,14 @@ def update(connector_id: str, fields: tuple, *, name=None, values=None, allowed_
         record["enabled"] = bool(enabled)
     _save(data)
     return record
+
+
+def set_settled(connector_id: str, tasks: list) -> None:
+    """The first start with guest chats has dealt with this connector, and found these tasks (core/channels/channel_made.py)."""
+    data = _load()
+    if connector_id in data:
+        data[connector_id].update(settled_at=time.time(), settled_tasks=tasks)
+        _save(data)
 
 
 def delete(connector_id: str) -> None:

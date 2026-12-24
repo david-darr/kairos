@@ -6,6 +6,7 @@ the existing question, review or permission broker.
 """
 import copy
 import json
+import logging
 import threading
 import time
 
@@ -15,6 +16,7 @@ from core import bot_attention_store as store
 from core.auth import SINGLE_USER, auth_manager
 from core.logs import scrub_credentials
 
+logger = logging.getLogger(__name__)
 _RESPOND_LOCK = threading.RLock()
 NOTIFICATION_KINDS = {"approval", "question", "done", "routine-failed", "routine-deferred", "turn-failed",
                       "incident", "sign-in", "delegation-settled", "mention", "spend", "brief", "missed-call",
@@ -216,6 +218,7 @@ def inbox(user):
     from services import front_desk_proactive
     rows.extend(front_desk_proactive.project_inbox(user))
     rows.extend(_background_rows(user))
+    rows.extend(channel_rows(user))
     for row in rows:
         pref = preferences.get(row["id"], {})
         row.update(read=pref.get("read", False), done=pref.get("done", False))
@@ -236,6 +239,20 @@ def inbox(user):
 # Work nobody was watching (a plain scheduled task, a chat's background turn) asks here too (field report items 8 and 41,
 # 2026-12-02). Kairos itself is the sender: these are not a bot's requests.
 KAIROS_SENDER = {"id": "kairos", "name": "Kairos"}
+
+
+def channel_rows(user):
+    """After guests got chats of their own: what the person should look through, once (core/channels/channel_made.py)."""
+    from core.channels import channel_made
+    try:
+        found = channel_made.notice() if user == legacy_owner() else None
+    except Exception:
+        logger.exception("inbox: the notice about channels could not be made")
+        return []
+    if not found:
+        return []
+    row = _row(user, found["id"], "message", found, KAIROS_SENDER, actions=[], sessions={})
+    return [{**row, "target": None, "links": found["links"]}]
 
 
 def _background_rows(user):

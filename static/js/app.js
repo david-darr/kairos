@@ -914,7 +914,11 @@ async function startApp(identity = null) {
   if (!chatWindow) import('./outboundCallHost.js').then(module => module.mountOutboundCallHost()).catch(() => {});
   document.addEventListener("jarvis:navigate", async (event) => {
     const { tab, ...options } = event.detail;
-    if (tab === "settings") { openSettings(options); return; }
+    if (tab === "settings") {
+      await openSettings(options);
+      if (options.channel) (await import("./views/settingsChannels.js")).openChannel(options.channel);
+      return;
+    }
     await switchTab(tab, options);
     // Review on Home or the sidebar comes from outside Bots mode, where the attention host is not mounted yet when this
     // event fires: mount it and open the named panel (and report), or the drawer would never appear.

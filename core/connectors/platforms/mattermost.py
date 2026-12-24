@@ -44,6 +44,9 @@ class Mattermost(Connector):
                     post = json.loads((event.get("data") or {}).get("post") or "{}")
                     if not post or post.get("user_id") == self.me or post.get("type"):
                         continue
+                    # Such a post carries the ID of whoever made the webhook, not of who wrote it.
+                    if any((post.get("props") or {}).get(mark) for mark in ("from_webhook", "from_bot", "from_plugin")):
+                        continue
                     replying_to = ""
                     if post.get("root_id"):
                         root = await api.get(f"{self.base}/api/v4/posts/{post['root_id']}")

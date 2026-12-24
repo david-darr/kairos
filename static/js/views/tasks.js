@@ -31,7 +31,7 @@ let readDraft = null;
 const missingChannel = (channels, id) => id && !channels.some((c) => c.id === id)
   ? el("option", { value: id, text: `${id} (not set up)` }) : null;
 
-export async function render(container) {
+export async function render(container, _tab, options = {}) {
   container.innerHTML = "";
 
   const header = el("div", { class: "view-header" }, [
@@ -177,6 +177,9 @@ export async function render(container) {
   });
 
   await refresh(list);
+  // Opened for one task (a link in the Inbox): bring it into view, with the keys on it.
+  const asked = options.taskId && [...list.querySelectorAll("[data-task]")].find((card) => card.dataset.task === options.taskId);
+  if (asked) { asked.tabIndex = -1; asked.scrollIntoView({ block: "center" }); asked.focus({ preventScroll: true }); }
 }
 
 // "06:00" -> "6:00 AM", using the viewer's own locale conventions. The stored

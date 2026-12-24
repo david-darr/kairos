@@ -1610,6 +1610,34 @@ def outsiders_write_here(session_id: str) -> bool:
     return any(str(row["channel_key"]).startswith(("discord:", "conn:")) for row in rows)
 
 
+def channel_chats(channel_key: str, without: tuple = ()) -> list[str]:
+    """The everyday chats of one Discord bot or connector, then the chats those started. Left out: a bot's own chat there
+    (":agent:"), the guests' and the person's new chats ("|"), and the conversations named in `without`."""
+    with _LOCK:
+        conn = _connect()
+        chats = [row["session_id"] for row in conn.execute("SELECT channel_key, session_id FROM channel_sessions")
+                 if (row["channel_key"] == channel_key or str(row["channel_key"]).startswith(channel_key + ":"))
+                 and ":agent:" not in row["channel_key"] and not str(row["channel_key"]).endswith("|person")
+                 and str(row["channel_key"])[len(channel_key) + 1:] not in without]
+        marks = ", ".join("?" for _ in chats)
+        below = conn.execute(f"SELECT id FROM sessions WHERE root_id IN ({marks})", chats).fetchall() if chats else []
+    return list(dict.fromkeys([*chats, *(row["id"] for row in below)]))
+
+
+def tool_results(chats: list[str]) -> list[dict]:
+    """Every finished tool call in these chats, with what it answered and the call itself."""
+    if not chats:
+        return []
+    marks = ", ".join("?" for _ in chats)
+    with _LOCK:
+        rows = _connect().execute(
+            f"""SELECT e.at, e.name, e.detail, (SELECT s.detail FROM run_events s WHERE s.run_id = e.run_id AND s.seq < e.seq
+                    AND s.kind = 'tool_started' AND s.name IS e.name ORDER BY s.seq DESC LIMIT 1) AS call
+                FROM run_events e JOIN runs r ON r.id = e.run_id
+                WHERE e.kind = 'tool_finished' AND r.session_id IN ({marks})""", chats).fetchall()
+    return [{"at": row["at"], "name": row["name"] or "", "detail": row["detail"] or "", "call": row["call"] or ""} for row in rows]
+
+
 def set_channel_session(channel_key: str, session_id: str) -> None:
     with _LOCK:
         conn = _connect()

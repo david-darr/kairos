@@ -2,8 +2,10 @@
 plugins/platforms/email (MIT).
 
 From addresses are easy to forge, so an allowed address only counts when
-the receiving server vouched for it: the Authentication-Results header it
-added must show dmarc=pass. Gmail, Outlook and Fastmail all add it."""
+the person's own mail server vouched for it: the topmost
+Authentication-Results header, under that server's name, must show
+dmarc=pass for the address's domain (_verified). A header further down came
+with the mail and says nothing. Gmail, Outlook and Fastmail all add it."""
 import asyncio
 import email
 import imaplib
@@ -12,7 +14,8 @@ import smtplib
 import ssl
 import uuid
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
+from typing import Optional
 
 from core.connectors import register
 from core.connectors.base import Connector, ConnectorError, Field, Inbound
@@ -22,9 +25,90 @@ _QUOTE_START = re.compile(r"^(On .+wrote:|-----Original Message-----|From: .+)$"
 SEP = "\x1f"  # conversation = address, subject and message ID, kept together
 
 
-def _verified(message) -> bool:
-    results = " ".join(message.get_all("Authentication-Results") or []).lower()
-    return "dmarc=pass" in results
+# Providers whose results carry another name than their IMAP server's. "" is a header without a name (Microsoft's form).
+_RESULTS_NAMES = {
+    "gmail.com": ("google.com",), "googlemail.com": ("google.com",), "fastmail.com": ("messagingengine.com",),
+    "me.com": ("icloud.com",), "aol.com": ("yahoo.com",), "gmx.com": ("gmx.net",), "zoho.com": ("zohomail.com",),
+    "zoho.eu": ("zohomail.eu",), "yandex.com": ("yandex.net", "yandex.ru"), "yandex.ru": ("yandex.net",),
+    "office365.com": ("",), "office.com": ("",), "outlook.com": ("",), "hotmail.com": ("",),
+    "127.0.0.1": ("protonmail.ch",), "localhost": ("protonmail.ch",),   # Proton Mail Bridge
+}
+_RESULT = re.compile(r"([a-z0-9-]+)\s*(?:/\s*\d+\s*)?=\s*([a-z]+)")
+_HEADER_FROM = re.compile(r"header\.from\s*=\s*([^\s;]+)")
+
+
+def _base(host: str) -> str:
+    """The domain a server's name belongs to: imap.mail.example.com -> example.com, mail.example.co.uk -> example.co.uk."""
+    if re.fullmatch(r"[\d.]+", host):
+        return host
+    labels = host.split(".")
+    return ".".join(labels[-3:] if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "net", "org", "ac", "gov", "edu")
+                    else labels[-2:])
+
+
+def _within(name: str, domain: str) -> bool:
+    return name == domain or name.endswith("." + domain)
+
+
+def _parts(header: str) -> Optional[list[str]]:
+    """The header split at its semicolons, without comments and with quoted text blanked: a sender's own words can stand
+    in either. None when it is not well formed."""
+    parts, depth, quoted, skip = [""], 0, False, False
+    for char in header:
+        if skip:
+            skip = False
+        elif char == "\\" and (quoted or depth):
+            skip = True
+        elif quoted:
+            quoted = char != '"'
+        elif char == '"' and not depth:
+            quoted = True
+            parts[-1] += '"'
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif not depth:
+            if char == ";":
+                parts.append("")
+            else:
+                parts[-1] += char
+    return None if depth or quoted else [part.strip().lower() for part in parts]
+
+
+def _verified(message, own_names: tuple) -> bool:
+    """Whether the person's mail server says the From address is real. Only its topmost results count, or, on iCloud, which
+    writes one header for each check, its topmost DMARC one above the next Received line."""
+    senders = message.get_all("From") or []
+    addresses = [address for _, address in getaddresses([str(value) for value in senders]) if address]
+    if len(senders) != 1 or len(addresses) != 1 or "@" not in addresses[0]:
+        return False
+    domain, started = addresses[0].rsplit("@", 1)[1].lower(), False
+    for header, value in message.items():
+        if header.lower() == "received" and started:
+            return False
+        if header.lower() != "authentication-results":
+            continue
+        started = True
+        parts = _parts(str(value))
+        if not parts:
+            return False
+        name = "" if "=" in parts[0] else (parts[0].split() or [""])[0]
+        if not any(_within(name, own) if own else not name for own in own_names):
+            return False
+        results = [(found.group(1), found.group(2), part) for part in (parts if not name else parts[1:])
+                   if (found := _RESULT.match(part))]
+        dmarc = [(outcome, part) for method, outcome, part in results if method == "dmarc"]
+        if not dmarc and _within(name, "icloud.com"):
+            continue
+        if len(dmarc) != 1 or dmarc[0][0] != "pass":
+            return False
+        said = _HEADER_FROM.search(dmarc[0][1])
+        said = said.group(1).rsplit("@", 1)[-1] if said else domain
+        return _within(domain, said) or _within(said, domain)
+    return False
 
 
 def _body(message) -> tuple[str, list]:
@@ -58,7 +142,7 @@ class Email(Connector):
     docs_url = "https://support.google.com/mail/answer/185833"
     message_limit = 50000
     target_field = "default_to"
-    sender_help = ("Email addresses allowed to write to Kairos, one per line. Only mail your server marked "
+    sender_help = ("Email addresses allowed to write to Kairos, one per line. Only mail your own mail server marked "
                    "DMARC-pass counts, so a forged sender is ignored.")
     fields = (
         Field("address", "Email address", placeholder="jarvis@example.com"),
@@ -70,7 +154,18 @@ class Email(Connector):
               help="465 for SSL, 587 for STARTTLS."),
         Field("poll_seconds", "Check every (seconds)", kind="number", default="60", required=False),
         Field("default_to", "Send notifications to", required=False, placeholder="you@example.com"),
+        Field("results_name", "Your mail server's name in Authentication-Results", required=False, placeholder="mx.example.com",
+              help="Only if mail from an allowed sender is ignored: the first word of the topmost Authentication-Results header."),
     )
+
+    def _own_names(self) -> tuple:
+        """The names this mailbox's server signs its results with."""
+        given = self.setting("results_name").strip().lower()
+        if given:
+            return (given,)
+        host = self.setting("imap_host").strip().lower().rstrip(".")
+        known = _RESULTS_NAMES.get(_base(host))
+        return known if known else (_base(host), *([d] if (d := self.setting("address").rpartition("@")[2].strip().lower()) else []))
 
     async def run(self) -> None:
         interval = max(15, int(self.setting("poll_seconds", "60") or 60))
@@ -103,7 +198,7 @@ class Email(Connector):
                 # Unverified mail gets an address the allow list can never
                 # contain, so it is ignored (or, on an open inbox, still
                 # never reaches an agent).
-                sender = address if _verified(message) else f"unverified:{address}"
+                sender = address if _verified(message, self._own_names()) else f"unverified:{address}"
                 found.append(Inbound(conversation=SEP.join([address, subject, message.get("Message-ID", "")]),
                                      sender=sender, text=fresh, attachments=files, replying_to=quoted,
                                      sender_name=parseaddr(message.get("From", ""))[0],
