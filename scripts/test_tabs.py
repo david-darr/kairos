@@ -1506,15 +1506,16 @@ def calendar_items(user, start, end):
             self.assertEqual(service.api.read_json("school.json", {})["settings"]["canvas_api_token_encrypted"], stored)
 
     def test_folder_tab_source_write_roots_and_file_tools_stay_in_data(self):
-        from core import codex_brain, brain, memory_tools
+        from core import codex_brain, memory_tools, own_files
         self.folder()
         config = self.root / "codex"
         config.mkdir()
         (config / "config.toml").write_text('sandbox_workspace_write.writable_roots = ["retained-root"]\n', encoding="utf-8")
         with patch.object(codex_brain, "USER_TABS_DIR", str(self.users)), patch.dict(os.environ, {"CODEX_HOME": str(config)}):
             self.assertEqual(json.loads(codex_brain._writable_roots_override()), ["retained-root", str(self.users)])
-        self.assertTrue(brain._is_user_tab_source_path(str(self.users / "alpha/routes.py")))
-        self.assertFalse(brain._is_user_tab_source_path(str(self.root / "data/settings.json")))
+        kind = lambda path: own_files.place("Write", {"file_path": str(path)}, cwd=str(self.root)).kind
+        self.assertEqual(kind(self.users / "alpha/routes.py"), own_files.TAB)
+        self.assertNotEqual(kind(self.root / "data/settings.json"), own_files.TAB)
         self.assertEqual(memory_tools._resolve_repo_path("custom-tabs/alpha/routes.py"), str(self.users / "alpha/routes.py"))
         self.assertIn("alpha/", memory_tools.list_repo_directory("custom-tabs"))
         for name in ("custom-tabs/alpha/../../settings.json", "custom-tabs/../settings.json", "custom-tabs/alpha/../beta/routes.py"):

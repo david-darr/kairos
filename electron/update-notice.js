@@ -16,7 +16,7 @@ const FEED = "https://github.com/david-darr/kairos/releases.atom";
 const PAGE = "https://github.com/david-darr/kairos/releases/tag/v";
 // The finished release whose fixes this code holds. A beta's own number does not say it. Raise it when a newer finished
 // release is merged in (scripts/test_update_notice.cjs compares it with the tags).
-const HOLDS_FIXES_OF = "2.3.5";
+const HOLDS_FIXES_OF = "2.3.6";
 const AGAIN_AFTER = 60 * 60 * 1000;
 
 function parts(version) {

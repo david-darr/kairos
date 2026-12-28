@@ -20,6 +20,8 @@ COORDINATE_SCHEMA = _object({
     # (card_write_serialize). Ignored where that is off.
     "writes": {"type": "array", "items": _str(), "maxItems": 20, "uniqueItems": True},
 }, ("bot_ids", "message"))
+# What a teammate gets besides the message: the card names it too.
+_HANDED_ON = ("mode", "thread", "reply", "title", "reason", "done_when", "rework", "needs_tools", "input_folders", "writes")
 
 
 async def coordinate(args, ctx):
@@ -60,7 +62,8 @@ async def coordinate(args, ctx):
         key = f"coordinate_bots:{target['id']}"
         tainted = bool(ctx.turn_taint and ctx.turn_taint.tainted) and not teammate
         decision = await permissions.decide(surface=(ctx.permission_surface if needs_approval or tainted else f"agent:{ctx.agent_id}"), tool="coordinate_bots",
-            arguments={"bot_id": target["id"], "message": args["message"], "kind": "peer_approval"},
+            arguments={"bot_id": target["id"], "message": args["message"], "kind": "peer_approval",
+                       **{key: args[key] for key in _HANDED_ON if key in args}},
             title=f"Contact {target['name']}?", description=(f"This turn read {ctx.turn_taint.reason}. " if tainted else "") +
                 f"Delegate to {target['name']}: {args['message'][:300]}", target=key,
             is_admin=ctx.is_admin, force_prompt=needs_approval or tainted,
@@ -78,8 +81,7 @@ async def coordinate(args, ctx):
             agent_service.mutate_bot(ctx.agent_id, remember)
         lines.append(agent_handoff.assign(ctx.agent_id, target["id"], args["message"], ctx.session_id,
             ctx.assignment_run_id, ctx.source_card_id, approved=True,
-            **{key: args[key] for key in ("mode", "thread", "reply", "title", "reason", "done_when", "rework",
-                                          "needs_tools", "input_folders", "writes") if key in args}))
+            **{key: args[key] for key in _HANDED_ON if key in args}))
     if ctx.turn_taint:
         ctx.turn_taint.mark("delegation receipt from another bot")
     return "\n".join(lines)

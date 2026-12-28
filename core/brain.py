@@ -41,7 +41,7 @@ from core.constants import DATA_DIR, REPO_CODE_DIRS, repo_code_grants
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import OWN_WORDS_TOOLS, TurnTaint
-from core import app_spend, app_views, bot_tool_catalog, claude_app_results, connector_accounts, connector_modes, make_drafts, tool_access
+from core import app_spend, app_views, bot_tool_catalog, claude_app_results, connector_accounts, connector_modes, make_drafts, own_files, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -173,18 +173,6 @@ def mcp_tool(tool_name: str, server: str) -> str:
 MAX_CLI_LINE_BYTES = 32 * 1024 * 1024
 # How long a turn waits for Claude Code's context breakdown before going without it.
 CONTEXT_REPORT_SECONDS = 5
-
-
-def _is_user_tab_source_path(path: str) -> bool:
-    absolute = os.path.normcase(os.path.abspath(path))
-    for root in (custom_tabs.USER_TABS_DIR,):
-        root = os.path.normcase(os.path.abspath(root))
-        try:
-            if os.path.commonpath([absolute, root]) == root:
-                return True
-        except ValueError:  # different drives on Windows
-            continue
-    return False
 
 
 # Claude Code's file tools and where each names its path.
@@ -755,6 +743,8 @@ class Brain:
         refusal = (self._unattended_refusal(input_data.get('tool_name', ''))
                    or self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
                    or self._recipient_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {}))
+        place = await self._own_place(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+        refusal = refusal or own_files.refusal(place)
         if not refusal:
             refusal = await self._send_rules_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
         if not refusal and self._connector_needs_ok(input_data.get('tool_name', '')):
@@ -772,7 +762,7 @@ class Brain:
             logger.exception("hooks: before-tool check failed; the tool goes ahead")
             reason = None       # what may be paid for is still asked about
         if not reason:
-            if tool_use_id not in self._connector_approved and (named or app_spend.enabled() and await self._app_may_spend(input_data.get("tool_name", ""), input_data.get("tool_input"))):
+            if place.kind == own_files.SKILL or tool_use_id not in self._connector_approved and (named or app_spend.enabled() and await self._app_may_spend(input_data.get("tool_name", ""), input_data.get("tool_input"))):
                 # A rule in Claude Code's own settings must not stand in for this question: it goes to _permission.
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
             return {}
@@ -978,14 +968,23 @@ class Brain:
         fenced = self._fence_refusal(tool_name, args)
         if fenced:
             return PermissionResultDeny(message=fenced, interrupt=False)
-        user_tab_write = False
-        if tool_name in ("Write", "Edit", "MultiEdit"):
-            path = args.get("file_path") or args.get("path")
-            user_tab_write = isinstance(path, str) and _is_user_tab_source_path(path)
-        force_prompt = bool(self.turn_taint.tainted and (
-            tool_name in ("Bash", "PowerShell") or user_tab_write
-        ))
         use_id = getattr(context, "tool_use_id", None)
+        place = await self._own_place(tool_name, args)
+        if place.kind == own_files.STORE:
+            return PermissionResultDeny(message=own_files.refusal(place), interrupt=False)
+        if place.kind == own_files.SKILL:
+            saved = await own_files.review_skill(
+                place, tool_name, args, surface=self.surface, is_admin=self.is_admin, taint=self.turn_taint, agent_id=self.agent_id,
+                bot_context={"provider": "claude", "invocation_id": use_id, "cwd": self.cwd_override or self.vault_dir} if self.agent_id else None)
+            if saved is not None and saved.behavior != "allow":
+                return PermissionResultDeny(message=saved.reason, interrupt=False)
+            if saved is not None:
+                if saved.invocation_id and use_id:
+                    self._allowances[use_id] = (saved.owner, saved.invocation_id)
+                return PermissionResultAllow()
+        force_prompt = bool(self.turn_taint.tainted and (
+            tool_name in ("Bash", "PowerShell") or place.kind == own_files.TAB
+        ))
         # A connector tool's mode from the Connectors page (core/connector_modes.py): Off refuses, Ask always asks, Allowed
         # runs without asking in a chat the person is in. A bot's tools come through its proxy, judged by its grants.
         mode_now = lambda: None if self.agent_id else connector_modes.claude_mode(  # noqa: E731
@@ -1098,6 +1097,10 @@ class Brain:
             from services import bot_memory_store
             roots.append(str(bot_memory_store.workspace(self.agent_id)))
         return roots
+
+    async def _own_place(self, tool_name: str, args: dict) -> own_files.Place:
+        """Whether this file tool would write to the app's own data, a skill or a tab (core/own_files.py), in any chat."""
+        return await own_files.find(tool_name, args, cwd=self.cwd_override or self.vault_dir, vault=self.vault_dir, agent_id=self.agent_id)
 
     def _fence_refusal(self, tool_name: str, args: dict) -> Optional[str]:
         """Why a file tool may not run here, or None. Admin chats are not

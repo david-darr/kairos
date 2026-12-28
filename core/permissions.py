@@ -87,7 +87,15 @@ class Request:
         return {"kind": self.kind, "id": self.id, "tool": self.tool, "target": self.target,
                 "title": self.title, "description": self.description,
                 "arguments": _clip(self.arguments, 100000 if self.tool == "creative_tools" else 4000), "choices": self.choices,
-                "expires_at": self.expires_at, **({"whole": self.whole} if self.whole else {}), **(self.shown or {})}
+                "expires_at": self.expires_at, **({"whole": whole} if (whole := self.whole or self._shortened()) else {}), **(self.shown or {})}
+
+    def _shortened(self) -> list[dict] | None:
+        """The whole request, part by part, for Show all: when the card cuts it off (a bot's card does so sooner), so nobody
+        says yes to a text they could not read to its end."""
+        from services.bot_cards import MAX_DETAIL_VALUE
+        if len(_clip(self.arguments, 100000)) <= (MAX_DETAIL_VALUE if self.bot else 4000):
+            return None
+        return [{"label": str(name), "value": _clip(value, 250_000)} for name, value in self.arguments.items() if value not in (None, "", [], {})]
 
 
 @dataclass(frozen=True)

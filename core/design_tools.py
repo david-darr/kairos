@@ -765,7 +765,8 @@ async def _design_style_from_references(args, ctx):
         tainted = bool(ctx.turn_taint and ctx.turn_taint.tainted)
         decision = await permissions.decide(
             surface=ctx.permission_surface, tool="design_style_from_references",
-            arguments={"name": record["look"]["name"], "sources": record["sources"]},
+            arguments={"name": record["look"]["name"], "sources": record["sources"],
+                       "look": {key: value for key, value in record["look"].items() if key not in ("id", "name")}},
             title=f"Save style {record['look']['name'][:40]}",
             description="A style made from your references: only you can use it until an admin shares it. "
                         "The reference files are not kept.",
@@ -1010,7 +1011,7 @@ async def _design_system_save(args, ctx):
     tainted = bool(ctx.turn_taint and ctx.turn_taint.tainted)
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool="design_system_save",
-        arguments={"name": args.get("name"), "tokens": args.get("tokens")},
+        arguments={"name": args.get("name"), "tokens": args.get("tokens"), "guide": args.get("guide") or ""},
         title=f"Save design system {str(args.get('name'))[:40]}",
         description=(f"This turn read {ctx.turn_taint.reason}.\n" if tainted else "")
         + "A saved design system is offered to every future design.",

@@ -1299,7 +1299,7 @@ async def _write_repo_file(args, ctx):
         from core import permissions
         decision = await permissions.decide(
             surface=ctx.permission_surface, tool="write_custom_tab_source",
-            arguments={"path": path}, title="Write custom-tab source after reading untrusted content",
+            arguments={"path": path, "content": args["content"]}, title="Write custom-tab source after reading untrusted content",
             description=f"This turn read {ctx.turn_taint.reason}. Write {path}.", is_admin=ctx.is_admin,
             force_prompt=True)
         if decision.behavior != "allow":
@@ -1334,7 +1334,7 @@ async def _run_shell(args, ctx):
     command = args.get("command", "")
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool="run_shell",
-        arguments={"command": command}, title="Run a command on this computer",
+        arguments={"command": command, **({"cwd": args["cwd"]} if args.get("cwd") else {})}, title="Run a command on this computer",
         description=(f"This turn read {ctx.turn_taint.reason}. " if ctx.turn_taint and ctx.turn_taint.tainted else "")
                     + command[:300], is_admin=ctx.is_admin,
         force_prompt=bool(ctx.turn_taint and ctx.turn_taint.tainted))
@@ -1408,7 +1408,8 @@ async def _run_code(args, ctx):
         from core import permissions
         decision = await permissions.decide(
             surface=ctx.permission_surface, tool="run_code_internet",
-            arguments={"command": command}, title="Run code with internet access",
+            arguments={"command": command, **({"files": files} if files else {}), **({"copy_repo": True} if copy_repo else {})},
+            title="Run code with internet access",
             description=(f"This turn read {ctx.turn_taint.reason}. " if ctx.turn_taint and ctx.turn_taint.tainted else "")
                         + f"In the sandbox, reaching public websites only: {command[:300]}",
             is_admin=ctx.is_admin, force_prompt=bool(ctx.turn_taint and ctx.turn_taint.tainted))
@@ -2554,7 +2555,7 @@ async def _hand_to_agent(args, ctx):
         from core import permissions
         decision = await permissions.decide(
             surface=ctx.permission_surface, tool="hand_to_agent",
-            arguments={"agent": matches[0]["name"], "work": str(args["work"])[:300]},
+            arguments={"agent": matches[0]["name"], "work": str(args["work"])},
             title=f"Hand work to {matches[0]['name']}",
             description=f"This turn read {ctx.turn_taint.reason}. " + str(args["work"])[:300],
             is_admin=ctx.is_admin, force_prompt=True)
